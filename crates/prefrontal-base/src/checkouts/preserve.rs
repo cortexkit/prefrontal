@@ -1,5 +1,6 @@
 //! Keep checkout changes and record preservation outcomes before removal.
 
+use super::host::CheckoutHost;
 use super::log::{
     log_kept_worktree_head_mismatch, log_reclaim_stop, log_removed_checkout_files,
     log_worktree_operation_in_progress_once,
@@ -8,8 +9,11 @@ use super::reclaim::{settled_merged_ref_for_task, WORKTREE_RECLAIM_INTERVAL_MS};
 use super::remove::{
     persist_worktree_cleanup_result, reclaim_husk_after_git_failure, ScheduledWorktreeRemoval,
 };
+use super::Checkouts;
 use crate::clock::now_ms;
 use crate::health_snapshot::HealthStoreSnapshot;
+use crate::system_reminder::system_reminder;
+use crate::worktree::task_checkout::parse_worktree;
 use crate::worktree_runtime::service_items::{
     leftovers_output_dir, reclaim_validate_worktree_with_leftovers, work_item_releases_untracked,
     FinalizeVerdict, ReclaimVerdict,
@@ -1222,4 +1226,211 @@ pub fn ensure_terminal_preservation_row(
                 .and_then(Value::as_i64)
                 .unwrap_or(now),
         });
+}
+
+impl Checkouts {
+    /// Tell the head that launched the task, once per task, that its terminal worktree was kept because
+    /// it holds uncommitted changes its outcome does not release. The wake names the path and dirty
+    /// files; for an unsettled task it names the discard operation that releases the worktree, and for a
+    /// settled one it says how to keep the files instead (never discard). The deterministic effect
+    /// id is the "once": an existing intent under it means the wake was already sent or is in flight.
+    pub(super) async fn notify_parent_of_kept_worktree(
+        host: &impl CheckoutHost,
+        task_id: &str,
+        wt: &crate::worktree::TaskWorktree,
+        kept: KeptLeftovers,
+    ) {
+        use crate::checkouts::preserve::{listed_leftover_paths, settled_leftover_instructions};
+        let files = listed_leftover_paths(&kept.paths);
+        let text = if kept.settled {
+            // A settled delivery already has its recorded settlement and quality score; a
+            // discard would replace both, so this wake only explains how to keep the files.
+            system_reminder(&format!(
+                "Background task {task_id} is settled (task outcome: {}), but its worktree at {} still holds uncommitted output that core did not hydrate there, so it was kept rather than deleted{}. Files: {files}. {}",
+                kept.decision,
+                wt.path,
+                if kept.beyond_patch { ": it has changes that a patch can't carry" } else { "" },
+                settled_leftover_instructions(&wt.branch)
+            ))
+        } else {
+            system_reminder(&format!(
+                "Background task {task_id} is finished (outcome: {}), but its worktree at {} still holds uncommitted changes, so it was kept rather than deleted. Dirty files: {files}. If nothing there is wanted, release it with work(action=\"discard\", id=\"{task_id}\"); that saves the changes as a patch under the task output directory and removes the worktree.",
+                kept.decision, wt.path
+            ))
+        };
+        host.post_worktree_retention_notice(task_id, format!("worktree-kept-{task_id}"), text)
+            .await;
+    }
+
+    /// A changed HEAD belongs to the task's head, not to core's service health. Use the same
+    /// parent routing and deterministic intent identity as the kept-output notification.
+    pub(super) async fn notify_parent_of_worktree_head_mismatch(
+        host: &impl CheckoutHost,
+        task_id: &str,
+        wt: &crate::worktree::TaskWorktree,
+        error: &str,
+    ) {
+        let text = system_reminder(&format!(
+            "Background task {task_id} is finished, but its worktree at {} is no longer on its recorded task branch {}. Prefrontal kept the worktree rather than saving its output on the wrong branch. {error} To release it, switch the worktree back to its task branch, or move its uncommitted files elsewhere. Prefrontal then removes it on its next cleanup pass.",
+            wt.path, wt.branch
+        ));
+        host.post_worktree_retention_notice(
+            task_id,
+            format!("worktree-head-mismatch-{task_id}"),
+            text,
+        )
+        .await;
+    }
+
+    /// A cancel, discard, or release kept the checkout because its uncommitted work could not
+    /// be preserved first. `error` names the files; the effect id makes this one notice.
+    pub(super) async fn notify_parent_of_cancel_preservation_refusal(
+        host: &impl CheckoutHost,
+        task_id: &str,
+        wt: &crate::worktree::TaskWorktree,
+        error: &str,
+    ) {
+        let text = system_reminder(&format!(
+            "Background task {task_id} was cancelled, discarded, or released, but core could not preserve the uncommitted files in its worktree at {} before removing it, so the worktree and its task branch {} were kept rather than deleted. {error} Once the files can be preserved (or are moved out), the next reclaim pass saves them under {} and removes the worktree.",
+            wt.path,
+            wt.branch,
+            crate::worktree::reclaimed_delivery_ref(task_id)
+        ));
+        host.post_worktree_retention_notice(
+            task_id,
+            format!("worktree-cancel-preservation-{task_id}"),
+            text,
+        )
+        .await;
+    }
+
+    /// Health refreshes retain preservation rows, so reconcile them even when the disk walk
+    /// no longer admits the directory (for example, after removal or fresh checkout activity).
+    pub async fn reconcile_preservation_failures(&self, host: &impl CheckoutHost) {
+        use crate::checkouts::preserve::clear_worktree_preservation_failure;
+        let failures = self
+            .health
+            .lock()
+            .expect("health snapshot poisoned")
+            .worktree_preservation_failures
+            .clone();
+        for failure in failures {
+            let folder = crate::worktree_runtime::janitor::project_io::enter(&failure.path);
+            if let Some(witness) = &failure.owner_wait_witness {
+                // The owner wait watches one leftover file. Once it is gone, the full
+                // preservation check runs again: it reclaims the checkout, or picks
+                // another leftover that still blocks reclaim to watch.
+                if matches!(Path::new(&failure.path).join(witness).symlink_metadata(), Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory))
+                    || work_item_releases_untracked(self.store.as_ref(), &failure.task_id)
+                {
+                    clear_worktree_preservation_failure(&self.health, &failure.task_id);
+                }
+                continue;
+            }
+            if matches!(Path::new(&failure.path).try_exists(), Ok(false)) {
+                clear_worktree_preservation_failure(&self.health, &failure.task_id);
+                continue;
+            }
+            if failure.error_code != Some("worktree_head_mismatch") {
+                continue;
+            }
+            let Ok(Some(task)) = self.store.get_task(&failure.task_id) else {
+                continue;
+            };
+            let Some(wt) = parse_worktree(&task) else {
+                continue;
+            };
+            if !prefrontal_process::paths_equal(Path::new(&wt.path), Path::new(&failure.path)) {
+                clear_worktree_preservation_failure(&self.health, &failure.task_id);
+                continue;
+            }
+            drop(folder);
+            let _folder = crate::worktree_runtime::janitor::project_io::enter(&wt.repo_root);
+            let Some(guard) = self
+                .slots
+                .claim(&failure.task_id, "preservation revalidation")
+            else {
+                continue;
+            };
+            let snapshot = Arc::clone(&self.health);
+            let task_id = failure.task_id.clone();
+            let worktree = wt.clone();
+            let checked = tokio::task::spawn_blocking(move || {
+                let _guard = guard;
+                let result = crate::worktree::require_worktree_branch_ready(
+                    &worktree,
+                    "preserve and reclaim the inactive worktree",
+                );
+                if result.is_ok() {
+                    clear_worktree_preservation_failure(&snapshot, &task_id);
+                }
+                result
+            })
+            .await;
+            if let Ok(Err(error)) = checked {
+                if error.code == "worktree_head_mismatch" {
+                    Self::notify_parent_of_worktree_head_mismatch(
+                        host,
+                        &failure.task_id,
+                        &wt,
+                        &error.to_string(),
+                    )
+                    .await;
+                }
+            }
+        }
+    }
+
+    pub async fn send_reclaim_notices(&self, host: &impl CheckoutHost) {
+        use crate::checkouts::preserve::PRESERVATION_FAILURE_TERMINAL_RETRIES;
+        // Blocking reclaim workers cannot dispatch owner wakes. Drain their notices before
+        // the sweep cadence gate, so a refusal is routed on the next maintenance tick.
+        let notices = std::mem::take(
+            &mut self
+                .health
+                .lock()
+                .expect("health snapshot poisoned")
+                .worktree_retention_notices,
+        );
+        for (task_id, error) in notices {
+            host.post_worktree_retention_notice(&task_id, format!("worktree-untracked-retained-{task_id}"), system_reminder(&format!("Background task {task_id}: reclaim kept its worktree rather than hashing or deleting untracked scratch. {error}"))).await;
+        }
+        let skipped = std::mem::take(
+            &mut self
+                .health
+                .lock()
+                .expect("health snapshot poisoned")
+                .worktree_skipped_untracked_notices,
+        );
+        for (task_id, text) in skipped {
+            host.post_worktree_retention_notice(
+                &task_id,
+                format!("worktree-skipped-untracked-retained-{task_id}"),
+                system_reminder(&text),
+            )
+            .await;
+        }
+        // Terminal preservation failures notify the owner once (the effect id
+        // deduplicates across passes): the checkout is kept, retries stop, and
+        // the exact remaining paths stay on the task's work show record.
+        let exhausted = std::mem::take(
+            &mut self
+                .health
+                .lock()
+                .expect("health snapshot poisoned")
+                .worktree_exhausted_notices,
+        );
+        for (task_id, error) in exhausted {
+            let path = self
+                .health
+                .lock()
+                .expect("health snapshot poisoned")
+                .worktree_preservation_failures
+                .iter()
+                .find(|row| row.task_id == task_id)
+                .map(|row| row.path.clone())
+                .unwrap_or_else(|| "its recorded path".to_string());
+            host.post_worktree_retention_notice(&task_id, format!("worktree-preservation-exhausted-{task_id}"), system_reminder(&format!("Background task {task_id}: worktree preservation failed {PRESERVATION_FAILURE_TERMINAL_RETRIES} consecutive times, so core recorded preservation as exhausted and will not retry it. The worktree is kept at {path}; the exact remaining paths are in the task's work show cleanup record. Discard the task to remove the worktree. Last error: {error}"))).await;
+        }
+    }
 }

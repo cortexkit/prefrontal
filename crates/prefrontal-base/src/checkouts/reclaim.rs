@@ -1,22 +1,29 @@
 //! Discover, admit, and settle disk-truth reclaim candidates.
 
+use super::host::CheckoutHost;
 use super::log::{
     log_changeable_worktree_reclaim_refusal, log_disk_truth_refusal, log_reclaim_stop_at,
     log_worktree_reclaim_settled,
 };
 use super::pool::{reclaim_pool_path_owners, PoolPathSnapshot};
 use super::preserve::worktree_preservation_retry_due;
-use super::remove::{maybe_interfere_worktree_cas, persist_worktree_cleanup_result};
+use super::remove::{
+    maybe_interfere_worktree_cas, persist_worktree_cleanup_result, QueuedDiskRemoval,
+};
+use super::Checkouts;
 use crate::health_snapshot::HealthStoreSnapshot;
+use crate::projects_consumer::ProjectsConsumer;
 use crate::task_lifecycle::work_recovery_items::broca_quota_record;
 use crate::worktree::task_checkout::parse_worktree;
 use crate::worktree_reclaim::git_free_reclaim_candidate;
 use crate::worktree_runtime::interrupted_attempt_carried;
 use crate::worktree_runtime::service_items::{
-    finalized_git_free_husk, uncarried_files_retain_checkout, unsettled_delivery_retains_checkout,
-    worktree_cleanup_completed, worktree_cleanup_requires_validation,
+    finalized_cleanup_complete, finalized_git_free_husk, leftovers_output_dir,
+    uncarried_files_retain_checkout, unsettled_delivery_retains_checkout,
+    work_item_releases_untracked, worktree_cleanup_completed, worktree_cleanup_requires_validation,
     worktree_manual_recovery_required, worktree_recovery_blocks_removal,
 };
+use crate::worktree_runtime::timing as worktree_timing;
 use prefrontal_core::consult::store::ConsultStore;
 use prefrontal_core::manager::store::{ManagerTaskStore, WorktreeCasOutcome};
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
@@ -26,7 +33,6 @@ use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-#[cfg(any(test, feature = "test-support"))]
 use std::time::Duration;
 
 #[derive(Clone, Copy)]
@@ -758,4 +764,1196 @@ pub fn inject_post_cache_purge_edit(candidates: &[crate::disk_truth::DiskTruthCa
         std::time::UNIX_EPOCH + Duration::from_millis((candidate.newest_mtime_ms + 1_000) as u64),
     )
     .unwrap();
+}
+
+impl Checkouts {
+    pub async fn sweep_evidence_candidates(
+        &self,
+        candidates: Vec<crate::disk_truth::EvidenceWorktreeCandidate>,
+        now: i64,
+    ) -> usize {
+        use crate::checkouts::reclaim::evidence_consult_lookup;
+        use crate::checkouts::remove::{
+            cleanup_slot_busy, run_bounded_worktree_removal, worktree_removal_permits,
+        };
+        let _step = worktree_timing::Step::enter("worktree_evidence_removal");
+        let mut reclaimed = 0_usize;
+        // The reclaim pass must not wait behind a removal holding the one cleanup slot:
+        // a large checkout can take minutes to delete. Skip while it's busy; the next
+        // pass sweeps again.
+        if cleanup_slot_busy() {
+            return reclaimed;
+        }
+        for candidate in candidates {
+            let _folder = crate::worktree_runtime::janitor::project_io::enter(&candidate.path);
+            let lookup = evidence_consult_lookup(self.store.as_ref(), &candidate);
+            if crate::worktree_reclaim::admit_evidence_candidate(candidate.clone(), lookup, now)
+                .is_err()
+            {
+                continue;
+            }
+            let store = Arc::clone(&self.store);
+            let consult_id = candidate.consult_id.clone();
+            let removed = run_bounded_worktree_removal(
+                worktree_removal_permits(),
+                || self.slots.claim(&consult_id, "evidence reclaim"),
+                move |guard| {
+                    let _guard = guard;
+                    let candidate =
+                        crate::disk_truth::revalidate_evidence_candidate(&candidate).ok()?;
+                    crate::worktree_reclaim::admit_evidence_candidate(
+                        candidate.clone(),
+                        evidence_consult_lookup(store.as_ref(), &candidate),
+                        now,
+                    )
+                    .ok()?;
+                    match crate::worktree::probe_worktree_bridge_alive(
+                        &candidate.path.to_string_lossy(),
+                    ) {
+                        Ok(false) => {}
+                        Ok(true) | Err(_) => return None,
+                    }
+                    let teardown_guard = match crate::worktree::begin_worktree_teardown(
+                        &candidate.path.to_string_lossy(),
+                    ) {
+                        Ok(Some(guard)) => guard,
+                        Ok(None) | Err(_) => return None,
+                    };
+                    let candidate =
+                        match crate::disk_truth::revalidate_evidence_candidate(&candidate) {
+                            Ok(candidate) => candidate,
+                            Err(_) => return None,
+                        };
+                    if crate::worktree_reclaim::admit_evidence_candidate(
+                        candidate.clone(),
+                        evidence_consult_lookup(store.as_ref(), &candidate),
+                        now,
+                    )
+                    .is_err()
+                    {
+                        return None;
+                    }
+                    match crate::worktree::probe_worktree_bridge_alive(
+                        &candidate.path.to_string_lossy(),
+                    ) {
+                        Ok(false) => {}
+                        Ok(true) | Err(_) => return None,
+                    }
+                    if crate::worktree_runtime::activity::skip_if_in_use(&candidate.path, now) {
+                        return None;
+                    }
+                    let result =
+                        crate::worktree::remove_evidence_worktree_after_teardown(&candidate.path);
+                    drop(teardown_guard);
+                    result.removed.then_some(())
+                },
+            )
+            .await
+            .and_then(Result::ok)
+            .flatten()
+            .is_some();
+            reclaimed += usize::from(removed);
+        }
+        reclaimed
+    }
+
+    pub async fn schedule_disk_worktree_removal(
+        &self,
+        host: &(impl CheckoutHost + Clone + 'static),
+        prepared: DiskReclaimPrepared,
+        queued: QueuedDiskRemoval,
+        window: WorktreeReclaimWindow,
+    ) {
+        use crate::checkouts::log::log_disk_truth_refusal;
+        use crate::checkouts::reclaim::persist_identity_reclaim_refusal;
+        #[cfg(any(test, feature = "test-support"))]
+        use crate::checkouts::remove::record_scheduled_worktree_removal;
+        use crate::checkouts::remove::{run_bounded_worktree_removal, worktree_removal_permits};
+        let WorktreeReclaimWindow { now, .. } = window;
+        let config = self
+            .settings
+            .worktrees
+            .lock()
+            .expect("worktrees poisoned")
+            .clone();
+        let DiskReclaimPrepared {
+            candidate,
+            identity_version,
+            bound,
+            admission,
+            admit,
+            missing_registration,
+            finalized_husk,
+            filesystem_only,
+            retry_attempt,
+        } = prepared;
+        if !filesystem_only {
+            let Some(worktree) = bound.as_ref() else {
+                log_disk_truth_refusal(
+                    &candidate,
+                    Some(&candidate.task_id),
+                    "execution_binding_missing",
+                    "Git candidate has no recorded repository provenance",
+                    now,
+                );
+                return;
+            };
+            let _folder = crate::worktree_runtime::janitor::project_io::enter(&worktree.repo_root);
+            if let Err(refusal) = crate::execution_binding::verify_removal(
+                self.projects.load(),
+                Arc::clone(&self.store),
+                &config,
+                &candidate.task_id,
+                worktree,
+                crate::execution_binding::RemovalKind::Checkout,
+            )
+            .await
+            {
+                persist_identity_reclaim_refusal(
+                    self.store.as_ref(),
+                    &candidate.task_id,
+                    worktree,
+                    identity_version,
+                    &refusal,
+                    now,
+                );
+                return;
+            }
+        }
+        let ops = self.slots.clone();
+        let task_id = candidate.task_id.clone();
+        let store = Arc::clone(&self.store);
+        let health_store_snapshot = Arc::clone(&self.health);
+        let identity_consumer = self.projects.load();
+        let host = host.clone();
+        let mismatch_slot = Arc::new(Mutex::new(None));
+        let mismatch_try = Arc::clone(&mismatch_slot);
+        let notify_task_id = candidate.task_id.clone();
+        // Queued behind the process-wide removal bound; the task's op slot is claimed
+        // only once a removal slot is free, and a busy slot skips to the next pass. The
+        // retry record travels with the claim so that a skip records no backoff: the
+        // removal never ran, and a backoff would make the next passes skip it too.
+        #[cfg(any(test, feature = "test-support"))]
+        let watched_task_id = candidate.task_id.clone();
+        let removal = tokio::spawn(async move {
+            let stopped = if admission.special
+                == Some(crate::worktree_reclaim::SpecialReclaim::Detached)
+            {
+                let proof = async {
+                    let task = store.get_task(&task_id).ok()??;
+                    if task.session_id.as_deref().is_none_or(str::is_empty) {
+                        return None;
+                    }
+                    let status = tokio::time::timeout(
+                        Duration::from_secs(3),
+                        host.prompt_session_status(&task),
+                    )
+                    .await
+                    .ok()?;
+                    crate::worktree_runtime::reclaim_proof::StoppedDetached::observe(&task, status)
+                }
+                .await;
+                if proof.is_none() {
+                    retry_attempt.abandon();
+                    return;
+                }
+                proof
+            } else {
+                None
+            };
+            let _ = run_bounded_worktree_removal(
+                worktree_removal_permits(),
+                // The queue place travels with the claim and is released before the task's
+                // operation slot, so the first pass that can claim that slot again may also
+                // queue the checkout again. A busy slot releases it at once.
+                move || match ops.claim(&task_id, "worktree removal") {
+                    Some(guard) => Some((guard, queued, retry_attempt)),
+                    None => {
+                        retry_attempt.abandon();
+                        None
+                    }
+                },
+                move |(guard, queued, retry_attempt)| {
+                    let _guard = guard;
+                    let _queued = queued;
+                    Self::reclaim_disk_worktree_held(
+                        &store,
+                        &health_store_snapshot,
+                        DiskReclaimPrepared {
+                            candidate,
+                            identity_version,
+                            bound,
+                            admission,
+                            admit,
+                            missing_registration,
+                            finalized_husk,
+                            filesystem_only,
+                            retry_attempt,
+                        },
+                        window,
+                        identity_consumer,
+                        config,
+                        mismatch_try,
+                        stopped,
+                    );
+                },
+            )
+            .await;
+            let mismatch = mismatch_slot
+                .lock()
+                .expect("head mismatch slot poisoned")
+                .take();
+            if let Some((wt, error)) = mismatch {
+                Self::notify_parent_of_worktree_head_mismatch(&host, &notify_task_id, &wt, &error)
+                    .await;
+            }
+        });
+        #[cfg(any(test, feature = "test-support"))]
+        record_scheduled_worktree_removal(&watched_task_id, removal);
+        #[cfg(not(any(test, feature = "test-support")))]
+        drop(removal);
+    }
+
+    // Operation and queue guards remain with the caller while this worker owns the retry record.
+    fn reclaim_disk_worktree_held(
+        store: &Arc<AlfonsoCoreStore>,
+        health_store_snapshot: &Arc<Mutex<HealthStoreSnapshot>>,
+        prepared: DiskReclaimPrepared,
+        window: WorktreeReclaimWindow,
+        identity_consumer: Arc<dyn ProjectsConsumer>,
+        config: crate::worktree::WorktreesConfig,
+        mismatch_try: Arc<Mutex<Option<(crate::worktree::TaskWorktree, String)>>>,
+        stopped: Option<crate::worktree_runtime::reclaim_proof::StoppedDetached>,
+    ) {
+        use crate::checkouts::log::log_disk_truth_refusal;
+        use crate::checkouts::pool::{disk_truth_pool_lookup, reclaim_pool_path_owners};
+        use crate::checkouts::reclaim::{
+            disk_truth_task_lookup, persist_identity_reclaim_refusal, task_annotation_for_reclaim,
+            task_is_terminal_for_worktree_reclaim, worktree_resume_retention_active,
+        };
+        use crate::checkouts::remove::maybe_interfere_worktree_cas;
+        let DiskReclaimPrepared {
+            identity_version,
+            bound,
+            admission,
+            admit,
+            missing_registration,
+            finalized_husk,
+            filesystem_only,
+            mut retry_attempt,
+            ..
+        } = prepared;
+        let WorktreeReclaimWindow {
+            now,
+            timeout,
+            review_grace_ms,
+        } = window;
+        if !filesystem_only || missing_registration {
+            let Some(worktree) = bound.as_ref() else {
+                log_disk_truth_refusal(
+                    &admission.candidate,
+                    Some(&admission.candidate.task_id),
+                    "preservation",
+                    "missing registration has no recorded repository or branch; directory retained",
+                    now,
+                );
+                return;
+            };
+            use crate::execution_binding::RemovalKind;
+            let kind = if missing_registration {
+                RemovalKind::MissingRegistration
+            } else {
+                RemovalKind::Checkout
+            };
+            if let Err(refusal) = crate::execution_binding::verify_removal_sync(
+                identity_consumer,
+                Arc::clone(store),
+                &config,
+                &admission.candidate.task_id,
+                worktree,
+                kind,
+            ) {
+                persist_identity_reclaim_refusal(
+                    store.as_ref(),
+                    &admission.candidate.task_id,
+                    worktree,
+                    identity_version,
+                    &refusal,
+                    now,
+                );
+                return;
+            }
+        }
+        let original = admission.candidate.clone();
+        let mut candidate = match crate::disk_truth::revalidate_candidate(&original) {
+            Ok(candidate) => candidate,
+            Err(error) => {
+                log_disk_truth_refusal(
+                    &original,
+                    Some(&original.task_id),
+                    "final_revalidation",
+                    &error,
+                    now,
+                );
+                return;
+            }
+        };
+        let task_lookup = disk_truth_task_lookup(store.as_ref(), &candidate, now, review_grace_ms);
+        if let crate::worktree_reclaim::TaskLookup::LookupFailed(error) = &task_lookup {
+            log_disk_truth_refusal(
+                &candidate,
+                Some(&candidate.task_id),
+                "task_lookup",
+                error,
+                now,
+            );
+            return;
+        }
+        let pool_lookup = disk_truth_pool_lookup(store.as_ref(), &candidate);
+        let admission = match admit(
+            candidate.clone(),
+            task_lookup,
+            pool_lookup,
+            now,
+            timeout,
+            review_grace_ms,
+        ) {
+            Ok(admission) => admission,
+            Err(refusal) => {
+                log_disk_truth_refusal(
+                    &candidate,
+                    Some(&candidate.task_id),
+                    "final_admission",
+                    &format!("candidate changed before reclaim: {refusal:?}"),
+                    now,
+                );
+                return;
+            }
+        };
+        candidate = admission.candidate;
+        if crate::worktree_runtime::activity::skip_if_in_use(&candidate.path, now) {
+            return;
+        }
+        match crate::worktree::probe_worktree_bridge_alive(&candidate.path.to_string_lossy()) {
+            Ok(false) => {}
+            Ok(true) => {
+                log_disk_truth_refusal(
+                    &candidate,
+                    Some(&candidate.task_id),
+                    "live_handle",
+                    "task bridge still has live handles",
+                    now,
+                );
+                return;
+            }
+            Err(error) => {
+                log_disk_truth_refusal(
+                    &candidate,
+                    Some(&candidate.task_id),
+                    "live_handle",
+                    &error,
+                    now,
+                );
+                return;
+            }
+        }
+        let teardown_guard =
+            match crate::worktree::begin_worktree_teardown(&candidate.path.to_string_lossy()) {
+                Ok(Some(guard)) => guard,
+                Ok(None) => return,
+                Err(error) => {
+                    log_disk_truth_refusal(
+                        &candidate,
+                        Some(&candidate.task_id),
+                        "teardown_claim",
+                        &error,
+                        now,
+                    );
+                    return;
+                }
+            };
+        // The teardown marker fences new bridge attaches. Repeat containment, identity,
+        // age, task, pool, and liveness checks while the marker is held.
+        candidate = match crate::disk_truth::revalidate_candidate(&candidate) {
+            Ok(candidate) => candidate,
+            Err(error) => {
+                log_disk_truth_refusal(
+                    &candidate,
+                    Some(&candidate.task_id),
+                    "final_revalidation",
+                    &error,
+                    now,
+                );
+                drop(teardown_guard);
+                return;
+            }
+        };
+        let task_lookup = disk_truth_task_lookup(store.as_ref(), &candidate, now, review_grace_ms);
+        let pool_lookup = disk_truth_pool_lookup(store.as_ref(), &candidate);
+        let admission = match admit(
+            candidate,
+            task_lookup,
+            pool_lookup,
+            now,
+            timeout,
+            review_grace_ms,
+        ) {
+            Ok(admission) => admission,
+            Err(refusal) => {
+                eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: disk-truth final admission refused: {refusal:?}");
+                drop(teardown_guard);
+                return;
+            }
+        };
+        let admission_message = crate::worktree_reclaim::disk_truth_admission_text(&admission);
+        let candidate = admission.candidate.clone();
+        match crate::worktree::probe_worktree_bridge_alive(&candidate.path.to_string_lossy()) {
+            Ok(false) => {}
+            Ok(true) => {
+                log_disk_truth_refusal(
+                    &candidate,
+                    Some(&candidate.task_id),
+                    "live_handle",
+                    "task bridge became live during reclaim race",
+                    now,
+                );
+                drop(teardown_guard);
+                return;
+            }
+            Err(error) => {
+                log_disk_truth_refusal(
+                    &candidate,
+                    Some(&candidate.task_id),
+                    "live_handle",
+                    &error,
+                    now,
+                );
+                drop(teardown_guard);
+                return;
+            }
+        }
+
+        if filesystem_only
+            && !(if missing_registration {
+                crate::worktree_reclaim::has_missing_worktree_registration(&candidate)
+            } else {
+                git_free_reclaim_candidate(
+                    &candidate.path,
+                    admission
+                        .task
+                        .as_ref()
+                        .filter(|_| !finalized_husk)
+                        .and_then(|task| task.worktree.as_ref()),
+                )
+            })
+        {
+            log_disk_truth_refusal(
+                &candidate,
+                Some(&candidate.task_id),
+                "identity_changed",
+                "filesystem-only candidate gained Git metadata or an execution binding",
+                now,
+            );
+            drop(teardown_guard);
+            return;
+        }
+        let overflow =
+            admission.special == Some(crate::worktree_reclaim::SpecialReclaim::CleanOverflow);
+        let task_for_cleanup = if admission.task.is_some() {
+            match store.get_task(&candidate.task_id) {
+                Ok(Some(task))
+                    if (task_is_terminal_for_worktree_reclaim(&task)
+                        || stopped.is_some_and(|proof| proof.still_current(&task)))
+                        && (if finalized_husk {
+                            finalized_cleanup_complete(store, &task)
+                        } else {
+                            missing_registration || task.finalized_at.is_none() || overflow
+                        })
+                        && (if overflow {
+                            crate::worktree_runtime::reclaim_proof::overflow_retained(&task)
+                        } else {
+                            !worktree_manual_recovery_required(&task)
+                        })
+                        && !(uncarried_files_retain_checkout(store.as_ref(), &task)
+                            || unsettled_delivery_retains_checkout(store.as_ref(), &task))
+                        && !worktree_resume_retention_active(
+                            store.as_ref(),
+                            &task,
+                            now,
+                            review_grace_ms,
+                        ) =>
+                {
+                    let mut annotation = task_annotation_for_reclaim(&task);
+                    let Ok(recycled_pool_pointer) =
+                        crate::worktree_reclaim::validate_disk_reclaim_pointer(
+                            &candidate,
+                            annotation.worktree.as_ref(),
+                            || finalized_husk,
+                        )
+                    else {
+                        return;
+                    };
+                    if recycled_pool_pointer {
+                        annotation.worktree = None;
+                    }
+                    // The row is stamped reclaimed only after the directory is gone.
+                    // Every check between here and the removal can still keep the
+                    // directory, and a row stamped reclaimed while its directory exists
+                    // drops out of the unfinalized-task and known-path listings.
+                    let overflow_row = overflow.then_some(task.row_version);
+                    if overflow_row.is_some() && filesystem_only {
+                        return;
+                    }
+                    Some((
+                        annotation,
+                        task.worktree_version,
+                        overflow_row,
+                        recycled_pool_pointer,
+                    ))
+                }
+                Ok(Some(_)) | Ok(None) | Err(_) => {
+                    drop(teardown_guard);
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        let (task_for_cleanup, claimed_version, overflow_row, recycled_pool_pointer) =
+            match task_for_cleanup {
+                Some((annotation, version, overflow_row, recycled)) => {
+                    (Some(annotation), Some(version), overflow_row, recycled)
+                }
+                None => (None, None, None, false),
+            };
+        // Confirm the checkout version and delivery hold again just before deletion.
+        let pool_owners = Mutex::new(Vec::new());
+        let row_unchanged = || -> bool {
+            let Some(expected_version) = claimed_version else {
+                return true;
+            };
+            match reclaim_pool_path_owners(store.as_ref(), &candidate, now, review_grace_ms) {
+                Ok(Some(owners)) => *pool_owners.lock().unwrap() = owners,
+                Ok(None) => {
+                    if !matches!(
+                        store.worktree_path_has_other_owner(
+                            &candidate.task_id,
+                            &candidate.path.to_string_lossy(),
+                        ),
+                        Ok(false)
+                    ) {
+                        return false;
+                    }
+                }
+                Err(_) => return false,
+            }
+            maybe_interfere_worktree_cas(store.as_ref(), &candidate.task_id);
+            let detail = match store.get_task(&candidate.task_id) {
+                Ok(Some(current))
+                    if current.worktree_version == expected_version
+                        && (!finalized_husk
+                            || finalized_git_free_husk(store, &current, &candidate.path))
+                        && (!recycled_pool_pointer
+                            || crate::worktree_reclaim::points_to_recycled_pool_slot(
+                                &candidate,
+                                parse_worktree(&current).as_ref(),
+                            ))
+                        && stopped.is_none_or(|proof| proof.still_current(&current))
+                        && overflow_row.is_none_or(|version| version == current.row_version)
+                        && !unsettled_delivery_retains_checkout(store.as_ref(), &current) =>
+                {
+                    return true
+                }
+                Ok(Some(current)) => format!(
+                    "task row changed before reclaim (version {})",
+                    current.worktree_version
+                ),
+                Ok(None) => "task row disappeared before reclaim".to_string(),
+                Err(error) => error.to_string(),
+            };
+            log_disk_truth_refusal(
+                &candidate,
+                Some(&candidate.task_id),
+                "task_cas",
+                &detail,
+                now,
+            );
+            false
+        };
+        if !matches!(
+            disk_truth_pool_lookup(store.as_ref(), &candidate),
+            crate::worktree_reclaim::PoolLookup::NotPool
+        ) {
+            log_disk_truth_refusal(
+                &candidate,
+                Some(&candidate.task_id),
+                "pool_lookup",
+                "pool ownership changed before cleanup",
+                now,
+            );
+            drop(teardown_guard);
+            return;
+        }
+        match crate::worktree::probe_worktree_bridge_alive(&candidate.path.to_string_lossy()) {
+            Ok(false) => {}
+            Ok(true) => {
+                log_disk_truth_refusal(
+                    &candidate,
+                    Some(&candidate.task_id),
+                    "live_handle",
+                    "task bridge became live before cleanup",
+                    now,
+                );
+                drop(teardown_guard);
+                return;
+            }
+            Err(error) => {
+                log_disk_truth_refusal(
+                    &candidate,
+                    Some(&candidate.task_id),
+                    "live_handle",
+                    &error,
+                    now,
+                );
+                drop(teardown_guard);
+                return;
+            }
+        }
+        if let Err(error) = crate::disk_truth::revalidate_candidate(&candidate) {
+            log_disk_truth_refusal(
+                &candidate,
+                Some(&candidate.task_id),
+                "pre_cleanup_revalidation",
+                &error,
+                now,
+            );
+            drop(teardown_guard);
+            return;
+        }
+        Self::apply_disk_worktree_reclaim(
+            store,
+            health_store_snapshot,
+            DiskReclaimCleanup {
+                candidate: &candidate,
+                task_for_cleanup: &task_for_cleanup,
+                // Removing the planned directory does not reclaim the slot named in the row.
+                claimed_version: claimed_version.filter(|_| !recycled_pool_pointer),
+                bound: &bound,
+                filesystem_only,
+                missing_registration,
+                finalized_husk,
+                window,
+                pool_owners: &pool_owners,
+                overflow_clean_only: overflow_row.is_some(),
+            },
+            teardown_guard,
+            &mut retry_attempt,
+            row_unchanged,
+            admission_message,
+            mismatch_try,
+        );
+    }
+
+    // All final read/admission fences passed. Keep the marker through preservation and row writes.
+    fn apply_disk_worktree_reclaim(
+        store: &Arc<AlfonsoCoreStore>,
+        health_store_snapshot: &Arc<Mutex<HealthStoreSnapshot>>,
+        cleanup: DiskReclaimCleanup<'_>,
+        teardown_guard: crate::worktree::WorktreeTeardownGuard,
+        retry_attempt: &mut crate::worktree_runtime::reclaim_retry::Attempt,
+        row_unchanged: impl Fn() -> bool,
+        admission_message: String,
+        mismatch_try: Arc<Mutex<Option<(crate::worktree::TaskWorktree, String)>>>,
+    ) {
+        use crate::checkouts::log::{
+            log_disk_truth_refusal, log_kept_worktree_head_mismatch, log_removed_checkout_files,
+            log_worktree_reclaim_admission, reclaim_stop_log_throttle,
+        };
+        use crate::checkouts::preserve::{
+            clear_worktree_preservation_failure, commit_reclaim_worktree_changes,
+            ensure_terminal_preservation_row, note_worktree_preservation_failure,
+            note_worktree_preservation_owner_wait, preservation_exhausted_marker,
+            preserve_declared_artifacts_before_reclaim, record_preservation_exhausted,
+            terminal_preservation_row, PRESERVATION_FAILURE_TERMINAL_RETRIES,
+        };
+        #[cfg(any(test, feature = "test-support"))]
+        use crate::checkouts::ready::{
+            RECLAIM_BRANCH_READY_ERROR_IDENTITY_BREAK, RECLAIM_BRANCH_READY_IDENTITY_REFUSALS,
+        };
+        use crate::checkouts::reclaim::worktree_for_disk_candidate;
+        let DiskReclaimCleanup {
+            candidate,
+            task_for_cleanup,
+            bound,
+            claimed_version,
+            filesystem_only,
+            missing_registration,
+            finalized_husk,
+            window,
+            pool_owners,
+            overflow_clean_only,
+        } = cleanup;
+        let now = window.now;
+        log_worktree_reclaim_admission(admission_message);
+        if retry_attempt.defer_if_git_unavailable(filesystem_only) {
+            return;
+        }
+        // Either the durable exhaustion marker or the terminal row stops preservation retries.
+        // An explicit discard can still remove the checkout and clear the marker.
+        let exhausted_marker = store
+            .get_task(&candidate.task_id)
+            .ok()
+            .flatten()
+            .and_then(|task| preservation_exhausted_marker(&task));
+        let exhausted_row = terminal_preservation_row(&health_store_snapshot, &candidate.task_id);
+        if exhausted_marker.is_some() || exhausted_row.is_some() {
+            if exhausted_marker.is_none() {
+                if let Some(row) = exhausted_row.as_ref() {
+                    record_preservation_exhausted(
+                        store.as_ref(),
+                        &candidate.task_id,
+                        &row.last_error,
+                        now,
+                    );
+                }
+            }
+            if exhausted_row.is_none() {
+                if let Some(marker) = exhausted_marker.as_ref() {
+                    ensure_terminal_preservation_row(
+                        &health_store_snapshot,
+                        &candidate,
+                        marker,
+                        now,
+                    );
+                }
+            }
+            log_disk_truth_refusal(
+                &candidate,
+                Some(&candidate.task_id),
+                "preservation",
+                &format!(
+                    "preservation recorded exhausted after {} consecutive failures; worktree retained without retry; discard the task to remove it",
+                    PRESERVATION_FAILURE_TERMINAL_RETRIES
+                ),
+                now,
+            );
+            drop(teardown_guard);
+            return;
+        }
+        let (worktree, attempted_branch, repo_root) = if filesystem_only {
+            // Do not run Git to rediscover that a plain directory is not a checkout,
+            // and never search its parent directory for a repository to borrow.
+            if !(if missing_registration {
+                crate::worktree_reclaim::has_missing_worktree_registration(&candidate)
+            } else {
+                git_free_reclaim_candidate(
+                    &candidate.path,
+                    task_for_cleanup
+                        .as_ref()
+                        .filter(|_| !finalized_husk)
+                        .and_then(|task| task.worktree.as_ref()),
+                )
+            }) {
+                drop(teardown_guard);
+                return;
+            }
+            let branch = task_for_cleanup
+                .as_ref()
+                .and_then(|task| task.worktree.as_ref())
+                .map(|worktree| worktree.branch.clone())
+                .filter(|branch| !branch.is_empty());
+            (None, branch, None)
+        } else {
+            worktree_for_disk_candidate(&candidate, task_for_cleanup.as_ref())
+        };
+        let mut preservation_failure = None;
+        if let Some(worktree) = worktree.as_ref() {
+            preserve_declared_artifacts_before_reclaim(
+                store.as_ref(),
+                &candidate.task_id,
+                worktree,
+            );
+        }
+        let result = if overflow_clean_only {
+            let Some(worktree) = worktree else {
+                return;
+            };
+            crate::worktree::clean_reclaim::remove_after_teardown(&worktree, row_unchanged)
+        } else if let Some(worktree) = worktree {
+            let kept = crate::worktree::KeptCheckout::observe(&worktree);
+            let git = crate::worktree::task_git_scope(&worktree, &candidate.task_id);
+            match git
+                .as_ref()
+                .map_err(|message| crate::worktree::WorktreeStateRefusal {
+                    code: "worktree_uninspectable",
+                    message: message.clone(),
+                })
+                .and_then(|_| {
+                    crate::worktree::require_worktree_branch_ready(
+                        &worktree,
+                        "preserve and reclaim the inactive worktree",
+                    )
+                }) {
+                Ok(()) => match if work_item_releases_untracked(store.as_ref(), &candidate.task_id)
+                {
+                    let paths = crate::worktree::authored_reclaim_leftovers(
+                        &worktree.path,
+                        &worktree.repo_root,
+                    )
+                    .map(|entries| {
+                        entries
+                            .into_iter()
+                            .map(|entry| entry.path)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                    log_removed_checkout_files(&candidate.task_id, &paths);
+                    crate::worktree::commit_released_worktree_changes(
+                        &worktree.path,
+                        &candidate.task_id,
+                        &worktree.base_sha,
+                    )
+                } else {
+                    commit_reclaim_worktree_changes(
+                        &worktree.path,
+                        &candidate.task_id,
+                        &worktree.base_sha,
+                    )
+                } {
+                    crate::worktree::WipCommitOutcome::Clean => {
+                        if !row_unchanged() {
+                            drop(teardown_guard);
+                            return;
+                        }
+                        crate::worktree::remove_kept_worktree_after_teardown(&kept, false)
+                    }
+                    crate::worktree::WipCommitOutcome::Committed(_) => {
+                        if let Err(error) =
+                            crate::disk_truth::revalidate_candidate_identity(&candidate)
+                        {
+                            log_disk_truth_refusal(
+                                &candidate,
+                                Some(&candidate.task_id),
+                                "pre_cleanup_identity",
+                                &error,
+                                now,
+                            );
+                            drop(teardown_guard);
+                            return;
+                        }
+                        if !row_unchanged() {
+                            drop(teardown_guard);
+                            return;
+                        }
+                        crate::worktree::remove_kept_worktree_after_teardown(&kept, false)
+                    }
+                    crate::worktree::WipCommitOutcome::SkippedUntracked(paths) => {
+                        if let Err(error) =
+                            crate::disk_truth::revalidate_candidate_identity(candidate)
+                        {
+                            log_disk_truth_refusal(
+                                candidate,
+                                Some(&candidate.task_id),
+                                "pre_cleanup_identity",
+                                &error,
+                                now,
+                            );
+                            drop(teardown_guard);
+                            return;
+                        }
+                        let detail = note_worktree_preservation_owner_wait(
+                            &health_store_snapshot,
+                            candidate,
+                            paths,
+                        );
+                        retry_attempt.defer_to_preservation_retry();
+                        log_disk_truth_refusal(
+                            candidate,
+                            Some(&candidate.task_id),
+                            "preservation",
+                            &detail,
+                            now,
+                        );
+                        drop(teardown_guard);
+                        return;
+                    }
+                    crate::worktree::WipCommitOutcome::Failed(error) => {
+                        let preservation_error = format!("WIP preservation failed: {error}");
+                        if let Err(identity_error) =
+                            crate::disk_truth::revalidate_candidate_identity(&candidate)
+                        {
+                            log_disk_truth_refusal(
+                                &candidate,
+                                Some(&candidate.task_id),
+                                "pre_cleanup_identity",
+                                &identity_error,
+                                now,
+                            );
+                            drop(teardown_guard);
+                            return;
+                        }
+                        if crate::worktree::is_untracked_preservation_refusal(&error) {
+                            // This is expected retention of owner-controlled scratch, not
+                            // a broken core service. Do not add it to degraded-health rows.
+                            clear_worktree_preservation_failure(
+                                &health_store_snapshot,
+                                &candidate.task_id,
+                            );
+                            health_store_snapshot
+                                .lock()
+                                .expect("health snapshot poisoned")
+                                .worktree_retention_notices
+                                .insert(candidate.task_id.clone(), error.clone());
+                        } else {
+                            let newly_terminal = note_worktree_preservation_failure(
+                                &health_store_snapshot,
+                                &candidate,
+                                preservation_error.clone(),
+                                None,
+                                now,
+                            );
+                            if newly_terminal {
+                                record_preservation_exhausted(
+                                    store.as_ref(),
+                                    &candidate.task_id,
+                                    &preservation_error,
+                                    now,
+                                );
+                                health_store_snapshot
+                                    .lock()
+                                    .expect("health snapshot poisoned")
+                                    .worktree_exhausted_notices
+                                    .insert(candidate.task_id.clone(), preservation_error.clone());
+                            }
+                            retry_attempt.defer_to_preservation_retry();
+                        }
+                        log_disk_truth_refusal(
+                            &candidate,
+                            Some(&candidate.task_id),
+                            "preservation",
+                            &format!(
+                                "reclaim refused after preservation failure; attempted branch={} error={preservation_error}",
+                                attempted_branch.as_deref().unwrap_or("<absent>")
+                            ),
+                            now,
+                        );
+                        drop(teardown_guard);
+                        return;
+                    }
+                },
+                Err(error) => {
+                    #[cfg(any(test, feature = "test-support"))]
+                    {
+                        let break_identity = {
+                            let mut target = RECLAIM_BRANCH_READY_ERROR_IDENTITY_BREAK
+                                .lock()
+                                .expect("branch-ready identity hook poisoned");
+                            if target.as_deref() == Some(candidate.task_id.as_str()) {
+                                target.take();
+                                true
+                            } else {
+                                false
+                            }
+                        };
+                        if break_identity {
+                            let moved = candidate.path.with_extension("identity-break");
+                            std::fs::rename(&candidate.path, &moved)
+                                .expect("move candidate before identity revalidation");
+                            std::fs::create_dir(&candidate.path)
+                                .expect("replace candidate before identity revalidation");
+                        }
+                    }
+                    if let Err(identity_error) =
+                        crate::disk_truth::revalidate_candidate_identity(&candidate)
+                    {
+                        #[cfg(any(test, feature = "test-support"))]
+                        RECLAIM_BRANCH_READY_IDENTITY_REFUSALS
+                            .lock()
+                            .expect("branch-ready identity refusals poisoned")
+                            .push(candidate.task_id.clone());
+                        log_disk_truth_refusal(
+                            &candidate,
+                            Some(&candidate.task_id),
+                            "pre_cleanup_identity",
+                            &identity_error,
+                            now,
+                        );
+                        drop(teardown_guard);
+                        return;
+                    }
+                    let preservation_error = error.to_string();
+                    let newly_terminal = note_worktree_preservation_failure(
+                        &health_store_snapshot,
+                        &candidate,
+                        preservation_error.clone(),
+                        Some(error.code),
+                        now,
+                    );
+                    if newly_terminal {
+                        record_preservation_exhausted(
+                            store.as_ref(),
+                            &candidate.task_id,
+                            &preservation_error,
+                            now,
+                        );
+                        health_store_snapshot
+                            .lock()
+                            .expect("health snapshot poisoned")
+                            .worktree_exhausted_notices
+                            .insert(candidate.task_id.clone(), preservation_error.clone());
+                    }
+                    retry_attempt.defer_to_preservation_retry();
+                    if error.code == "worktree_head_mismatch" {
+                        *mismatch_try.lock().expect("head mismatch slot poisoned") =
+                            Some((worktree.clone(), preservation_error.clone()));
+                    }
+                    if error.code == "worktree_head_mismatch"
+                        && store
+                            .get_task(&candidate.task_id)
+                            .ok()
+                            .flatten()
+                            .is_some_and(|task| task.finalized_at.is_some())
+                    {
+                        log_kept_worktree_head_mismatch(&worktree.path, &preservation_error);
+                    } else {
+                        log_disk_truth_refusal(
+                            &candidate,
+                            Some(&candidate.task_id),
+                            "preservation",
+                            &format!(
+                                "reclaim refused after preservation failure; attempted branch={} error={preservation_error}",
+                                attempted_branch.as_deref().unwrap_or("<absent>")
+                            ),
+                            now,
+                        );
+                    }
+                    drop(teardown_guard);
+                    return;
+                }
+            }
+        } else {
+            if missing_registration {
+                let preservation = (|| {
+                    let worktree = bound.as_ref().ok_or("missing recorded worktree")?;
+                    let task = store
+                        .get_task(&candidate.task_id)
+                        .map_err(|error| error.to_string())?
+                        .ok_or("missing task row for preservation")?;
+                    let value: Value =
+                        serde_json::from_str(task.worktree_json.as_deref().unwrap_or("null"))
+                            .map_err(|error| error.to_string())?;
+                    if work_item_releases_untracked(store.as_ref(), &candidate.task_id) {
+                        crate::worktree::unregistered_checkout_files(
+                            &candidate,
+                            worktree,
+                            value["tipSha"].as_str(),
+                            &leftovers_output_dir(Some(&task), worktree),
+                            crate::worktree::UnregisteredCheckoutAction::Discard,
+                        )
+                        .map(|paths| log_removed_checkout_files(&candidate.task_id, &paths))
+                    } else {
+                        crate::worktree::preserve_unregistered_checkout(
+                            &candidate,
+                            worktree,
+                            value["tipSha"].as_str(),
+                            &leftovers_output_dir(Some(&task), worktree),
+                        )
+                    }
+                })();
+                if let Err(error) = preservation {
+                    log_disk_truth_refusal(
+                        &candidate,
+                        Some(&candidate.task_id),
+                        "preservation",
+                        &format!("unregistered checkout retained: {error}"),
+                        now,
+                    );
+                    health_store_snapshot
+                        .lock()
+                        .expect("health snapshot poisoned")
+                        .worktree_retention_notices
+                        .insert(candidate.task_id.clone(), error);
+                    drop(teardown_guard);
+                    return;
+                }
+            } else if !finalized_husk {
+                preservation_failure = Some(
+                    "branch or repository identity was unavailable; no branch was guessed"
+                        .to_string(),
+                );
+            }
+            if !row_unchanged() {
+                drop(teardown_guard);
+                return;
+            }
+            if missing_registration {
+                crate::worktree::remove_unregistered_task_directory_after_teardown(
+                    &candidate,
+                    attempted_branch.as_deref(),
+                )
+            } else {
+                crate::worktree::remove_directory_after_teardown(
+                    &candidate.path.to_string_lossy(),
+                    repo_root.as_deref(),
+                    attempted_branch.as_deref(),
+                )
+            }
+        };
+        if let Some(error) = preservation_failure.as_deref() {
+            log_disk_truth_refusal(
+                &candidate,
+                Some(&candidate.task_id),
+                "preservation",
+                &format!(
+                    "reclaim proceeded after preservation failure; attempted branch={} error={error}",
+                    attempted_branch.as_deref().unwrap_or("<absent>")
+                ),
+                now,
+            );
+        }
+        if preservation_failure.is_none() || result.removed {
+            clear_worktree_preservation_failure(&health_store_snapshot, &candidate.task_id);
+        }
+        if result.removed {
+            // The directory is gone, so the row may now say so. A row written during
+            // the removal keeps its newer state unstamped; readiness checks the path
+            // itself and re-creates a missing checkout from its branch on revival.
+            if let Some(expected_version) = claimed_version {
+                let owners = pool_owners.lock().unwrap();
+                let stamped = if owners.is_empty() {
+                    store.mark_worktree_reclaimed(&candidate.task_id, expected_version, now)
+                } else {
+                    store.mark_worktree_owners_reclaimed(&owners, now)
+                };
+                match stamped {
+                    Ok(WorktreeCasOutcome::Applied { .. }) => {}
+                    Ok(WorktreeCasOutcome::Lost { current }) => eprintln!(
+                        "[{PREFRONTAL_MODULE_ID}] WARN: reclaimed worktree {} but task {} changed during removal (version {current}); not stamped reclaimed",
+                        candidate.path.display(), candidate.task_id
+                    ),
+                    Err(error) => eprintln!(
+                        "[{PREFRONTAL_MODULE_ID}] WARN: reclaimed worktree {} but could not stamp task {} reclaimed: {error}",
+                        candidate.path.display(), candidate.task_id
+                    ),
+                }
+            }
+            let mut throttle = reclaim_stop_log_throttle()
+                .lock()
+                .expect("reclaim stop log poisoned");
+            throttle.clear(&candidate.path.to_string_lossy());
+            if let Some(worktree) = bound.as_ref() {
+                throttle.clear(&worktree.path);
+            }
+        }
+        if !result.removed {
+            let error = result
+                .error
+                .as_deref()
+                .unwrap_or("directory cleanup failed");
+            if !crate::worktree::is_operator_lock_refusal(error) {
+                log_disk_truth_refusal(&candidate, Some(&candidate.task_id), "cleanup", error, now);
+            }
+        }
+        drop(teardown_guard);
+    }
 }

@@ -24,6 +24,8 @@ mod attribution_read;
 mod board_liveness;
 mod campaign_ports;
 mod checkout_host;
+mod checkout_reclaim_pass;
+mod checkout_settings;
 mod completion_recovery;
 mod delivery_backfill;
 mod feature_adapters;
@@ -162,9 +164,7 @@ use prefrontal_core::manager::store::ManagerTaskStore;
 use prefrontal_core::manager::store::PrimarySessionEvidence;
 #[cfg(test)]
 use prefrontal_core::manager::store::TaskStateUpdate;
-use prefrontal_core::manager::store::WorktreeCasOutcome;
 use prefrontal_core::manager::store::WorktreePoolState;
-use prefrontal_core::manager::store::WorktreeReclaimCandidate;
 use prefrontal_core::manager::task_record::FinalizationIntentSpec;
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
 #[cfg(test)]
@@ -326,19 +326,11 @@ crate::attachments::attachments_runtime_items!();
 crate::llm_runner_consumer::llm_runner_consumer_runtime_items!();
 pub use crate::worktree_reclaim::git_free_reclaim_candidate;
 pub use prefrontal_base::checkouts::pool::WorktreePoolTickTelemetry;
-use prefrontal_base::checkouts::preserve::KeptLeftovers;
 use prefrontal_base::checkouts::reclaim::{
-    DiskReclaimCleanup, DiskReclaimPrepared, WorktreeReclaimWindow,
     WORKTREE_MARKER_PRUNE_INTERVAL_MS, WORKTREE_RECLAIM_INTERVAL_MS,
 };
-use prefrontal_base::checkouts::remove::{QueuedDiskRemoval, ScheduledWorktreeRemoval};
 use prefrontal_base::checkouts::{CheckoutSettings, Checkouts};
 pub use prefrontal_base::health_snapshot::HealthStoreSnapshot;
-use prefrontal_base::worktree_runtime::service_items::{
-    abort_intent_allows_cancel_cleanup, finalized_cleanup_complete, finalized_git_free_husk,
-    leftovers_output_dir, unsettled_delivery_retains_checkout, work_item_releases_untracked,
-    worktree_cleanup_requires_validation, worktree_manual_recovery_required,
-};
 #[cfg(any(test, feature = "test-support"))]
 pub use prefrontal_base::worktree_runtime::service_items::{
     finalize_validate_worktree, PLAN_WORKTREE_THREAD_RECORDER,
@@ -2276,7 +2268,6 @@ impl ManagerRuntime {
     crate::wake_external_events::wake_external_events_runtime_methods!();
     crate::attachments::attachments_runtime_methods!();
     crate::llm_runner_consumer::llm_runner_consumer_runtime_methods!();
-    crate::worktree_runtime::worktree_runtime_methods!();
     crate::worker_liveness::idle_wait::idle_wait_methods!();
     crate::task_lifecycle::task_lifecycle_methods!();
     cadence::cadence_methods!();
@@ -5065,14 +5056,16 @@ impl ManagerRuntime {
         task_id: &str,
         known_abort_intent_ids: Option<&[String]>,
     ) -> bool {
-        self.worktree_runtime_schedule_finalized_cancel_worktree_cleanup(
+        self.checkouts.schedule_finalized_cancel_worktree_cleanup(
+            self,
             task_id,
             known_abort_intent_ids,
         )
     }
 
     pub fn continue_cancel_worktree_cleanup_after_abort(&self, intent: &EffectIntent) {
-        self.worktree_runtime_continue_cancel_worktree_cleanup_after_abort(intent)
+        self.checkouts
+            .continue_cancel_worktree_cleanup_after_abort(self, intent)
     }
 
     /// Remove a finalized/discarded worktree off the async worker pool. The intent and result are
@@ -5085,7 +5078,8 @@ impl ManagerRuntime {
         delete_branch: bool,
         reason: &'static str,
     ) {
-        self.worktree_runtime_schedule_worktree_removal(
+        self.checkouts.schedule_worktree_removal(
+            self,
             task_id,
             wt,
             expected_worktree_version,

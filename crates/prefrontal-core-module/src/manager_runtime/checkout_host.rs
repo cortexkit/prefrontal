@@ -1,7 +1,9 @@
 use super::{ManagerRuntime, WorktreeMaterialization, WorktreeMaterializeError, WorktreeOpGuard};
 use crate::clock::now_ms;
 use crate::op_error::ManagerOpError;
-use crate::task_lifecycle::work_delivery_items::QueuedTask;
+use crate::task_lifecycle::work_delivery_items::{
+    parent_wake_provider_for_task, PromptSessionStatus, QueuedTask,
+};
 use crate::task_lifecycle::work_prompt_items::TransitionResult;
 use crate::worktree::{LaunchMemo, TaskWorktree, WorktreesConfig};
 use crate::worktree_runtime::WorktreeReadinessMode;
@@ -9,7 +11,7 @@ use prefrontal_base::checkouts::host::CheckoutHost;
 use prefrontal_core::manager::store::ManagerTaskStore;
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
 use prefrontal_core::manager::task_state::TaskTransitionEvent;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::Path;
 
 #[async_trait::async_trait]
@@ -60,6 +62,71 @@ impl CheckoutHost for ManagerRuntime {
             .core_config
             .delivered_or_standalone(root, &mut Default::default())
             .await
+    }
+
+    fn completed_create_session_id(&self, task_id: &str) -> Result<Option<String>, ManagerOpError> {
+        self.work.completed_create_session_id(task_id)
+    }
+
+    fn worker_is_paused(&self, task_id: &str) -> bool {
+        self.work.worker_is_paused(task_id)
+    }
+
+    async fn prompt_session_status(&self, task: &ManagerTaskRecord) -> PromptSessionStatus {
+        self.work
+            .prompt_session_status(self.work_context().ports, task)
+            .await
+    }
+
+    /// Stable source keys deduplicate retention notices across reclaim passes and restarts.
+    async fn post_worktree_retention_notice(&self, task_id: &str, effect_id: String, text: String) {
+        let Ok(Some(task)) = self.store.get_task(task_id) else {
+            return;
+        };
+        let Some(parent_session_id) = task
+            .parent_session_id
+            .as_deref()
+            .filter(|session| !session.is_empty())
+        else {
+            return;
+        };
+        let Some(_) = parent_wake_provider_for_task(&task) else {
+            return;
+        };
+        let (target_is_subagent, transport) =
+            match self.classify_prompt_target(parent_session_id, Some(&task)) {
+                Ok(target) => target,
+                Err(error) => {
+                    self.log_prompt_target_classification_skip(
+                        "worktree preservation wake",
+                        parent_session_id,
+                        &error,
+                    );
+                    return;
+                }
+            };
+        let mut payload = json!({
+            "target_session_id": parent_session_id,
+            "no_reply": false,
+            "source_task_id": task_id,
+            "worker_run": task.started_at.unwrap_or(task.time_created),
+            "transport": transport,
+            "target_is_subagent": target_is_subagent,
+            "resolve_prompt_context": true,
+            "parts": [{ "type": "text", "text": text }],
+        });
+        if let Some(agent) = task.parent_agent.as_deref() {
+            payload["agent"] = json!(agent);
+        }
+        crate::inbox::family_f::post(
+            self.store.as_ref(),
+            "worktree_retention_notice",
+            &effect_id,
+            Some(task_id),
+            parent_session_id,
+            &payload,
+            now_ms(),
+        );
     }
 }
 
