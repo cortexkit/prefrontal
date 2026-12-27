@@ -22513,15 +22513,20 @@ async fn work_show_composite_forwards_diff_modes_files_and_range() {
         partial.matches("+verification padding evidence").count(),
         1000
     );
-    let calls = partial
+    // One call is named for all of them, and the files are listed below it.
+    let (_, unshown) = partial.split_once("Not shown here.").unwrap();
+    let call: Value = unshown
         .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find_map(|line| serde_json::from_str(line).ok())
+        .unwrap();
+    assert_eq!(call["paths"], json!(["<path>"]));
+    let files = unshown
+        .lines()
+        .filter_map(|line| line.trim().strip_suffix(" bytes of diff")?.split_once("  "))
+        .map(|(path, _)| path)
         .collect::<Vec<_>>();
     assert_eq!(
-        calls
-            .iter()
-            .map(|call| call["paths"][0].as_str().unwrap())
-            .collect::<Vec<_>>(),
+        files,
         [
             "tests/large-1.txt",
             "tests/large-2.txt",
@@ -22530,14 +22535,11 @@ async fn work_show_composite_forwards_diff_modes_files_and_range() {
             "selected.txt"
         ]
     );
-    for mut call in calls {
+    for file in files {
         // The hint is written for the work tool, which forwards `paths` to this op as `files`.
-        let paths = call
-            .as_object_mut()
-            .unwrap()
-            .remove("paths")
-            .expect("narrowing call names paths");
-        call["files"] = paths;
+        let mut call = call.clone();
+        call.as_object_mut().unwrap().remove("paths");
+        call["files"] = json!([file]);
         call["callerDirectory"] = json!(directory);
         let rendered = rt.work_surface_op("work.show_composite", call).unwrap();
         let rendered = rendered["deliveryReview"]

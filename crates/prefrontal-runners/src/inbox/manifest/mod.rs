@@ -936,6 +936,12 @@ pub const EXCLUDED_ROWS: &[FamilyRow] = &[
                 "LlmRunnerEffectExecutor::inbox_send",
                 "OP_SESSION_SEND",
             ),
+            // Tells whether a runner refused a send for a changed spending setting; it sends nothing.
+            site(
+                "crates/prefrontal-runners/src/llm_runner_consumer/refusal_rule.rs",
+                "spending_placement_consumer_error",
+                "OP_SESSION_SEND",
+            ),
             // Classifies a runner's refusal of a catalog-checked send; it does not send anything.
             site(
                 "crates/prefrontal-runners/src/llm_runner_consumer/catalog_policy/evidence.rs",
