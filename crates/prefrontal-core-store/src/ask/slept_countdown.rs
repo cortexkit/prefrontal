@@ -32,7 +32,9 @@ pub struct RunningCountdown {
 
 impl RunningCountdown {
     /// The deadline without `sleeps`, which are in order and don't overlap, or `None` when they
-    /// change nothing. After each of them at least a quarter of an hour is left.
+    /// change nothing. After one that lasted a quarter of an hour, at least as much is left, so
+    /// that the person sees the question first. A shorter one only stops the countdown: core can
+    /// be restarted again and again, and the default must still apply at some time.
     pub fn without(&self, sleeps: &[(i64, i64)], clock: &CountdownClock<'_>) -> Option<i64> {
         let mut deadline = None;
         for &(from, woke) in sleeps {
@@ -41,8 +43,16 @@ impl RunningCountdown {
             if woke <= self.started || self.resting_since.is_some_and(|since| woke > since) {
                 continue;
             }
-            let left = (clock.left)(from.max(self.started), deadline.unwrap_or(self.deadline));
-            deadline = Some((clock.end)(woke, left.max(MIN_COUNTDOWN_AFTER_REST_MS)));
+            let from = from.max(self.started);
+            let left = (clock.left)(from, deadline.unwrap_or(self.deadline));
+            let left = if woke.saturating_sub(from) >= MIN_COUNTDOWN_AFTER_REST_MS {
+                left.max(MIN_COUNTDOWN_AFTER_REST_MS)
+            } else if left > 0 {
+                left
+            } else {
+                continue;
+            };
+            deadline = Some((clock.end)(woke, left));
         }
         deadline.filter(|deadline| *deadline != self.deadline)
     }
@@ -221,5 +231,30 @@ mod tests {
         // The computer slept on after a short waking, and both count as one sleep.
         assert!(pass(&[(from, woke + 3 * HOUR)]));
         assert_eq!(deadlines()[0], expected[0] + 3 * HOUR);
+    }
+
+    #[test]
+    fn short_absences_stop_a_countdown_but_never_renew_it() {
+        let countdown = |minutes: i64| RunningCountdown {
+            request_id: "question".into(),
+            deadline: T + minutes * MINUTE,
+            started: T,
+            resting_since: None,
+        };
+        let without = |minutes, sleeps: &[(i64, i64)]| {
+            countdown(minutes)
+                .without(sleeps, &CountdownClock::PLAIN)
+                .map(|deadline| (deadline - T) / MINUTE)
+        };
+        // Core is restarted every ten minutes and takes four each time.
+        let restarts: Vec<_> = (1..6)
+            .map(|n| (T + n * 10 * MINUTE, T + (n * 10 + 4) * MINUTE))
+            .collect();
+        assert_eq!(without(15, &restarts[..1]), Some(19));
+        assert_eq!(without(15, &restarts), Some(19));
+        // Its time was over before core stopped.
+        assert_eq!(without(9, &restarts), None);
+        // Nobody could see it for an hour.
+        assert_eq!(without(9, &[(T + 10 * MINUTE, T + 70 * MINUTE)]), Some(85));
     }
 }

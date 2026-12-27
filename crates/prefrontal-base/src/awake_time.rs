@@ -77,6 +77,12 @@ impl AwakeTime {
             let heard = store.last_heard_from_projects().ok().flatten()?;
             Some(sleeps.last().map_or(heard, |&(_, woke)| heard.max(woke)))
         });
+        // The pass is stored only every ten minutes. The store's own time is newer after a crash,
+        // and so less of the time before it counts as sleep.
+        let last_pass = last_pass.map(|pass| {
+            let time = store.store_time().ok().flatten();
+            time.map_or(pass, |time| time.at.max(pass))
+        });
         Self {
             state: Mutex::new(State {
                 started: None,
@@ -255,6 +261,18 @@ mod tests {
             AwakeTime::load(&store).sleeps(restarted),
             awake.sleeps(started)
         );
+    }
+
+    #[test]
+    fn after_a_crash_the_stores_own_time_says_how_long_core_ran() {
+        let scratch = ScratchDir::new("awake-time-crash");
+        let store = store(&scratch);
+        AwakeTime::load(&store).note_pass(&store, T);
+        store.note_store_time(None, T + 9 * MINUTE, None).unwrap();
+        let started = T + 12 * MINUTE;
+        let awake = AwakeTime::load(&store);
+        awake.note_start(&store, started);
+        assert_eq!(awake.sleeps(started), [(T + 9 * MINUTE, started)]);
     }
 
     #[test]
