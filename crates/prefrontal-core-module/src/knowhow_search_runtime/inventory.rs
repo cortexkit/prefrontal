@@ -45,6 +45,7 @@ pub(super) async fn get(
     resolved: Option<&KnowhowInventory>,
     installed: &InstalledPackages,
     state: &CoreState,
+    catalog: Option<&CatalogConsumer>,
 ) -> Option<HandlerOutcome> {
     if id.is_empty() {
         return Some(failure("knowhow.get requires a non-empty string id"));
@@ -60,7 +61,19 @@ pub(super) async fn get(
                 prefrontal_core_module::agent_configuration::knowhow_refusal("skill_not_available"),
             ));
         }
-        Lookup::SourceUnavailable => return Some(unavailable()),
+        Lookup::SourceUnavailable => {
+            // Scoped package ids are reserved even when they have no local
+            // owner. If a matching package is installed locally, skip the cached Catalog listing.
+            if id.starts_with('@')
+                && id.contains('/')
+                && !installed.pins().any(|pin| pin.name == id)
+            {
+                if let Some(text) = online_fetch(catalog, id) {
+                    return Some(skill_text(text));
+                }
+            }
+            return Some(unavailable());
+        }
         Lookup::NotFound if reserved => {
             let guide = resolved
                 .catalog_guides(&state.manager, Some(id))

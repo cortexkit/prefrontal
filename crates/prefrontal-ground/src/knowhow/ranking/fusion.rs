@@ -144,10 +144,21 @@ pub(super) fn fuse<'a>(
     query_vector: &[f32],
     vectors: &[CurrentVector],
 ) -> (Vec<&'a Skill>, Option<f64>, bool) {
+    fuse_entries(plan, query, shape, query_vector, vectors, |_| true)
+}
+
+pub(super) fn fuse_entries<'a>(
+    plan: &'a SearchPlan,
+    query: &str,
+    shape: QueryShape,
+    query_vector: &[f32],
+    vectors: &[CurrentVector],
+    included: impl Fn(&Skill) -> bool,
+) -> (Vec<&'a Skill>, Option<f64>, bool) {
     let mut candidates: Vec<_> = plan
         .entries
         .iter()
-        .filter(|skill| !plan.pinned_ids.contains(&skill.id))
+        .filter(|skill| included(skill) && !plan.pinned_ids.contains(&skill.id))
         .collect();
     candidates.sort_unstable_by(|a, b| a.id.cmp(&b.id));
 
@@ -155,8 +166,13 @@ pub(super) fn fuse<'a>(
     let query = query.to_ascii_lowercase();
     let title_words = ranked_list(candidates.len(), |i| {
         let skill = candidates[i];
-        let score = word_score(&skill.title, &query, &tokens)
+        let mut score = word_score(&skill.title, &query, &tokens)
             + word_score(&skill.oneliner, &query, &tokens);
+        if skill.source == super::online_catalog::SOURCE {
+            if let Some(name) = &skill.name {
+                score += word_score(name, &query, &tokens);
+            }
+        }
         (score > 0).then_some(score as f64)
     });
     let body_words = ranked_list(candidates.len(), |i| {

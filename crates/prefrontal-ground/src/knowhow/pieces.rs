@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 
 use prefrontal_core_store::knowhow_vectors::PieceKind;
 
-use super::Skill;
+use super::{online_catalog, Skill};
 
 pub(super) const KINDS: [PieceKind; 2] = [PieceKind::TitleAndSummary, PieceKind::WholeSkill];
 
@@ -13,7 +13,16 @@ pub(super) fn text(skill: &Skill, kind: PieceKind, max_input_tokens: NonZeroUsiz
 }
 
 pub(super) fn text_at_byte_limit(skill: &Skill, kind: PieceKind, byte_limit: usize) -> String {
-    let mut text = format!("{}\n{}", skill.title, skill.oneliner);
+    let mut text = if skill.source == online_catalog::SOURCE {
+        format!(
+            "{}\n{}\n{}",
+            skill.name.as_deref().unwrap_or_default(),
+            skill.title,
+            skill.oneliner
+        )
+    } else {
+        format!("{}\n{}", skill.title, skill.oneliner)
+    };
     if kind == PieceKind::WholeSkill {
         text.push_str("\n\n");
         text.push_str(&skill.body);

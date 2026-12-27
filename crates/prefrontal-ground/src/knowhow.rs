@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 pub mod cache;
 pub mod fill;
+pub mod online_catalog;
 pub mod openai;
 pub mod pieces;
 pub mod provider;
@@ -115,6 +116,10 @@ pub struct SearchPlan {
     pub lexical_ids: Vec<String>,
     pub pinned_ids: Vec<String>,
     references: BTreeMap<String, String>,
+    exact_id: bool,
+    installed_word_match: bool,
+    online_word_hits: BTreeSet<String>,
+    online: Option<online_catalog::Availability>,
 }
 
 impl SearchPlan {
@@ -135,25 +140,40 @@ impl SearchPlan {
         let mut id_matches = Vec::new();
         let mut name_matches = Vec::new();
         let mut scored = Vec::with_capacity(entries.len());
+        let mut installed_word_match = false;
+        let mut online_word_hits = BTreeSet::new();
         for entry in &entries {
-            if exact == Some(entry.id.as_str()) || entry.id.to_lowercase() == normalized {
-                id_matches.push(entry.id.clone());
-            } else if entry
-                .name
-                .as_deref()
-                .is_some_and(|name| name.to_lowercase() == normalized)
-            {
-                name_matches.push(entry.id.clone());
+            let score = lexical_score(entry, query, &query_tokens);
+            if entry.source == online_catalog::SOURCE {
+                if score > 0 {
+                    online_word_hits.insert(entry.id.clone());
+                }
+            } else {
+                installed_word_match |= score > 0;
+                if exact == Some(entry.id.as_str()) || entry.id.to_lowercase() == normalized {
+                    id_matches.push(entry.id.clone());
+                } else if entry
+                    .name
+                    .as_deref()
+                    .is_some_and(|name| name.to_lowercase() == normalized)
+                {
+                    name_matches.push(entry.id.clone());
+                }
             }
-            scored.push((entry.id.clone(), lexical_score(entry, query, &query_tokens)));
+            scored.push((entry.id.clone(), score));
         }
         scored.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(&right.0)));
+        let exact_id = !id_matches.is_empty();
         id_matches.extend(name_matches);
         Self {
             entries,
             lexical_ids: scored.into_iter().map(|(id, _)| id).collect(),
             pinned_ids: id_matches,
             references,
+            exact_id,
+            installed_word_match,
+            online_word_hits,
+            online: None,
         }
     }
 
@@ -173,6 +193,7 @@ impl SearchPlan {
     /// before rendering). Unknown ids are skipped; output stops at `MAX_RESULTS`.
     pub fn render_ids<'a>(&self, ids: impl IntoIterator<Item = &'a String>) -> String {
         ids.into_iter()
+            .filter(|id| !online_catalog::is_online_id(id))
             .take(MAX_RESULTS)
             .filter_map(|id| self.entries.iter().find(|entry| entry.id == *id))
             .map(|entry| {
@@ -914,6 +935,17 @@ fn tokenize(value: &str) -> Vec<String> {
 }
 
 fn searchable_fields(entry: &Skill) -> [String; 3] {
+    if entry.source == online_catalog::SOURCE {
+        return [
+            entry
+                .name
+                .as_deref()
+                .unwrap_or_default()
+                .to_ascii_lowercase(),
+            entry.title.to_ascii_lowercase(),
+            entry.oneliner.to_ascii_lowercase(),
+        ];
+    }
     [
         entry.id.to_ascii_lowercase(),
         entry.title.to_ascii_lowercase(),

@@ -12,8 +12,8 @@ use sha2::{Digest, Sha256};
 
 use super::provider::ModelIdentity;
 use super::{
-    load_catalog_for_search, pieces, read_bundle, source_directories, CatalogEntry, Skill,
-    SkillSourceDirectory,
+    load_catalog_for_search, online_catalog, pieces, read_bundle, source_directories, CatalogEntry,
+    Skill, SkillSourceDirectory,
 };
 
 pub struct CachedCatalog {
@@ -122,7 +122,9 @@ impl PieceVersion {
     pub(super) fn new(entry: &CatalogEntry, kind: PieceKind, text: &str) -> Self {
         let text_sha256 = text_hash(text);
         let qualified = crate::skill_inventory::is_row_id_key(&entry.skill.id);
-        let generated = entry.skill.source == super::TOOL_SKILL_SOURCE || qualified;
+        let generated = entry.skill.source == super::TOOL_SKILL_SOURCE
+            || entry.skill.source == online_catalog::SOURCE
+            || qualified;
         // This is a cache key, not a filesystem path. The file-source scan
         // never prunes generated pieces when one caller can't see them.
         let directory = if generated {
@@ -241,7 +243,8 @@ pub(super) fn load_entries(
         let skill = &entry.skill;
         for kind in pieces::KINDS {
             if kind == PieceKind::WholeSkill
-                && crate::skill_inventory::is_row_id_key(&skill.id)
+                && (crate::skill_inventory::is_row_id_key(&skill.id)
+                    || skill.source == online_catalog::SOURCE)
                 && skill.root.as_os_str().is_empty()
             {
                 continue;

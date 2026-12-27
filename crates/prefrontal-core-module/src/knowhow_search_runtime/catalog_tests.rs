@@ -1,5 +1,6 @@
 use super::*;
 
+mod online_catalog;
 mod placed_packages;
 mod plugin_inventory_tests;
 use prefrontal_base::{

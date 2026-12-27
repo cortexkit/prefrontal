@@ -1,6 +1,7 @@
 use super::*;
 use knowhow::{
     fill::FillCoordinator,
+    online_catalog::{self, Availability},
     openai::OpenAiClient,
     provider::ProviderSettings,
     ranking::{OpenAiAccess, SearchResolution, SearchResolver},
@@ -188,6 +189,7 @@ async fn handle_knowhow(
     if operation == "get" {
         let fetch = async {
             let id = params["id"].as_str().unwrap_or_default().trim();
+            let catalog = catalog_for_head(state, route);
             if let Some(outcome) = inventory::get(
                 id,
                 &params,
@@ -195,6 +197,7 @@ async fn handle_knowhow(
                 resolved.as_ref(),
                 &projection,
                 state,
+                catalog,
             )
             .await
             {
@@ -208,6 +211,7 @@ async fn handle_knowhow(
                 &projection,
                 state,
                 connection_file,
+                catalog,
             )
             .await
         };
@@ -264,15 +268,31 @@ async fn handle_knowhow(
             Err(_) => return HandlerOutcome::Streamed,
         },
     };
+    let availability = if resolved.is_some() && knowhow::SearchRequest::parse(&params).is_ok() {
+        tokio::select! {
+            biased;
+            () = &mut caller_cancelled => return HandlerOutcome::Streamed,
+            result = checkpoints.supervise(read_online_catalog(state, route)) => match result {
+                Ok(availability) => availability,
+                Err(_) => return HandlerOutcome::Streamed,
+            },
+        }
+    } else {
+        None
+    };
     let search = resolved.as_ref().map(|resolved| {
-        knowhow::ResolvedSearch::new(
+        let search = knowhow::ResolvedSearch::new(
             resolved.inventory(),
             &prefrontal_base::catalog_consumer::CatalogConsumer::searchable_skill_packages(
                 &projection,
             ),
             params["query"].as_str().unwrap_or_default(),
             tool_entries.clone(),
-        )
+        );
+        match availability {
+            Some(availability) => search.with_online_catalog(availability),
+            None => search,
+        }
     });
     let resolver = SearchResolver::new(
         state.store.clone(),
@@ -322,6 +342,7 @@ async fn get_skill(
     projection: &prefrontal_base::catalog_install::InstalledPackages,
     state: &CoreState,
     connection_file: &Path,
+    catalog: Option<&CatalogConsumer>,
 ) -> HandlerOutcome {
     let local_error = if let Some(resolved) = resolved {
         knowhow::ResolvedSearch::unknown(
@@ -398,7 +419,44 @@ async fn get_skill(
             "This capability isn't turned on for this Fonso. The person can turn it on in the Fonso's settings; you can't.",
         ).with_detail(json!({"capability": tag})));
     }
+    if let Some(text) = online_fetch(catalog, id) {
+        return skill_text(text);
+    }
     failure(local_error)
+}
+
+fn online_fetch(catalog: Option<&CatalogConsumer>, id: &str) -> Option<String> {
+    let packages = catalog?.available_snapshot()?;
+    online_catalog::fetch(&packages, id)
+}
+
+fn catalog_for_head<'a>(state: &'a CoreState, route: &RouteContext) -> Option<&'a CatalogConsumer> {
+    let catalog = state.catalog.as_deref()?;
+    let agent = catalog_head_agent(route)?;
+    let binding = state.store.runner_head_binding(agent).ok()??;
+    let (plan, _) = state.store.applied_head_route_plan(&binding).ok()?;
+    has_catalog_install(&plan).then_some(catalog)
+}
+
+fn catalog_head_agent(route: &RouteContext) -> Option<&str> {
+    use subc_protocol::{scope::ScopeKind, Principal};
+    let stamp = route.scope.as_ref()?;
+    if stamp.kind != ScopeKind::Head
+        || !matches!(&stamp.owner, Principal::Reserved { module_id } if prefrontal_core::is_self(module_id))
+    {
+        return None;
+    }
+    // Quick sessions also carry a head scope, but it does not name a Fonso.
+    stamp.attributes.agent_id.as_deref()
+}
+
+fn has_catalog_install(plan: &Value) -> bool {
+    prefrontal_base::fetch_plan::plan::composed_tool_names(plan, "entorhinal")
+        .any(|name| name == "catalog_install")
+}
+
+async fn read_online_catalog(state: &CoreState, route: &RouteContext) -> Option<Availability> {
+    Some(catalog_for_head(state, route)?.read_available().await)
 }
 
 async fn ability_skills(
@@ -472,6 +530,7 @@ fn knowhow_search_tool_result(text: String, params: &Value) -> HandlerOutcome {
 /// a hit.
 fn knowhow_search_ids(text: &str) -> Vec<Value> {
     text.lines()
+        .take_while(|line| *line != online_catalog::HEADER)
         .filter_map(|line| line.strip_prefix("id="))
         .filter_map(|rest| rest.split(['\t', ' ']).next())
         .filter(|id| !id.is_empty())
@@ -607,6 +666,7 @@ mod recording_tests {
             &prefrontal_base::catalog_install::InstalledPackages::default(),
             &state,
             &handler.inner.connection_file_path,
+            None,
         )
         .await;
         let HandlerOutcome::Response(refusal) = result else {
@@ -638,6 +698,7 @@ mod recording_tests {
             &prefrontal_base::catalog_install::InstalledPackages::default(),
             &state,
             &handler.inner.connection_file_path,
+            None,
         )
         .await;
         let HandlerOutcome::Response(reply) = result else {

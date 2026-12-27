@@ -12,6 +12,7 @@ use subc_client_rs::CallError;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::{advance, Instant};
 
+mod online_catalog;
 mod resolver;
 
 const QUESTION: &str = "How do I rank skills?";
@@ -446,6 +447,7 @@ fn a_words_only_notice_without_hits_is_one_line() {
     let reply = SearchReply {
         hits: String::new(),
         ranking: RankingOutcome::WordsOnly(SemanticFallback::ProviderMissing),
+        catalog: String::new(),
     };
     assert_eq!(reply.render(), EXPECTED_MISSING);
 }

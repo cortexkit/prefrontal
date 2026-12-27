@@ -9,6 +9,7 @@ use super::{
     cache::CurrentVector,
     fill::{warn_fill_unavailable, FillCoordinator, FillProvider},
     load_catalog_with_tools,
+    online_catalog::{self, is_online_id, Availability},
     openai::OpenAiClient,
     provider::{ProviderSettings, SemanticFallback},
     synapse::SynapseClient,
@@ -17,7 +18,7 @@ use super::{
 
 mod fusion;
 
-use fusion::{fuse, QueryShape};
+use fusion::{fuse, fuse_entries, QueryShape};
 
 const PROVIDER_WAIT: Duration = Duration::from_millis(1500);
 
@@ -38,13 +39,22 @@ enum RankingOutcome {
 struct SearchReply {
     hits: String,
     ranking: RankingOutcome,
+    catalog: String,
 }
 
 impl SearchReply {
+    fn lexical(plan: &SearchPlan, ranking: RankingOutcome) -> Self {
+        Self {
+            hits: plan.lexical_text(),
+            catalog: catalog_text(plan, plan.lexical_order(), false, false),
+            ranking,
+        }
+    }
+
     fn render(self) -> String {
         use RankingOutcome::*;
         let line = match self.ranking {
-            RankedByMeaning | Disabled | NotNeeded => return self.hits,
+            RankedByMeaning | Disabled | NotNeeded => "",
             WordsOnly(SemanticFallback::ProviderMissing) => PROVIDER_MISSING_NOTICE,
             WordsOnly(SemanticFallback::ProviderFailed) | EmbeddingDimensionsChanged => {
                 PROVIDER_FAILED_NOTICE
@@ -52,11 +62,46 @@ impl SearchReply {
             WordsOnly(SemanticFallback::VectorsFilling) => VECTORS_FILLING_NOTICE,
         };
         let mut text = self.hits;
-        if !text.is_empty() {
-            text.push('\n');
+        for line in [line, &self.catalog]
+            .into_iter()
+            .filter(|line| !line.is_empty())
+        {
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(line);
         }
-        text.push_str(line);
         text
+    }
+}
+
+fn catalog_text<'a>(
+    plan: &SearchPlan,
+    joint_order: impl Iterator<Item = &'a String>,
+    joint_used_vectors: bool,
+    installed_meaning_match: bool,
+) -> String {
+    match &plan.online {
+        Some(Availability::Ready(packages)) if !packages.is_empty() && !plan.exact_id => {
+            let mut installed = 0;
+            let ids = joint_order
+                .take_while(|id| {
+                    installed += usize::from(!is_online_id(id));
+                    installed < 3
+                })
+                .filter(|id| {
+                    is_online_id(id) && (joint_used_vectors || plan.online_word_hits.contains(*id))
+                });
+            online_catalog::render(packages, ids)
+        }
+        Some(Availability::Unavailable)
+            if !installed_meaning_match
+                && !plan.installed_word_match
+                && plan.pinned_ids.is_empty() =>
+        {
+            online_catalog::UNAVAILABLE.into()
+        }
+        _ => String::new(),
     }
 }
 
@@ -200,10 +245,7 @@ impl<'a> SearchResolver<'a> {
                     .collect(),
                 None => load_catalog_with_tools(project_root, self.tool_skills),
             };
-            SearchReply {
-                hits: self.plan(entries, query).lexical_text(),
-                ranking,
-            }
+            SearchReply::lexical(&self.plan(entries, query), ranking)
         };
         if matches!(settings, ProviderSettings::Off) {
             // An explicit opt-out also stops outstanding fills without touching the store.
@@ -264,54 +306,101 @@ async fn rank(
     vectors: &[CurrentVector],
     provider: &FillProvider,
 ) -> SearchReply {
-    let words = |ranking| SearchReply {
-        hits: plan.lexical_text(),
-        ranking,
-    };
-    if !has_fusion_inputs(plan, vectors) {
-        let ranking = if plan.pinned_ids.len() >= MAX_RESULTS
-            || plan.entries.len() == plan.pinned_ids.len()
+    let words = |ranking| SearchReply::lexical(plan, ranking);
+    let installed_has_inputs =
+        has_fusion_inputs(plan, vectors.iter().filter(|v| !is_online_id(&v.skill_id)));
+    let installed_without_fusion = || {
+        if plan.pinned_ids.len() >= MAX_RESULTS
+            || plan
+                .entries
+                .iter()
+                .filter(|skill| !is_online_id(&skill.id))
+                .count()
+                == plan.pinned_ids.len()
         {
             RankingOutcome::NotNeeded
         } else {
             RankingOutcome::WordsOnly(SemanticFallback::VectorsFilling)
-        };
-        return words(ranking);
+        }
+    };
+    let online = matches!(&plan.online, Some(Availability::Ready(packages)) if !packages.is_empty() && !plan.exact_id);
+    if !installed_has_inputs && !(online && has_fusion_inputs(plan, vectors.iter())) {
+        return words(installed_without_fusion());
     }
     // Expiry drops the local request future; there is no provider-side abort.
-    let failed = RankingOutcome::WordsOnly(SemanticFallback::ProviderFailed);
+    let failed = || {
+        if installed_has_inputs {
+            RankingOutcome::WordsOnly(SemanticFallback::ProviderFailed)
+        } else {
+            installed_without_fusion()
+        }
+    };
     let query_vector = match tokio::time::timeout(PROVIDER_WAIT, embed_query(provider, query)).await
     {
         Ok(Ok(vector)) => vector,
         Ok(Err(QueryEmbeddingError::DimensionsChanged)) => {
             return words(RankingOutcome::EmbeddingDimensionsChanged);
         }
-        _ => return words(failed),
+        _ => return words(failed()),
     };
     if !query_vector.iter().any(|&value| value != 0.0) {
-        return words(failed);
+        return words(failed());
     }
     let shape = QueryShape::classify(query);
-    let (candidates, _, used_vectors) = fuse(plan, query, shape, &query_vector, vectors);
-    let ranking = if used_vectors {
+    // Online candidates affect the joint cutoff, not the installed order or
+    // the eight installed slots. Both rankings share one query embedding.
+    let (candidates, score, used_vectors) =
+        fuse_entries(plan, query, shape, &query_vector, vectors, |skill| {
+            !is_online_id(&skill.id)
+        });
+    let ranking = if !installed_has_inputs {
+        installed_without_fusion()
+    } else if used_vectors {
         RankingOutcome::RankedByMeaning
     } else {
         RankingOutcome::WordsOnly(SemanticFallback::VectorsFilling)
     };
-    SearchReply {
-        hits: plan.render_ids(
+    let hits = if installed_has_inputs {
+        plan.render_ids(
             plan.pinned_ids
                 .iter()
                 .chain(candidates.iter().map(|skill| &skill.id)),
-        ),
+        )
+    } else {
+        plan.lexical_text()
+    };
+    let catalog = if online {
+        let (joint, _, used_vectors) = fuse(plan, query, shape, &query_vector, vectors);
+        catalog_text(
+            plan,
+            plan.pinned_ids
+                .iter()
+                .chain(joint.iter().map(|skill| &skill.id)),
+            used_vectors,
+            false,
+        )
+    } else {
+        catalog_text(
+            plan,
+            std::iter::empty(),
+            false,
+            used_vectors && score.is_some_and(|score| score > 0.0),
+        )
+    };
+    SearchReply {
+        hits,
         ranking,
+        catalog,
     }
 }
 
-fn has_fusion_inputs(plan: &SearchPlan, vectors: &[CurrentVector]) -> bool {
+fn has_fusion_inputs<'a>(
+    plan: &SearchPlan,
+    vectors: impl IntoIterator<Item = &'a CurrentVector>,
+) -> bool {
     plan.pinned_ids.len() < MAX_RESULTS
         && vectors
-            .iter()
+            .into_iter()
             .any(|v| !plan.pinned_ids.contains(&v.skill_id))
 }
 

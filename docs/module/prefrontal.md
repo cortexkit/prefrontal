@@ -343,6 +343,8 @@ Type: list of branch names (no `*`, `?` or `[`). Default: not set (default branc
 
 How the `knowhow` tool ranks skills (saved how-to instructions) when an agent searches them: by matching words, plus ranking by meaning when a ranking provider is set. Skills are turned into vectors the first time a search needs them, so the first search after a skill changes may rank by words alone while the vectors fill. If the provider can't be reached, searches use word matching and prefrontal's log says why, once per cause.
 
+The search also names skills and automations of the online Catalog that aren't installed on this computer. A Fonso can ask to install one, and you approve it on a card.
+
 Type: object. Layers: user, project. Applies: live.
 
 ### `/knowhow/provider`

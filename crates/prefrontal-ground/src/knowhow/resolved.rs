@@ -2,7 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::skill_inventory::{FileScope, Inventory, Location, Lookup, SkillRow, Source};
 
-use super::{read_bundle, render_file, unknown_skill, CatalogEntry, SearchPlan, Skill};
+use super::{
+    online_catalog::{self, Availability},
+    read_bundle, render_file, unknown_skill, CatalogEntry, SearchPlan, Skill,
+};
 
 pub(super) const PACKAGE_SOURCE: &str = "package";
 
@@ -14,6 +17,7 @@ pub struct ResolvedSearch {
     exact: Option<String>,
     packages: BTreeSet<String>,
     summaries: bool,
+    online: Option<Availability>,
 }
 
 impl ResolvedSearch {
@@ -79,7 +83,16 @@ impl ResolvedSearch {
             exact,
             packages: visible_packages,
             summaries,
+            online: None,
         }
+    }
+
+    pub fn with_online_catalog(mut self, availability: Availability) -> Self {
+        if let Availability::Ready(packages) = &availability {
+            self.entries.extend(online_catalog::entries(packages));
+        }
+        self.online = Some(availability);
+        self
     }
 
     /// The installed skill packages this search can return.
@@ -94,12 +107,14 @@ impl ResolvedSearch {
     }
 
     pub(super) fn plan(&self, entries: Vec<Skill>, query: &str) -> SearchPlan {
-        SearchPlan::with_references(
+        let mut plan = SearchPlan::with_references(
             entries,
             query,
             self.references.clone(),
             self.exact.as_deref(),
-        )
+        );
+        plan.online = self.online.clone();
+        plan
     }
 
     pub fn unknown(inventory: &Inventory, packages: &BTreeSet<&str>, id: &str) -> String {

@@ -18,6 +18,11 @@ std::thread_local! {
 #[async_trait::async_trait]
 pub trait CatalogWire: Send + Sync {
     async fn call(&self, method: &str, params: Value) -> Result<Vec<u8>, CatalogRefusal>;
+
+    /// A new binding can serve operations the previous one did not know.
+    fn connection_epoch(&self) -> u64 {
+        0
+    }
 }
 
 pub fn digest(bytes: &[u8]) -> String {

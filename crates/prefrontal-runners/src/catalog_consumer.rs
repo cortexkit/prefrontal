@@ -13,13 +13,17 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     path::PathBuf,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
     time::Duration,
 };
 use subc_client_rs::{CallError, CallOptions, ConsumerOptions, RouteHandle, SubcConsumer};
 use subc_protocol::{BindIdentity, Principal, RouteTarget};
 use tokio::sync::Mutex;
 
+mod available;
 mod installed_flows;
 mod role_gate;
 mod update_check;
@@ -121,6 +125,7 @@ pub struct SubcCatalogWire {
     pub connection_file: PathBuf,
     pub project_root: PathBuf,
     binding: Mutex<Option<(SubcConsumer, RouteHandle)>>,
+    connection_epoch: AtomicU64,
 }
 impl SubcCatalogWire {
     pub fn new(connection_file: PathBuf, project_root: PathBuf) -> Self {
@@ -128,6 +133,7 @@ impl SubcCatalogWire {
             connection_file,
             project_root,
             binding: Mutex::new(None),
+            connection_epoch: AtomicU64::new(0),
         }
     }
 }
@@ -147,6 +153,10 @@ fn transport_error(error: CallError) -> CatalogRefusal {
 }
 #[async_trait::async_trait]
 impl CatalogWire for SubcCatalogWire {
+    fn connection_epoch(&self) -> u64 {
+        self.connection_epoch.load(Ordering::Acquire)
+    }
+
     async fn call(&self, method: &str, params: Value) -> Result<Vec<u8>, CatalogRefusal> {
         let operation = async {
             let mut binding = self.binding.lock().await;
@@ -169,6 +179,7 @@ impl CatalogWire for SubcCatalogWire {
                 .await
                 .map_err(transport_error)?;
                 *binding = Some((consumer, handle));
+                self.connection_epoch.fetch_add(1, Ordering::Release);
             }
             let (consumer, handle) = binding.as_ref().unwrap();
             let reply = consumer
@@ -181,7 +192,10 @@ impl CatalogWire for SubcCatalogWire {
                     },
                 )
                 .await;
-            if reply.is_err() {
+            if reply.as_ref().is_err_and(|error| {
+                !matches!(error, CallError::Module(body)
+                    if method == available::OP && available::unknown_operation(&body.code))
+            }) {
                 *binding = None;
             }
             reply.map_err(transport_error)
@@ -197,6 +211,7 @@ pub struct CatalogConsumer {
     pub cache: BlobCache,
     install_roles: crate::catalog_install::InstallRoleConsumer,
     checked_personas: std::sync::Mutex<VecDeque<Arc<SourceRevisionPayload>>>,
+    available: available::AvailableCache,
 }
 
 pub(crate) fn store_error(error: impl std::fmt::Display) -> CatalogRefusal {
@@ -223,6 +238,7 @@ impl CatalogConsumer {
             cache,
             install_roles: Default::default(),
             checked_personas: Default::default(),
+            available: Default::default(),
         }
     }
 
