@@ -678,8 +678,14 @@ fn capture_stopped(samples: &mut Samples) {
         let expected_detail = (stopped == SwitchStopCode::CheckFailed).then(|| json!({
             "obstacles":[{"code":"history_changed","count":1},{"code":"history_changed","count":2}]
         }));
-        let mut expected = json!({"code":stopped.as_str(), "message":STOPPED,
-            "causes":[{"code":"switch_stopped", "group":"other"}]});
+        // Magic Context's own check of the moved memory stopped this one.
+        let cause = if stopped == SwitchStopCode::CheckFailed {
+            json!({"code":"switch_part_refused", "group":"other",
+                "values":{"module":{"id":"magic-context"}}})
+        } else {
+            json!({"code":"switch_stopped", "group":"other"})
+        };
+        let mut expected = json!({"code":stopped.as_str(), "message":STOPPED, "causes":[cause]});
         if let Some(detail) = expected_detail {
             expected["detail"] = detail;
         }
