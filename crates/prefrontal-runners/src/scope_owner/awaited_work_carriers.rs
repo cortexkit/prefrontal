@@ -348,8 +348,8 @@ pub mod tests {
         let again = owner.scope_inputs().unwrap();
         assert!(again == first, "unchanged inputs read the same");
         assert!(
-            reads() - before <= 3,
-            "the live rows, all their tokens and the input revision, not a read per row: {}",
+            reads() - before <= 4,
+            "the live rows, all their tokens, the input revision and the restore marker, not a read per row: {}",
             reads() - before
         );
         assert_eq!(
