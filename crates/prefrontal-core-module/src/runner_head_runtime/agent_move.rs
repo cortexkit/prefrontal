@@ -266,6 +266,12 @@ impl MoveReceiver for ManagerRuntime {
         self.session_service().data_refs_advertised().await
     }
 
+    async fn lift_source_session_hold(&self, agent: &str) -> Result<(), MoveError> {
+        self.lift_session_hold_for_move(agent)
+            .await
+            .map_err(unavailable)
+    }
+
     fn prepared_plan(&self, agent: &str) -> Result<PathBuf, MoveError> {
         let dir = self
             .runner_head_data_dir()

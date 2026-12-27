@@ -41,6 +41,9 @@ pub trait MoveReceiver: Send + Sync {
     async fn registry_takes_sealed_parts(&self) -> bool {
         false
     }
+    async fn lift_source_session_hold(&self, _agent: &str) -> Result<(), ErrorBody> {
+        Ok(())
+    }
     /// The agent's head scope row changed; publish it before the next runner call.
     fn scope_changed(&self) {}
     async fn activated(&self, _binding: &RunnerHeadBinding) {}

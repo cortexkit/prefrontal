@@ -541,9 +541,11 @@ pub fn ahead_message(ahead: &[Mismatch]) -> String {
 
 /// Bring a store to the baseline before anything else in the open reads or
 /// writes it.
-pub(crate) fn reconcile(store: &MigratingStore) -> Result<(), CoreStoreError> {
+pub(crate) fn reconcile(store: &MigratingStore) -> Result<bool, CoreStoreError> {
     let backend = |error: cortexkit_store::StoreError| CoreStoreError::new(error.to_string());
-    match store.with_conn(classify).map_err(backend)? {
+    let state = store.with_conn(classify).map_err(backend)?;
+    let fresh = state == State::Fresh;
+    match state {
         State::Fresh => {
             store
                 .migrate(
@@ -572,12 +574,23 @@ pub(crate) fn reconcile(store: &MigratingStore) -> Result<(), CoreStoreError> {
         State::Behind(behind) => return Err(CoreStoreError::new(behind_message(&behind))),
         State::Ahead(ahead) => return Err(CoreStoreError::new(ahead_message(&ahead))),
     }
-    Ok(())
+    Ok(fresh)
 }
 
 /// Run the migrations added after the baseline, in [`AFTER`] order.
-pub(crate) fn migrate_after(store: &MigratingStore) -> Result<(), CoreStoreError> {
+pub(crate) fn migrate_after(
+    store: &MigratingStore,
+    fresh: bool,
+    program_version: Option<&str>,
+) -> Result<(), CoreStoreError> {
     for (namespace, migrations) in AFTER {
+        if !fresh && *namespace == "runner_head_session_hold" {
+            store
+                .with_conn(|conn| {
+                    crate::runner_head_session_hold::mark_first_hold_upgrade(conn, program_version)
+                })
+                .map_err(CoreStoreError::backend)?;
+        }
         crate::refuse_store_ahead(namespace, store.migrate(namespace, migrations))?;
     }
     Ok(())

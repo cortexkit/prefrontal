@@ -153,7 +153,18 @@ pub(crate) use prefrontal_base::clock;
 #[path = "consent_test_support_tests.rs"]
 pub mod consent_test_support;
 pub use prefrontal_base::daemon_log;
-pub use prefrontal_base::data_folder;
+pub mod data_folder {
+    use cortexkit_store_types::StorageDescriptor;
+    use prefrontal_core_store::AlfonsoCoreStore;
+
+    pub use prefrontal_base::data_folder::OpenFailure;
+
+    pub fn open_cut_release(
+        descriptor: &StorageDescriptor,
+    ) -> Result<AlfonsoCoreStore, OpenFailure> {
+        prefrontal_base::data_folder::open_cut_release(descriptor, env!("CARGO_PKG_VERSION"))
+    }
+}
 pub use prefrontal_base::delivery;
 pub use prefrontal_base::delivery_review;
 pub use prefrontal_base::delivery_snapshot;

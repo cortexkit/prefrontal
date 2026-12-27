@@ -19,6 +19,7 @@ pub(super) async fn watch(
         "agent_identity_replica_agent",
         "agent_residence",
         "agent_runtime",
+        "agent_move_freeze",
         "agent_move_tombstone",
         "entorhinal_residence",
     ]));

@@ -5,11 +5,8 @@ use cortexkit_role_llm_runner::session_hold::{
 use prefrontal_core_store::inbox::MoveHoldOwner;
 use std::sync::Mutex;
 
-async fn enabled_rig() -> Rig {
-    let rig = Rig::new("opencode2", false).await;
-    rig.state.manager.enable_setting_session_holds_for_test();
-    rig
-}
+#[path = "session_hold/move_out.rs"]
+mod move_out;
 
 #[derive(Default)]
 struct Runner {
@@ -90,7 +87,7 @@ fn on(runner: &Mutex<Runner>) -> bool {
 
 #[tokio::test]
 async fn session_hold_sleep_precedes_reply_and_wake_releases_runner_queue() {
-    let rig = enabled_rig().await;
+    let rig = Rig::new("opencode2", false).await;
     let runner = Arc::new(Mutex::new(Runner {
         supports_hold: true,
         ..Default::default()
@@ -136,6 +133,16 @@ fn ready(ready: bool) -> Option<subc_client_rs::CatalogList> {
 #[tokio::test]
 async fn session_hold_release_only_cleans_up_on_wake_but_does_not_read_untouched_chats() {
     let rig = Rig::new("opencode2", false).await;
+    rig.state
+        .store
+        .with_board_write_for_test(|conn| {
+            conn.execute(
+                "INSERT INTO module_config (key, value_json, updated_at) VALUES
+             ('runner_head_session_hold.first_upgrade_program_version', 'null', 1)",
+                [],
+            )
+        })
+        .unwrap();
     assert!(rig
         .state
         .store
@@ -164,7 +171,7 @@ async fn session_hold_release_only_cleans_up_on_wake_but_does_not_read_untouched
 
 #[tokio::test]
 async fn session_hold_wake_survives_runner_downgrade_and_is_read_on_return() {
-    let rig = enabled_rig().await;
+    let rig = Rig::new("opencode2", false).await;
     let runner = Arc::new(Mutex::new(Runner {
         supports_hold: true,
         ..Default::default()
@@ -219,7 +226,7 @@ async fn session_hold_wake_survives_runner_downgrade_and_is_read_on_return() {
 
 #[tokio::test]
 async fn session_hold_arrival_is_unknown_and_person_wrote_and_deadline_wake() {
-    let mut rig = enabled_rig().await;
+    let mut rig = Rig::new("opencode2", false).await;
     // The local binding has just been adopted and no local hold evidence came with it.
     let runner = Arc::new(Mutex::new(Runner {
         supports_hold: true,
@@ -285,7 +292,7 @@ async fn session_hold_arrival_is_unknown_and_person_wrote_and_deadline_wake() {
 async fn session_hold_runner_return_and_newer_revision_reconcile_latest_claim() {
     // The highest revision that the contract allows, and it may only lift a hold.
     const HIGHEST: u64 = (1 << 53) - 1;
-    let rig = enabled_rig().await;
+    let rig = Rig::new("opencode2", false).await;
     let runner = Arc::new(Mutex::new(Runner {
         supports_hold: true,
         ..Default::default()
@@ -349,7 +356,7 @@ async fn session_hold_runner_return_and_newer_revision_reconcile_latest_claim() 
 
 #[tokio::test]
 async fn session_hold_is_not_called_without_its_feature_group() {
-    let rig = enabled_rig().await;
+    let rig = Rig::new("opencode2", false).await;
     let runner = Arc::new(Mutex::new(Runner::default()));
     script(&rig, runner.clone());
     assert_eq!(
@@ -366,8 +373,65 @@ async fn session_hold_is_not_called_without_its_feature_group() {
 }
 
 #[tokio::test]
+async fn session_hold_is_not_rewritten_after_restart_when_sleep_still_wants_it() {
+    let rig = Rig::new("opencode2", false).await;
+    let runner = Arc::new(Mutex::new(Runner {
+        supports_hold: true,
+        ..Default::default()
+    }));
+    script(&rig, runner.clone());
+    dnd(&rig, "dnd.set", MoveHoldOwner::Person, None).await;
+    assert!(on(&runner));
+    let calls = runner.lock().unwrap().requests.len();
+
+    let Rig {
+        state,
+        daemon,
+        scopes,
+        mut module,
+        root,
+        ..
+    } = rig;
+    module.shutdown().await;
+    drop(module);
+    scopes.abort();
+    let _ = scopes.await;
+    drop(state);
+
+    let sqlite = root.join("store.sqlite");
+    let store = Arc::new(
+        prefrontal_core_store::open_migrated_for_tests(&prefrontal_core_store::dev_descriptor(
+            "route-bind-scope-test",
+            sqlite.to_string_lossy(),
+        ))
+        .unwrap(),
+    );
+    let manager =
+        ManagerRuntime::new_for_tests(store.clone(), root.join("subc.json"), sqlite, root);
+    let scopes = sync_scopes(store);
+    let params = json!({"scope":{"kind":"agent_move","agent_id":AGENT}});
+    assert_eq!(
+        manager
+            .dispatch_operator_dnd("dnd.set", params.clone(), true, Some(MoveHoldOwner::Person))
+            .await
+            .unwrap()["held"],
+        true
+    );
+    assert_eq!(runner.lock().unwrap().requests.len(), calls);
+    manager
+        .dispatch_operator_dnd("dnd.clear", params, true, Some(MoveHoldOwner::Person))
+        .await
+        .unwrap();
+    assert!(!on(&runner));
+    scopes.abort();
+    let _ = scopes.await;
+    daemon.abort();
+    let _ = daemon.await;
+}
+
+#[tokio::test]
 async fn session_hold_reaches_the_staged_chat_before_the_first_send() {
-    let mut rig = enabled_rig().await;
+    let mut rig = Rig::new("opencode2", false).await;
     let mut describe: Value = serde_json::from_slice(include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../test-vectors/broca-head-selection-v2/after/role.describe.json"

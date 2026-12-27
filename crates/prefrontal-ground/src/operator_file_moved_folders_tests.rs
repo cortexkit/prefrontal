@@ -186,7 +186,7 @@ fn keys_are_refused_in_the_storage_folder_the_daemon_configured() {
         prefrontal_core::MODULE_ID,
         cortexkit.join("prefrontal/store.db").to_string_lossy(),
     );
-    crate::data_folder::open_cut_release(&descriptor).unwrap();
+    crate::data_folder::open_cut_release(&descriptor, "0.1.3").unwrap();
     assert_eq!(
         read(&vault, &home, 0, PAGE_BYTES, None).unwrap_err().code,
         "path_denied"

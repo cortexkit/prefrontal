@@ -465,20 +465,7 @@ async fn change(
     match op {
         Op::Prepare => {
             let agent = source_agent(refs)?;
-            // Asked before the store is locked, because it can wait for the daemon.
-            let registry_takes_parts = registry_takes_parts(receiver).await;
-            prepare(
-                store,
-                door,
-                root,
-                agent,
-                cut,
-                refs,
-                &params,
-                now,
-                registry_takes_parts,
-            )
-            .await
+            prepare(store, door, receiver, root, agent, cut, refs, &params, now).await
         }
         Op::Export => {
             source_agent(refs)?;
@@ -691,16 +678,17 @@ async fn registry_takes_parts(receiver: Option<&dyn MoveReceiver>) -> bool {
 async fn prepare(
     store: Arc<AlfonsoCoreStore>,
     door: &dyn MoveDoor,
+    receiver: Option<&dyn MoveReceiver>,
     root: &Path,
     agent: &str,
     cut: &str,
     refs: &Refs,
     params: &Value,
     now: i64,
-    registry_takes_parts: bool,
 ) -> Result<Value, ErrorBody> {
     let refs = value(refs);
-    let begun = if registry_takes_parts {
+    // Ask before locking the store, because the daemon can take time to reply.
+    let begun = if registry_takes_parts(receiver).await {
         store.begin_agent_move_with_registered_parts(agent, cut, &refs, params, now)
     } else {
         store.begin_agent_move(agent, cut, &refs, params, now)
@@ -744,6 +732,10 @@ async fn prepare(
             ))))
         }
     };
+    // The local freeze holds inbox delivery while the runner's hold is lifted.
+    if let Some(receiver) = receiver {
+        receiver.lift_source_session_hold(agent).await?;
+    }
     let source = Arc::clone(&store);
     let path = root.to_owned();
     let pinned = header.clone();

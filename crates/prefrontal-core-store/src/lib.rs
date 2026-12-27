@@ -1472,12 +1472,22 @@ impl AlfonsoCoreStore {
     /// The production open, also exercised explicitly by rehearsals on store
     /// copies. No registry connection or network readiness is required.
     pub fn open_cut_release(descriptor: &StorageDescriptor) -> Result<Self, CoreStoreError> {
+        Self::open_cut_release_for_program(descriptor, None)
+    }
+
+    pub fn open_cut_release_for_program(
+        descriptor: &StorageDescriptor,
+        program_version: Option<&str>,
+    ) -> Result<Self, CoreStoreError> {
         prefrontal_core::write_ledger::with_store_label("boot.migrate", || {
-            Self::open_domains_labelled(descriptor)
+            Self::open_domains_labelled(descriptor, program_version)
         })
     }
 
-    fn open_domains_labelled(descriptor: &StorageDescriptor) -> Result<Self, CoreStoreError> {
+    fn open_domains_labelled(
+        descriptor: &StorageDescriptor,
+        program_version: Option<&str>,
+    ) -> Result<Self, CoreStoreError> {
         let now = now_ms();
         let store = foreign_keys::MigratingStore::for_open(
             open_sqlite(descriptor).map_err(CoreStoreError::opening)?,
@@ -1492,7 +1502,7 @@ impl AlfonsoCoreStore {
         store
             .with_conn(presence_delivery::register_unknown)
             .map_err(|error| CoreStoreError::new(error.to_string()))?;
-        baseline::reconcile(&store)?;
+        let fresh = baseline::reconcile(&store)?;
         let write_ledger_connection = store
             .with_conn(|conn| {
                 write_ledger::install(
@@ -1504,7 +1514,7 @@ impl AlfonsoCoreStore {
         store
             .with_conn(bus_peer::register_functions)
             .map_err(|e| CoreStoreError::new(e.to_string()))?;
-        baseline::migrate_after(&store)?;
+        baseline::migrate_after(&store, fresh, program_version)?;
         let quiet_window_probe = store
             .with_conn(wake_policy::probe_invalid_quiet_windows)
             .map_err(|e| CoreStoreError::new(e.to_string()))?;

@@ -37,7 +37,10 @@ pub struct OpenFailure {
 
 /// Open the production store, unless the store from before the rename is
 /// still in its old folder and the new folder holds none.
-pub fn open_cut_release(descriptor: &StorageDescriptor) -> Result<AlfonsoCoreStore, OpenFailure> {
+pub fn open_cut_release(
+    descriptor: &StorageDescriptor,
+    program_version: &str,
+) -> Result<AlfonsoCoreStore, OpenFailure> {
     if let StorageBackend::Sqlite { path } = &descriptor.backend {
         let store = Path::new(path);
         if let Some(legacy) = unmoved_legacy_store(store) {
@@ -50,10 +53,12 @@ pub fn open_cut_release(descriptor: &StorageDescriptor) -> Result<AlfonsoCoreSto
             let _ = SERVED_CORTEXKIT_FOLDER.set(folder.to_path_buf());
         }
     }
-    AlfonsoCoreStore::open_cut_release(descriptor).map_err(|error| OpenFailure {
-        obstacle: error.open_obstacle(),
-        message: error.to_string(),
-    })
+    AlfonsoCoreStore::open_cut_release_for_program(descriptor, Some(program_version)).map_err(
+        |error| OpenFailure {
+            obstacle: error.open_obstacle(),
+            message: error.to_string(),
+        },
+    )
 }
 
 /// The old store this binary would leave behind, if `store` is missing from

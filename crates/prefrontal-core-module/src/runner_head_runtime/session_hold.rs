@@ -19,14 +19,12 @@ use std::{
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 
 const CALL_WAIT: Duration = Duration::from_secs(8);
-// Ship the ability to lift holds first, so downgrading one release cannot leave a chat stuck.
-const SETS_HOLDS: bool = false;
+/// Entorhinal asks again after this answer.
+const CHAT_CHANGED: &str = "the Fonso's chat changed while its move began";
 
 #[derive(Default)]
 pub(crate) struct Holds {
     locks: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
-    #[cfg(any(test, feature = "test-support"))]
-    set_for_test: std::sync::atomic::AtomicBool,
 }
 
 impl Holds {
@@ -46,22 +44,10 @@ impl Holds {
 
 impl ManagerRuntime {
     pub(crate) fn sets_session_holds(&self) -> bool {
-        #[cfg(any(test, feature = "test-support"))]
-        if self
-            .session_holds
-            .set_for_test
-            .load(std::sync::atomic::Ordering::Relaxed)
-        {
-            return true;
-        }
-        SETS_HOLDS
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn enable_setting_session_holds_for_test(&self) {
-        self.session_holds
-            .set_for_test
-            .store(true, std::sync::atomic::Ordering::Relaxed);
+        can_set_holds(
+            env!("CARGO_PKG_VERSION"),
+            self.store.first_runner_hold_upgrade(),
+        )
     }
 
     pub(super) async fn wake_session_hold_before_send(&self, agent: &str) -> Result<(), String> {
@@ -76,16 +62,32 @@ impl ManagerRuntime {
     }
 
     pub(crate) async fn reconcile_session_hold(&self, agent: &str) -> Result<(), String> {
+        self.reconcile_live_hold(agent, false).await
+    }
+
+    pub(super) async fn lift_session_hold_for_move(&self, agent: &str) -> Result<(), String> {
+        self.reconcile_live_hold(agent, true).await
+    }
+
+    async fn reconcile_live_hold(&self, agent: &str, for_move: bool) -> Result<(), String> {
         let _lock = self.session_holds.acquire(agent).await;
         let Some(wanted) = self.store.runner_head_wanted_hold(agent).map_err(text)? else {
-            return Ok(());
+            return if for_move {
+                Err(CHAT_CHANGED.into())
+            } else {
+                Ok(())
+            };
         };
+        if for_move && !wanted.moving_from_here {
+            return Err(CHAT_CHANGED.into());
+        }
         let chat = &wanted.chat;
-        if wanted.on_at(now_ms()) && !self.sets_session_holds() {
+        let on = wanted.on_at(now_ms());
+        if on && !self.sets_session_holds() {
             return Ok(());
         }
         let evidence = self.store.runner_head_hold_evidence(chat).map_err(text)?;
-        if matches_wanted(&evidence, wanted.on_at(now_ms())) {
+        if matches_wanted(&evidence, on) {
             return Ok(());
         }
         let scope = self
@@ -121,11 +123,21 @@ impl ManagerRuntime {
             }
             return Ok(());
         }
-        // Scope and describe can take time. Re-read Sleep before writing to the runner.
-        let on = self
+        // Scope and describe can take time. Re-read the person's sleep claim
+        // and the outgoing move freeze before writing to the runner.
+        let wanted = self
             .store
-            .runner_head_person_sleep(agent, now_ms())
-            .map_err(text)?;
+            .runner_head_wanted_hold(agent)
+            .map_err(text)?
+            .filter(|wanted| wanted.chat == *chat && (!for_move || wanted.moving_from_here));
+        let Some(wanted) = wanted else {
+            return if for_move {
+                Err(CHAT_CHANGED.into())
+            } else {
+                Ok(())
+            };
+        };
+        let on = wanted.on_at(now_ms());
         if on && !self.sets_session_holds() {
             return Ok(());
         }
@@ -187,6 +199,20 @@ impl ManagerRuntime {
                 tracing::debug!(agent, %error, "Timed out setting Sleep on the staged chat")
             }
         }
+    }
+}
+
+fn can_set_holds(
+    running: &str,
+    first_upgrade: Result<Option<String>, prefrontal_core_store::CoreStoreError>,
+) -> bool {
+    use semver::Version;
+    match first_upgrade {
+        Ok(None) => true,
+        Ok(Some(prior)) => Version::parse(running)
+            .and_then(|current| Version::parse(&prior).map(|prior| current.cmp_precedence(&prior)))
+            .is_ok_and(|order| order.is_gt()),
+        Err(_) => false,
     }
 }
 
@@ -275,7 +301,80 @@ async fn reconcile(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use prefrontal_core_store::{dev_descriptor, AlfonsoCoreStore, ScratchDir};
     use subc_protocol::ErrorBody;
+
+    #[test]
+    fn session_hold_upgrade_gate_survives_real_store_opens() {
+        let dir = ScratchDir::new("session-hold-upgrade");
+        let descriptor = dev_descriptor(
+            "session-hold-upgrade",
+            dir.join("store.db").to_string_lossy(),
+        );
+        let open = |version| {
+            AlfonsoCoreStore::open_cut_release_for_program(&descriptor, Some(version)).unwrap()
+        };
+        let may_set = |store: &AlfonsoCoreStore, version| {
+            can_set_holds(version, store.first_runner_hold_upgrade())
+        };
+        let store = open("0.1.2");
+        assert!(
+            may_set(&store, "0.1.2"),
+            "fresh store has no rollback predecessor"
+        );
+        assert_eq!(store.first_runner_hold_upgrade().unwrap(), None);
+        drop(store);
+
+        let store = open("0.1.3");
+        assert!(
+            may_set(&store, "0.1.3"),
+            "0.1.2 already applied the hold schema"
+        );
+        store
+            .with_board_write_for_test(|conn| {
+                conn.execute_batch(
+                    "DROP TRIGGER runner_head_session_hold_forget_replaced_chat;
+             DROP TRIGGER runner_head_session_hold_forget_aborted_switch;
+             DROP TABLE runner_head_session_hold;
+             DELETE FROM cortexkit_schema_version WHERE namespace='runner_head_session_hold';",
+                )
+            })
+            .unwrap();
+        drop(store);
+
+        let store = open("0.1.3");
+        assert!(
+            !may_set(&store, "0.1.3"),
+            "the previous build cannot lift holds"
+        );
+        assert_eq!(
+            store.first_runner_hold_upgrade().unwrap().as_deref(),
+            Some("0.1.3")
+        );
+        drop(store);
+        let store = open("0.1.3+rebuild");
+        assert!(
+            !may_set(&store, "0.1.3+rebuild"),
+            "another build of the same version is not a new predecessor"
+        );
+        drop(store);
+
+        let store = open("0.1.4");
+        assert!(
+            may_set(&store, "0.1.4"),
+            "the immediate predecessor can lift holds"
+        );
+        store.with_board_write_for_test(|conn| conn.execute(
+            "UPDATE module_config SET value_json='null' WHERE key='runner_head_session_hold.first_upgrade_program_version'",
+            [],
+        )).unwrap();
+        drop(store);
+        let store = open("0.1.4");
+        assert!(
+            !may_set(&store, "0.1.4"),
+            "an unreadable marker must fail closed"
+        );
+    }
 
     struct Runner(Mutex<(bool, u64)>);
 

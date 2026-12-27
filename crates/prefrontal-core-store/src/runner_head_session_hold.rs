@@ -2,6 +2,26 @@ use crate::{AlfonsoCoreStore, CoreStoreError};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
+const FIRST_HOLD_UPGRADE: &str = "runner_head_session_hold.first_upgrade_program_version";
+
+pub(crate) fn mark_first_hold_upgrade(
+    conn: &Connection,
+    program_version: Option<&str>,
+) -> rusqlite::Result<()> {
+    // Write before the schema step: an interrupted open must not leave the step
+    // applied without the marker. Upgrade undo restores the old store copy,
+    // so the marker does not need separate rollback cleanup.
+    conn.execute(
+        "INSERT INTO module_config (key, value_json, updated_at)
+         SELECT ?1, json_quote(?2), ?3 WHERE NOT EXISTS (
+             SELECT 1 FROM cortexkit_schema_version WHERE namespace='runner_head_session_hold'
+         )
+         ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at",
+        params![FIRST_HOLD_UPGRADE, program_version, crate::now_ms()],
+    )?;
+    Ok(())
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Chat {
     pub agent_id: String,
@@ -28,12 +48,15 @@ pub struct Wanted {
     pub chat: Chat,
     // The outer option distinguishes no claim from a claim without an end time.
     pub person_claim: Option<Option<i64>>,
+    pub moving_from_here: bool,
 }
 
 impl Wanted {
     pub fn on_at(&self, now: i64) -> bool {
-        self.person_claim
-            .is_some_and(|until| until.is_none_or(|at| at > now))
+        !self.moving_from_here
+            && self
+                .person_claim
+                .is_some_and(|until| until.is_none_or(|at| at > now))
     }
 }
 
@@ -59,6 +82,7 @@ fn read_wanted(row: &rusqlite::Row<'_>) -> rusqlite::Result<Wanted> {
         } else {
             None
         },
+        moving_from_here: row.get(7)?,
     })
 }
 
@@ -125,6 +149,20 @@ pub(crate) fn adopt_staged_evidence(conn: &Connection, chat: &Chat) -> rusqlite:
 }
 
 impl AlfonsoCoreStore {
+    pub fn first_runner_hold_upgrade(&self) -> Result<Option<String>, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.query_row(
+                "SELECT value_json FROM module_config WHERE key=?1",
+                [FIRST_HOLD_UPGRADE],
+                |row| {
+                    serde_json::from_str(&row.get::<_, String>(0)?)
+                        .map_err(crate::agent_move::json_error)
+                },
+            )
+            .optional()
+        })
+    }
+
     pub fn mark_live_runner_head_holds_unknown(&self) -> Result<(), CoreStoreError> {
         self.with_conn(|conn| {
             conn.execute(&format!("INSERT INTO runner_head_session_hold(agent_id,runner_module,harness,native_session)
@@ -148,7 +186,8 @@ impl AlfonsoCoreStore {
         self.with_read(|conn| {
             let sql = wanted_sql(
                 "",
-                "b.agent_id=?1 AND (c.agent_id IS NOT NULL OR EXISTS (SELECT 1 FROM runner_head_session_hold s WHERE s.agent_id=b.agent_id))",
+                "b.agent_id=?1 AND (c.agent_id IS NOT NULL OR f.agent_id IS NOT NULL
+                 OR EXISTS (SELECT 1 FROM runner_head_session_hold s WHERE s.agent_id=b.agent_id))",
             );
             conn.prepare_cached(&sql)?
                 .query_row([agent], read_wanted)
@@ -255,8 +294,9 @@ fn roster_sql() -> String {
 
 fn wanted_sql(source: &str, predicate: &str) -> String {
     format!("SELECT b.agent_id,b.runner_module,b.harness,b.native_session,b.project_root,
-                    c.agent_id IS NOT NULL,c.until_ms
+                    c.agent_id IS NOT NULL,c.until_ms,f.agent_id IS NOT NULL
               FROM {source}({}) b LEFT JOIN inbox_move_hold_claim c ON c.agent_id=b.agent_id AND c.claim='person'
+              LEFT JOIN agent_move_freeze f ON f.agent_id=b.agent_id
               WHERE {predicate}", crate::runner_head::LIVE_RUNNER_HEAD_SUMMARY_SQL)
 }
 
@@ -363,6 +403,7 @@ mod tests {
             vec![Wanted {
                 chat: wanted.chat.clone(),
                 person_claim: None,
+                moving_from_here: false,
             }],
         );
         assert_eq!(
