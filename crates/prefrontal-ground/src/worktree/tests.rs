@@ -10645,6 +10645,36 @@ fn hydrate_notice_distinguishes_allowed_and_ungranted_external_files() {
 }
 
 #[test]
+fn launch_notice_finds_named_files_in_the_home_folder() {
+    if !isolated_git_identity_process(
+        "worktree::tests::launch_notice_finds_named_files_in_the_home_folder",
+    ) {
+        return;
+    }
+    let (_scratch, wt) = identity_free_worktree_fixture();
+    let home = crate::user_home().unwrap();
+    for folder in ["allowed", "closed"] {
+        std::fs::create_dir(home.join(folder)).unwrap();
+        std::fs::write(home.join(folder).join("notes.md"), "outside").unwrap();
+    }
+    let notice = launch_hydration_notice_with_skips(
+        &wt.repo_root,
+        "HEAD",
+        Some("Read `~/allowed/notes.md`, `~/closed/notes.md` and `~/allowed/gone.md`."),
+        None,
+        &[],
+        Vec::new(),
+        &Default::default(),
+        &serde_json::json!([{"path": home.join("allowed"), "mode": "read"}]),
+    )
+    .unwrap();
+    assert_eq!(
+        notice,
+        "Named in the brief but not found, so not copied:\n- ~/allowed/gone.md\nNamed in the brief but outside the repository and not in allow_paths, so the worker can't read them:\n- ~/closed/notes.md"
+    );
+}
+
+#[test]
 fn hydrate_brief_skips_frozen_paths_without_reporting_them_missing() {
     let (root, mut wt, _) = selective_hydration_fixture("hydrate-frozen-brief");
     let anchor = ".cortexkit/internal-docs/designs/guide-review-1.md";

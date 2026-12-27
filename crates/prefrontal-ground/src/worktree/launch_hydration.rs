@@ -382,7 +382,10 @@ pub fn launch_hydration_notice_with_skips(
         {
             continue;
         }
-        let path = Path::new(&token);
+        let in_home = token
+            .strip_prefix("~/")
+            .and_then(|rest| Some(crate::user_home()?.join(rest)));
+        let path = in_home.as_deref().unwrap_or(Path::new(&token));
         let external = path
             .is_absolute()
             .then(|| path.canonicalize().ok())
