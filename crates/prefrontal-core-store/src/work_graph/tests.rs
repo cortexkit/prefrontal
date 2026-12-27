@@ -3075,6 +3075,7 @@ fn partial_closed_campaign_rearm_refuses_non_owner_done_slice_and_finished_campa
 
 mod awaiting_verification_rewake_tests;
 mod rearm_grace_tests;
+mod refused_input_tests;
 mod rescore_tests;
 mod slice_exhaustion_notice_tests;
 mod validation_finished_notice_tests;
