@@ -11,6 +11,7 @@ fn operation_names_are_unique_and_round_trip() {
 #[test]
 fn operations_are_closed_by_default() {
     for row in [query("query"), mutate("mutate")] {
+        assert!(row.through == Through::All);
         assert!(row.terminal.requires_app());
         assert!(row.plain.is_none());
         assert!(!row.flow.admits(false));

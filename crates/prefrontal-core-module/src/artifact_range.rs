@@ -17,10 +17,6 @@ use subc_protocol::Principal;
 pub const OP_STAT: &str = "artifact.stat";
 pub const OP_READ_RANGE: &str = "artifact.read_range";
 
-pub fn handles(method: &str) -> bool {
-    matches!(method, OP_STAT | OP_READ_RANGE)
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Request {

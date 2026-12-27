@@ -54,6 +54,8 @@ pub(super) static ARTIFACT_READ_RANGE: Row = Row {
 };
 
 pub(super) static ARTIFACT_LIST_FOR_USER_WATCH: Row = Row {
+    // A watch applies the gates for the read it replaces.
+    through: Through::Nothing,
     shown: Some(Shown::new("Watch files agents shared", Group::Files, 2)),
     paired: Paired::App(17),
     delivery: Some(&WATCH),

@@ -46,13 +46,6 @@ const SET_MODEL: &str = "session.set_model";
 /// it tells the app to keep its request: a new one would start a second session.
 const OPEN_UNCONFIRMED: &str = "session_open_unconfirmed";
 
-pub(super) fn handles(method: &str) -> bool {
-    matches!(
-        method,
-        OPEN | LIST | WATCH | DELETE | PERSONAS | SET_PERSONAS | SET_MODEL
-    )
-}
-
 pub(super) use live::host;
 
 pub(super) async fn serve(

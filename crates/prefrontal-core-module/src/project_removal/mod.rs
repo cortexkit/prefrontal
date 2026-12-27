@@ -27,10 +27,6 @@ const SCOPE: &str = "this_computer";
 /// only counts them in `held` (chats the review saw but doesn't offer).
 const MC_WORKER_ERASE: &str = "magic-context-chat-erase-workers/v1";
 
-pub(super) fn handles(method: &str) -> bool {
-    matches!(method, REVIEW | STATUS | DELETED_CHATS)
-}
-
 pub(super) async fn serve(
     state: &CoreState,
     route: Option<&RouteContext>,

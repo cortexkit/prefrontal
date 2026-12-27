@@ -54,7 +54,7 @@ impl ModuleHandler for ReadGateHarness {
         let params = request["params"].clone();
         let route = route.unwrap();
         let binding = route.binding_snapshot();
-        if dispatch::artifact_range::handles(method) {
+        if artifact_routes::is_range_read(method) {
             return dispatch::artifact_range::dispatch(
                 &ctx,
                 method,
@@ -915,7 +915,6 @@ async fn artifact_ranges_keep_agent_project_gate_for_both_address_forms() {
 fn artifact_range_queries_are_served_once() {
     use subc_protocol::manifest::ManagementOperationKind;
     for name in ["artifact.stat", "artifact.read_range"] {
-        assert!(dispatch::artifact_range::handles(name));
         let advertised: Vec<_> = served_operations()
             .into_iter()
             .filter(|op| op.name == name)

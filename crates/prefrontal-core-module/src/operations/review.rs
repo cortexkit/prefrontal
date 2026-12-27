@@ -59,6 +59,8 @@ pub(super) static REVIEW_DIFF: Row = Row {
 };
 
 pub(super) static REVIEW_LIST_FOR_USER_WATCH: Row = Row {
+    // A watch applies the gates for the read it replaces.
+    through: Through::Nothing,
     shown: Some(Shown::new("Watch reviews for you", Group::Reviews, 5)),
     paired: Paired::App(76),
     delivery: Some(&WATCH),

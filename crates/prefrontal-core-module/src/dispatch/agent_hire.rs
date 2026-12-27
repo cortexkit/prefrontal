@@ -11,8 +11,9 @@ use subc_protocol::ErrorBody;
 use crate::operator_app_authority::{operator_desktop, operator_route, LOCAL_DESKTOP_OPERATOR};
 use crate::{result_outcome, HandlerOutcome, RouteContext};
 
-pub(crate) const OP: &str = prefrontal_base::agent_hire::OP;
 mod approval;
+#[cfg(test)]
+use prefrontal_base::agent_hire::OP;
 #[cfg(test)]
 pub(crate) mod samples;
 pub(crate) use approval::run_approval_runner;

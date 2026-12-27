@@ -1,17 +1,13 @@
 //! Adapt the daemon's bound route to module-to-module operations.
 
-use std::sync::Arc;
-
 use prefrontal_base::awaited_work;
 use prefrontal_core_module::confirmation_push;
-use prefrontal_core_module::inbox::{chat, module_post, voice_call};
 use subc_client_rs::HandlerOutcome;
 
 use super::app_operation::session_describe;
 use super::{
     breaker_allows_method, error_body_outcome, error_outcome, now_ms, result_outcome,
-    BreakerEvidence, CoreHandler, CoreState, DecodedRequest, MethodEnvelope, RouteContext,
-    RouteSurface,
+    BreakerEvidence, CoreHandler, CoreState, DecodedRequest, RouteContext, RouteSurface,
 };
 
 pub(super) fn breaker_refusal(evidence: &BreakerEvidence) -> HandlerOutcome {
@@ -91,80 +87,6 @@ pub(super) async fn serve_confirmation_push(
     }
 }
 
-pub(super) async fn serve_chat(
-    state: &CoreState,
-    route: Option<&RouteContext>,
-    envelope: &MethodEnvelope,
-    chat_request_hash: Option<[u8; 32]>,
-) -> Option<HandlerOutcome> {
-    let delivery = envelope.method == chat::OP;
-    if !delivery && envelope.method != prefrontal_core_module::runner_head_refresh::OP_REFRESH {
-        return None;
-    }
-    if super::operator_app_authority::operator_route(route) {
-        return delivery.then(|| error_body_outcome(chat::not_permitted()));
-    }
-    let principal = route
-        .filter(|route| route.surface == RouteSurface::Management)
-        .and_then(|route| route.carrier.as_ref());
-    let Some(subc_protocol::Principal::Reserved { module_id }) = principal else {
-        return delivery.then(|| error_body_outcome(chat::not_permitted()));
-    };
-    let admitted = state
-        .manager
-        .daemon_catalog_modules()
-        .await
-        .is_ok_and(|entries| chat::catalog_admits(module_id, &entries));
-    if !admitted {
-        return Some(error_body_outcome(chat::not_permitted()));
-    }
-    let result = if delivery {
-        let hash = chat_request_hash.expect("chat.deliver params were hashed at the wire boundary");
-        state
-            .manager
-            .dispatch_chat_deliver(module_id, &envelope.params, &hash)
-    } else {
-        match chat::refresh_agent(module_id, &envelope.params) {
-            Ok(agent_id) => {
-                state
-                    .manager
-                    .runner_head_refresh_chat(agent_id, module_id)
-                    .await
-            }
-            Err(error) => Err(error),
-        }
-    };
-    Some(match result {
-        Ok(value) => result_outcome(value),
-        Err(error) => error_body_outcome(error),
-    })
-}
-
-/// The words of a voice call come from the module that led it. The store checks
-/// that the module held the call's lease; here it only has to be a module, on a
-/// route of its own.
-pub(super) fn serve_voice_call(
-    state: &CoreState,
-    route: Option<&RouteContext>,
-    envelope: &MethodEnvelope,
-) -> Option<HandlerOutcome> {
-    if envelope.method != voice_call::OP {
-        return None;
-    }
-    let carrier = route
-        .filter(|route| {
-            route.surface == RouteSurface::Management
-                && route.scope.is_none()
-                && !super::operator_app_authority::operator_route(Some(route))
-        })
-        .and_then(|route| route.carrier.as_ref());
-    let Some(subc_protocol::Principal::Reserved { module_id }) = carrier else {
-        return Some(error_body_outcome(voice_call::not_permitted()));
-    };
-    let reply = voice_call::deliver(&state.store, module_id, &envelope.params, now_ms() as i64);
-    Some(reply.map_or_else(error_body_outcome, result_outcome))
-}
-
 pub(super) async fn serve_awaited_work(
     core: &CoreHandler,
     state: &CoreState,
@@ -203,36 +125,3 @@ pub(super) async fn serve_worker_escape(
     })
     .await
 }
-
-pub(super) async fn serve_inbox(
-    core: &CoreHandler,
-    state: &CoreState,
-    route: Option<&RouteContext>,
-    envelope: MethodEnvelope,
-) -> HandlerOutcome {
-    let caller = module_post::Caller {
-        principal: route.and_then(|route| route.carrier.as_ref()),
-        route_scope: route.and_then(|route| route.scope.as_ref()),
-    };
-    let services = module_post::Services {
-        store: Arc::clone(&state.store),
-        served_by: core.inner.served_by.get().map(|port| port.as_ref()),
-        core_module_id: &core.inner.module_id,
-        now_ms: now_ms() as i64,
-    };
-    match module_post::dispatch(&envelope.method, envelope.params, caller, services).await {
-        Ok(result) => result_outcome(result),
-        Err(refusal) => match refusal.detail {
-            Some(detail) => HandlerOutcome::ErrorWithDetail {
-                code: refusal.code.as_str().to_owned(),
-                message: refusal.message,
-                detail,
-            },
-            None => error_outcome(refusal.code.as_str(), refusal.message),
-        },
-    }
-}
-
-#[cfg(test)]
-#[path = "voice_call_deliver_tests.rs"]
-mod voice_call_deliver_tests;

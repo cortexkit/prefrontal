@@ -118,6 +118,7 @@ pub(crate) enum WatchOp {
 }
 
 impl WatchOp {
+    #[cfg(test)]
     pub(crate) const ALL: [WatchOp; 14] = [
         WatchOp::PendingAsks,
         WatchOp::FleetStatus,
@@ -172,10 +173,6 @@ impl WatchOp {
             WatchOp::PersonaList => prefrontal_core_module::persona_authoring::LIST,
             WatchOp::PresenceDelivery => prefrontal_core_module::presence_delivery::OP,
         }
-    }
-
-    pub(crate) fn from_method(method: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|op| op.method() == method)
     }
 
     /// Params only the watch takes. They are removed before the read's

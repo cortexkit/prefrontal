@@ -68,7 +68,6 @@ async fn operator_file_read_range_is_served_titled_and_admits_the_same_callers()
     use subc_protocol::manifest::ManagementOperationKind;
 
     assert!(base_file::handles(OP_READ_RANGE));
-    assert!(operator_disk_ops::handles(OP_READ_RANGE));
     let operations = crate::served_operations();
     let rows: Vec<_> = operations
         .iter()

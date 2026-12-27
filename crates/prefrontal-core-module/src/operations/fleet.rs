@@ -13,6 +13,8 @@ pub(super) static FLEET_STATUS: Row = Row {
 };
 
 pub(super) static FLEET_STATUS_WATCH: Row = Row {
+    // A watch applies the gates for the read it replaces.
+    through: Through::Nothing,
     shown: Some(Shown::new("Watch your agents' state", Group::Agents, 24)),
     paired: Paired::AppAndPhone(43),
     delivery: Some(&WATCH),

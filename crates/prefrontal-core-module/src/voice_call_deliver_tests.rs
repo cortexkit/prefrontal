@@ -378,10 +378,9 @@ async fn a_modules_route_on_an_agents_scope_is_refused() {
     route.carrier = Some(subc_protocol::Principal::Reserved {
         module_id: VOICE.into(),
     });
-    let envelope: MethodEnvelope =
-        serde_json::from_value(json!({"method": OP, "params": request("send_1")})).unwrap();
-    let code = |route: &RouteContext| match serve_voice_call(&state, Some(route), &envelope) {
-        Some(HandlerOutcome::Error { code, .. }) => code,
+    let params = request("send_1");
+    let code = |route: &RouteContext| match serve_voice_call(&state, Some(route), &params) {
+        HandlerOutcome::Error { code, .. } => code,
         _ => panic!("expected a refusal"),
     };
     assert_eq!(code(&route), "not_permitted");

@@ -4,6 +4,7 @@ use serde_json::Value;
 use crate::{error_outcome, operator_app_authority::operator_route, result_outcome};
 use crate::{HandlerOutcome, RouteContext};
 
+#[cfg(test)]
 pub(crate) use prefrontal_base::agent_purpose::OP;
 
 pub(crate) fn dispatch(

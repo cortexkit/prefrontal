@@ -41,6 +41,8 @@ pub(super) static RUNNER_HEAD_ATTACH: Row = Row {
 };
 
 pub(super) static RUNNER_HEAD_REFRESH: Row = Row {
+    // Try the module route after the breaker; the app path checks the remaining gates.
+    through: Through::Breaker,
     description: Some("Refresh a head's plan. Operators can set refetch to one provider module ID with policy omitted or immediately, and flush and enroll_compaction false. A verified chat gateway can send only agent_id and refetch (its own module ID), to recompose the plan at a free point."),
     terminal: Terminal::Served,
     ..mutate(prefrontal_base::runner_head_refresh::OP_REFRESH)

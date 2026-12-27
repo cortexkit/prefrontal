@@ -1,6 +1,8 @@
 use super::*;
 
 pub(super) static PERSONA_SAVE: Row = Row {
+    // This operation uses the handler’s own caller admission.
+    through: Through::PlainWrites,
     shown: Some(Shown::new("Save a private persona", Group::Agents, 40)),
     paired: Paired::AppAndPhone(65),
     terminal: Terminal::Served,
@@ -8,6 +10,8 @@ pub(super) static PERSONA_SAVE: Row = Row {
 };
 
 pub(super) static PERSONA_DELETE: Row = Row {
+    // This operation uses the handler’s own caller admission.
+    through: Through::PlainWrites,
     shown: Some(Shown::new("Delete a persona version", Group::Agents, 32)),
     paired: Paired::AppAndPhone(59),
     terminal: Terminal::Served,
@@ -15,6 +19,8 @@ pub(super) static PERSONA_DELETE: Row = Row {
 };
 
 pub(super) static PERSONA_REQUEST_STATUS: Row = Row {
+    // This operation uses the handler’s own caller admission.
+    through: Through::PlainWrites,
     shown: Some(Shown::new(
         "Check a persona save or deletion",
         Group::Agents,
@@ -26,6 +32,8 @@ pub(super) static PERSONA_REQUEST_STATUS: Row = Row {
 };
 
 pub(super) static PERSONA_READ: Row = Row {
+    // This operation uses the handler’s own caller admission.
+    through: Through::PlainWrites,
     shown: Some(Shown::new("Read a persona version", Group::Agents, 38)),
     paired: Paired::AppAndPhone(63),
     terminal: Terminal::Served,
@@ -33,6 +41,8 @@ pub(super) static PERSONA_READ: Row = Row {
 };
 
 pub(super) static PERSONA_LIST: Row = Row {
+    // This operation uses the handler’s own caller admission.
+    through: Through::PlainWrites,
     shown: Some(Shown::new("List private personas", Group::Agents, 35)),
     paired: Paired::AppAndPhone(61),
     terminal: Terminal::Served,
@@ -40,6 +50,8 @@ pub(super) static PERSONA_LIST: Row = Row {
 };
 
 pub(super) static PERSONA_PREVIEW: Row = Row {
+    // This operation uses the handler’s own caller admission.
+    through: Through::PlainWrites,
     shown: Some(Shown::new("Preview a private persona", Group::Agents, 37)),
     paired: Paired::AppAndPhone(66),
     terminal: Terminal::Served,
@@ -47,6 +59,8 @@ pub(super) static PERSONA_PREVIEW: Row = Row {
 };
 
 pub(super) static PERSONA_PUBLISH_PREPARE: Row = Row {
+    // This operation uses the handler’s own caller admission.
+    through: Through::PlainWrites,
     terminal: Terminal::Served,
     ..mutate(prefrontal_core_module::persona_authoring::PUBLISH_PREPARE)
 };
@@ -80,6 +94,8 @@ pub(super) static PERSONA_ROLLBACK: Row = Row {
 };
 
 pub(super) static PERSONA_LIST_WATCH: Row = Row {
+    // A watch applies the gates for the read it replaces.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "Watch changes to your private personas",
         Group::Agents,

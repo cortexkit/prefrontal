@@ -28,6 +28,20 @@ pub(crate) struct Row {
     #[cfg_attr(not(test), allow(dead_code))]
     pub plain: Option<&'static str>,
     pub published: bool,
+    pub through: Through,
+}
+
+/// How far a request goes through the common management checks. A handler can
+/// still make its own caller checks; watches, for example, use the read's gates.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Through {
+    Nothing,
+    Breaker,
+    Settings,
+    PlainWrites,
+    Admission,
+    /// Includes the confirmation card, if the call requires one.
+    All,
 }
 
 pub(crate) struct Shown {
@@ -147,6 +161,7 @@ const fn query(name: &'static str) -> Row {
         terminal: Terminal::AppOnly,
         plain: None,
         published: true,
+        through: Through::All,
     }
 }
 

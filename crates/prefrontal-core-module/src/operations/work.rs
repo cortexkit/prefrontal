@@ -44,6 +44,8 @@ pub(super) static WORK_UNSETTLED: Row = Row {
 };
 
 pub(super) static WORK_GRAPH_WATCH: Row = Row {
+    // A watch applies the gates for the read it replaces.
+    through: Through::Nothing,
     shown: Some(Shown::new("Watch an agent's work", Group::Work, 1)),
     paired: Paired::AppAndPhone(108),
     delivery: Some(&WATCH),

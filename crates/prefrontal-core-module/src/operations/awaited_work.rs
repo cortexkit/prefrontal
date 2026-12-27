@@ -38,6 +38,8 @@ pub(super) static AWAITED_WORK_LIST: Row = Row {
 };
 
 pub(super) static AWAITED_WORK_APPROVALS_WATCH: Row = Row {
+    // A watch applies the gates for the read it replaces.
+    through: Through::Nothing,
     shown: Some(Shown::new("Watch waiting approvals", Group::Agents, 26)),
     paired: Paired::AppAndPhone(36),
     delivery: Some(&WATCH),

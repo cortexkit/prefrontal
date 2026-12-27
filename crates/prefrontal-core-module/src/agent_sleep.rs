@@ -8,6 +8,7 @@ use subc_protocol::{ErrorBody, Principal};
 
 use crate::{error_body_outcome, now_ms, result_outcome, CoreState, RouteContext, RouteSurface};
 
+#[cfg(test)]
 pub(super) const METHOD: &str = "agent.sleep";
 
 /// Whether the person has put the Fonso of a chat to sleep. The module that

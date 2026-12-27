@@ -111,6 +111,8 @@ pub(super) static ROOMS_LIST_FOR_USER: Row = Row {
 };
 
 pub(super) static ROOMS_WATCH_FOR_USER: Row = Row {
+    // A watch applies the gates for the read it replaces.
+    through: Through::Nothing,
     shown: Some(Shown::new("Watch your rooms for changes", Group::Rooms, 15)),
     paired: Paired::AppAndPhone(96),
     delivery: Some(&WATCH),
@@ -120,6 +122,8 @@ pub(super) static ROOMS_WATCH_FOR_USER: Row = Row {
 };
 
 pub(super) static ROOMS_POSTS_WATCH: Row = Row {
+    // A watch applies the gates for the read it replaces.
+    through: Through::Nothing,
     shown: Some(Shown::new("Watch a room for new posts", Group::Rooms, 10)),
     paired: Paired::AppAndPhone(91),
     delivery: Some(&WATCH),

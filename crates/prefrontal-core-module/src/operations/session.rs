@@ -18,6 +18,8 @@ pub(super) static SESSION_USER_COMMAND_STATUS: Row = Row {
 };
 
 pub(super) static SESSION_OPEN: Row = Row {
+    // This handler checks the app or module route itself.
+    through: Through::Nothing,
     shown: Some(Shown::new("Start a quick session", Group::QuickSessions, 0)),
     paired: Paired::AppAndPhone(102),
     terminal: Terminal::Served,
@@ -25,6 +27,8 @@ pub(super) static SESSION_OPEN: Row = Row {
 };
 
 pub(super) static SESSION_LIST: Row = Row {
+    // This handler checks the app or module route itself.
+    through: Through::Nothing,
     shown: Some(Shown::new("List quick sessions", Group::QuickSessions, 1)),
     paired: Paired::AppAndPhone(101),
     terminal: Terminal::Served,
@@ -32,6 +36,8 @@ pub(super) static SESSION_LIST: Row = Row {
 };
 
 pub(super) static SESSION_WATCH: Row = Row {
+    // This handler checks the app or module route itself.
+    through: Through::Nothing,
     shown: Some(Shown::new("Watch quick sessions", Group::QuickSessions, 2)),
     paired: Paired::AppAndPhone(106),
     delivery: Some(&WATCH),
@@ -41,6 +47,8 @@ pub(super) static SESSION_WATCH: Row = Row {
 };
 
 pub(super) static SESSION_DELETE: Row = Row {
+    // This handler checks the app or module route itself.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "Delete a quick session",
         Group::QuickSessions,
@@ -52,6 +60,8 @@ pub(super) static SESSION_DELETE: Row = Row {
 };
 
 pub(super) static SESSION_PERSONAS: Row = Row {
+    // This handler checks the app or module route itself.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "Read quick-session personas",
         Group::QuickSessions,
@@ -63,6 +73,8 @@ pub(super) static SESSION_PERSONAS: Row = Row {
 };
 
 pub(super) static CHAT_HOSTS: Row = Row {
+    // This handler checks the app or module route itself.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "List the programs that a chat can run on",
         Group::QuickSessions,
@@ -74,6 +86,8 @@ pub(super) static CHAT_HOSTS: Row = Row {
 };
 
 pub(super) static SESSION_SET_PERSONAS: Row = Row {
+    // This handler checks the app or module route itself.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "Choose quick-session personas",
         Group::QuickSessions,
@@ -85,6 +99,8 @@ pub(super) static SESSION_SET_PERSONAS: Row = Row {
 };
 
 pub(super) static SESSION_SET_MODEL: Row = Row {
+    // This handler checks the app or module route itself.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "Change a quick session's model",
         Group::QuickSessions,

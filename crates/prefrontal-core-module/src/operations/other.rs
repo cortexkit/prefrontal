@@ -170,6 +170,8 @@ pub(super) static EVENTS_GET: Row = Row {
 };
 
 pub(super) static DELIVERY_RECEIPT: Row = Row {
+    // This operation uses the handler’s own caller admission.
+    through: Through::PlainWrites,
     terminal: Terminal::Served,
     ..mutate(prefrontal_base::harness_delivery_ops::RECEIPT)
 };
@@ -223,11 +225,15 @@ pub(super) static OBSERVE_RECENT_RUNS: Row = Row {
 };
 
 pub(super) static SIDEKICK_MODULE_REQUESTS: Row = Row {
+    // This operation uses the handler’s own caller admission.
+    through: Through::PlainWrites,
     terminal: Terminal::Served,
     ..query(prefrontal_core_module::sidekick_module_stop::LIST)
 };
 
 pub(super) static SIDEKICK_MODULE_STOP: Row = Row {
+    // This operation uses the handler’s own caller admission.
+    through: Through::PlainWrites,
     terminal: Terminal::Served,
     ..mutate(prefrontal_core_module::sidekick_module_stop::STOP)
 };
@@ -300,11 +306,15 @@ pub(super) static PUSH_CONFIRMATION_ENDED: Row = Row {
 };
 
 pub(super) static PERMISSIONS_LIST: Row = Row {
+    // This operation uses the handler’s own caller admission.
+    through: Through::PlainWrites,
     terminal: Terminal::Served,
     ..query(prefrontal_core_module::module_permissions::LIST)
 };
 
 pub(super) static PERMISSIONS_REVOKE: Row = Row {
+    // This operation uses the handler’s own caller admission.
+    through: Through::PlainWrites,
     terminal: Terminal::Served,
     ..mutate(prefrontal_core_module::module_permissions::REVOKE)
 };
@@ -331,21 +341,29 @@ pub(super) static DND_CLEAR: Row = Row {
 };
 
 pub(super) static INBOX_POST: Row = Row {
+    // This operation uses the handler’s own caller admission.
+    through: Through::PlainWrites,
     terminal: Terminal::Served,
     ..mutate(cortexkit_role_agent_inbox::ops::INBOX_POST)
 };
 
 pub(super) static INBOX_WITHDRAW: Row = Row {
+    // This operation uses the handler’s own caller admission.
+    through: Through::PlainWrites,
     terminal: Terminal::Served,
     ..mutate(cortexkit_role_agent_inbox::ops::INBOX_WITHDRAW)
 };
 
 pub(super) static CHAT_DELIVER: Row = Row {
+    // Module delivery checks the sender rather than the project’s settings.
+    through: Through::Breaker,
     terminal: Terminal::Served,
     ..mutate(prefrontal_base::inbox::chat::OP)
 };
 
 pub(super) static VOICE_CALL_DELIVER: Row = Row {
+    // Module delivery checks the sender rather than the project’s settings.
+    through: Through::Breaker,
     shown: Some(Shown::new(
         "Hand over the words of a voice call",
         Group::Agents,
@@ -362,6 +380,8 @@ pub(super) static ROLE_DESCRIBE: Row = Row {
 };
 
 pub(super) static PRESENCE_DELIVERY_WATCH: Row = Row {
+    // A watch applies the gates for the read it replaces.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "Watch where alerts are delivered",
         Group::Notices,
@@ -374,6 +394,8 @@ pub(super) static PRESENCE_DELIVERY_WATCH: Row = Row {
 };
 
 pub(super) static PROJECT_REMOVAL_REVIEW: Row = Row {
+    // This handler checks the app or module route itself.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "Review a project's chats before removal",
         Group::ProjectRemoval,
@@ -385,6 +407,8 @@ pub(super) static PROJECT_REMOVAL_REVIEW: Row = Row {
 };
 
 pub(super) static PROJECT_REMOVAL_STATUS: Row = Row {
+    // This handler checks the app or module route itself.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "Show chat removal progress",
         Group::ProjectRemoval,
@@ -396,6 +420,8 @@ pub(super) static PROJECT_REMOVAL_STATUS: Row = Row {
 };
 
 pub(super) static PROJECT_REMOVAL_DELETED_CHATS: Row = Row {
+    // This handler checks the app or module route itself.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "Read deleted project chats",
         Group::ProjectRemoval,
@@ -406,6 +432,8 @@ pub(super) static PROJECT_REMOVAL_DELETED_CHATS: Row = Row {
 };
 
 pub(super) static QUICK_SESSION_FOLDER: Row = Row {
+    // This handler checks the app or module route itself.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "Read a quick session's folder",
         Group::QuickSessions,

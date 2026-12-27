@@ -9,10 +9,6 @@ use prefrontal_base::{
 use serde_json::Value;
 use subc_client_rs::RequestCtx;
 
-pub(super) fn handles(method: &str) -> bool {
-    method == folder_browse::OP || operator_file::handles(method)
-}
-
 pub(super) async fn dispatch(
     ctx: &RequestCtx,
     method: String,

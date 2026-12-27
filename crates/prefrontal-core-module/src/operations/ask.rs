@@ -49,6 +49,8 @@ pub(super) static ASK_PERSIST_ANSWER: Row = Row {
 };
 
 pub(super) static ASK_KEEP_FOR_LATER: Row = Row {
+    // Keeping a question for later does not require a confirmation card.
+    through: Through::Admission,
     shown: Some(Shown::new("Keep a question for later", Group::Questions, 2)),
     paired: Paired::AppAndPhone(23),
     terminal: Terminal::Served,
@@ -68,6 +70,8 @@ pub(super) static ASK_RESOLVE_USER_ASK_CHECKED: Row = Row {
 };
 
 pub(super) static ASK_WATCH_PENDING_FOR_USER: Row = Row {
+    // A watch applies the gates for the read it replaces.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "Watch questions waiting for you",
         Group::Questions,

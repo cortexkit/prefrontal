@@ -42,7 +42,15 @@ pub(super) fn head_module_reader(route: Option<&RouteContext>) -> Option<&RouteC
 
 pub(super) fn admits_delegation(route: Option<&RouteContext>, method: &str) -> bool {
     module_caller(route, method).is_some()
-        || (super::dispatch::artifact_range::handles(method) && head_module_reader(route).is_some())
+        || (is_range_read(method) && head_module_reader(route).is_some())
+}
+
+pub(super) fn is_range_read(method: &str) -> bool {
+    use crate::operations::Op;
+    matches!(
+        Op::from_name(method),
+        Some(Op::ArtifactStat | Op::ArtifactReadRange)
+    )
 }
 
 pub(super) fn dispatch(

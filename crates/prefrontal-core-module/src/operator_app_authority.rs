@@ -24,7 +24,7 @@ pub(crate) fn paired_phone_caller(route: Option<&RouteContext>) -> bool {
 /// The method of a paired phone's attachment read, so its refusal can be logged.
 pub(crate) fn phone_attachment_read(route: Option<&RouteContext>, method: &str) -> Option<String> {
     (paired_phone_caller(route)
-        && (super::dispatch::artifact_range::handles(method) || method == "ask.attachment_content"))
+        && (super::artifact_routes::is_range_read(method) || method == "ask.attachment_content"))
         .then(|| method.to_owned())
 }
 

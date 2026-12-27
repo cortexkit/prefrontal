@@ -1,0 +1,291 @@
+//! Select a handler for a known, admitted management operation.
+
+use super::*;
+use phone_watch::WatchOp;
+use prefrontal_base::heap_future::heap_future;
+use runner_heads::Action;
+use store::StoreOp;
+
+pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
+    use Op::*;
+    match op {
+        // App-specific admission and watches.
+        ProjectRemovalReview | ProjectRemovalStatus | ProjectRemovalDeletedChats => {
+            heap_future(|| app_operation::project_removal(request)).await
+        }
+        SessionOpen | SessionList | SessionWatch | SessionDelete | SessionPersonas
+        | SessionSetPersonas | SessionSetModel => {
+            heap_future(|| app_operation::quick_session(request)).await
+        }
+        QuickSessionFolder => heap_future(|| app_operation::quick_session_folder(request)).await,
+        ChatHosts => heap_future(|| app_operation::chat_hosts(request)).await,
+        AgentChatSwitches => heap_future(|| app_operation::chat_switches(request)).await,
+        AgentSleep => heap_future(|| app_operation::sleep(request)).await,
+        AgentPersonWrote => heap_future(|| app_operation::person_wrote(request)).await,
+        WorkerControl | WorkerControlState => {
+            heap_future(|| app_operation::worker_control(request)).await
+        }
+        AgentSwitchHarness | AgentSwitchHarnessCancel | AgentSwitchStatus | AgentSwitchTargets => {
+            heap_future(|| app_operation::harness_switch(request)).await
+        }
+        AgentConfiguration | AgentConfigure => {
+            heap_future(|| app_operation::agent_configuration(request)).await
+        }
+        AskWatchPendingForUser => {
+            heap_future(|| app_operation::watch(request, WatchOp::PendingAsks)).await
+        }
+        FleetStatusWatch => {
+            heap_future(|| app_operation::watch(request, WatchOp::FleetStatus)).await
+        }
+        AwaitedWorkApprovalsWatch => {
+            heap_future(|| app_operation::watch(request, WatchOp::AwaitedWorkApprovals)).await
+        }
+        AgentSwitchStatusWatch => {
+            heap_future(|| app_operation::watch(request, WatchOp::HarnessSwitch)).await
+        }
+        AgentConfigurationWatch => {
+            heap_future(|| app_operation::watch(request, WatchOp::AgentConfiguration)).await
+        }
+        BoardVersionsWatch => {
+            heap_future(|| app_operation::watch(request, WatchOp::BoardVersions)).await
+        }
+        RoomsWatchForUser => heap_future(|| app_operation::watch(request, WatchOp::RoomList)).await,
+        RoomsPostsWatch => heap_future(|| app_operation::watch(request, WatchOp::RoomPosts)).await,
+        NoticeWatch => heap_future(|| app_operation::watch(request, WatchOp::Notices)).await,
+        WorkGraphWatch => heap_future(|| app_operation::watch(request, WatchOp::WorkGraph)).await,
+        ArtifactListForUserWatch => {
+            heap_future(|| app_operation::watch(request, WatchOp::ArtifactList)).await
+        }
+        ReviewListForUserWatch => {
+            heap_future(|| app_operation::watch(request, WatchOp::ReviewList)).await
+        }
+        PersonaListWatch => {
+            heap_future(|| app_operation::watch(request, WatchOp::PersonaList)).await
+        }
+        PresenceDeliveryWatch => {
+            heap_future(|| app_operation::watch(request, WatchOp::PresenceDelivery)).await
+        }
+
+        // Module and flow calls.
+        NoticePost | NoticeResolve => heap_future(|| module_services::module_notice(request)).await,
+        PermissionsList | PermissionsRevoke => {
+            heap_future(|| module_services::permissions(request)).await
+        }
+        SidekickModuleRequests | SidekickModuleStop => {
+            heap_future(|| module_services::sidekick_stop(request)).await
+        }
+        DeliveryReceipt => heap_future(|| module_services::harness_delivery(request)).await,
+        InboxPost | InboxWithdraw => heap_future(|| module_services::inbox(request)).await,
+        CodemodeRunScopeOpen | CodemodeRunScopeClose => {
+            heap_future(|| module_services::codemode_scope(request)).await
+        }
+        PersonaWorkspaceDocument => {
+            heap_future(|| module_services::workspace_document(request)).await
+        }
+        SessionNotice => heap_future(|| module_services::session_notice(request)).await,
+        EventsGet => heap_future(|| module_services::events(request)).await,
+        SinkDigest | SinkStatus | SinkNoticeSend | SinkNoticeResolve | SinkBoard | SinkRoomPost
+        | SinkWaitResolve | BoardRead | BoardWaitsOnMe | BoardReportsCheckIn | WorkUnsettled => {
+            heap_future(|| module_services::flow_sink(request)).await
+        }
+        ChatDeliver => heap_future(|| module_services::chat(request)).await,
+        VoiceCallDeliver => heap_future(|| module_services::voice_call(request)).await,
+
+        // Runner head control and delegated readers.
+        RunnerHeadAttach => heap_future(|| runner_heads::attach(request)).await,
+        RunnerHeadAdopt => heap_future(|| runner_heads::operator(request, Action::Adopt)).await,
+        RunnerHeadPrepare => heap_future(|| runner_heads::operator(request, Action::Prepare)).await,
+        RunnerHeadStart => heap_future(|| runner_heads::operator(request, Action::Start)).await,
+        RunnerHeadFreshSession => {
+            heap_future(|| runner_heads::operator(request, Action::FreshSession)).await
+        }
+        RunnerHeadImportHistory => {
+            heap_future(|| runner_heads::operator(request, Action::ImportHistory)).await
+        }
+        RunnerHeadInstallView => {
+            heap_future(|| runner_heads::operator(request, Action::InstallView)).await
+        }
+        RunnerHeadRelease => heap_future(|| runner_heads::operator(request, Action::Release)).await,
+        RunnerHeadRefetchAll => {
+            heap_future(|| runner_heads::operator(request, Action::RefetchAll)).await
+        }
+        RunnerHeadStatus => heap_future(|| runner_heads::operator(request, Action::Status)).await,
+        HeadReaderGrant | HeadReaderEnd | HeadReaderList | HeadReaderBoard => {
+            heap_future(|| runner_heads::head_reader(request)).await
+        }
+        RunnerHeadSetModel | RunnerHeadFlush | RunnerHeadPendingChanges | AgentSetPersona => {
+            heap_future(|| runner_heads::maintenance(request)).await
+        }
+        RunnerHeadRefresh => heap_future(|| runner_heads::refresh(request)).await,
+
+        // User-facing and authorship operations.
+        AgentHire => heap_future(|| people::agent_hire(request)).await,
+        PersonaSave
+        | PersonaDelete
+        | PersonaRequestStatus
+        | PersonaRead
+        | PersonaList
+        | PersonaPreview
+        | PersonaPublishPrepare => heap_future(|| people::persona_authoring(request)).await,
+        AgentSetSupervisor => heap_future(|| people::agent_supervisor(request)).await,
+        AgentSetPurpose => heap_future(|| people::agent_purpose(request)).await,
+        AskKeepForLater => heap_future(|| people::keep_for_later(request)).await,
+        PushSenderKeys | PushSenderKeyAck => heap_future(|| people::push_auth(request)).await,
+        #[cfg(feature = "heap-profile")]
+        DebugHeapProfile => heap_future(|| people::heap_profile(request)).await,
+        DiagnosticsMemory => heap_future(|| people::memory_report(request)).await,
+        DndSet | DndClear => heap_future(|| people::dnd(request)).await,
+        OperatorFileStatus
+        | OperatorFileRead
+        | OperatorFileReadRange
+        | OperatorDirList
+        | FolderBrowse => heap_future(|| people::disk(request)).await,
+        ArtifactListForUser | ReviewListForUser => {
+            heap_future(|| people::content_lists(request)).await
+        }
+        ReviewCreate | ReviewRound | ReviewRespond | ReviewSetState | ReviewGet | ReviewList
+        | ReviewWatch | ReviewDiff => heap_future(|| people::reviews(request)).await,
+
+        // Operations served by the running manager.
+        LlmOneshot => heap_future(|| runtime::oneshot(request)).await,
+        PersonaFlowsList | PersonaFlowsOverride => {
+            heap_future(|| runtime::persona_flows(request)).await
+        }
+        PersonaRender | PersonaCheck | PersonaActiveRevision | PersonaFlush | PersonaRollback => {
+            heap_future(|| runtime::persona(request)).await
+        }
+        AgentFacts => heap_future(|| runtime::agent_facts(request)).await,
+        AwaitedWorkApprovals => heap_future(|| runtime::approvals(request)).await,
+        FleetStatus => heap_future(|| runtime::fleet(request)).await,
+        AgentCreate
+        | AgentResolve
+        | AgentResolveName
+        | AgentList
+        | AgentAvatarRead
+        | AgentPeerRoster
+        | AgentDeliver
+        | AgentRename
+        | AgentUpdateTag
+        | AgentSetLabels
+        | AgentSetAvatar
+        | AgentSetGithubIdentity
+        | AgentGithubIdentity
+        | AgentDispose
+        | AgentMerge
+        | AgentImport => heap_future(|| runtime::registry(request)).await,
+        WakeCreate => heap_future(|| runtime::wake(request)).await,
+        PolicyResolve | PolicySet | PolicyList => heap_future(|| runtime::policy(request)).await,
+        ProjectResolve => heap_future(|| runtime::project_resolve(request)).await,
+        WindowCheck => heap_future(|| runtime::window_check(request)).await,
+        PageBundle => heap_future(|| runtime::page_bundle(request)).await,
+        SessionUserCommand | SessionUserCommandStatus => {
+            heap_future(|| runtime::user_command(request)).await
+        }
+        HarnessCapabilities
+        | WorkStatus
+        | DiagnosticsWritesCensus
+        | DiagnosticsFindings
+        | AgentDetails
+        | WorkerRoles
+        | AgentOpenWork
+        | WorkRow
+        | AgentPersonaChoices
+        | AttributionRead
+        | WorkerDescribe
+        | ScopeDescribeAgent
+        | WorkGraph
+        | WorkScoreReport
+        | PeerThread
+        | PresenceDeliveryGet
+        | RunnerHeadLocate
+        | StoreVacuum
+        | ObserveRecentRuns
+        | WorkSettle
+        | WorkRestamp
+        | WorkRescore
+        | WorkIntegrate
+        | WorkListScoped
+        | WorkRenderScopedList
+        | WorkRenderShow
+        | WorkRenderValue
+        | WorkResolveAlias
+        | WorkShowComposite
+        | WorkUnblock => heap_future(|| runtime::manager(request)).await,
+        ManagerLaunch
+        | ManagerDiscard
+        | ManagerCancel
+        | ManagerResume
+        | ManagerAdoptOperatorLaunch
+        | ManagerGetTask
+        | ManagerListTasksForParent
+        | ManagerPause
+        | ManagerPrompt
+        | ManagerRetryQueuedLaunch
+        | AthenaListConsults
+        | AthenaCancel
+        | AthenaPause
+        | AthenaResume
+        | AthenaCancelView
+        | AthenaConsult
+        | AthenaGetConsult
+        | AthenaRenderView => heap_future(|| runtime::manager(request)).await,
+        #[cfg(feature = "test-support")]
+        ManagerStatus | ManagerTaskState | ManagerGateEval | ManagerRunSweep
+        | ManagerRunInboxPass | ManagerForceState | ManagerGetIntent => {
+            heap_future(|| runtime::manager(request)).await
+        }
+
+        // Store-backed operations and compatibility paths.
+        RoomsCreate | RoomsInvite | RoomsJoin | RoomsLeave | RoomsRemove | RoomsPost
+        | RoomsSignal | RoomsAdjourn | RoomsAck | RoomsMarkRead | RoomsRepair
+        | RoomsDismissRejected | RoomsRead | RoomsReadForUser | RoomsList | RoomsListForUser => {
+            heap_future(|| store::rooms(request)).await
+        }
+        BoardState | BoardVersions => heap_future(|| store::board_read(request)).await,
+        ArtifactStat | ArtifactReadRange => heap_future(|| store::artifact_range(request)).await,
+        AttachmentBegin | AttachmentAppend | AttachmentStatus | AttachmentCommit => {
+            heap_future(|| store::serve(request, StoreOp::Upload)).await
+        }
+        PeerEnqueueMessage => heap_future(|| store::serve(request, StoreOp::Peer)).await,
+        BoardUpdate => heap_future(|| store::serve(request, StoreOp::BoardUpdate)).await,
+        WorkCreate
+        | WorkExecutions
+        | ArtifactCreate
+        | ArtifactAppend
+        | ArtifactSeal
+        | ArtifactRead
+        | ArtifactGet
+        | AskRecord
+        | AskGet
+        | AskAttachmentContent
+        | AskRequestClarification
+        | AskListPendingForUser
+        | AskPersistAnswer
+        | AskResolveUserAsk
+        | AskResolveUserAskChecked
+        | NoticeList
+        | NoticeRead
+        | NoticeDismiss
+        | NoticeMute
+        | NoticeUnmute
+        | BoardPost
+        | BoardRetire
+        | BoardRegisterPrimary
+        | BoardRender
+        | RoleDescribe => heap_future(|| store::serve(request, StoreOp::Compatibility)).await,
+        AwaitedWorkOpen | AwaitedWorkFinish | AwaitedWorkProgress | AwaitedWorkCancel
+        | AwaitedWorkSync | AwaitedWorkList | WorkerEscapeRequest | WorkerEscapeWait
+        | WorkerEscapeCancel => heap_future(|| store::serve(request, StoreOp::Compatibility)).await,
+        PushConfirmationWaiting
+        | PushConfirmationEnded
+        | SessionDescribe
+        | ImportStart
+        | ImportStatus
+        | ImportList
+        | ImportWatch
+        | ImportRetry
+        | FleetBoardItem
+        | FleetWaitsOn
+        | FleetWorkspaceRead => heap_future(|| store::serve(request, StoreOp::Compatibility)).await,
+    }
+}

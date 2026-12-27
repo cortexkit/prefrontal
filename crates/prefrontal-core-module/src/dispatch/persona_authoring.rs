@@ -1,6 +1,8 @@
+#[cfg(test)]
+use prefrontal_core_module::persona_authoring::{DELETE, LIST, READ, REQUEST_STATUS, SAVE};
 use prefrontal_core_module::{
     manager_runtime::ManagerRuntime,
-    persona_authoring::{DELETE, LIST, PREVIEW, PUBLISH_PREPARE, READ, REQUEST_STATUS, SAVE},
+    persona_authoring::{PREVIEW, PUBLISH_PREPARE},
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -12,13 +14,6 @@ use crate::{
 
 #[cfg(test)]
 mod samples;
-
-pub(crate) fn handles(method: &str) -> bool {
-    matches!(
-        method,
-        SAVE | DELETE | REQUEST_STATUS | READ | LIST | PREVIEW | PUBLISH_PREPARE
-    )
-}
 
 pub(crate) fn admit(route: Option<&RouteContext>) -> Result<(), HandlerOutcome> {
     if operator_route(route) {

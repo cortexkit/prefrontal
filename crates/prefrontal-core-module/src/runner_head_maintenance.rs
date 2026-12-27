@@ -7,13 +7,6 @@ use prefrontal_core_module::runner_head::{OP_FLUSH, OP_PENDING_CHANGES, OP_SET_M
 use serde_json::Value;
 use subc_protocol::ErrorBody;
 
-pub(super) fn handles(method: &str) -> bool {
-    matches!(
-        method,
-        OP_SET_MODEL | OP_FLUSH | OP_PENDING_CHANGES | OP_SET_PERSONA
-    )
-}
-
 /// Who calls on a route, by what the daemon attested at its bind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Caller<'a> {

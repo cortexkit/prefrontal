@@ -5,14 +5,9 @@ use subc_protocol::{scope::ScopeKind, ErrorBody, Principal};
 
 pub const LIST: &str = "sidekick.module_requests";
 pub const STOP: &str = "sidekick.module_stop";
-const OPERATIONS: [&str; 2] = [LIST, STOP];
 
 pub(crate) const STOPPED_SECTION: &str = "This task was stopped before it finished, so it has no answer. Don't start it again unless you're asked to.";
 pub(crate) const STOPPED_ERROR: &str = "sidekick_stopped: The module that started this session stopped every unfinished task, and none had an answer. Don't start them again unless you're asked to.";
-
-pub fn handles(method: &str) -> bool {
-    OPERATIONS.contains(&method)
-}
 
 pub struct ManagementCarrier<'a> {
     pub principal: Option<&'a Principal>,

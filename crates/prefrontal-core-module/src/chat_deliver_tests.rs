@@ -490,7 +490,6 @@ fn chat_deliver_is_advertised_as_a_module_mutation_not_an_app_operation() {
             .kind,
         ManagementOperationKind::Mutate
     );
-    assert!(app_operation::AppOperation::from_method(OP).is_none());
 }
 
 #[path = "chat_deliver_external_tests.rs"]

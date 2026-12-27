@@ -145,10 +145,10 @@ mod write_ledger_pass;
 // attached skills using the library's established precedence rules. These
 // root-level imports keep library-owned dispatch modules available through this
 // binary's module tree.
-use prefrontal_core_module::entorhinal_residence_delivery;
-use prefrontal_core_module::{agent_registry_ops, knowhow};
+use prefrontal_core_module::{agent_registry_ops, entorhinal_residence_delivery, knowhow};
 mod knowhow_search_runtime;
 use knowhow_search_runtime::handle_knowhow_tool_call;
+#[path = "management_request/app_operation.rs"]
 mod app_operation;
 mod harness_switch_app;
 #[path = "import_run/app/mod.rs"]

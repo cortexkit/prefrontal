@@ -1,6 +1,8 @@
 use super::*;
 
 pub(super) static AGENT_HIRE: Row = Row {
+    // This operation uses the handler’s own caller admission.
+    through: Through::PlainWrites,
     shown: Some(Shown::new("Hire an agent", Group::Agents, 4)),
     paired: Paired::AppAndPhone(4),
     terminal: Terminal::Served,
@@ -8,6 +10,8 @@ pub(super) static AGENT_HIRE: Row = Row {
 };
 
 pub(super) static AGENT_SET_PURPOSE: Row = Row {
+    // This operation uses the handler’s own caller admission.
+    through: Through::PlainWrites,
     shown: Some(Shown::new("Change an agent's purpose", Group::Agents, 8)),
     paired: Paired::App(8),
     terminal: Terminal::Served,
@@ -15,6 +19,8 @@ pub(super) static AGENT_SET_PURPOSE: Row = Row {
 };
 
 pub(super) static AGENT_SET_SUPERVISOR: Row = Row {
+    // This operation uses the handler’s own caller admission.
+    through: Through::PlainWrites,
     shown: Some(Shown::new(
         "Change who a Fonso reports to",
         Group::Agents,
@@ -155,6 +161,8 @@ pub(super) static AGENT_FACTS: Row = Row {
 };
 
 pub(super) static AGENT_SWITCH_STATUS_WATCH: Row = Row {
+    // A watch applies the gates for the read it replaces.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "Watch an agent's harness move",
         Group::Agents,
@@ -168,6 +176,8 @@ pub(super) static AGENT_SWITCH_STATUS_WATCH: Row = Row {
 };
 
 pub(super) static AGENT_CONFIGURATION_WATCH: Row = Row {
+    // A watch applies the gates for the read it replaces.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "Watch an agent's configuration",
         Group::Agents,
@@ -181,6 +191,8 @@ pub(super) static AGENT_CONFIGURATION_WATCH: Row = Row {
 };
 
 pub(super) static AGENT_CONFIGURATION: Row = Row {
+    // After the breaker, this handler checks the app or module route itself.
+    through: Through::Breaker,
     shown: Some(Shown::new(
         "Show an agent's configuration",
         Group::Agents,
@@ -192,6 +204,8 @@ pub(super) static AGENT_CONFIGURATION: Row = Row {
 };
 
 pub(super) static AGENT_CONFIGURE: Row = Row {
+    // After the breaker, this handler checks the app or module route itself.
+    through: Through::Breaker,
     shown: Some(Shown::new(
         "Change an agent's configuration",
         Group::Agents,
@@ -203,6 +217,8 @@ pub(super) static AGENT_CONFIGURE: Row = Row {
 };
 
 pub(super) static AGENT_CHAT_SWITCHES: Row = Row {
+    // This handler checks the app or module route itself.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "Read a Fonso's changes of harness",
         Group::Agents,
@@ -213,12 +229,16 @@ pub(super) static AGENT_CHAT_SWITCHES: Row = Row {
 };
 
 pub(super) static AGENT_SLEEP: Row = Row {
+    // This handler checks the app or module route itself.
+    through: Through::Nothing,
     shown: Some(Shown::new("Ask whether a Fonso sleeps", Group::Agents, 11)),
     terminal: Terminal::Served,
     ..query("agent.sleep")
 };
 
 pub(super) static AGENT_PERSON_WROTE: Row = Row {
+    // This handler checks the app or module route itself.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "Wake a Fonso the person wrote to",
         Group::Agents,
@@ -229,6 +249,8 @@ pub(super) static AGENT_PERSON_WROTE: Row = Row {
 };
 
 pub(super) static AGENT_SWITCH_HARNESS: Row = Row {
+    // This handler checks the app or module route itself.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "Move an agent to another harness",
         Group::Agents,
@@ -240,6 +262,8 @@ pub(super) static AGENT_SWITCH_HARNESS: Row = Row {
 };
 
 pub(super) static AGENT_SWITCH_HARNESS_CANCEL: Row = Row {
+    // This handler checks the app or module route itself.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "Stop moving an agent to another harness",
         Group::Agents,
@@ -251,6 +275,8 @@ pub(super) static AGENT_SWITCH_HARNESS_CANCEL: Row = Row {
 };
 
 pub(super) static AGENT_SWITCH_STATUS: Row = Row {
+    // This handler checks the app or module route itself.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "Show an agent's harness move",
         Group::Agents,
@@ -262,6 +288,8 @@ pub(super) static AGENT_SWITCH_STATUS: Row = Row {
 };
 
 pub(super) static AGENT_SWITCH_TARGETS: Row = Row {
+    // This handler checks the app or module route itself.
+    through: Through::Nothing,
     shown: Some(Shown::new(
         "List harnesses an agent can move to",
         Group::Agents,

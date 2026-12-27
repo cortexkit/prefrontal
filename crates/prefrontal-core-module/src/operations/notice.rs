@@ -30,11 +30,21 @@ pub(super) static NOTICE_UNMUTE: Row = Row {
     ..mutate("notice.unmute")
 };
 
-pub(super) static NOTICE_POST: Row = mutate(prefrontal_base::module_notice::POST);
+pub(super) static NOTICE_POST: Row = Row {
+    // This operation uses the handler’s own caller admission.
+    through: Through::PlainWrites,
+    ..mutate(prefrontal_base::module_notice::POST)
+};
 
-pub(super) static NOTICE_RESOLVE: Row = mutate(prefrontal_base::module_notice::RESOLVE);
+pub(super) static NOTICE_RESOLVE: Row = Row {
+    // This operation uses the handler’s own caller admission.
+    through: Through::PlainWrites,
+    ..mutate(prefrontal_base::module_notice::RESOLVE)
+};
 
 pub(super) static NOTICE_WATCH: Row = Row {
+    // A watch applies the gates for the read it replaces.
+    through: Through::Nothing,
     shown: Some(Shown::new("Watch for new notices", Group::Notices, 5)),
     paired: Paired::AppAndPhone(53),
     delivery: Some(&WATCH),

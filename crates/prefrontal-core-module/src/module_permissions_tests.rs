@@ -650,7 +650,6 @@ fn only_approvals_reads_and_removes_permissions() {
         module_id: "basal".into(),
     };
     for method in [LIST, REVOKE] {
-        assert!(handles(method));
         for caller in [None, Some(&Principal::Direct), Some(&other)] {
             let refusal = runtime
                 .dispatch_permissions(caller, method, &json!({"id":"x"}))

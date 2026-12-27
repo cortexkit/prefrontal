@@ -640,10 +640,6 @@ pub(crate) fn waits_for_module(error: &ErrorBody) -> bool {
         })
 }
 
-pub fn handles(method: &str) -> bool {
-    matches!(method, LIST | REVOKE)
-}
-
 impl ManagerRuntime {
     /// Serve the Permissions page. Approvals checks who asks before it passes
     /// anything on, so only Approvals itself is served.

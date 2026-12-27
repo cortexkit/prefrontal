@@ -8,6 +8,7 @@ use subc_protocol::{ErrorBody, Principal};
 
 use crate::{error_body_outcome, result_outcome, CoreState, RouteContext};
 
+#[cfg(test)]
 pub(super) const METHOD: &str = "quick_session.folder";
 
 pub(super) async fn serve(

@@ -59,6 +59,8 @@ pub(super) static BOARD_REPORTS_CHECK_IN: Row = Row {
 };
 
 pub(super) static BOARD_VERSIONS_WATCH: Row = Row {
+    // A watch applies the gates for the read it replaces.
+    through: Through::Nothing,
     shown: Some(Shown::new("Watch boards for changes", Group::Boards, 2)),
     paired: Paired::AppAndPhone(39),
     delivery: Some(&WATCH),

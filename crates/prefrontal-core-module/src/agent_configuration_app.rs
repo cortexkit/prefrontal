@@ -3,11 +3,7 @@ use serde_json::{json, Value};
 
 use crate::{error_body_outcome, result_outcome, HandlerOutcome, RouteContext, RouteSurface};
 
-use agent_configuration::{refusal, ReadTarget, CONFIGURE, READ};
-
-pub(super) fn handles(method: &str) -> bool {
-    matches!(method, READ | CONFIGURE)
-}
+use agent_configuration::{refusal, ReadTarget, READ};
 
 pub(crate) fn admitted(route: Option<&RouteContext>) -> bool {
     use crate::operator_app_authority::operator_app;

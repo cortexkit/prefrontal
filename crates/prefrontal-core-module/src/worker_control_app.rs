@@ -11,11 +11,8 @@ use crate::{
 };
 
 const CONTROL: &str = "worker.control";
+#[cfg(test)]
 const CONTROL_STATE: &str = "worker.control_state";
-
-pub(super) fn handles(method: &str) -> bool {
-    matches!(method, CONTROL | CONTROL_STATE)
-}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -6,6 +6,7 @@ use subc_protocol::{ErrorBody, Principal};
 
 use crate::{error_body_outcome, now_ms, result_outcome, CoreState, RouteContext};
 
+#[cfg(test)]
 pub(super) const METHOD: &str = "agent.person_wrote";
 
 /// Only Chat Views (`reserved:occipital`) may report a person's message, on its

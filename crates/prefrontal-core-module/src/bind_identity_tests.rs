@@ -3891,7 +3891,7 @@ async fn broca_worker_tool_route_with_runner_harness_passes_the_session_gate() {
     assert_eq!(refused.code, "session_scope_mismatch", "{refused:?}");
 }
 
-async fn worker_session_gate_fixture() -> (CoreHandler, RouteContext, String) {
+pub(super) async fn worker_session_gate_fixture() -> (CoreHandler, RouteContext, String) {
     use subc_protocol::scope::ScopeStamp;
 
     let (handler, head_route) = session_state_fixture("opencode", true).await;

@@ -32,6 +32,8 @@ pub(super) static WORKER_ESCAPE_CANCEL: Row = Row {
 };
 
 pub(super) static WORKER_CONTROL: Row = Row {
+    // After the breaker, this handler checks the app or module route itself.
+    through: Through::Breaker,
     shown: Some(Shown::new(
         "Pause, resume or cancel a worker",
         Group::Agents,
@@ -43,6 +45,8 @@ pub(super) static WORKER_CONTROL: Row = Row {
 };
 
 pub(super) static WORKER_CONTROL_STATE: Row = Row {
+    // After the breaker, this handler checks the app or module route itself.
+    through: Through::Breaker,
     shown: Some(Shown::new(
         "What can be done with a worker now",
         Group::Agents,

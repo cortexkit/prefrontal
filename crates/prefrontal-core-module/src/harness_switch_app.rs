@@ -240,10 +240,6 @@ pub(crate) fn admit(route: Option<&RouteContext>) -> Reply<()> {
     }
 }
 
-pub(crate) fn handles(method: &str) -> bool {
-    matches!(method, START | CANCEL | STATUS | TARGETS)
-}
-
 pub(super) fn drivers(state: &CoreState) -> &prefrontal_base::harness_move::DriverRegistry {
     state
         .harness_switch_drivers
