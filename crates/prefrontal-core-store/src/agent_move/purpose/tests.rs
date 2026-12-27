@@ -20,7 +20,7 @@ fn a_purpose_the_package_leaves_out_does_not_come_back_from_the_old_row() {
         let source = first_computer();
         source.sql(identity);
         let (mut header, frames) = source.export(FIRST_CUT);
-        assert_eq!(header.format, format);
+        header.format = format.into();
         assert!(!header.counts.contains_key("agent_purpose"));
 
         let arrives = |header: &MoveHeader| {

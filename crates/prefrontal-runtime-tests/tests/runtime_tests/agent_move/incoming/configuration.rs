@@ -107,7 +107,7 @@ async fn configuration_and_keep_for_later_round_trip_in_format_three() {
     let expected = a.store.agent_configuration(AGENT).unwrap().unwrap();
     let expected_json = item_json(&a);
     let (header, door) = export(&a, CUT).await;
-    assert_eq!(header.format, "prefrontal-agent/3");
+    assert_eq!(header.format, "prefrontal-agent/4");
     for (table, count) in CONFIGURATION_TABLES.into_iter().zip([1, 2, 4]) {
         assert_eq!(header.counts[table], count, "{table}");
     }
@@ -259,7 +259,7 @@ async fn moved_skill_save_replays_only_the_original_batch() {
 async fn configuration_and_keep_for_later_are_omitted_from_format_two() {
     let (a, b) = two_stores();
     seed(&a);
-    a.freeze_v2();
+    a.freeze_in("prefrontal-agent/2");
     let (header, door) = export(&a, CUT).await;
     assert_eq!(header.format, "prefrontal-agent/2");
     for table in CONFIGURATION_TABLES.into_iter().chain(ASK_KEEP_TABLES) {

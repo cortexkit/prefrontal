@@ -271,14 +271,16 @@ async fn restore_starts_fresh_only_for_an_erased_or_released_runner_session() {
 #[tokio::test]
 async fn restore_installs_on_another_computer_using_the_verified_source_cut() {
     let (origin, destination) = super::incoming::two_stores();
-    restore_on_another_computer(origin, destination, "prefrontal-agent/3").await;
+    restore_on_another_computer(origin, destination, "prefrontal-agent/4").await;
 }
 
 #[tokio::test]
-async fn restore_installs_a_format_two_archive() {
-    let (origin, destination) = super::incoming::two_stores();
-    origin.freeze_v2();
-    restore_on_another_computer(origin, destination, "prefrontal-agent/2").await;
+async fn restore_installs_an_archive_of_an_older_format() {
+    for format in ["prefrontal-agent/2", "prefrontal-agent/3"] {
+        let (origin, destination) = super::incoming::two_stores();
+        origin.freeze_in(format);
+        restore_on_another_computer(origin, destination, format).await;
+    }
 }
 
 async fn restore_on_another_computer(origin: Rig, destination: Rig, format: &str) {
@@ -325,7 +327,7 @@ async fn local_persona_is_carried_through_archive_restore() {
         super::incoming::local_persona::seed(&origin, AGENT, "origin-workspace", "Archive prompt");
     destination.sql("INSERT INTO agent_placement(project_id,workspace_id,roots_json) VALUES ('project-head','archive-target','[]')");
     let (header, door) = export(&origin, CUT).await;
-    assert_eq!(header.format, "prefrontal-agent/3");
+    assert_eq!(header.format, "prefrontal-agent/4");
     archived(&origin);
     release(&origin, &door).await;
     door.restore(OTHER_CUT, Some(CUT));

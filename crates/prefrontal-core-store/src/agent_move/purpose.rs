@@ -24,8 +24,8 @@ pub(super) fn clear_left_out(tx: &Transaction<'_>, header: &MoveHeader) -> rusql
 }
 
 /// Versions from before format 4 wrote format 3 and dropped the purpose without a
-/// word. Later ones write format 3 only for a Fonso without a purpose, and always
-/// say how far it had read its rooms.
+/// word. Those up to 0.1.4 wrote format 3 only for a Fonso without a purpose, and
+/// always said how far it had read its rooms.
 fn source_knew_purposes(header: &MoveHeader) -> bool {
     header.format == FORMAT_V4 || header.format == FORMAT_V3 && header.rooms_told.is_some()
 }

@@ -461,7 +461,7 @@ async fn accepted_peer_delivery_replays_its_original_receipt_after_a_move() {
 async fn incoming_accepts_legacy_agent_move_format() {
     let (a, b) = two_stores();
     configuration::seed(&a);
-    a.freeze_v2();
+    a.freeze_in("prefrontal-agent/2");
     let (header, door) = export(&a, CUT).await;
     assert_eq!(header.format, "prefrontal-agent/2");
     let hex = |format: &str| {

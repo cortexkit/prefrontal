@@ -53,7 +53,7 @@ async fn move_import_preserves_private_bytes_and_uses_destination_lineage() {
         };
 
         let (header, door) = export(&source, CUT).await;
-        assert_eq!(header.format, "prefrontal-agent/3");
+        assert_eq!(header.format, "prefrontal-agent/4");
         assert_eq!(header.counts["agent_local_persona"], 1);
         let receiver = Receiver::new(&target);
         receive(&target, &door, &receiver, "agent_data.import", CUT)
@@ -121,12 +121,12 @@ pub(in super::super) fn seed(
 }
 
 #[tokio::test]
-async fn local_persona_moves_as_v3_and_preserves_a_same_name_package() {
+async fn local_persona_moves_and_preserves_a_same_name_package() {
     let (a, b) = two_stores();
     let moving = seed(&a, AGENT, "origin-workspace", "Prompt from origin");
     let preexisting = seed(&b, "other", "target-workspace", "Prompt from target");
     let (header, door) = export(&a, CUT).await;
-    assert_eq!(header.format, "prefrontal-agent/3");
+    assert_eq!(header.format, "prefrontal-agent/4");
     assert_eq!(header.counts["agent_local_persona"], 1);
 
     let receiver = Receiver::new(&b);

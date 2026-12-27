@@ -14,7 +14,7 @@
             "prefrontal-agent/4"
           ],
           "writes": {
-            "agent": "prefrontal-agent/3"
+            "agent": "prefrontal-agent/4"
           }
         },
         "ref_kinds": [
@@ -170,9 +170,9 @@
         "external": [],
         "items": [
           {
-            "digest": "db015ffc08996a8c1ca52296b4aa78a1872e77fb890930d0e93a3be540dae761",
+            "digest": "722df7d41cb7f2624104683ee94b35afc1ab32450e1d8e72b995ba548d31bd8b",
             "endOffset": 2261,
-            "format": "prefrontal-agent/3",
+            "format": "prefrontal-agent/4",
             "frozen": true,
             "ref": "head",
             "ref_kind": "agent",
@@ -243,9 +243,9 @@
         "external": [],
         "items": [
           {
-            "digest": "94f380a27bf8dbb17fb82bcf9fa344b75b16b6440912eeb9ecb8b87b31598424",
+            "digest": "ca3c974ba0999a21e0a4e49ac7aa036cf19476f8b49866a8ca972409fd651b4e",
             "endOffset": 2261,
-            "format": "prefrontal-agent/3",
+            "format": "prefrontal-agent/4",
             "frozen": true,
             "ref": "head",
             "ref_kind": "agent",
@@ -347,7 +347,7 @@
       "result": {
         "items": [
           {
-            "digest": "94f380a27bf8dbb17fb82bcf9fa344b75b16b6440912eeb9ecb8b87b31598424",
+            "digest": "ca3c974ba0999a21e0a4e49ac7aa036cf19476f8b49866a8ca972409fd651b4e",
             "endOffset": 2261,
             "sessionRef": "f76687d84c4d615535ad3848e9e9754b"
           }

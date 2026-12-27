@@ -156,21 +156,26 @@ async fn a_cleared_purpose_stays_cleared_when_the_fonso_returns() {
     assert_eq!(purpose(&a), None);
 }
 
-/// Only what format 3 can't say makes a move need format 4, so an older
-/// computer still receives every other Fonso.
+/// An archive is refused when it's written in another format than the one this
+/// module says it writes.
 #[tokio::test]
-async fn a_move_is_written_in_the_lowest_format_that_says_everything() {
-    for (columns, purpose, format) in [
-        ("role='head'", None, "prefrontal-agent/3"),
-        ("role='head'", Some("Lead"), "prefrontal-agent/4"),
-        (HIRED, None, "prefrontal-agent/3"),
+async fn every_fonso_is_written_in_the_declared_format() {
+    for (columns, purpose) in [
+        ("role='head'", None),
+        ("role='head'", Some("Lead")),
+        (HIRED, None),
+        (HIRED, Some("Lead")),
     ] {
         let rig = Rig::new();
         identity(&rig, "role='head'");
         rig.store.set_agent_purpose(AGENT, purpose).unwrap();
         identity(&rig, columns);
         let (header, _) = export(&rig, CUT).await;
-        assert_eq!(header.format, format, "{columns} {purpose:?}");
+        assert_eq!(
+            header.format,
+            prefrontal_core_store::agent_move::WRITE_FORMAT,
+            "{columns} {purpose:?}"
+        );
         let written = serde_json::to_value(&header).unwrap();
         assert_eq!(written["project_id"], "project-head");
         assert!(written.get("workspace_id").is_none());

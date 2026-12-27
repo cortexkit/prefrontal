@@ -10,8 +10,8 @@ The replies come from the handler serving `reserved:entorhinal` with a scratch
 store, a fake Engram door that serves the sealed stream back for each restore
 cut, and a fake runner receiver. All ids are synthetic.
 
-The recorded archive uses `prefrontal-agent/3`. A separate restore test checks
-that the same handler can still restore a `prefrontal-agent/2` archive.
+The recorded archive uses `prefrontal-agent/4`. A separate restore test checks
+that the same handler can still restore archives in formats 2 and 3.
 
 The records, in order:
 

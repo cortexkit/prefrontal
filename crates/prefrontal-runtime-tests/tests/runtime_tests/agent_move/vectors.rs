@@ -230,7 +230,7 @@ async fn describe_declares_the_stream_format_export_writes() {
     assert_eq!(
         formats,
         Formats::new(
-            BTreeMap::from([("agent".into(), "prefrontal-agent/3".into())]),
+            BTreeMap::from([("agent".into(), "prefrontal-agent/4".into())]),
             vec![
                 "prefrontal-agent/1".into(),
                 "prefrontal-agent/2".into(),

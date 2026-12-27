@@ -40,10 +40,11 @@ pub const READ_FORMATS: [&str; 4] = [FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4]
 // Format 3 carries the agent's saved configuration and local persona packages.
 // Format 4 adds what only some Fonsos have: a home in a workspace instead of a
 // project, a purpose or one that was cleared, notices that the person muted, and
-// a waiting notice about a meeting in a shared room. A move is written in format
-// 3 whenever that can say everything about the Fonso, so an older computer can
-// still receive it.
-pub const WRITE_FORMAT: &str = FORMAT_V3;
+// a waiting notice about a meeting in a shared room. Versions up to 0.1.4 wrote
+// format 3 for every other Fonso, so archives and moves still arrive in it.
+// `describe` can name only one format, and an archive written in another one is
+// refused.
+pub const WRITE_FORMAT: &str = FORMAT_V4;
 
 /// Refusal for a write to an agent whose data is frozen while it moves to another computer.
 /// Retrying before the source is released or the move aborts can still be refused.
@@ -459,16 +460,6 @@ fn begin(
     else {
         return Ok(NotExportable("no_live_project_identity"));
     };
-    let format = if options.format == WRITE_FORMAT
-        && (matches!(home, MoveHome::Workspace(_))
-            || membership::had_purpose(tx, agent)?
-            || membership::has_notice_mutes(tx, agent)?
-            || rooms::meeting_notice_waits(tx, agent)?)
-    {
-        FORMAT_V4
-    } else {
-        options.format
-    };
     let residence = tx.query_row(
         "SELECT r.residence_state,r.residence_harness,r.residence_address_json,r.residence_epoch,m.binding_kind,r.residence_machine_id
          FROM agent_residence r LEFT JOIN machine_binding m ON m.machine_id=r.residence_machine_id WHERE r.agent_id=?1",
@@ -547,7 +538,7 @@ fn begin(
     let mut providers = move_providers(&plan);
     missing_tools::annotate_export(tx, agent, &plan, &mut providers)?;
     let mut header = MoveHeader {
-        format: format.into(),
+        format: options.format.into(),
         agent_id: agent.into(),
         cut_id: cut.into(),
         origin_machine_id,
@@ -683,13 +674,14 @@ impl AlfonsoCoreStore {
     }
 
     #[cfg(feature = "test-support")]
-    pub fn begin_agent_move_v2_fixture(
+    pub fn begin_agent_move_in_older_format(
         &self,
         agent: &str,
         cut: &str,
         refs: &Value,
         request: &Value,
         now: i64,
+        format: &'static str,
     ) -> Result<PrepareSource, CoreStoreError> {
         self.begin_agent_move_in_format(
             agent,
@@ -697,7 +689,7 @@ impl AlfonsoCoreStore {
             refs,
             request,
             now,
-            (FORMAT_V2, SealedParts::Refuse),
+            (format, SealedParts::Refuse),
         )
     }
 

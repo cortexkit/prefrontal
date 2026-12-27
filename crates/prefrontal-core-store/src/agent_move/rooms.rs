@@ -22,18 +22,6 @@ pub(super) fn meeting_notice_predicate(alias: &str) -> String {
     )
 }
 
-pub(super) fn meeting_notice_waits(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
-    c.query_row(
-        &format!(
-            "SELECT EXISTS(SELECT 1 FROM inbox_item i WHERE i.target_kind='head' AND i.target_id=?1
-               AND i.state='pending' AND {})",
-            meeting_notice_predicate("i")
-        ),
-        [agent],
-        |r| r.get(0),
-    )
-}
-
 /// How far the head has got in each shared room. Only posts that arrived count:
 /// one that still waits, or was sent and never confirmed, must be told again.
 pub(super) fn told(c: &Connection, agent: &str) -> rusqlite::Result<RoomsTold> {

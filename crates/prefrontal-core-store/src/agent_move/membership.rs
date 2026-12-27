@@ -92,16 +92,6 @@ const PURPOSE: Table = Table {
     order: "agent_id",
 };
 
-/// Whether the Fonso has a purpose, or had one that was cleared since. The other
-/// computer may still have the old one.
-pub(super) fn had_purpose(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
-    c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM agent_purpose WHERE agent_id=?1)",
-        [agent],
-        |r| r.get(0),
-    )
-}
-
 const ASK_KEEP_TABLES: &[Table] = &[
     Table::all("ask_kept_for_later", "request_id"),
     Table::all("ask_stale_nudge", "request_id"),
@@ -118,14 +108,6 @@ pub(super) const NOTICE_MUTE: Table = Table {
 
 const OWN_MUTES: &str = "(sender_kind='agent' AND sender_id=?1) OR (sender_kind='flow'
     AND sender_id IN (SELECT flow_id FROM flow_instance WHERE agent_id=?1))";
-
-pub(super) fn has_notice_mutes(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
-    c.query_row(
-        &format!("SELECT EXISTS(SELECT 1 FROM user_notice_mute WHERE {OWN_MUTES})"),
-        [agent],
-        |r| r.get(0),
-    )
-}
 
 pub(super) fn table(name: &str) -> rusqlite::Result<&'static Table> {
     TABLES

@@ -500,7 +500,7 @@ async fn cut_without_usable_room_numbers(replaced_hub: bool) {
     if replaced_hub {
         a.sql("UPDATE room_hub_store SET seeded_hub_id='another-hub'");
     } else {
-        a.freeze_v2();
+        a.freeze_in("prefrontal-agent/2");
     }
     let (header, door) = export(&a, CUT).await;
     assert_eq!(header.rooms_told.is_some(), replaced_hub);

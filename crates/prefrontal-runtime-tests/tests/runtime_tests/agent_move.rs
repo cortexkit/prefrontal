@@ -127,11 +127,11 @@ impl Rig {
         header
     }
 
-    fn freeze_v2(&self) {
+    fn freeze_in(&self, format: &'static str) {
         let call = request(CUT);
         assert!(matches!(
             self.store
-                .begin_agent_move_v2_fixture(AGENT, CUT, &call["refs"], &call, 20)
+                .begin_agent_move_in_older_format(AGENT, CUT, &call["refs"], &call, 20, format)
                 .unwrap(),
             PrepareSource::Frozen(_)
         ));
@@ -435,7 +435,7 @@ async fn prepare_resumes_recorded_project_and_membership_and_replies_before_cut_
     let door = Door::default();
     let data = request(CUT);
     let prepared = rig.call(&door, "agent_data.prepare", &data).await.unwrap();
-    assert_eq!(prepared["items"][0]["format"], "prefrontal-agent/3");
+    assert_eq!(prepared["items"][0]["format"], "prefrontal-agent/4");
     assert_eq!(
         rig.call(&door, "agent_data.status", &data).await.unwrap(),
         json!({"step":"prepared"})
