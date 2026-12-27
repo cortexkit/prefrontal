@@ -2607,6 +2607,24 @@ fn route_identity_prefers_route_key_capacity_when_model_metadata_disagrees() {
     assert_eq!(identity.capacity_key, "openai/gpt-5.5");
 }
 
+#[test]
+fn route_identity_keeps_a_model_id_that_has_slashes() {
+    for route in ["openrouter/team/small", "openrouter/team/small/high"] {
+        let task = ManagerTaskRecord {
+            background_task_id: "bg_route_identity_slash".into(),
+            routing_json: Some(json!({"routeKey": route}).to_string()),
+            model_json: Some(
+                r#"{"providerID":"openrouter","modelID":"team/small","variant":"high"}"#.into(),
+            ),
+            ..Default::default()
+        };
+
+        let identity = route_identity_for_task(&task).expect("route identity");
+        assert_eq!(identity.route_key, route);
+        assert_eq!(identity.capacity_key, "openrouter/team/small");
+    }
+}
+
 #[tokio::test]
 async fn runner_activity_populates_shared_session_state() {
     let rt = runtime();

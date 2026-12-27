@@ -624,6 +624,18 @@ pub fn route_identity_for_task(task: &ManagerTaskRecord) -> Option<TaskRouteIden
     };
 
     match (routing_route_key, model_capacity_key) {
+        // A model id may have slashes of its own (`provider/team/small`), which the
+        // route key alone can't tell from a variant.
+        (Some(route_key), Some(model_capacity_key))
+            if route_key
+                .strip_prefix(&model_capacity_key)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/')) =>
+        {
+            Some(TaskRouteIdentity {
+                route_key,
+                capacity_key: model_capacity_key,
+            })
+        }
         (Some(route_key), Some(model_capacity_key)) => {
             if let Some(route_capacity_key) = capacity_from_route_key(&route_key) {
                 if route_capacity_key != model_capacity_key {
