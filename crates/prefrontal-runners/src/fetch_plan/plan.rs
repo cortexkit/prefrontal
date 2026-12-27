@@ -486,19 +486,20 @@ pub fn say_turn_end_word(spec: &PlanSpec) -> Option<String> {
         .then(|| SAY_TURN_END_WORD.to_owned())
 }
 
-/// The `reply_method` a head plan carries on a runner that declares the group: a head
-/// that has core's `say` answers with it, any other with its closing text.
+/// The `reply_method` a head plan carries on a runner that declares the group: `text` for a
+/// head without core's `say`, whose closing text is its answer.
+///
+/// A head that has `say` gets none. Some models (GLM-5.3 among them) have the tool and still
+/// answer with plain text, and the apps take every text of a reply stamped `say` for a work
+/// note, so the person sees no answer. For a reply without a stamp they show the last text of
+/// a turn that called no `say`, which is right for both kinds of models. `say` can be named
+/// once every published app shows such a text under that stamp, too.
 pub fn head_reply_method(
     spec: &PlanSpec,
 ) -> Option<cortexkit_role_llm_runner::reply_method::ReplyMethod> {
     use cortexkit_role_llm_runner::reply_method::ReplyMethod;
-    spec.runner_capabilities.declares_reply_method.then(|| {
-        if offers_say(spec) {
-            ReplyMethod::Say
-        } else {
-            ReplyMethod::Text
-        }
-    })
+    (spec.runner_capabilities.declares_reply_method && !offers_say(spec))
+        .then_some(ReplyMethod::Text)
 }
 
 fn offers_say(spec: &PlanSpec) -> bool {
@@ -1360,27 +1361,38 @@ mod turn_end_word_tests {
     }
 
     #[test]
-    fn a_head_plan_names_how_the_person_is_answered_where_the_runner_stamps_it() {
-        for (tools, method) in [(&["ask", "say"][..], "say"), (&["ask"][..], "text")] {
-            let mut spec = head_spec(tools, true);
-            assert_eq!(head_reply_method(&spec), None);
-            spec.runner_capabilities.declares_reply_method = true;
-            spec.reply_method = head_reply_method(&spec);
-            let plan = build_plan(&spec).unwrap();
-            assert_eq!(plan.value["reply_method"], json!(method));
-            let without = PlanSpec {
-                reply_method: None,
-                ..spec.clone()
-            };
-            let without = build_plan(&without).unwrap();
-            assert_eq!(plan.composition_digest, without.composition_digest);
-            // A runner without the group refuses the whole plan.
-            spec.runner_capabilities.declares_reply_method = false;
-            assert_eq!(
-                build_plan(&spec).unwrap_err(),
-                PlanError::Mode3Field("plan.reply_method")
-            );
-        }
+    fn only_a_head_without_say_names_how_the_person_is_answered() {
+        let mut spec = head_spec(&["ask"], true);
+        assert_eq!(head_reply_method(&spec), None);
+        spec.runner_capabilities.declares_reply_method = true;
+        spec.reply_method = head_reply_method(&spec);
+        let plan = build_plan(&spec).unwrap();
+        assert_eq!(plan.value["reply_method"], json!("text"));
+        let without = PlanSpec {
+            reply_method: None,
+            ..spec.clone()
+        };
+        let without = build_plan(&without).unwrap();
+        assert_eq!(plan.composition_digest, without.composition_digest);
+        // A runner without the group refuses the whole plan.
+        spec.runner_capabilities.declares_reply_method = false;
+        assert_eq!(
+            build_plan(&spec).unwrap_err(),
+            PlanError::Mode3Field("plan.reply_method")
+        );
+    }
+
+    #[test]
+    fn a_head_with_say_leaves_the_reply_method_unsaid() {
+        // A model that answers with plain text although it has `say` would look silent.
+        let mut spec = head_spec(&["ask", "say"], true);
+        spec.runner_capabilities.declares_reply_method = true;
+        spec.reply_method = head_reply_method(&spec);
+        assert!(build_plan(&spec)
+            .unwrap()
+            .value
+            .get("reply_method")
+            .is_none());
     }
 
     #[test]
