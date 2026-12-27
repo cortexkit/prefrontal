@@ -470,10 +470,8 @@ fn route_select_consumer_census_matches_constraints() {
         "crates/prefrontal-runners/src/routing_cooldown.rs:select_route_waiting:send:select_route",
         // Lane sessions select under their own consumer and retain it on retry
         // and on the one failover after a runner interruption.
-        "crates/prefrontal-runners/src/sidekick/lanes/retry.rs:failover_route:send:select_route",
-        "crates/prefrontal-runners/src/sidekick/lanes/retry.rs:next:send:select_route",
+        "crates/prefrontal-runners/src/sidekick/lanes/retry.rs:pick:send:select_route",
         // The one rerun after the runner stopped a slot for repeating a call.
-        "crates/prefrontal-runners/src/sidekick/lanes/retry.rs:reroute_tool_loop:send:select_route",
         "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:route_input:input:Some(matchlane{Lane::Explore=>\"prefrontal-core.sidekick.explore\",Lane::Map=>\"prefrontal-core.sidekick.map\",Lane::Review=>\"prefrontal-core.sidekick.review\",}.to_string(),)",
         "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:route:send:select_route",
         // Reserve a distinct route before stopping an otherwise live silent attempt.

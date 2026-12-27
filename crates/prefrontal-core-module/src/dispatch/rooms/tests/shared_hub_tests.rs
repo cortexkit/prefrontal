@@ -650,9 +650,8 @@ fn rooms_rotated_caller_leave_stops_ordinary_posts_in_wake_fold() {
         assert!(!store.room_member_has_left(room, &member()).unwrap());
         post("ordinary post after rejoin", 10_000);
         let posts = read_fold();
-        assert_eq!(posts.len(), 2);
-        assert_eq!(posts[0].body["text"], "@Leaver addressed post while out");
-        assert_eq!(posts[1].body["text"], "ordinary post after rejoin");
+        assert_eq!(posts.len(), 1, "what the member read doesn't come again");
+        assert_eq!(posts[0].body["text"], "ordinary post after rejoin");
 
         let guest = "agent_0000000000000102";
         store
