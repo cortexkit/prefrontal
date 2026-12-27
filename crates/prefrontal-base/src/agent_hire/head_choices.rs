@@ -30,7 +30,8 @@ pub async fn offered(
 
 /// Ask routing whether `harness` on `runner` offers `model`.
 /// `None` means the host is not available; `Some(false)` means the host is
-/// available but does not offer this exact model.
+/// available but does not offer this exact model. While routing still waits for
+/// the runner's model list, the answer is an error: nobody can say yet.
 pub async fn offered_for_host(
     connection_file: &Path,
     catalog: &CatalogSlot,
@@ -77,6 +78,14 @@ struct ChoicesReply {
 #[derive(Deserialize)]
 struct Choices {
     models: Vec<Choice>,
+    #[serde(default)]
+    empty: Option<Empty>,
+}
+
+/// Why routing lists no model at all.
+#[derive(Deserialize)]
+struct Empty {
+    reason: String,
 }
 
 #[derive(Deserialize)]
@@ -89,6 +98,14 @@ struct Choice {
 pub fn model_served(body: &[u8], model: &ModelRef) -> Result<bool, String> {
     let reply: ChoicesReply = serde_json::from_slice(body)
         .map_err(|error| format!("decode route.head_choices: {error}"))?;
+    if reply.result.models.is_empty()
+        && reply
+            .result
+            .empty
+            .is_some_and(|empty| empty.reason == "list_pending")
+    {
+        return Err("route.head_choices: the runner's model list hasn't arrived yet".into());
+    }
     Ok(reply.result.models.iter().any(|choice| {
         choice.provider == model.provider
             && choice.model == model.model
@@ -128,6 +145,28 @@ mod tests {
         )
         .await;
         assert!(answer.is_err(), "answered without asking: {answer:?}");
+    }
+
+    /// Striatum's recorded answers without a model. For up to three minutes after
+    /// its start they only mean that the list is on its way.
+    #[test]
+    fn a_model_list_on_its_way_is_no_answer_about_a_model() {
+        let recorded: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../test-vectors/route-head-choices-empty-v1/empty.json"
+        ))
+        .unwrap();
+        let model = ModelRef {
+            provider: "anthropic".into(),
+            model: "claude".into(),
+            variant: None,
+            service_tier: None,
+        };
+        let answer =
+            |name: &str| model_served(recorded[name]["reply"].to_string().as_bytes(), &model);
+        assert!(answer("list-pending").is_err());
+        for name in ["no-login-fits", "switched-off", "unknown-runner"] {
+            assert_eq!(answer(name), Ok(false), "{name}");
+        }
     }
 
     #[test]
