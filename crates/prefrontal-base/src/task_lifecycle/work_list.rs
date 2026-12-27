@@ -1295,14 +1295,13 @@ mod launch_base_tests {
         let (mut entries, mut rendered) = read_list(&store, &dir);
         for _ in 0..100 {
             let compared = |want: &Expected| {
-                entries
-                    .iter()
-                    .any(|entry| entry["id"] == want.item && entry["launchBaseComparison"] == true)
+                entries.iter().any(|entry| {
+                    entry["id"] == want.item
+                        && entry["delivery"] == want.delivery
+                        && (!want.launch_base_comparison || entry["launchBaseComparison"] == true)
+                })
             };
-            if expected
-                .iter()
-                .all(|want| !want.launch_base_comparison || compared(want))
-            {
+            if expected.iter().all(compared) {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(200));
