@@ -117,6 +117,21 @@ pub fn archived_session_gone(error: &subc_protocol::ErrorBody) -> bool {
                 == Some(&Value::Null)
 }
 
+/// The runner holds the chat, with another plan than the one it was offered. Model Runner
+/// compares an adoption with the chat's first plan, so any later change of plan ends here.
+/// It names no plan for a chat that began without one. Only a runner that starts a program
+/// could answer that for a chat it doesn't have.
+pub fn chat_has_another_plan(error: &subc_protocol::ErrorBody, starts_host: bool) -> bool {
+    error.code == "plan_drift"
+        && !archived_session_gone(error)
+        && (!starts_host
+            || error.detail.as_ref().is_some_and(|detail| {
+                ["frozen", "applied"]
+                    .iter()
+                    .any(|plan| detail[plan].is_string())
+            }))
+}
+
 pub(crate) fn participant_failed(reason: impl Into<String>) -> ErrorBody {
     ErrorBody::new(RefusalCode::ParticipantFailed, reason)
 }

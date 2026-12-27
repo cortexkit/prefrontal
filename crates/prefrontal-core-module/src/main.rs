@@ -1322,7 +1322,7 @@ enum RouteSurface {
     Management,
     ToolProvider,
     CatalogConsumer,
-    AgentData,
+    AgentData(entorhinal_routes::ReadsCauses),
     Other,
 }
 
@@ -1334,7 +1334,7 @@ impl RouteSurface {
             RouteTarget::InternalService { service_id, .. }
                 if service_id == prefrontal_core_module::agent_move::SERVICE_ID =>
             {
-                Self::AgentData
+                Self::AgentData(Default::default())
             }
             _ => Self::Other,
         }

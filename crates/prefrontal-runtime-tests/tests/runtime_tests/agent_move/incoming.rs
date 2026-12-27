@@ -26,10 +26,10 @@ pub(super) struct Receiver {
     root: PathBuf,
     refusal: Mutex<Option<(&'static str, RefusalCode)>>,
     unavailable: AtomicBool,
-    lose_adopt: AtomicBool,
+    pub(super) lose_adopt: AtomicBool,
     session_missing: AtomicBool,
     /// How many adoptions find that a module changed its part of the plan.
-    stale_plans: AtomicUsize,
+    pub(super) stale_plans: AtomicUsize,
     compose_calls: AtomicUsize,
     sent: Mutex<Vec<String>>,
     hosts: Mutex<BTreeSet<String>>,
@@ -181,6 +181,11 @@ impl MoveReceiver for Receiver {
 
     async fn resume(&self, binding: &RunnerHeadBinding) -> Result<bool, ErrorBody> {
         self.archive_call("resume", binding);
+        let model_runner = self.model_runner.lock().unwrap().clone();
+        if let Some(runner) = model_runner {
+            return crate::runner_head_runtime::find_archived_chat(runner.as_ref(), binding, false)
+                .await;
+        }
         match self.resume_error.lock().unwrap().take() {
             Some(error) if crate::agent_move::incoming::archived_session_gone(&error) => Ok(false),
             Some(error) => Err(ErrorBody::new(RefusalCode::Unavailable, error.message)),

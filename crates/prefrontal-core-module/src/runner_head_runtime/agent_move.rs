@@ -264,6 +264,35 @@ pub async fn send_moved_plan(
     }
 }
 
+/// Whether the runner starts a program for its chats. Model Runner doesn't.
+fn starts_host(describe: &Value) -> bool {
+    serde_json::from_value::<cortexkit_role_llm_runner::describe::RoleDescribe>(describe.clone())
+        .is_ok_and(|describe| {
+            cortexkit_role_llm_runner::host_start::advertises_host_start(&describe)
+        })
+}
+
+/// Whether the runner still has the chat of a Fonso that comes back from its archive here.
+/// Starting it first would silently create an empty chat if it doesn't.
+pub async fn find_archived_chat(
+    port: &dyn crate::runner_head::RunnerHeadPort,
+    binding: &RunnerHeadBinding,
+    starts_host: bool,
+) -> Result<bool, MoveError> {
+    use crate::runner_head::{adopt_request, check_applied, OP_SESSION_ADOPT};
+    let request = adopt_request(&binding.plan, &binding.plan_identity);
+    let reply = match port.call(OP_SESSION_ADOPT, request).await {
+        Ok(reply) => reply,
+        Err(error) if incoming::archived_session_gone(&error) => return Ok(false),
+        // The chat is there, and its plan is sent to it next.
+        Err(error) if incoming::chat_has_another_plan(&error, starts_host) => return Ok(true),
+        Err(error) => return Err(unavailable(error.message)),
+    };
+    check_applied(OP_SESSION_ADOPT, &reply, &binding.plan_identity)
+        .map_err(|error| unavailable(error.message))?;
+    Ok(true)
+}
+
 #[async_trait::async_trait]
 impl MoveReceiver for ManagerRuntime {
     async fn registry_takes_sealed_parts(&self) -> bool {
@@ -434,12 +463,7 @@ impl MoveReceiver for ManagerRuntime {
         // moved head from its own half of the move, with its history and the
         // plan it froze on the source computer. Adopting refuses any other plan,
         // so hand it this computer's plan as the session's pending change.
-        if !serde_json::from_value::<cortexkit_role_llm_runner::describe::RoleDescribe>(
-            describe.clone(),
-        )
-        .is_ok_and(|describe| {
-            cortexkit_role_llm_runner::host_start::advertises_host_start(&describe)
-        }) {
+        if !starts_host(&describe) {
             return send_moved_plan(&port, binding).await;
         }
         match crate::runner_head::start_and_adopt_classified(
@@ -470,27 +494,12 @@ impl MoveReceiver for ManagerRuntime {
     }
 
     async fn resume(&self, binding: &RunnerHeadBinding) -> Result<bool, MoveError> {
-        use crate::runner_head::{adopt_request, check_applied, OP_SESSION_ADOPT};
         // Runs at activation too, before the residence is live (see `adopt`).
-        let (port, _, _) = self.move_runner_port(binding, true).await?;
+        let (port, _, describe) = self.move_runner_port(binding, true).await?;
         RunnerHeadStartBackend::sync_binding(self)
             .await
             .map_err(|err| unavailable(err.message))?;
-        // Starting first would silently create an empty session if the runner no longer has it.
-        let reply = match port
-            .call(
-                OP_SESSION_ADOPT,
-                adopt_request(&binding.plan, &binding.plan_identity),
-            )
-            .await
-        {
-            Ok(reply) => reply,
-            Err(error) if incoming::archived_session_gone(&error) => return Ok(false),
-            Err(error) => return Err(unavailable(error.message)),
-        };
-        check_applied(OP_SESSION_ADOPT, &reply, &binding.plan_identity)
-            .map_err(|error| unavailable(error.message))?;
-        Ok(true)
+        find_archived_chat(&port, binding, starts_host(&describe)).await
     }
 
     async fn activated(&self, binding: &RunnerHeadBinding) {
@@ -521,7 +530,7 @@ fn module_absent(
 ) -> MoveError {
     let entry = modules.iter().find(|entry| entry["module_id"] == module);
     let state = entry.map(|entry| entry["state"].as_str().unwrap_or("running"));
-    let name = prefrontal_base::harness_move::module_title(module);
+    let name = plugin_title(module);
     let starting = matches!(state, Some("starting" | "restarting"))
         || entry.is_some_and(|entry| entry["ready"] == false && state == Some("running"))
         // An older service lists only what runs, so a module that is starting is
@@ -537,16 +546,39 @@ fn module_absent(
     let turned_off = state == Some("disabled")
         || state != Some("running")
             && entry.is_some_and(|entry| entry["configured_enabled"] == false);
-    let (problem, remedy) = match state {
-        None => ("isn't installed", "Install it"),
-        Some(_) if turned_off => ("is switched off", "Switch it on"),
-        Some("running") => ("is too old", "Update it"),
-        Some(_) => ("doesn't run", "Start it"),
+    let (kind, problem, remedy) = match state {
+        None => ("not_installed", "isn't installed", "Install it"),
+        Some(_) if turned_off => ("switched_off", "is switched off", "Switch it on"),
+        Some("running") => ("too_old", "is too old", "Update it"),
+        Some(_) => ("not_running", "doesn't run", "Start it"),
     };
-    MoveError::with_participant_failed_detail(
+    let mut refusal = MoveError::with_participant_failed_detail(
         ParticipantFailedDetail::new(format!("{code}:{module}")),
         format!("{name} {problem} on the computer that this Fonso should go to. {part} {remedy} there, then try again. The Fonso stays as it was."),
-    )
+    );
+    // Agents and Projects keeps the detail with the move, where the apps read the cause.
+    if let Some(detail) = &mut refusal.detail {
+        let cause = prefrontal_core::causes::moves::move_part_missing(module, &name, kind);
+        prefrontal_base::cause_answer::add_to(detail, [cause]);
+    }
+    refusal
+}
+
+/// A plugin that isn't installed here has no title here either, so its id stands in:
+/// `word-guard` becomes `Word Guard`.
+fn plugin_title(module: &str) -> String {
+    let title = prefrontal_base::harness_move::module_title(module);
+    if title != module {
+        return title.to_owned();
+    }
+    let words = module.split('-').map(|word| {
+        let mut letters = word.chars();
+        letters
+            .next()
+            .map(|first| first.to_uppercase().chain(letters).collect::<String>())
+            .unwrap_or_default()
+    });
+    words.collect::<Vec<_>>().join(" ")
 }
 
 pub fn check_move_providers(

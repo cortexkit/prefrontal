@@ -719,13 +719,18 @@ pub fn applied_head_revision(
     {
         return Ok(active);
     }
-    let Some(binding) = store
-        .runner_head_binding(agent_id)
-        .map_err(store_error)?
-        .filter(|binding| binding.adopted_at_ms.is_some())
-    else {
+    let Some(binding) = store.runner_head_binding(agent_id).map_err(store_error)? else {
         return Ok(None);
     };
+    // Archiving forgets the applied catalog plan. The runner reads the persona of the kept
+    // plan before it takes the chat back.
+    if binding.adopted_at_ms.is_none()
+        && !store
+            .resumes_archived_plan(agent_id, &binding.plan_identity)
+            .map_err(store_error)?
+    {
+        return Ok(None);
+    }
     let plan = crate::fetch_plan::head_selection::applied_head_plan(store, &binding)
         .map_err(store_error)?;
     let stamped = plan["system_text_items"]

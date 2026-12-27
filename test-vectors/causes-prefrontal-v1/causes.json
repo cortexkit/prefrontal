@@ -779,6 +779,28 @@
       ]
     },
     {
+      "code": "move_part_missing",
+      "group": "settings",
+      "about": "A move to another computer ended, because a plugin that the Fonso needs can't be used on that computer.",
+      "values": [
+        {
+          "name": "module",
+          "type": "thing",
+          "of": "module"
+        },
+        {
+          "name": "problem",
+          "type": "choice",
+          "options": [
+            "not_installed",
+            "switched_off",
+            "too_old",
+            "not_running"
+          ]
+        }
+      ]
+    },
+    {
       "code": "needed_by_persona",
       "group": "settings",
       "about": "The persona needs this item, so it can't be switched off or changed."

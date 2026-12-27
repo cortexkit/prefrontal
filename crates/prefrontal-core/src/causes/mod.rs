@@ -21,6 +21,7 @@ macro_rules! define_cause {
 pub mod health;
 pub mod hire;
 pub mod import;
+pub mod moves;
 pub mod phrases;
 pub mod refusals;
 pub mod restore;
@@ -128,6 +129,7 @@ pub const LIST: StaticCauseList = StaticCauseList::new(
         refusals::rooms::MEETING_NOT_STARTED,
         health::MESSAGES_WAITING,
         refusals::fonsos::MODEL_NOT_OFFERED,
+        moves::MOVE_PART_MISSING,
         refusals::personas::NEEDED_BY_PERSONA,
         task::NO_ACCOUNT_USABLE,
         task::NO_MODEL_AVAILABLE,

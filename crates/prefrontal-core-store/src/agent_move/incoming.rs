@@ -542,9 +542,27 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// Whether the Fonso is coming back from an archive of this computer with the plan its
+    /// chat had here. That plan was in use before, although nothing has adopted it again yet.
+    pub fn resumes_archived_plan(
+        &self,
+        agent: &str,
+        identity: &str,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_read(|c| {
+            c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_move_incoming
+                    WHERE agent_id=?1 AND phase='adopting' AND resume_head=1 AND plan_identity=?2)",
+                params![agent, identity],
+                |r| r.get(0),
+            )
+        })
+    }
+
     /// Drop the pinned plan after the runner refused it as stale, so that a new
-    /// one can be composed. A restored archive keeps its plan, because its
-    /// session may already run with it.
+    /// one can be composed. For a restored archive that is the plan its chat had,
+    /// and the runner has confirmed the chat by then: from here on it gets a new
+    /// plan like any moved chat, and isn't resumed with the old one again.
     pub fn unpin_move_runner_plan(
         &self,
         cut: &str,
@@ -555,12 +573,12 @@ impl AlfonsoCoreStore {
             let changed = tx.execute(
                 "UPDATE runner_head_binding SET plan_json='null',plan_identity=''
                  WHERE agent_id=(SELECT agent_id FROM agent_move_incoming
-                     WHERE cut_id=?1 AND phase='adopting' AND resume_head=0 AND plan_identity=?2)
+                     WHERE cut_id=?1 AND phase='adopting' AND plan_identity=?2)
                    AND plan_identity=?2 AND host_started_at_ms IS NULL AND adopted_at_ms IS NULL",
                 params![cut, identity],
             )? == 1;
             if changed {
-                tx.execute("UPDATE agent_move_incoming SET plan_json='null',plan_identity='' WHERE cut_id=?1", [cut])?;
+                tx.execute("UPDATE agent_move_incoming SET resume_head=0,plan_json='null',plan_identity='' WHERE cut_id=?1", [cut])?;
             }
             tx.commit()?;
             Ok(changed)

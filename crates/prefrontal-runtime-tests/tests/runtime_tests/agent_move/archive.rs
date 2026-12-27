@@ -58,7 +58,7 @@ fn claim(rig: &Rig, ids: &[String], epoch: i64, sequence: i64) -> ClaimReply {
         .unwrap()
 }
 
-async fn import(rig: &Rig, door: &Door, receiver: &Receiver) {
+pub(super) async fn import(rig: &Rig, door: &Door, receiver: &Receiver) {
     assert_eq!(
         rig.call(door, "agent_data.diverged", &request(OTHER_CUT))
             .await
@@ -198,6 +198,64 @@ async fn restore_reattaches_kept_head_and_delivers_carried_and_local_items_once(
         claim(&rig, &ids, header.residence_epoch + 1, 5),
         ClaimReply::Claimed(_)
     ));
+}
+
+#[tokio::test]
+async fn a_restored_chat_gets_its_persona_with_the_kept_plan_and_a_new_plan_when_that_is_stale() {
+    use std::sync::atomic::Ordering::SeqCst;
+
+    let rig = Rig::new();
+    persona_inputs(&rig);
+    rig.sql(r#"INSERT INTO persona_active_revision VALUES ('agent:head','head','fixture-persona','fixture-activation',10);
+        INSERT INTO catalog_plan_applied VALUES ('head','{"persona":"fixture","material_key":"key","pins":{}}');
+        UPDATE runner_head_binding SET plan_json='{"system_text_items":[{"provider":"prefrontal","params":{"options_revision":"fixture-persona"}}]}'
+            WHERE agent_id='head';"#);
+    let (_, door) = export(&rig, CUT).await;
+    archived(&rig);
+    release(&rig, &door).await;
+    assert!(rig.store.applied_catalog_plan(AGENT).unwrap().is_none());
+    door.restore(OTHER_CUT, Some(CUT));
+    let receiver = Receiver::new(&rig);
+    import(&rig, &door, &receiver).await;
+
+    receiver.lose_adopt.store(true, SeqCst);
+    receive(&rig, &door, &receiver, "agent_data.activate", OTHER_CUT)
+        .await
+        .unwrap_err();
+    let kept = rig.store.runner_head_binding(AGENT).unwrap().unwrap();
+    assert!(kept.adopted_at_ms.is_none());
+    assert_eq!(
+        prefrontal_base::persona::ledger::applied_head_revision(&rig.store, AGENT)
+            .unwrap()
+            .as_deref(),
+        Some("fixture-persona"),
+        "the runner reads it before it takes the chat back"
+    );
+
+    // A module changed its tools while the Fonso was archived.
+    receiver.stale_plans.store(1, SeqCst);
+    receive(&rig, &door, &receiver, "agent_data.activate", OTHER_CUT)
+        .await
+        .unwrap();
+    let binding = rig.store.runner_head_binding(AGENT).unwrap().unwrap();
+    assert_eq!(binding.native_session, kept.native_session);
+    assert!(binding.adopted_at_ms.is_some());
+    let calls = receiver.archive_calls.lock().unwrap().clone();
+    let calls: Vec<_> = calls
+        .iter()
+        .map(|(op, _, plan)| (op.as_str(), plan.as_str()))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("resume", "plan"),
+            ("start_and_adopt", "plan"),
+            ("resume", "plan"),
+            ("start_and_adopt", "plan"),
+            ("start_and_adopt", "plan-1"),
+            ("refresh", "plan-1"),
+        ]
+    );
 }
 
 #[tokio::test]

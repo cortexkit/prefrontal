@@ -5,6 +5,12 @@ use prefrontal_core_module::agent_move::{self, EngramDoor};
 use subc_protocol::{ErrorBody, Principal};
 
 const END_ACCOUNT_WAIT: &str = "runner_head.end_account_wait";
+/// What a caller names in `route.open` when its strict readers skip the causes in a detail.
+const CAUSES: &str = "causes/v1";
+
+/// Whether the route's caller named `CAUSES`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct ReadsCauses(bool);
 
 pub(super) fn with_internal_services(mut roles: Vec<ProviderRole>) -> Vec<ProviderRole> {
     roles.push(internal_service(
@@ -55,7 +61,9 @@ pub(super) fn bind(
     connection: u64,
 ) -> Option<BindDecision> {
     let mut route = route.clone();
-    if route.surface == RouteSurface::AgentData {
+    if let RouteSurface::AgentData(reads_causes) = &mut route.surface {
+        let capabilities = req.consumer_capabilities.as_deref().unwrap_or_default();
+        *reads_causes = ReadsCauses(capabilities.iter().any(|name| name == CAUSES));
         if !agent_move::caller_admitted(req.principal.as_ref()) {
             return Some(BindDecision::reject(
                 "caller_forbidden",
@@ -85,9 +93,34 @@ pub(super) fn bind(
     Some(BindDecision::accept())
 }
 
+/// The move contract reads these details strictly: a reader that doesn't know `causes` would
+/// refuse the whole detail, and the move wouldn't end.
+fn refusal_detail(mut detail: Value, reads_causes: ReadsCauses) -> Value {
+    if !reads_causes.0 {
+        if let Some(detail) = detail.as_object_mut() {
+            detail.remove("causes");
+        }
+    }
+    detail
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_move_names_its_causes_only_to_a_caller_that_reads_them() {
+        use cortexkit_role_agent_data::errors::ParticipantFailedDetail;
+
+        let detail = json!({"reason":"move_provider_missing:word-guard","causes":[{"code":"move_part_missing"}]});
+        assert!(serde_json::from_value::<ParticipantFailedDetail>(detail.clone()).is_err());
+        let strict = refusal_detail(detail.clone(), ReadsCauses(false));
+        assert_eq!(
+            serde_json::from_value::<ParticipantFailedDetail>(strict).unwrap(),
+            ParticipantFailedDetail::new("move_provider_missing:word-guard")
+        );
+        assert_eq!(refusal_detail(detail.clone(), ReadsCauses(true)), detail);
+    }
 
     #[test]
     fn end_account_wait_rejects_all_but_unscoped_entorhinal() {
@@ -160,11 +193,14 @@ pub(super) async fn agent_data(
     envelope: &MethodEnvelope,
     connection_file: &Path,
 ) -> Option<HandlerOutcome> {
-    let route = route.filter(|route| route.surface == RouteSurface::AgentData);
+    let route = route.and_then(|route| match route.surface {
+        RouteSurface::AgentData(reads_causes) => Some((route, reads_causes)),
+        _ => None,
+    });
     if route.is_none() && !envelope.method.starts_with("agent_data.") {
         return None;
     }
-    let Some(route) = route else {
+    let Some((route, reads_causes)) = route else {
         return Some(error_outcome(
             "caller_forbidden",
             "agent-data requires the agent-data internal service",
@@ -199,7 +235,10 @@ pub(super) async fn agent_data(
     .await;
     Some(match reply {
         Ok(reply) => result_outcome(reply),
-        Err(err) => match err.detail {
+        Err(err) => match err
+            .detail
+            .map(|detail| refusal_detail(detail, reads_causes))
+        {
             Some(detail) => HandlerOutcome::ErrorWithDetail {
                 code: err.code.as_str().to_owned(),
                 message: err.message,

@@ -24,7 +24,7 @@ use crate::manager_runtime::ManagerRuntime;
 
 mod agent_move;
 #[cfg(any(test, feature = "test-support"))]
-pub use agent_move::check_move_providers;
+pub use agent_move::{check_move_providers, find_archived_chat};
 mod switch_harness;
 pub(crate) use agent_move::new_runner_session_id;
 #[cfg(any(test, feature = "test-support"))]

@@ -53,6 +53,11 @@ impl RunnerHeadPort for ModelRunner {
             .expect("the move installed a head scope");
         let accepted = *self.accepted.lock().unwrap();
         match method {
+            // Recorded from Model Runner: it compares with the first plan of the chat.
+            "session.adopt" => Err(serde_json::from_str(include_str!(
+                "../../../../../../test-vectors/broca-adopt-import-v1/session.adopt.05-plan-exists.error.json"
+            ))
+            .unwrap()),
             "session.baseline" => Ok(json!({"state":"ready","baseline":{
                 "accepted_generation":accepted,"applied_generation":ACCEPTED_GENERATION}})),
             "session.refresh" => {
@@ -193,6 +198,31 @@ async fn a_moved_head_arrives_with_the_scope_its_chat_was_opened_under() {
         "the runner had nothing to refuse"
     );
     assert_eq!(receiver.scope_changes.load(SeqCst), 0);
+}
+
+#[tokio::test]
+async fn model_runner_gives_an_archived_chat_back_whose_first_plan_was_another() {
+    use super::super::archive;
+
+    let rig = Rig::new();
+    let (_, door) = export(&rig, CUT).await;
+    archive::archived(&rig);
+    archive::release(&rig, &door).await;
+    door.restore(OTHER_CUT, Some(CUT));
+    let receiver = Receiver::new(&rig);
+    let runner = ModelRunner::new(&rig, core_owner());
+    *receiver.model_runner.lock().unwrap() = Some(runner.clone());
+    archive::import(&rig, &door, &receiver).await;
+    receive(&rig, &door, &receiver, "agent_data.activate", OTHER_CUT)
+        .await
+        .unwrap();
+
+    let binding = rig.store.runner_head_binding(AGENT).unwrap().unwrap();
+    assert_eq!(binding.native_session, "session", "no second, empty chat");
+    assert!(binding.adopted_at_ms.is_some());
+    assert_eq!(runner.calls.lock().unwrap()[0], "session.adopt");
+    let pending = runner.pending.lock().unwrap().clone().unwrap();
+    assert_eq!(pending["generation"], ACCEPTED_GENERATION + 1);
 }
 
 #[tokio::test]

@@ -7,6 +7,7 @@ use prefrontal_core_store::agent_move::MovePlanItem;
 use std::{future::Future, path::Path, pin::Pin};
 
 const MODULE: &str = "cerebellum";
+const TITLE: &str = "Browser and Computer Use";
 const CAPABILITY: &str = "browser.use/v1";
 
 struct NoProvider;
@@ -143,12 +144,12 @@ async fn missing_tool_provider_imports_and_activation_omits_its_tools() {
     assert!(waits(&b).is_empty());
 }
 
-fn assert_missing(error: &ErrorBody, module: &str) -> String {
+fn assert_missing(error: &ErrorBody) -> String {
     assert_eq!(error.code, RefusalCode::Busy);
     let detail = error.detail.as_ref().unwrap();
     assert_eq!(detail["refs"][0]["reason_code"], "move_provider_missing");
     let reason = detail["refs"][0]["reason"].as_str().unwrap();
-    assert!(reason.contains(module), "{detail}");
+    assert!(reason.contains(TITLE), "{detail}");
     reason.to_string()
 }
 
@@ -165,7 +166,7 @@ async fn missing_mandatory_tool_provider_refuses_import_with_capability_detail()
     let error = receive(&b, &door, &receiver, "agent_data.import", CUT)
         .await
         .unwrap_err();
-    assert!(assert_missing(&error, MODULE).contains(CAPABILITY));
+    assert!(assert_missing(&error).contains(CAPABILITY));
     assert!(b.store.agent_move_incoming(CUT).unwrap().is_none());
     assert!(waits(&b).is_empty());
 }
@@ -197,7 +198,7 @@ async fn import_still_refuses_missing_non_tool_and_unknown_legacy_tool_providers
         let error = receive(&b, &door, &receiver(&b), "agent_data.import", CUT)
             .await
             .unwrap_err();
-        assert!(assert_missing(&error, MODULE).contains(kind));
+        assert!(assert_missing(&error).contains(kind));
         assert!(waits(&b).is_empty());
     }
 }
@@ -206,32 +207,51 @@ async fn import_still_refuses_missing_non_tool_and_unknown_legacy_tool_providers
 /// that is about to run keeps it standing; every other gap ends the move with the reason.
 #[tokio::test]
 async fn a_move_waits_only_for_a_module_that_is_starting() {
-    let transform = json!({"step_transform_items":[{"provider":MODULE}]});
     let runner = json!({"module_id":"runner","ready":true,"state":"running"});
-    for (entry, says) in [
-        (json!(null), Some("isn't installed")),
-        (json!({"state":"disabled"}), Some("is switched off")),
+    for (module, entry, says) in [
         (
+            MODULE,
+            json!(null),
+            Some((TITLE, "isn't installed", "not_installed")),
+        ),
+        (
+            "word-guard",
+            json!(null),
+            Some(("Word Guard", "isn't installed", "not_installed")),
+        ),
+        (
+            MODULE,
+            json!({"state":"disabled"}),
+            Some((TITLE, "is switched off", "switched_off")),
+        ),
+        (
+            MODULE,
             json!({"state":"stopped","configured_enabled":false}),
-            Some("is switched off"),
+            Some((TITLE, "is switched off", "switched_off")),
         ),
         (
+            MODULE,
             json!({"state":"failed","configured_enabled":true}),
-            Some("doesn't run"),
+            Some((TITLE, "doesn't run", "not_running")),
         ),
-        (json!({"state":"running","ready":true}), Some("is too old")),
-        (json!({"state":"running","ready":false}), None),
-        (json!({"state":"starting"}), None),
-        (json!({"state":"restarting"}), None),
+        (
+            MODULE,
+            json!({"state":"running","ready":true}),
+            Some((TITLE, "is too old", "too_old")),
+        ),
+        (MODULE, json!({"state":"running","ready":false}), None),
+        (MODULE, json!({"state":"starting"}), None),
+        (MODULE, json!({"state":"restarting"}), None),
     ] {
         let (a, b) = two_stores();
-        source_plan(&a, None, transform.clone());
+        let transform = json!({"step_transform_items":[{"provider":module}]});
+        source_plan(&a, None, transform);
         let (_, door) = export(&a, CUT).await;
         let mut receiver = receiver(&b);
         let mut catalog = vec![runner.clone()];
         if let Some(entry) = entry.as_object() {
             let mut entry = entry.clone();
-            entry.insert("module_id".into(), json!(MODULE));
+            entry.insert("module_id".into(), json!(module));
             catalog.push(json!(entry));
         }
         receiver.catalog = Some(catalog);
@@ -239,18 +259,24 @@ async fn a_move_waits_only_for_a_module_that_is_starting() {
             .await
             .unwrap_err();
         match says {
-            Some(says) => {
+            Some((title, says, problem)) => {
                 assert_eq!(error.code, RefusalCode::ParticipantFailed, "{entry}");
                 assert!(
-                    error.message.contains(&format!("{MODULE} {says}")),
+                    error.message.contains(&format!("{title} {says}")),
                     "{}",
                     error.message
                 );
-                let reason = error.participant_failed_detail().unwrap().unwrap().reason;
-                assert_eq!(reason, Some(format!("move_provider_missing:{MODULE}")));
+                let detail = error.detail.as_ref().unwrap();
+                assert_eq!(detail["reason"], format!("move_provider_missing:{module}"));
+                let cause = &detail["causes"][0];
+                assert_eq!(cause["code"], "move_part_missing");
+                assert_eq!(
+                    cause["values"],
+                    json!({"module":{"id":module, "name":title}, "problem":problem})
+                );
             }
             None => {
-                assert_missing(&error, MODULE);
+                assert_missing(&error);
             }
         }
         assert!(b.store.agent_move_incoming(CUT).unwrap().is_none());
