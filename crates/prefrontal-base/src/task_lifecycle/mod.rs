@@ -1,5 +1,6 @@
-//! Physical owner for ManagerRuntime's task-lifecycle behavior family.
+//! The work service and its task-lifecycle operations.
 
+mod boot_recovery;
 pub mod brief_validation;
 pub mod broca_provider_retry;
 pub mod broca_resume;
@@ -26,7 +27,6 @@ mod run_overlay;
 pub mod runner_calls;
 mod runner_control_overlays;
 pub mod runner_wait;
-mod runtime;
 pub mod settlement_timing;
 pub mod show_read;
 mod worker_catalog_drive;
@@ -46,7 +46,6 @@ pub(crate) use crate::work_run_state::decode_run_state;
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::work_run_state::RUN_STATE_PARSES;
 pub use diagnostics_task::{diagnostics_task_record, parse_llm_runner_run_state};
-pub use runtime::task_lifecycle_methods;
 
 #[path = "../quota_wait_notice.rs"]
 pub mod quota_wait_notice;

@@ -1,6 +1,7 @@
 //! Apply daemon-delivered settings.
 
 use super::*;
+use crate::module_config::SUBSTRATE_SCOPE_ORIGIN_PARAM;
 
 /// The row of `module_config` that holds the last user view that was applied.
 const LAST_USER_SETTINGS: &str = "last_user_settings";

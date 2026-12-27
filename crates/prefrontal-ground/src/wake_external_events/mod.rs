@@ -24,10 +24,7 @@ pub use room_posts::append_inside_system_reminder;
 #[allow(unused_imports)]
 pub use room_posts::produce_room_posts;
 pub use room_posts::render_room_notice_payload;
-pub use runtime::{
-    wake_external_events_runtime_items, wake_external_events_runtime_methods, WakeProbeFailure,
-    WAKE_PROBE_FAILURE_HEALTH_MS,
-};
+pub use runtime::{WakeProbeFailure, WAKE_PROBE_FAILURE_HEALTH_MS};
 #[allow(unused_imports)]
 pub use seams::{WakeExternalEventsCtx, WakeExternalEventsRecoverySeam};
 pub use state::WakeExternalEvents;

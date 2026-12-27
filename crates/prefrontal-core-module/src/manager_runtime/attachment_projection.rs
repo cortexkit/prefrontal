@@ -1,38 +1,24 @@
-//! Runtime declarations physically owned by the attachments domain.
-//!
-//! These macros expand only at the composition-root boundary, preserving the
-//! declarations' private-name resolution without returning domain state.
+//! Attachment configuration and runtime display projections.
 
-#[macro_export]
-macro_rules! attachments_runtime_methods {
-    () => {
-/// Persist the host-owned attachment ceiling used by `attachment.begin`.
-    fn attachments_runtime_set_config(&self, params: Value) -> Result<Value, ManagerOpError> {
-        let config = params.get("attachments").unwrap_or(&params);
-        let object = config
-            .as_object()
-            .ok_or_else(|| ManagerOpError::invalid("attachments config must be an object"))?;
-        for key in object.keys() {
-            if key != "max_bytes" {
-                return Err(ManagerOpError::invalid(format!(
-                    "unknown attachments key: {key}"
-                )));
-            }
-        }
-        if let Some(max_bytes) = object.get("max_bytes") {
-            if max_bytes.as_i64().is_none_or(|value| value <= 0) {
-                return Err(ManagerOpError::invalid(
-                    "attachments.max_bytes must be a positive integer",
-                ));
-            }
-        }
-        self.store
-            .save_module_config("attachments", &params.to_string(), now_ms())
-            .map_err(ManagerOpError::store)?;
-        Ok(json!({ "ok": true }))
-    }
+use super::ManagerRuntime;
+use crate::attachments::PinnedHarnessSession;
+use crate::harness_attach::SessionProjection;
+use crate::harness_display::{DisplayChunk, DisplayDeltaIngress};
+use crate::llm_runner_consumer::LlmRunnerDisplayEvent;
+use crate::op_error::ManagerOpError;
+use prefrontal_core::harness::{
+    ArtifactPointerEvent, HarnessRunObservation, ProjectionObservation, PublicEvent,
+};
+use prefrontal_core::manager::{
+    canonical::CanonicalEvent,
+    session_status::{CanonicalStatus, TerminalKind},
+};
+use serde_json::Value;
+use std::sync::Arc;
+use std::time::Duration;
 
-fn resolve_harness_session(&self, session_id: &str) -> PinnedHarnessSession {
+impl ManagerRuntime {
+    pub(super) fn resolve_harness_session(&self, session_id: &str) -> PinnedHarnessSession {
         if let Some(pinned) = self
             .harness_sessions
             .lock()
@@ -68,31 +54,7 @@ fn resolve_harness_session(&self, session_id: &str) -> PinnedHarnessSession {
         pinned
     }
 
-pub fn bootstrap_running_candidacy(&self, session_id: &str) {
-        if crate::session_lock!(self.work.candidacy, Candidacy)
-            .contains_key(session_id)
-        {
-            return;
-        }
-        // The status poll calls this before every read, so it shares the revision-checked
-        // worker reading rather than hydrating the task's run document again.
-        let Ok(Some(task)) = self.work.worker_reads.by_session(&self.store, session_id) else {
-            return;
-        };
-        if task.task_state.as_deref() != Some("running") {
-            return;
-        }
-        let owner = task.owner_provider_id.clone().unwrap_or_default();
-        let started = task.started_at.unwrap_or(task.time_created);
-        self.work.working_set.remember(&task);
-        self.work.insert_candidacy_if_absent(
-            self.work_context().ports,
-            session_id.to_string(),
-            SessionCandidacy::new(started, owner, task_session_directory(&task)),
-        );
-    }
-
-fn fold_transcript_activity_state(&self, event: &CanonicalEvent, now: i64) {
+    pub(super) fn fold_transcript_activity_state(&self, event: &CanonicalEvent, now: i64) {
         // A working turn is busy whether the runner reports activity or an active status.
         let state = match event {
             CanonicalEvent::SessionActivity { .. }
@@ -111,7 +73,8 @@ fn fold_transcript_activity_state(&self, event: &CanonicalEvent, now: i64) {
             | CanonicalEvent::SessionDeleted { .. } => None,
             _ => return,
         };
-        let mut states = self.core_ctx
+        let mut states = self
+            .core_ctx
             .session_activity_states
             .lock()
             .expect("session activity states poisoned");
@@ -122,14 +85,14 @@ fn fold_transcript_activity_state(&self, event: &CanonicalEvent, now: i64) {
         }
     }
 
-/// The display projection attached for `session_id`, if any, without creating one.
+    /// The display projection attached for `session_id`, if any, without creating one.
     /// `session.display_watch` (in the core binary) reads the display ring through it and
     /// awaits `SessionProjection::subscribe_display` for changes.
     pub fn harness_display_projection(&self, session_id: &str) -> Option<Arc<SessionProjection>> {
         self.harness_projection(session_id)
     }
 
-pub fn harness_projection(&self, session_id: &str) -> Option<Arc<SessionProjection>> {
+    pub fn harness_projection(&self, session_id: &str) -> Option<Arc<SessionProjection>> {
         self.harness_sessions
             .lock()
             .expect("harness sessions poisoned")
@@ -137,7 +100,7 @@ pub fn harness_projection(&self, session_id: &str) -> Option<Arc<SessionProjecti
             .and_then(|pinned| pinned.projection.as_ref().map(Arc::clone))
     }
 
-pub fn emit_artifact_created(
+    pub fn emit_artifact_created(
         &self,
         session_id: &str,
         record: &prefrontal_core_store::ArtifactRecord,
@@ -145,7 +108,7 @@ pub fn emit_artifact_created(
         self.emit_artifact_event(session_id, record, true);
     }
 
-pub fn emit_artifact_sealed(
+    pub fn emit_artifact_sealed(
         &self,
         session_id: &str,
         record: &prefrontal_core_store::ArtifactRecord,
@@ -153,7 +116,7 @@ pub fn emit_artifact_sealed(
         self.emit_artifact_event(session_id, record, false);
     }
 
-fn emit_artifact_event(
+    fn emit_artifact_event(
         &self,
         session_id: &str,
         record: &prefrontal_core_store::ArtifactRecord,
@@ -177,13 +140,17 @@ fn emit_artifact_event(
         }
     }
 
-fn observe_harness_lineage(&self, session_id: &str, observation: HarnessRunObservation) {
+    pub(super) fn observe_harness_lineage(
+        &self,
+        session_id: &str,
+        observation: HarnessRunObservation,
+    ) {
         if let Some(projection) = self.harness_projection(session_id) {
             projection.observe(ProjectionObservation::Lineage(observation));
         }
     }
 
-fn emit_display_chunk(&self, chunk: DisplayChunk) {
+    fn emit_display_chunk(&self, chunk: DisplayChunk) {
         // Display is best-effort: leave projection creation to subscription or
         // lifecycle setup, keeping session initialization off the streaming path.
         if let Some(projection) = self.harness_projection(&chunk.session_id) {
@@ -193,19 +160,19 @@ fn emit_display_chunk(&self, chunk: DisplayChunk) {
         }
     }
 
-pub fn flush_display_session(&self, session_id: &str) {
+    pub fn flush_display_session(&self, session_id: &str) {
         for chunk in self.core_ctx.display_batcher.drain_session(session_id) {
             self.emit_display_chunk(chunk);
         }
     }
 
-fn end_display_session(&self, session_id: &str) {
+    pub(super) fn end_display_session(&self, session_id: &str) {
         if let Some(projection) = self.harness_projection(session_id) {
             projection.end_display();
         }
     }
 
-fn reset_display_session(&self, session_id: &str) {
+    fn reset_display_session(&self, session_id: &str) {
         self.core_ctx.display_batcher.discard_session(session_id);
         self.resolve_harness_session(session_id);
         if let Some(projection) = self.harness_projection(session_id) {
@@ -213,7 +180,7 @@ fn reset_display_session(&self, session_id: &str) {
         }
     }
 
-fn reattach_display_session(&self, session_id: &str) {
+    pub(super) fn reattach_display_session(&self, session_id: &str) {
         self.core_ctx.display_batcher.discard_session(session_id);
         self.resolve_harness_session(session_id);
         if let Some(projection) = self.harness_projection(session_id) {
@@ -221,7 +188,11 @@ fn reattach_display_session(&self, session_id: &str) {
         }
     }
 
-pub fn ingest_llm_runner_display(self: &Arc<Self>, session_id: &str, event: LlmRunnerDisplayEvent) {
+    pub fn ingest_llm_runner_display(
+        self: &Arc<Self>,
+        session_id: &str,
+        event: LlmRunnerDisplayEvent,
+    ) {
         match event {
             LlmRunnerDisplayEvent::Delta {
                 message_id,
@@ -239,7 +210,7 @@ pub fn ingest_llm_runner_display(self: &Arc<Self>, session_id: &str, event: LlmR
         }
     }
 
-pub fn ingest_display_delta(self: &Arc<Self>, delta: DisplayDeltaIngress) {
+    pub fn ingest_display_delta(self: &Arc<Self>, delta: DisplayDeltaIngress) {
         let flush = delta.flush;
         let session_id = delta.session_id.clone();
         let pushed = self.core_ctx.display_batcher.push(delta);
@@ -262,7 +233,7 @@ pub fn ingest_display_delta(self: &Arc<Self>, delta: DisplayDeltaIngress) {
         });
     }
 
-fn attachments_runtime_observe_harness_canonical(&self, event: &CanonicalEvent) {
+    pub(super) fn observe_harness_canonical(&self, event: &CanonicalEvent) {
         let (session_id, observation) = match event {
             CanonicalEvent::SessionActivity { session_id } => (
                 session_id.as_str(),
@@ -312,7 +283,7 @@ fn attachments_runtime_observe_harness_canonical(&self, event: &CanonicalEvent) 
         }
     }
 
-pub fn attachments_runtime_prepare_harness_subscription(&self, params: &Value) -> Result<String, ManagerOpError> {
+    pub fn prepare_harness_subscription(&self, params: &Value) -> Result<String, ManagerOpError> {
         let session_id =
             crate::harness_controls::session_id(params).map_err(|error| ManagerOpError {
                 code: error.code,
@@ -322,31 +293,17 @@ pub fn attachments_runtime_prepare_harness_subscription(&self, params: &Value) -
         Ok(session_id.to_string())
     }
 
-    /// Preserve the historical display samples without exposing their polling route.
-    #[cfg(test)]
-    fn validate_display_read_keys(
-        object: &serde_json::Map<String, Value>,
-    ) -> Result<(), ManagerOpError> {
-        const AMBIENT_CALLER_KEYS: [&str; 3] = ["harness", "sessionId", "callerDirectory"];
-        for key in object.keys() {
-            if key != "session" && key != "sinceSeq" && !AMBIENT_CALLER_KEYS.contains(&key.as_str())
-            {
-                return Err(ManagerOpError::invalid(format!(
-                    "session.display_read has unknown parameter '{key}'"
-                )));
-            }
-        }
-        Ok(())
-    }
-
-/// Poll the display-only ring without creating a session projection or consuming frames.
+    /// Poll the display-only ring without creating a session projection or consuming frames.
     /// A missing projection remains distinct from a projection that has not emitted display yet.
     #[cfg(test)]
-    fn attachments_runtime_session_display_read(&self, params: Value) -> Result<Value, ManagerOpError> {
+    pub(super) fn attachments_runtime_session_display_read(
+        &self,
+        params: Value,
+    ) -> Result<Value, ManagerOpError> {
         let object = params.as_object().ok_or_else(|| {
             ManagerOpError::invalid("session.display_read params must be an object")
         })?;
-        Self::validate_display_read_keys(object)?;
+        validate_display_read_keys(object)?;
         let session_id = object
             .get("session")
             .and_then(Value::as_str)
@@ -371,20 +328,20 @@ pub fn attachments_runtime_prepare_harness_subscription(&self, params: &Value) -
         serde_json::to_value(reply)
             .map_err(|error| ManagerOpError::invalid(format!("encode display read reply: {error}")))
     }
-    };
 }
 
-#[macro_export]
-macro_rules! attachments_runtime_items {
-    () => {
-        pub use $crate::attachments::PinnedHarnessSession;
-
-        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-        pub enum HarnessIngressSource {
-            LlmRunner,
+/// Preserve the historical display samples without exposing their polling route.
+#[cfg(test)]
+fn validate_display_read_keys(
+    object: &serde_json::Map<String, Value>,
+) -> Result<(), ManagerOpError> {
+    const AMBIENT_CALLER_KEYS: [&str; 3] = ["harness", "sessionId", "callerDirectory"];
+    for key in object.keys() {
+        if key != "session" && key != "sinceSeq" && !AMBIENT_CALLER_KEYS.contains(&key.as_str()) {
+            return Err(ManagerOpError::invalid(format!(
+                "session.display_read has unknown parameter '{key}'"
+            )));
         }
-    };
+    }
+    Ok(())
 }
-
-pub use crate::attachments_runtime_items;
-pub use crate::attachments_runtime_methods;

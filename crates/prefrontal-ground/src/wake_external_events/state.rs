@@ -94,6 +94,34 @@ impl WakeExternalEvents {
         )
     }
 
+    /// Arm durable schedules and turn due occurrences into queued wake deliveries.
+    /// Schedule producers have no per-row limit. Their returned
+    /// counts tell the recovery driver whether to request another pass, rather
+    /// than enforcing a shared work-item cap here.
+    pub fn schedule_due_wakes(
+        &self,
+        store: &AlfonsoCoreStore,
+        now: i64,
+        retry_interval_ms: i64,
+        directory_for_session: impl FnMut(&str) -> Option<String>,
+    ) -> usize {
+        match self.run_schedule_pass(store, now, retry_interval_ms, directory_for_session) {
+            Ok(report) => {
+                if let Some(next_fire_at) = report.next_fire_at {
+                    self.note_next_recovery_at(next_fire_at);
+                }
+                report.fired
+            }
+            Err(error) => {
+                eprintln!(
+                    "[{}] WARN: wake schedule pass failed: {error}",
+                    prefrontal_core::MODULE_ID
+                );
+                0
+            }
+        }
+    }
+
     pub fn reset_next_recovery_at(&self) {
         self.next_recovery_at
             .store(i64::MAX, std::sync::atomic::Ordering::Release);

@@ -20,8 +20,10 @@ use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 mod activity_ledger;
 mod agent_details_dispatch;
 mod agent_retire;
+mod attachment_projection;
 mod attribution_read;
 mod board_liveness;
+mod cadence;
 mod campaign_ports;
 mod checkout_host;
 mod checkout_reclaim_pass;
@@ -42,12 +44,15 @@ mod host_probes;
 mod hub_invite_notice_tests;
 mod identity_dispatch;
 mod identity_import;
+mod idle_recovery;
 mod inbox_adoption;
 mod inbox_clocks;
 mod inbox_wakes;
 mod inbox_worker_prepare;
 mod managed_config;
 pub mod memory_report;
+#[cfg(test)]
+mod narrow_routing_tests;
 mod owned_control;
 mod persona_dispatch;
 mod phone_transcript;
@@ -63,8 +68,10 @@ mod spool_privacy;
 mod startup_cadence;
 mod startup_projects;
 mod substrate_reconcile;
+mod task_lifecycle;
 #[cfg(any(test, feature = "test-support"))]
 mod test_construction;
+mod wake_external_events;
 mod wake_owner_hold;
 mod worktree_maintenance;
 pub(crate) use prefrontal_base::task_lifecycle::quota_wait_notice;
@@ -110,12 +117,12 @@ use crate::system_reminder::system_reminder;
 use crate::wake_external_events::produce_room_posts;
 use crate::work_graph_read::GraphRead;
 use crate::work_run_state::parse_llm_runner_run_state;
-use crate::worktree::task_checkout::parse_worktree;
 use prefrontal_core::ask::store::AskStore;
 #[cfg(test)]
 use prefrontal_core::ask::types::AskAnswerKind;
 #[cfg(test)]
 use prefrontal_core::ask::types::AskPurpose;
+#[cfg(test)]
 use prefrontal_core::ask::types::AskRecipientKind;
 use prefrontal_core::ask::types::AskRequest;
 #[cfg(test)]
@@ -150,14 +157,11 @@ use prefrontal_core::effects::types::RecordIntentInput;
 use prefrontal_core::effects::ReconcileProbe;
 use prefrontal_core::effects::{decide_reconcile, ReconcileBackoff};
 use prefrontal_core::failure_detail::render_failure_detail;
-use prefrontal_core::harness::{
-    ArtifactPointerEvent, HarnessRunObservation, ProjectionObservation, PublicEvent,
-};
-use prefrontal_core::manager::candidacy::apply_event_to_candidacy;
+use prefrontal_core::harness::HarnessRunObservation;
+#[cfg(test)]
 use prefrontal_core::manager::candidacy::SessionCandidacy;
 use prefrontal_core::manager::canonical::CanonicalEvent;
 use prefrontal_core::manager::session_status::CanonicalStatus;
-use prefrontal_core::manager::session_status::TerminalKind;
 use prefrontal_core::manager::store::FinalizeDisposition;
 use prefrontal_core::manager::store::ManagerStoreResult;
 use prefrontal_core::manager::store::ManagerTaskStore;
@@ -188,10 +192,12 @@ use prefrontal_core::rooms::types::{
 use prefrontal_core::rooms::types::{
     CreateRoomInput, JoinPolicy, RoomInviteeInput, RoomMemberRecord, RoomMemberRole, RoomPostInput,
 };
+#[cfg(test)]
 use prefrontal_core::work_graph::store::WorkGraphStore;
 use prefrontal_core::work_graph::types::RescoreWorkItemInput;
 #[cfg(test)]
 use prefrontal_core_store::agent_registry::AgentRole;
+#[cfg(test)]
 use prefrontal_core_store::agent_registry::AgentRow;
 #[cfg(test)]
 use prefrontal_core_store::agent_registry::ResidenceHarness;
@@ -212,10 +218,13 @@ use tokio::sync::Notify;
 
 use crate::effect_dispatch::EffectDispatchInput;
 use crate::effect_dispatch::EffectExecutor;
-use crate::harness_attach::{harness_v1_event_body, SessionProjection};
-use crate::harness_display::{DisplayChunk, DisplayDeltaIngress};
+use crate::harness_attach::harness_v1_event_body;
 #[cfg(test)]
-use crate::harness_display::{DisplayPartType, DisplayStreamFrame, HarnessV1StreamEvent};
+use crate::harness_attach::SessionProjection;
+#[cfg(test)]
+use crate::harness_display::{
+    DisplayDeltaIngress, DisplayPartType, DisplayStreamFrame, HarnessV1StreamEvent,
+};
 use crate::llm_runner_consumer::BrocaUsage;
 use crate::llm_runner_consumer::LlmRunnerConsumer;
 use crate::llm_runner_consumer::LlmRunnerDisplayEvent;
@@ -224,9 +233,7 @@ use crate::llm_runner_consumer::LlmRunnerLineageRunState;
 use crate::llm_runner_consumer::LlmRunnerReadSnapshot;
 use crate::llm_runner_consumer::LlmRunnerRunState;
 use crate::llm_runner_consumer::LlmRunnerStatusSnapshot;
-use crate::module_config::{
-    ModuleConfig, SUBSTRATE_SCOPE_ORIGIN_PARAM, SUBSTRATE_SCOPE_PROJECT_PARAM,
-};
+use crate::module_config::ModuleConfig;
 use crate::projects_consumer::{
     build_projects_consumer, ProjectStampError, ProjectStampOutcome, ProjectsConsumer,
     ProjectsRegistryConfig, SessionLivenessEmitter, SessionLivenessState, SharedProjectsConsumer,
@@ -280,7 +287,6 @@ pub use work_ports::{OwnedWorkCx, WorkCx};
 use work_prompt_items::*;
 use work_recovery_items::*;
 use work_session_items::*;
-use work_settlement_items::*;
 #[path = "worker_background_gate.rs"]
 mod worker_background_gate;
 #[cfg(any(test, feature = "test-support"))]
@@ -305,8 +311,9 @@ pub use crate::task_lifecycle::work_service_status_poll::PROVIDER_HOSTLESS_HOLD_
 pub use crate::task_lifecycle::work_service_status_poll::PROVIDER_UNREADABLE_DEADLINE_MS;
 #[cfg(any(test, feature = "test-support"))]
 pub use crate::worker_liveness::worker_liveness_service_watch::merged_quiet_hours_from_paths;
-use crate::worker_liveness::worker_liveness_service_watch::quiet_hours_contains_now;
-use crate::worker_liveness::worker_liveness_service_watch::quiet_hours_in;
+use crate::worker_liveness::worker_liveness_service_watch::{
+    quiet_hours_contains_now, quiet_hours_in,
+};
 use work_service::WorkService;
 
 // The athena.synthesizer persona inventory names the method that sends the synthesis prompt; only the runtime crate can verify that symbol.
@@ -321,9 +328,21 @@ const _: () = {
 const _: () = {
     let _ = CampaignService::prepare_gather_attempt;
 };
-crate::wake_external_events::wake_external_events_runtime_items!();
-crate::attachments::attachments_runtime_items!();
-crate::llm_runner_consumer::llm_runner_consumer_runtime_items!();
+pub use crate::attachments::{HarnessIngressSource, PinnedHarnessSession};
+pub use crate::llm_runner_consumer::service_items::{
+    abort_llm_oneshot, latest_assistant_reply, llm_oneshot_error_from_consumer,
+    llm_oneshot_status_outcome, route_outcome_for_terminal, routing_select_input,
+    runner_transcript_page, selected_model_json, AssistantReply, LlmOneshotError,
+};
+use crate::llm_runner_consumer::service_items::{llm_finished_send_error, AbandonedSendGuard};
+use crate::worker_liveness::service_items::silent_stall_state;
+#[cfg(any(test, feature = "test-support"))]
+pub use crate::worker_liveness::service_items::LIVENESS_TRANSCRIPT_TEST_GATES;
+pub use crate::worker_liveness::service_items::{
+    run_declaration_block, task_has_commit_contract, worker_nudge_payload, AssistantCheckpoint,
+    CommittedDeliveryEvidence, PendingToolBusy, WorkerLivenessObservation,
+    COMMITTED_IDLE_FINALIZE_ESCALATION_MS, SESSION_ERROR_CONTINUATION_PROMPT,
+};
 pub use crate::worktree_reclaim::git_free_reclaim_candidate;
 pub use prefrontal_base::checkouts::pool::WorktreePoolTickTelemetry;
 use prefrontal_base::checkouts::reclaim::{
@@ -342,7 +361,6 @@ pub use prefrontal_base::worktree_runtime::service_items::{
     WorktreeMaterializeError, WorktreeOpGuard, WorktreeOpInfo, WorktreePreparation,
 };
 pub use prefrontal_base::worktree_runtime::{interrupted_attempt_carried, terminal_cache_task};
-crate::worker_liveness::worker_liveness_items!();
 
 /// The file in core's data dir whose presence holds new worker launches; see
 /// [`ManagerRuntime::launch_hold_since`].
@@ -1856,17 +1874,6 @@ impl ManagerRuntime {
         (result, driver.take_processed())
     }
 
-    /// Composition-root port for the private wake/external-events recovery driver.
-    pub async fn run_wake_external_events_recovery(
-        self: &Arc<Self>,
-    ) -> (schedule_driver_contract::RecoveryPassResult, usize) {
-        let result = self
-            .wake_external_events_runtime_run_wake_external_events_recovery()
-            .await;
-        self.publish_board_lane_statuses(now_ms());
-        result
-    }
-
     /// Publish shared configuration status. Review counts are calculated while
     /// composing each agent's status line, not in a shared project segment.
     fn publish_board_lane_statuses(&self, now: i64) {
@@ -1960,7 +1967,7 @@ impl ManagerRuntime {
             site,
             RecoveryRearmSite::WakePolicyChange | RecoveryRearmSite::WakeSnoozeChange
         ) {
-            self.replan_wakes_now();
+            self.wake_external_events.replan_all();
         }
         self.mark_product_recovery_due(site.owner());
     }
@@ -2265,12 +2272,6 @@ fn selected_route_model(selected: &SelectedRoute) -> Option<(String, String, Opt
 }
 
 impl ManagerRuntime {
-    crate::wake_external_events::wake_external_events_runtime_methods!();
-    crate::attachments::attachments_runtime_methods!();
-    crate::llm_runner_consumer::llm_runner_consumer_runtime_methods!();
-    crate::worker_liveness::idle_wait::idle_wait_methods!();
-    crate::task_lifecycle::task_lifecycle_methods!();
-    cadence::cadence_methods!();
     pub fn set_operator_root(&self, root: PathBuf) {
         let canonical = std::fs::canonicalize(&root).unwrap_or(root);
         *self.operator_root.lock().expect("operator root poisoned") = canonical;
@@ -3183,7 +3184,7 @@ impl ManagerRuntime {
 
     /// Persist the host-owned attachment ceiling used by `attachment.begin`.
     pub fn set_attachments_config_op(&self, params: Value) -> Result<Value, ManagerOpError> {
-        self.attachments_runtime_set_config(params)
+        crate::attachments::set_config(&self.store, params)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -3692,14 +3693,6 @@ impl ManagerRuntime {
         failure
     }
 
-    fn observe_harness_canonical(&self, event: &CanonicalEvent) {
-        self.attachments_runtime_observe_harness_canonical(event)
-    }
-
-    pub fn prepare_harness_subscription(&self, params: &Value) -> Result<String, ManagerOpError> {
-        self.attachments_runtime_prepare_harness_subscription(params)
-    }
-
     /// Poll the display-only ring without creating a session projection or consuming frames.
     /// A missing projection remains distinct from a projection that has not emitted display yet.
 
@@ -3739,7 +3732,11 @@ impl ManagerRuntime {
     /// unwrapped effective object so restart rehydration cannot silently parse an
     /// enveloped request as defaults.
     pub fn set_substrate_config_op(&self, params: Value) -> Result<Value, ManagerOpError> {
-        self.llm_runner_consumer_runtime_set_substrate_config(params)
+        crate::module_config::persist_substrate_config(
+            &self.store,
+            &self.shared_ctx.configuration,
+            params,
+        )
     }
 
     /// Apply the managed settings used by launches that run in a worktree.
@@ -4916,10 +4913,6 @@ impl ManagerRuntime {
     /// of the 30s cadences), so a test can deterministically drive the silent-crash net + the
     /// drains without waiting on the timers. (In production these run on independent cadences;
     /// here they run back-to-back for a deterministic single-call test driver.)
-    async fn run_sweep_op(self: &Arc<Self>) -> Result<Value, ManagerOpError> {
-        self.task_lifecycle_run_sweep_op().await
-    }
-
     /// Diagnostic seam (e2e): force a task's persisted state token directly (simulates a
     /// crash that left a row mid-flight, e.g. `completing`, so a restart test can prove the
     /// rehydration normalization). Uses the same force_task_state recovery write.
@@ -5073,15 +5066,6 @@ impl ManagerRuntime {
             delete_branch,
             reason,
         )
-    }
-
-    /// Arm durable schedules and move due occurrences into wake_fire.
-    fn wake_external_events_schedule_rows(
-        &self,
-        now: i64,
-        _budget: schedule_driver_contract::RecoveryBudget,
-    ) -> usize {
-        self.wake_external_events_runtime_schedule_rows(now, _budget)
     }
 
     async fn run_retention_maintenance_blocking(self: &Arc<Self>, now: i64) {
@@ -12824,7 +12808,6 @@ mod provider_message_tests {
 #[cfg(test)]
 mod host_scope_registration_tests;
 
-use prefrontal_base::manager_runtime::cadence;
 pub mod tool_provider;
 #[cfg(test)]
 mod review_persona_three_inventory_tests {

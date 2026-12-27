@@ -249,7 +249,16 @@ impl EffectPort for ManagerRuntime {
     }
 
     fn launch_reply_budget_ms(&self) -> u64 {
-        ManagerRuntime::launch_reply_budget_ms(self)
+        #[cfg(any(test, feature = "test-support"))]
+        {
+            let override_ms = self
+                .launch_reply_budget_ms
+                .load(std::sync::atomic::Ordering::Relaxed);
+            if override_ms > 0 {
+                return override_ms;
+            }
+        }
+        LAUNCH_REPLY_BUDGET_MS
     }
 
     fn unbound_launch_timeout_ms(&self) -> &std::sync::atomic::AtomicI64 {

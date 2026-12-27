@@ -56,7 +56,7 @@ GLIBC_FLOOR = (2, 28)
 # runs, so a program built with the feature contains them.
 TEST_SEAMS = {
     b"injected recovery pass panic": Path("crates/prefrontal-core-module/src/manager_runtime.rs"),
-    b"injected run-event wake batch panic": Path("crates/prefrontal-ground/src/manager_runtime/cadence.rs"),
+    b"injected run-event wake batch panic": Path("crates/prefrontal-core-module/src/manager_runtime/cadence.rs"),
 }
 
 

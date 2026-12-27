@@ -1,18 +1,36 @@
 //! Runtime drivers that coordinate passes across features.
 
-#[macro_export]
-macro_rules! cadence_methods {
-    () => {
+use super::{
+    ask_claim_release_after_dispatch, build_proceed_snapshot_text, is_veto_window_elapsed,
+    ManagerRuntime, ASK_DELIVERY_PASS_LIMIT, ASK_OWNER_REVIVAL_GRACE_MS, PREFRONTAL_MODULE_ID,
+};
+use crate::clock::now_ms;
+use crate::op_error::ManagerOpError;
+use crate::task_lifecycle::work_settlement_items::{
+    settlement_claim_owner_is_live, settlement_effect_evidence,
+};
+use crate::worker_liveness::worker_liveness_service_watch::quiet_hours_contains_now;
+use prefrontal_core::ask::{
+    store::AskStore,
+    types::{AskRecipientKind, AskRequest},
+};
+use prefrontal_core::manager::ManagerTaskStore;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::Arc;
 
-/// Diagnostic seam (e2e): run ONE slow status sweep + the drains now (the e2e analog
-    /// of the 30s cadences), so a test can deterministically drive the silent-crash net + the
-    /// drains without waiting on the timers. (In production these run on independent cadences;
-    /// here they run back-to-back for a deterministic single-call test driver.)
-    async fn task_lifecycle_run_sweep_op(self: &Arc<Self>) -> Result<Value, ManagerOpError> {
+impl ManagerRuntime {
+    /// Let an end-to-end test run one status sweep and the recovery drains without
+    /// waiting for their timers. Production runs these on independent cadences.
+    pub(super) async fn run_sweep_op(self: &Arc<Self>) -> Result<Value, ManagerOpError> {
         self.run_status_sweep().await?;
         let now = now_ms();
-        self.checkouts.recover_worktree_pool_rows(self.as_ref(), now).await;
-        self.checkouts.maintain_worktree_pool(self.clone(), now).await;
+        self.checkouts
+            .recover_worktree_pool_rows(self.as_ref(), now)
+            .await;
+        self.checkouts
+            .maintain_worktree_pool(self.clone(), now)
+            .await;
         self.run_rooms_deadline_sweep(now).await;
         // The drains retain large liveness futures. Keep them out of the
         // management request's nested poll frames, which share a worker stack.
@@ -24,7 +42,7 @@ macro_rules! cadence_methods {
         Ok(json!({ "ok": true }))
     }
 
-/// Act on Broca run events for worker sessions as they arrive instead of at the
+    /// Act on Broca run events for worker sessions as they arrive instead of at the
     /// next status sweep: read the status of each session an event asked about, and
     /// record progress as the run's latest sign of life.
     ///
@@ -42,25 +60,37 @@ macro_rules! cadence_methods {
                 }
                 let (polls, progress) = self.core_ctx.broca_run_events.take_worker_wakes();
                 for (session_id, run_id) in progress {
-                    self.work.note_broca_run_progress(&session_id, &run_id).await;
+                    self.work
+                        .note_broca_run_progress(&session_id, &run_id)
+                        .await;
                 }
                 for (session_id, provider_id) in polls {
                     let rt = Arc::clone(self);
                     let global = Arc::clone(&self.work.status_poll_semaphore);
                     let per_runner = self.work.runner_poll_sem(&session_id, &provider_id);
-                    tokio::spawn(prefrontal_core::write_ledger::store_labelled("manager.broca_run_event", async move {
-                        let _runner = per_runner.acquire_owned().await;
-                        let _permit = global.acquire_owned().await;
-                        crate::bus::broca_run_events::read_as("worker_event",
-                            rt.work.poll_one_session(rt.owned_work_ports(), &session_id, &provider_id)).await;
-                    }));
+                    tokio::spawn(prefrontal_core::write_ledger::store_labelled(
+                        "manager.broca_run_event",
+                        async move {
+                            let _runner = per_runner.acquire_owned().await;
+                            let _permit = global.acquire_owned().await;
+                            crate::bus::broca_run_events::read_as(
+                                "worker_event",
+                                rt.work.poll_one_session(
+                                    rt.owned_work_ports(),
+                                    &session_id,
+                                    &provider_id,
+                                ),
+                            )
+                            .await;
+                        },
+                    ));
                 }
             };
             self.run_cadence_pass("broca_run_event_wakes", batch).await;
         }
     }
 
-async fn run_ask_silence_pass(self: &Arc<Self>, now: i64) {
+    pub(super) async fn run_ask_silence_pass(self: &Arc<Self>, now: i64) {
         if let Err(error) = self.store.enqueue_stale_user_ask_nudges(now) {
             tracing::warn!(%error, "stale user ask nudge enqueue failed");
         }
@@ -95,7 +125,9 @@ async fn run_ask_silence_pass(self: &Arc<Self>, now: i64) {
         self.work.deliver_provider_consent_notices(now).await;
         self.deliver_tool_permission_notices().await;
         self.prune_sidekick_artifacts();
-        self.work.revive_dead_owner_parent_answers(self.owned_work_ports(), now).await;
+        self.work
+            .revive_dead_owner_parent_answers(self.owned_work_ports(), now)
+            .await;
         if let Err(error) = AskStore::prune_expired_owner_leases(
             self.store.as_ref(),
             now.saturating_sub(ASK_OWNER_REVIVAL_GRACE_MS),
@@ -104,7 +136,7 @@ async fn run_ask_silence_pass(self: &Arc<Self>, now: i64) {
         }
     }
 
-/// Rehydrate in-flight tasks from the durable store on MODULE boot: the durable
+    /// Rehydrate in-flight tasks from the durable store on MODULE boot: the durable
     /// store survived but the in-memory candidacy + slot counts are gone. This reseeds them
     /// so the cadence loops drive every task forward. Returns (reattached, requeued).
     ///
@@ -117,11 +149,22 @@ async fn run_ask_silence_pass(self: &Arc<Self>, now: i64) {
     ///     the reconcile + gate loops re-drive them (create-reconcile by title resolves a
     ///     lost-ack create; a re-run completion is idempotent via effect dedup).
     pub fn task_lifecycle_rehydrate_on_boot(&self) -> Result<(usize, usize), ManagerOpError> {
-        for (token, raw) in self.store.pending_work_settlements().map_err(ManagerOpError::store)? {
+        for (token, raw) in self
+            .store
+            .pending_work_settlements()
+            .map_err(ManagerOpError::store)?
+        {
             let recovery: Value = serde_json::from_str(&raw).map_err(ManagerOpError::store)?;
             if !settlement_claim_owner_is_live(&self.store, &recovery) {
-                let evidence = settlement_effect_evidence(&recovery, "settlement owner exited; recovered on core boot without recording success");
-                if self.store.fail_work_settlement(&token, &evidence.to_string()).map_err(ManagerOpError::store)? {
+                let evidence = settlement_effect_evidence(
+                    &recovery,
+                    "settlement owner exited; recovered on core boot without recording success",
+                );
+                if self
+                    .store
+                    .fail_work_settlement(&token, &evidence.to_string())
+                    .map_err(ManagerOpError::store)?
+                {
                     eprintln!("[{PREFRONTAL_MODULE_ID}] settlement_partial_git_effect: released interrupted claim {token}; retained refs rechecked: {evidence}");
                 }
             }
@@ -129,7 +172,9 @@ async fn run_ask_silence_pass(self: &Arc<Self>, now: i64) {
         // A list error must FAIL boot (not return (0,0), which would strand every previously-
         // running task + leak its slot). rehydrate is idempotent, so the daemon restart re-runs it.
         let now = now_ms();
-        let _ = self.campaign.reseed_spec_dispatch_reprobes(self.campaign_ports(), now)?;
+        let _ = self
+            .campaign
+            .reseed_spec_dispatch_reprobes(self.campaign_ports(), now)?;
         let tasks = self
             .store
             .list_non_terminal_tasks()
@@ -137,11 +182,14 @@ async fn run_ask_silence_pass(self: &Arc<Self>, now: i64) {
         self.rehydrate_boot_tasks(tasks, now)
     }
 
-pub async fn proceed_elapsed_user_asks(&self, now: i64) {
+    pub async fn proceed_elapsed_user_asks(&self, now: i64) {
         if !self.take_sleeps_off_user_countdowns(now).await {
             return;
         }
-        let candidates = match self.store.due_user_veto_request_ids(now, ASK_DELIVERY_PASS_LIMIT) {
+        let candidates = match self
+            .store
+            .due_user_veto_request_ids(now, ASK_DELIVERY_PASS_LIMIT)
+        {
             Ok(ids) => ids,
             Err(e) => {
                 eprintln!("[ask] due_user_veto_request_ids failed: {e}");
@@ -151,9 +199,19 @@ pub async fn proceed_elapsed_user_asks(&self, now: i64) {
 
         let mut by_directory: HashMap<String, Vec<(AskRequest, Option<i64>)>> = HashMap::new();
         for id in candidates {
-            let Ok(Some(ask)) = AskStore::get(self.store.as_ref(), &id) else { continue; };
-            let Ok(Some((ask, form))) = self.ask_delivery_snapshot(&ask) else { continue; };
-            if !is_veto_window_elapsed(&ask, now) || ask.answered_at.is_some() || ask.auto_proceeded_at.is_some() || ask.canceled_at.is_some() { continue; }
+            let Ok(Some(ask)) = AskStore::get(self.store.as_ref(), &id) else {
+                continue;
+            };
+            let Ok(Some((ask, form))) = self.ask_delivery_snapshot(&ask) else {
+                continue;
+            };
+            if !is_veto_window_elapsed(&ask, now)
+                || ask.answered_at.is_some()
+                || ask.auto_proceeded_at.is_some()
+                || ask.canceled_at.is_some()
+            {
+                continue;
+            }
             let Some(directory) = self.work.ask_head_project_root(&ask) else {
                 continue;
             };
@@ -169,7 +227,12 @@ pub async fn proceed_elapsed_user_asks(&self, now: i64) {
         let mut ready = Vec::new();
         let mut registered = Default::default();
         for (directory, asks) in by_directory {
-            let Some(view) = self.core_ctx.core_config.delivered_or_persons(std::path::Path::new(&directory), &mut registered).await else {
+            let Some(view) = self
+                .core_ctx
+                .core_config
+                .delivered_or_persons(std::path::Path::new(&directory), &mut registered)
+                .await
+            else {
                 tracing::warn!("No project settings for ask cadence");
                 continue;
             };
@@ -227,28 +290,35 @@ pub async fn proceed_elapsed_user_asks(&self, now: i64) {
             if banner_read_failed {
                 continue;
             }
-            let claimed =
-                match self.store.proceed_elapsed_veto(&ask.request_id, now, revision) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        eprintln!(
-                            "[ask] proceed_elapsed_veto failed for {}: {e}",
-                            ask.request_id
-                        );
-                        continue;
-                    }
-                };
-            let Some(snapshot) = claimed else { continue; };
+            let claimed = match self
+                .store
+                .proceed_elapsed_veto(&ask.request_id, now, revision)
+            {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!(
+                        "[ask] proceed_elapsed_veto failed for {}: {e}",
+                        ask.request_id
+                    );
+                    continue;
+                }
+            };
+            let Some(snapshot) = claimed else {
+                continue;
+            };
             if has_visible_banner {
                 self.push_ask(&ask, crate::push_sender::PushKind::AskResolved, now, now)
                     .await;
             }
             let outcome = self
-                .work.dispatch_ask_wake(&ask, build_proceed_snapshot_text(&ask, &snapshot))
+                .work
+                .dispatch_ask_wake(&ask, build_proceed_snapshot_text(&ask, &snapshot))
                 .await;
             if ask_claim_release_after_dispatch(&outcome) {
-                if let Err(e) = self.store.clear_auto_proceeded_at_revision(&ask.request_id, snapshot.round.map(|_| snapshot.revision))
-                {
+                if let Err(e) = self.store.clear_auto_proceeded_at_revision(
+                    &ask.request_id,
+                    snapshot.round.map(|_| snapshot.revision),
+                ) {
                     eprintln!(
                         "[ask] clear_auto_proceeded failed for {}: {e}",
                         ask.request_id
@@ -257,8 +327,4 @@ pub async fn proceed_elapsed_user_asks(&self, now: i64) {
             }
         }
     }
-
-    };
 }
-
-pub use crate::cadence_methods;

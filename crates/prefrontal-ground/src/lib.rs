@@ -132,7 +132,6 @@ pub mod lock_recovery;
 pub mod log_capture;
 pub mod log_throttle;
 pub mod machine_binding;
-pub mod manager_runtime;
 pub mod markdown_code;
 pub mod markers;
 pub mod module_config;

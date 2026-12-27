@@ -1,7 +1,12 @@
 //! Runtime settings forwarded by host plugins and read from config files.
 
+use crate::clock::now_ms;
+use crate::op_error::ManagerOpError;
+use prefrontal_core::manager::ManagerTaskStore;
+use prefrontal_core_store::AlfonsoCoreStore;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
+use std::sync::Mutex;
 
 // The transport adds these fields when a host pushes its configuration.
 pub const SUBSTRATE_SCOPE_PROJECT_PARAM: &str = "substrateScopeProjectId";
@@ -9,6 +14,68 @@ pub const SUBSTRATE_SCOPE_ORIGIN_PARAM: &str = "substrateScopeOrigin";
 /// How long a parked recovery owner or scheduled wake waits before it is
 /// retried. This used to be the `recovery.parked_owner_backstop_ms` setting.
 pub const PARKED_OWNER_BACKSTOP_MS: i64 = 5 * 60_000;
+
+// Older hosts still use this operation to push the module and project execution settings.
+pub fn persist_substrate_config(
+    store: &AlfonsoCoreStore,
+    configuration: &Mutex<ModuleConfig>,
+    params: Value,
+) -> Result<Value, ManagerOpError> {
+    if params.get("remote_exec_only").and_then(Value::as_bool) == Some(true) {
+        let origin = params
+            .get(SUBSTRATE_SCOPE_ORIGIN_PARAM)
+            .and_then(Value::as_str)
+            .filter(|root| !root.is_empty())
+            .ok_or_else(|| {
+                ManagerOpError::invalid("remote execution config requires a bound root")
+            })?;
+        let config = ModuleConfig::from_value(params.get("module_config"))
+            .map_err(ManagerOpError::invalid)?;
+        store
+            .save_module_config(
+                &crate::remote_workspaces::config_key(origin),
+                &serde_json::to_string(&config.remote_exec)
+                    .map_err(|error| ManagerOpError::invalid(error.to_string()))?,
+                now_ms(),
+            )
+            .map_err(ManagerOpError::store)?;
+        return Ok(json!({"ok": true}));
+    }
+    let project_id = params
+        .get(SUBSTRATE_SCOPE_PROJECT_PARAM)
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string);
+    let origin = params
+        .get(SUBSTRATE_SCOPE_ORIGIN_PARAM)
+        .and_then(Value::as_str)
+        .filter(|origin| !origin.is_empty())
+        .map(str::to_string);
+    let (module_config, supplied_module_config) =
+        ModuleConfig::from_value_with_supplied(params.get("module_config"))
+            .map_err(ManagerOpError::invalid)?;
+    let persisted_module_config = serde_json::to_string(&supplied_module_config)
+        .map_err(|error| ManagerOpError::invalid(format!("module config: {error}")))?;
+
+    // The host forwards its merged user/project policy. Key it by the
+    // daemon-attested origin, never by the process-global module config.
+    if let Some(origin) = origin.as_deref() {
+        store
+            .save_module_config(
+                &crate::remote_workspaces::config_key(origin),
+                &serde_json::to_string(&module_config.remote_exec)
+                    .map_err(|error| ManagerOpError::invalid(error.to_string()))?,
+                now_ms(),
+            )
+            .map_err(ManagerOpError::store)?;
+    }
+
+    *configuration.lock().expect("module config poisoned") = module_config;
+    store
+        .save_module_config("module_config", &persisted_module_config, now_ms())
+        .map_err(ManagerOpError::store)?;
+    Ok(json!({ "ok": true, "project": project_id }))
+}
 
 /// Module settings for runtime behavior.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Default)]
