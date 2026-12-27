@@ -117,8 +117,9 @@ impl CampaignService {
     /// byte budget for the round. Nothing is recorded, so the aggregator can
     /// consolidate the body and call again inside the same merge instead of the
     /// whole merge being re-asked once the fold is over the ceiling. The budget
-    /// is computed from the stored fold, which does not change during a merge,
-    /// so it matches the budget stated in the merge prompt.
+    /// is the one stated in the merge prompt, computed from the stored fold, plus
+    /// what this merge already cut from other sections: in a nearly full fold a
+    /// section that must answer findings has no other way to grow.
     ///
     /// Refusals are bounded per section per merge attempt. A model trimming a
     /// few hundred bytes per retry re-sent one 35 KB section thirty times and
@@ -166,6 +167,15 @@ impl CampaignService {
         if body.len() <= budget {
             return Ok(());
         }
+        let budget = budget.saturating_add(self.bytes_cut_from_other_sections(
+            ports,
+            &attempt.attempt_id,
+            &document.sections,
+            &key,
+        )?);
+        if body.len() <= budget {
+            return Ok(());
+        }
         let refusals = match ports
             .store()
             .record_spec_merge_section_refusal(&attempt.attempt_id, &key)
@@ -196,6 +206,30 @@ impl CampaignService {
             budget,
             refusals,
         ))
+    }
+
+    /// By how much the bodies recorded in this merge are shorter than the text that they
+    /// replace, without the section `key`. The last body of a section counts.
+    fn bytes_cut_from_other_sections(
+        &self,
+        ports: &dyn CampaignPorts,
+        attempt_id: &str,
+        sections: &BTreeMap<String, String>,
+        key: &str,
+    ) -> Result<usize, ManagerOpError> {
+        let recorded = ports
+            .store()
+            .list_spec_merge_emissions(attempt_id)
+            .map_err(|error| ManagerOpError::store(error.to_string()))?;
+        let new_sizes: BTreeMap<_, _> = recorded
+            .iter()
+            .map(|record| (spec_section_key(&record.section_name), record.body.len()))
+            .collect();
+        Ok(spec_counted_section_sizes(sections)
+            .iter()
+            .filter(|(section, _)| section.as_str() != key)
+            .filter_map(|(section, bytes)| bytes.checked_sub(*new_sizes.get(section)?))
+            .sum())
     }
 
     /// Backfill section authorization for a sent merge attempt that predates the
@@ -2257,7 +2291,7 @@ pub fn spec_aggregator_prompt_messages(
     let fold_bytes = document.sections.values().map(String::len).sum::<usize>();
     let new_section_budget = spec_merge_new_section_byte_budget(&document.sections);
     let invariant = format!(
-        "SPEC AGGREGATOR SKELETON LEG\nCAMPAIGN {}\nSPEC AGGREGATOR REPLY SCHEMA {SPEC_AGGREGATOR_REPLY_SCHEMA_V1}\nFOLD BYTE BUDGET\nCurrent section-body bytes: {fold_bytes}\nFold ceiling: {SPEC_DRAFT_MAX_BYTES}\nEach rendered section carries its current byte size and its byte budget this round. emit_section refuses a body larger than its section's budget and records nothing; consolidate that section (merge duplicated constraints, cut restatements) and emit it again within budget. A section not yet in the fold has a budget of {new_section_budget} bytes.\n{reply_fields}\n\nEMIT_SECTION CONTRACT\nReturn exactly one JSON object after calling emit_section once for every selected section's complete replacement body. revised_sections contains the exact emitted section names. A selected section left unchanged requires a non-empty reason in unrevised_sections. SECTION BODIES ARE FORBIDDEN IN THE FINAL JSON REPLY.\n\nFINDING CONTRACT\nEvery finding is {{category, detail, blocking, section}} and uses one category below; every finding MUST include the detail key. Use a short explicit absence statement when no further prose is available.\n{vocabulary}\n\nWILDCARD TEXT CONTRACT: Wildcards in configuration examples must be described on the same line as a tsconfig or biome setting, or explicitly labelled a config value or config literal. Quoting alone does not identify configuration. File citations must name concrete files; real slice file_fence entries remain strict repository-relative fences and globs must match files.\n\nSLICE PLAN CONTRACT\nslice_plan is null while blocking findings remain. When blockers are resolved, or on a forced-final pass, return {{schema:1,declared_slice_count:N,shared_serialized_paths:[optional shared source paths],slices:[{{id,acceptance_criteria,dependencies,file_fence}}]}}. declared_slice_count equals the number of entries. Each dependency names an earlier slice in this plan. Each file_fence is an array of glob strings.\n{execution_and_composition}\n\nSECTION SPINE\n{spine}\nAdapt-in section names may be selected by domain. revised_sections is a name list, not a section-body object.\n\n{owner_loop_contract}\n\n{unchanged_sections}",
+        "SPEC AGGREGATOR SKELETON LEG\nCAMPAIGN {}\nSPEC AGGREGATOR REPLY SCHEMA {SPEC_AGGREGATOR_REPLY_SCHEMA_V1}\nFOLD BYTE BUDGET\nCurrent section-body bytes: {fold_bytes}\nFold ceiling: {SPEC_DRAFT_MAX_BYTES}\nEach rendered section carries its current byte size and its byte budget this round. emit_section refuses a body larger than its section's budget and records nothing; consolidate that section (merge duplicated constraints, cut restatements) and emit it again within budget. Bytes that you cut from one section in this merge are added to the budget of the sections that you emit after it, so when the fold is nearly full, shorten and emit a long section first, then the one that has to grow. A section not yet in the fold has a budget of {new_section_budget} bytes.\n{reply_fields}\n\nEMIT_SECTION CONTRACT\nReturn exactly one JSON object after calling emit_section once for every selected section's complete replacement body. revised_sections contains the exact emitted section names. A selected section left unchanged requires a non-empty reason in unrevised_sections. SECTION BODIES ARE FORBIDDEN IN THE FINAL JSON REPLY.\n\nFINDING CONTRACT\nEvery finding is {{category, detail, blocking, section}} and uses one category below; every finding MUST include the detail key. Use a short explicit absence statement when no further prose is available.\n{vocabulary}\n\nWILDCARD TEXT CONTRACT: Wildcards in configuration examples must be described on the same line as a tsconfig or biome setting, or explicitly labelled a config value or config literal. Quoting alone does not identify configuration. File citations must name concrete files; real slice file_fence entries remain strict repository-relative fences and globs must match files.\n\nSLICE PLAN CONTRACT\nslice_plan is null while blocking findings remain. When blockers are resolved, or on a forced-final pass, return {{schema:1,declared_slice_count:N,shared_serialized_paths:[optional shared source paths],slices:[{{id,acceptance_criteria,dependencies,file_fence}}]}}. declared_slice_count equals the number of entries. Each dependency names an earlier slice in this plan. Each file_fence is an array of glob strings.\n{execution_and_composition}\n\nSECTION SPINE\n{spine}\nAdapt-in section names may be selected by domain. revised_sections is a name list, not a section-body object.\n\n{owner_loop_contract}\n\n{unchanged_sections}",
         campaign.campaign_id,
     );
     let trajectory = serde_json::to_string(trajectory_prefix).unwrap_or_else(|_| "[]".to_string());
@@ -2352,7 +2386,7 @@ pub fn spec_section_over_budget(
     ManagerOpError {
         code: SPEC_SECTION_OVER_BUDGET_CODE,
         message: format!(
-            "emit_section refused for section '{section_name}': it is {current} bytes now, this body is {body_len} bytes, and its budget this round is {budget} bytes. Nothing was recorded. Cut at least {cut} bytes ({percent}% of this body). Consolidate instead of appending: merge duplicated constraints, cut restatements of other sections and of the findings, and replace superseded text rather than adding to it. Then call emit_section again for '{section_name}' with a complete body of at most {budget} bytes. Leaving the section unchanged is allowed when its change is small: do not emit it, and name it in unrevised_sections with the change you intended as the reason.{last}"
+            "emit_section refused for section '{section_name}': it is {current} bytes now, this body is {body_len} bytes, and its budget this round is {budget} bytes. Nothing was recorded. Cut at least {cut} bytes ({percent}% of this body). Consolidate instead of appending: merge duplicated constraints, cut restatements of other sections and of the findings, and replace superseded text rather than adding to it. If this section really needs the room, emit a shortened body of another long section first; what you cut there is added here. Then call emit_section again for '{section_name}' with a complete body of at most {budget} bytes. Leaving the section unchanged is allowed when its change is small: do not emit it, and name it in unrevised_sections with the change you intended as the reason.{last}"
         ),
     }
 }

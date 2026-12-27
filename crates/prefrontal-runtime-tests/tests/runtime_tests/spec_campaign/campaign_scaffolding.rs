@@ -4075,6 +4075,28 @@ pub(crate) mod runtime_behavior_tests {
             .unwrap();
         assert_eq!(harvested.bodies["base"].len(), 66_666);
         assert_eq!(harvested.bodies["design"].len(), 33_000);
+
+        // Base is cut by 40000 bytes, and design may grow by as much beyond its own budget.
+        let emit = |call: &str, section: &str, bytes: usize| {
+            runtime.campaign.emit_spec_section_for_tool_call(
+                runtime.campaign_ports(),
+                &sent.session_id,
+                Some(call),
+                section,
+                &"x".repeat(bytes),
+            )
+        };
+        emit("tool-base-cut", "base", 20_000).unwrap();
+        emit("tool-design-grown", "design", 73_333).unwrap();
+        let refused = emit("tool-design-too-long", "design", 73_334).unwrap_err();
+        assert_eq!(refused.code, "section_over_budget");
+        assert!(
+            refused
+                .message
+                .contains("its budget this round is 73333 bytes"),
+            "{}",
+            refused.message
+        );
     }
 
     #[tokio::test]
