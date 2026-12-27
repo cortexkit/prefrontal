@@ -599,8 +599,9 @@ pub(super) fn read_unclaimed(
     if !carries_fold(item) {
         return Ok(None);
     }
-    let active_digest = item.family == super::adopt_d::ROOM_POST
-        && matches!(&item.target, InboxTarget::Head(id) if *id == fold.agent_id)
+    let own_digest = item.family == super::adopt_d::ROOM_POST
+        && matches!(&item.target, InboxTarget::Head(id) if *id == fold.agent_id);
+    let active_digest = own_digest
         && tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM room_members m JOIN inbox_attempt a
                ON a.attempt_id=m.inbox_claimed_attempt_id
@@ -627,7 +628,18 @@ pub(super) fn read_unclaimed(
             params![fold.room_id, fold.agent_id, fold.generation],
             |row| row.get(0),
         )?;
-    if selection == PostSelection::AfterClaim && !snapshot.posts.is_empty() {
+    let further_unread = total.saturating_sub(snapshot.posts.len());
+    if snapshot.posts.is_empty() || !own_digest || item.state != ItemState::Pending {
+        // Nothing was shown, or the reader isn't the one these posts are for.
+    } else if selection == PostSelection::Free && further_unread == 0 {
+        // The reply holds everything the digest would have carried, so the
+        // room's cursor moves as it does when a digest arrives.
+        tx.execute(
+            "UPDATE room_members SET inbox_delivered_seq=max(inbox_delivered_seq,?3)
+             WHERE room_id=?1 AND agent_id=?2 AND inbox_claimed_attempt_id IS NULL",
+            params![fold.room_id, fold.agent_id, snapshot.covered_through_seq],
+        )?;
+    } else {
         // Settle only the bodies returned by the read. Advancing a cursor would
         // also skip omitted posts and older posts if the digest has to retry.
         let mut mark = tx.prepare_cached(
@@ -640,7 +652,7 @@ pub(super) fn read_unclaimed(
         }
     }
     Ok(Some(InboxFoldView {
-        further_unread: total.saturating_sub(snapshot.posts.len()),
+        further_unread,
         snapshot,
         bundled_for_delivery,
     }))

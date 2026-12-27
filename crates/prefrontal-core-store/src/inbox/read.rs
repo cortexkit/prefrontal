@@ -1,7 +1,7 @@
 //! Pull reads behind a head's own inbox tools: which items a head may list
 //! and read, and the body view of a room fold. A head reading its own fixed
-//! notice can cancel an unsent push. Reading a fold reserves no room posts,
-//! but can deliver newer posts while an older digest holds its reservation.
+//! notice can cancel an unsent push. Reading its own waiting room digest
+//! delivers the posts it shows; posts it leaves out still come with a digest.
 //!
 //! A head reads its own items and the items of every worker task in its
 //! lineage: tasks it launched and tasks its workers launched, whatever
@@ -179,8 +179,8 @@ fn fold_identity(item: &InboxItem) -> Option<FoldIdentity> {
         .and_then(|value| serde_json::from_value(value.clone()).ok())
 }
 
-/// A fold read does not acknowledge the whole fold. A parent's inspection
-/// also does not stand in for delivery to a worker.
+/// A room digest settles by the posts it showed, not by its item having been
+/// read. A parent's inspection also does not stand in for delivery to a worker.
 pub(super) fn read_satisfies_delivery(item: &InboxItem) -> bool {
     matches!(item.target, InboxTarget::Head(_))
         && item.read_at_ms.is_some()
@@ -373,6 +373,14 @@ impl AlfonsoCoreStore {
             item.read_at_ms.get_or_insert(now);
             if retire_unsent_read(&tx, &item, now)? {
                 item = load_item(&tx, item_id)?.unwrap_or(item);
+            } else if fold
+                .as_ref()
+                .is_some_and(|view| !view.snapshot.posts.is_empty())
+            {
+                if let Some(reason) = fold::settled_reason(&tx, &item)? {
+                    attempt::retire(&tx, &item, reason, now)?;
+                    item = load_item(&tx, item_id)?.unwrap_or(item);
+                }
             }
             tx.commit()?;
             Ok(InboxReadOutcome::Read { item, fold })

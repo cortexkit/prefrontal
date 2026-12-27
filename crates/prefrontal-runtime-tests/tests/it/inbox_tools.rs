@@ -901,14 +901,14 @@ fn a_read_of_a_landed_summary_sets_only_read_at_ms_once() {
 }
 
 #[test]
-fn a_never_claimed_fold_read_in_agent_dnd_reserves_nothing_and_delivery_carries_each_post_once() {
+fn a_fold_read_in_agent_dnd_delivers_its_posts_and_the_release_carries_only_newer_ones() {
     let f = Fixture::new();
     f.conn.execute("INSERT INTO room_members(room_id,harness,session_id,agent_id,role,rsvp,created_at,updated_at,member_key)
         VALUES('room-a','pi','session-a','head-a','member','accepted',1,1,'agent:6:head-a')", []).unwrap();
     f.room_post(1, "first post");
     f.room_post(2, "second post");
     let fold = f.post(
-        "room",
+        "room_post",
         head("head-a"),
         "fold",
         Attention::Wake,
@@ -930,7 +930,7 @@ fn a_never_claimed_fold_read_in_agent_dnd_reserves_nothing_and_delivery_carries_
     assert_eq!(
         f.count("SELECT count(*) FROM inbox_fold_post"),
         0,
-        "the read reserved nothing"
+        "a complete read needs no row for each post"
     );
     assert_eq!(f.count("SELECT count(*) FROM inbox_attempt"), 0);
     assert_eq!(
@@ -939,11 +939,19 @@ fn a_never_claimed_fold_read_in_agent_dnd_reserves_nothing_and_delivery_carries_
     );
     assert_eq!(
         f.count("SELECT inbox_delivered_seq FROM room_members WHERE agent_id='head-a'"),
-        0
+        2
     );
-    assert_eq!(f.item(&fold).state, ItemState::Pending);
+    assert_eq!(f.item(&fold).state, ItemState::Retired);
 
     f.room_post(3, "third post");
+    let fold = f.post(
+        "room_post",
+        head("head-a"),
+        "fold-after-read",
+        Attention::Wake,
+        false,
+        json!({"room_fold": {"room_id": "room-a", "agent_id": "head-a", "generation": 3}}),
+    );
     assert_eq!(
         f.call("session-a", DND_END, json!({}), T0 + 3).unwrap(),
         json!({"ended": true})
@@ -974,11 +982,7 @@ fn a_never_claimed_fold_read_in_agent_dnd_reserves_nothing_and_delivery_carries_
         .iter()
         .map(|p| p.seq)
         .collect::<Vec<_>>();
-    assert_eq!(
-        seqs,
-        vec![1, 2, 3],
-        "the release snapshot carries every post once"
-    );
+    assert_eq!(seqs, vec![3], "the posts already read aren't sent again");
     let attempt = claimed.attempt.attempt_id.clone();
     let commit = f
         .store
@@ -1612,30 +1616,34 @@ fn room_fold_read_delivers_new_posts_without_changing_the_in_flight_digest() {
 
 #[test]
 fn bounded_fold_read_matches_claim_bodies_mandatory_posts_and_omitted_range() {
-    let f = Fixture::new();
-    f.conn.execute("INSERT INTO room_members(room_id,harness,session_id,agent_id,role,rsvp,created_at,updated_at,member_key)
-        VALUES('room-a','pi','session-a','head-a','member','accepted',1,1,'agent:6:head-a')", []).unwrap();
-    f.room_post(
-        1,
-        &format!("Sample old addressed body {}", "a".repeat(9 * 1024)),
-    );
-    f.room_post(
-        2,
-        &format!("Sample omitted ordinary body {}", "b".repeat(9 * 1024)),
-    );
-    f.room_post(
-        3,
-        &format!("Sample newest ordinary body {}", "c".repeat(9 * 1024)),
-    );
-    f.conn.execute("INSERT INTO inbox_room_mandatory_post(room_id,agent_id,post_seq) VALUES('room-a','head-a',1)", []).unwrap();
-    let id = f.post(
-        "room",
-        head("head-a"),
-        "bounded-fold",
-        Attention::Wake,
-        false,
-        json!({"room_fold":{"room_id":"room-a","agent_id":"head-a","generation":3}}),
-    );
+    let bounded = || {
+        let f = Fixture::new();
+        f.conn.execute("INSERT INTO room_members(room_id,harness,session_id,agent_id,role,rsvp,created_at,updated_at,member_key)
+            VALUES('room-a','pi','session-a','head-a','member','accepted',1,1,'agent:6:head-a')", []).unwrap();
+        f.room_post(
+            1,
+            &format!("Sample old addressed body {}", "a".repeat(9 * 1024)),
+        );
+        f.room_post(
+            2,
+            &format!("Sample omitted ordinary body {}", "b".repeat(9 * 1024)),
+        );
+        f.room_post(
+            3,
+            &format!("Sample newest ordinary body {}", "c".repeat(9 * 1024)),
+        );
+        f.conn.execute("INSERT INTO inbox_room_mandatory_post(room_id,agent_id,post_seq) VALUES('room-a','head-a',1)", []).unwrap();
+        let id = f.post(
+            "room_post",
+            head("head-a"),
+            "bounded-fold",
+            Attention::Wake,
+            false,
+            json!({"room_fold":{"room_id":"room-a","agent_id":"head-a","generation":3}}),
+        );
+        (f, id)
+    };
+    let (f, id) = bounded();
     let before = f
         .call("session-a", INBOX_READ, json!({"item_id": id}), T0 + 1)
         .unwrap();
@@ -1655,6 +1663,19 @@ fn bounded_fold_read_matches_claim_bodies_mandatory_posts_and_omitted_range() {
         f.count("SELECT count(*) FROM room_members WHERE inbox_claimed_attempt_id IS NOT NULL"),
         0
     );
+    let ClaimReply::Claimed(claim) = f.claim(std::slice::from_ref(&id), T0 + 2) else {
+        panic!("the post that the read left out must claim");
+    };
+    assert_eq!(
+        claim.folds[0]
+            .posts
+            .iter()
+            .map(|post| post.seq)
+            .collect::<Vec<_>>(),
+        vec![2]
+    );
+
+    let (f, id) = bounded();
     let ClaimReply::Claimed(claim) = f.claim(std::slice::from_ref(&id), T0 + 2) else {
         panic!("fold must claim");
     };
