@@ -41,7 +41,7 @@ pub(super) fn merge(
             let wait = match input.wait {
                 Some(mut wait) => {
                     if let Some(wait) = wait.as_mut() {
-                        label_board_wait(op.conn, wait)?;
+                        ask_wait::prepare(op, wait)?;
                     }
                     wait
                 }
@@ -328,7 +328,7 @@ pub(super) fn patch(
 ) -> rusqlite::Result<Item> {
     patch.validate_changes()?;
     if let Some(wait) = patch.wait.as_mut() {
-        label_board_wait(op.conn, wait)?;
+        ask_wait::prepare(op, wait)?;
     }
     // Repeating the state of a blocked item changes nothing, so it keeps its wait.
     if patch.state == Some(BoardLaneItemState::Blocked)

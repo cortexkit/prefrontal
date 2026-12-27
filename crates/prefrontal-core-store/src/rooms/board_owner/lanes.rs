@@ -161,7 +161,7 @@ pub(super) fn replace(
         .flatten()
         .filter_map(|item| item.wait.as_mut())
     {
-        label_board_wait(op.conn, wait)?;
+        ask_wait::prepare(op, wait)?;
     }
     validate_lane_input(op.conn, &input)?;
     replace_with(op, input, false, |_, items| Ok(items))
@@ -439,7 +439,7 @@ pub(super) fn add_item(
 ) -> rusqlite::Result<UpdateOutcome> {
     let LaneItemAddInput { lane, mut item } = input;
     if let Some(wait) = item.wait.as_mut() {
-        label_board_wait(op.conn, wait)?;
+        ask_wait::prepare(op, wait)?;
     }
     validate_lane_item(op.conn, &item)?;
     let lane = match lane_by_id(op, &lane)? {

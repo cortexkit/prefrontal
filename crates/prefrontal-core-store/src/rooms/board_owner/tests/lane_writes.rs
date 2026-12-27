@@ -2035,3 +2035,97 @@ fn agent_tool_lane_op_inherits_external_flow_wait_after_status_receipt_retention
     );
     assert_eq!(wait_ref_state(&store, &id), json!("pending"));
 }
+
+/// Another Fonso's open question to the person can't end a wait here. The refusal names
+/// what can; a wait that is already on the board isn't in the way of a later write.
+#[test]
+fn a_new_wait_on_a_question_that_another_fonso_filed_names_its_item_instead() {
+    let store = boot();
+    let me = agent(&store, "me", "ses-me", AgentRole::Head);
+    let filer = agent(&store, "filer", "ses-filer", AgentRole::Head);
+    let head = owner("ses-me");
+    store
+        .with_board_write_for_test(|c| {
+            for (id, session, asker) in [("ask_mine", "ses-me", &me), ("ask_theirs", "ses-filer", &filer)] {
+                c.execute(
+                    "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,asker_agent_id,question,asked_at)
+                     VALUES(?1,'user',?2,?3,'Which one?',1000)",
+                    params![id, session, asker],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let wait =
+        |ask: &str| json!({"text":ask, "state":"blocked", "wait":{"ref":format!("ask:{ask}")}});
+    let refused = |response: Value| {
+        let message = response["refused"]["message"].as_str();
+        message.unwrap_or_else(|| panic!("{response}")).to_owned()
+    };
+
+    let lane = replace(
+        &store,
+        &head,
+        1_000,
+        json!({"title":"Mine","status":"","items":[wait("ask_mine")]}),
+    );
+    let add = json!({"op":"add_item", "lane":lane_id(&lane), "item":wait("ask_theirs")});
+    let message = refused(op(&store, &head, 1_001, add.clone()));
+    assert!(message.contains(&format!("peer:{filer}")), "{message}");
+
+    let theirs = replace(
+        &store,
+        &owner("ses-filer"),
+        1_002,
+        json!({"title":"Theirs","status":"","items":[wait("ask_theirs")]}),
+    );
+    let message = refused(op(&store, &head, 1_003, add));
+    assert!(
+        message.contains(&format!("item:{filer}/{}", item_id(&theirs, 0))),
+        "{message}"
+    );
+
+    store
+        .with_board_write_for_test(|c| {
+            c.execute(
+                "UPDATE board_item SET wait_ref='ask:ask_theirs' WHERE agent=?1",
+                [&me],
+            )
+        })
+        .unwrap();
+    let kept = json!({"id":lane_id(&lane), "title":"Mine", "status":"on it", "items":[wait("ask_theirs")],
+        "drop":[item_id(&lane, 0)]});
+    replace(&store, &head, 1_004, kept);
+}
+
+/// The board knows an automation that a Fonso wrote itself only once it delivered, or once
+/// Automations named its author. Another Fonso still can't wait on it.
+#[test]
+fn a_wait_on_an_own_automation_is_taken_once_its_author_is_known() {
+    let store = boot();
+    let me = agent(&store, "me", "ses-me", AgentRole::Head);
+    agent(&store, "other", "ses-other", AgentRole::Head);
+    let lane = json!({"title":"Garden","status":"","items":[
+        {"text":"Seeds arrive", "state":"blocked", "wait":{"ref":"flow:seed-watch"}}]});
+    let write = |session: &str, now: i64| {
+        let input = json!({"ops":[{"op":"lane", "lane":lane.clone()}], "now":now});
+        let input: BoardUpdateInput = serde_json::from_value(input).unwrap();
+        store.board_owner_update(&owner(session), &input).unwrap()
+    };
+    let unknown = || {
+        let flows = vec!["seed-watch".to_owned()];
+        store.flows_unknown_to_board(&me, flows).unwrap()
+    };
+
+    let refused = write("ses-me", 1_000);
+    assert_eq!(
+        refused.results[0]["refused"]["code"], "board_wait_flow_not_owned",
+        "{refused:?}"
+    );
+    assert_eq!(unknown(), ["seed-watch"]);
+
+    store.note_own_flow(&me, "seed-watch").unwrap();
+    assert!(unknown().is_empty());
+    assert_eq!(write("ses-me", 1_001).refused_count, 0);
+    assert_eq!(write("ses-other", 1_002).refused_count, 1);
+}

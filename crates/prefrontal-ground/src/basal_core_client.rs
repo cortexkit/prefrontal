@@ -2094,6 +2094,37 @@ impl BasalCoreClient {
 /// or a module that comes back, accept the unchanged bytes. New bytes are a new key and go at once.
 pub const REFUSED_REGISTRATION_RECHECK: Duration = Duration::from_secs(10 * 60);
 
+#[derive(serde::Deserialize)]
+struct FlowHealthReply {
+    flows: Vec<FlowHealthRow>,
+}
+
+/// The members of a `flow.health` row that say whose automation it is.
+#[derive(serde::Deserialize)]
+struct FlowHealthRow {
+    flow_id: String,
+    owner: Option<String>,
+    state: Option<String>,
+    approved_version: Option<u64>,
+    approval: Option<serde_json::Value>,
+}
+
+impl FlowHealthRow {
+    /// Basal names an approval's `kind` only for a script that the agent installed itself,
+    /// not for a copy of a package, whose ended copies still read as enabled here.
+    fn is_own_and_running(&self, agent: &str) -> bool {
+        self.owner.as_deref() == Some(agent)
+            && self.state.as_deref() == Some("enabled")
+            && self.approved_version.is_some_and(|version| version > 0)
+            && matches!(
+                self.approval
+                    .as_ref()
+                    .and_then(|approval| approval["kind"].as_str()),
+                Some("card" | "policy")
+            )
+    }
+}
+
 fn can_replay_after_route_loss(method: &str) -> bool {
     // The two instance mutations deduplicate by generation, registration by
     // package bytes, and supersede by the old and new package pair.
@@ -2105,6 +2136,7 @@ fn can_replay_after_route_loss(method: &str) -> bool {
             | "package.supersede"
             | "package.get"
             | "flow.instance.live"
+            | "flow.health"
             | "flow.install_status"
             | "events_get"
             | "flow.revoked_install_ids"
@@ -2399,6 +2431,23 @@ impl BasalCoreClient {
             .await
     }
 
+    /// Which of `flows` are automations that `agent` wrote itself and that can run now.
+    pub async fn own_running_flows(
+        &self,
+        agent: &str,
+        flows: &[String],
+    ) -> Result<Vec<String>, BasalCoreError> {
+        let reply: FlowHealthReply = self
+            .call("flow.health", &serde_json::json!({"flow_ids": flows}))
+            .await?;
+        Ok(reply
+            .flows
+            .into_iter()
+            .filter(|flow| flow.is_own_and_running(agent) && flows.contains(&flow.flow_id))
+            .map(|flow| flow.flow_id)
+            .collect())
+    }
+
     pub async fn templates(&self) -> Result<TemplateChoices, BasalCoreError> {
         self.call("flow.templates", &serde_json::json!({})).await
     }
@@ -2658,3 +2707,45 @@ mod install_status_vector_tests;
 
 #[cfg(test)]
 mod catalog_template_vector_tests;
+
+#[cfg(test)]
+mod own_flow_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// An ended copy of a package still reads as enabled in `flow.health`, but without the
+    /// kind of approval that a script of the agent's own has.
+    #[test]
+    fn only_an_approved_and_enabled_script_of_the_agent_counts_as_its_own() {
+        let own = json!({"flow_id":"seed-watch", "owner":"agent-a", "state":"enabled",
+            "approved_version":1, "approval":{"kind":"card"}, "last_run":null});
+        let with = |member: &str, value: serde_json::Value| {
+            let mut row = own.clone();
+            row[member] = value;
+            row
+        };
+        for (row, counts) in [
+            (own.clone(), true),
+            (
+                with("approval", json!({"kind":"policy","rule":"notice_only"})),
+                true,
+            ),
+            (with("approval", json!({"kind":"unknown"})), false),
+            (with("approval", json!(null)), false),
+            (with("owner", json!("agent-b")), false),
+            (with("owner", json!(null)), false),
+            (with("state", json!("disabled")), false),
+            (with("state", json!("unapproved")), false),
+            (with("approved_version", json!(null)), false),
+        ] {
+            let reply: FlowHealthReply =
+                serde_json::from_value(json!({"as_of":"2026-12-27T15:00:00Z", "flows":[row]}))
+                    .unwrap();
+            assert_eq!(
+                reply.flows[0].is_own_and_running("agent-a"),
+                counts,
+                "{row}"
+            );
+        }
+    }
+}

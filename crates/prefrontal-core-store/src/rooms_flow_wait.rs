@@ -62,6 +62,8 @@ pub(super) fn validate_agent_ref(
     }
 }
 
+/// Whether `agent` may wait on `flow`: it delivered to the agent before, or the agent wrote
+/// it and it can run ([`AlfonsoCoreStore::note_own_flow`]).
 fn has_delivery_evidence(conn: &Connection, agent: &str, flow: &str) -> rusqlite::Result<bool> {
     conn.prepare_cached(
         "SELECT EXISTS(SELECT 1 FROM flow_delivery_evidence WHERE agent=?1 AND flow=?2)",
@@ -209,6 +211,31 @@ pub(crate) fn finish_template_waits(
 }
 
 impl AlfonsoCoreStore {
+    /// The flows of `flows` that this store can't place: neither a copy that it knows, nor
+    /// one that `agent` may wait on.
+    pub fn flows_unknown_to_board(
+        &self,
+        agent: &str,
+        flows: Vec<String>,
+    ) -> Result<Vec<String>, crate::CoreStoreError> {
+        self.with_read(|conn| {
+            let mut unknown = Vec::new();
+            for flow in flows {
+                if flow_owner(conn, &flow)?.is_none() && !has_delivery_evidence(conn, agent, &flow)?
+                {
+                    unknown.push(flow);
+                }
+            }
+            Ok(unknown)
+        })
+    }
+
+    /// Automations told that `agent` wrote `flow` and that it can run, so a board item may
+    /// wait on it before its first delivery.
+    pub fn note_own_flow(&self, agent: &str, flow: &str) -> Result<(), crate::CoreStoreError> {
+        self.with_conn(|conn| record_delivery_evidence(conn, agent, flow))
+    }
+
     pub fn commit_flow_wait_resolve_with_authority(
         &self,
         stamp: &crate::flow_install::FlowBoardStamp,

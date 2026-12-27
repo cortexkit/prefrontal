@@ -24,12 +24,13 @@ pub(crate) fn refresh_read(state: &CoreState, request: &MethodEnvelope) {
         .start_board_wait_refresh(&state.store, owners);
 }
 
-pub(crate) async fn admissions(state: &CoreState, operations: &Value) -> Admissions {
+/// Each wait ref with this prefix that the update supplies.
+fn wait_refs<'a>(operations: &'a Value, prefix: &'static str) -> Vec<&'a str> {
     let Some(ops) = operations.as_array() else {
-        return Admissions::default();
+        return Vec::new();
     };
     if prefrontal_core_store::check_board_update_counts(ops).is_err() {
-        return Admissions::default();
+        return Vec::new();
     }
     let mut links = Vec::new();
     for op in ops {
@@ -46,9 +47,53 @@ pub(crate) async fn admissions(state: &CoreState, operations: &Value) -> Admissi
         links.extend(
             items
                 .iter()
-                .filter_map(|item| item["wait"]["ref"].as_str()?.strip_prefix("item:")),
+                .filter_map(|item| item["wait"]["ref"].as_str()?.strip_prefix(prefix)),
         );
     }
+    links
+}
+
+/// The longest that a board update waits for Automations to name an automation's author.
+const OWN_FLOW_WAIT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// An automation that a Fonso wrote itself is known only to Automations, until it delivers
+/// for the first time. A wait on such a one is asked for before the board's writer opens;
+/// without an answer the update refuses the wait, as for any flow it can't place.
+async fn note_own_flows(state: &CoreState, agent: &str, operations: &Value) {
+    let flows = wait_refs(operations, "flow:")
+        .into_iter()
+        .map(str::to_owned)
+        .collect::<std::collections::BTreeSet<_>>();
+    if flows.is_empty() {
+        return;
+    }
+    let unknown = match state
+        .store
+        .flows_unknown_to_board(agent, flows.into_iter().collect())
+    {
+        Ok(unknown) if !unknown.is_empty() => unknown,
+        _ => return,
+    };
+    let basal = state.manager.flows.basal_client();
+    match tokio::time::timeout(OWN_FLOW_WAIT, basal.own_running_flows(agent, &unknown)).await {
+        Ok(Ok(own)) => {
+            for flow in own {
+                if let Err(error) = state.store.note_own_flow(agent, &flow) {
+                    tracing::warn!(%agent, %flow, %error, "couldn't note a Fonso's own automation for its board");
+                }
+            }
+        }
+        Ok(Err(error)) => {
+            tracing::warn!(%agent, ?unknown, ?error, "Automations didn't say who wrote an automation that a board item waits on")
+        }
+        Err(_) => {
+            tracing::warn!(%agent, ?unknown, "Automations took too long to say who wrote an automation that a board item waits on")
+        }
+    }
+}
+
+pub(crate) async fn admissions(state: &CoreState, operations: &Value) -> Admissions {
+    let links = wait_refs(operations, "item:");
     state
         .manager
         .fleet_share
@@ -75,7 +120,13 @@ pub(crate) async fn render(
             }
             None
         }
-        Some("update") => Some(admissions(state, &params["args"]["ops"]).await),
+        Some("update") => {
+            let ops = &params["args"]["ops"];
+            if let Some(agent) = caller {
+                note_own_flows(state, agent, ops).await;
+            }
+            Some(admissions(state, ops).await)
+        }
         _ => None,
     };
     use crate::management_request::store::{call, StoreContext};

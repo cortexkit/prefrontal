@@ -5779,11 +5779,13 @@ fn board_version_matches_rendered_bytes_for_each_input_class() {
         {"text":"artifact","state":"blocked","wait":{"ref":format!("artifact:{}",artifact.artifact_id)}},
         {"text":"foreign item","state":"blocked","wait":{"ref":format!("item:{peer}/{foreign_item}")}},
         {"text":"foreign work","state":"blocked","wait":{"ref":format!("work:{}",summary_work.id)}},
-        {"text":"foreign ask","state":"blocked","wait":{"ref":"ask:property-foreign-ask"}}
+        {"text":"foreign ask","state":"pending"}
     ],"attach":["ct_property"]}), 1001).unwrap();
     assert_eq!(created.refused_count, 0, "{:?}", created.results);
     let lane_id = created.results[0]["result"]["blockId"].as_str().unwrap();
     store.with_board_write_for_test(|c| c.execute("UPDATE board_item SET state='blocked',wait_ref='pm:pm_property',wait_on='ci',wait_since=1001 WHERE agent=?1 AND lane_id=?2 AND position=1", params![own_agent,lane_id])).unwrap();
+    // The tool takes no new wait on another agent's question; older boards still hold some.
+    store.with_board_write_for_test(|c| c.execute("UPDATE board_item SET state='blocked',wait_ref='ask:property-foreign-ask',wait_on='user',wait_since=1001 WHERE agent=?1 AND lane_id=?2 AND position=7", params![own_agent,lane_id])).unwrap();
     // The oracle opens a new read-only handle after every mutation: a stale
     // cached projection cannot make the version and the expected bytes agree.
 
@@ -6254,7 +6256,7 @@ fn board_version_tracks_referenced_foreign_work_asks_and_peer_replies() {
         &owner,
         serde_json::json!({"title":"Foreign refs","status":"waiting","items":[
             {"text":"work","state":"blocked","wait":{"ref":format!("work:{}",work.id)}},
-            {"text":"ask","state":"blocked","wait":{"ref":"ask:foreign-ask"}},
+            {"text":"ask","state":"pending"},
             {"text":"reply","state":"pending"}
         ]}),
         1001,
@@ -6262,6 +6264,7 @@ fn board_version_tracks_referenced_foreign_work_asks_and_peer_replies() {
     .unwrap();
     let lane_id = created.results[0]["result"]["blockId"].as_str().unwrap();
     store.with_board_write_for_test(|c| c.execute("UPDATE board_item SET state='blocked',wait_ref='pm:pm_wait',wait_on='ci',wait_since=1001 WHERE agent=?1 AND lane_id=?2 AND position=2", params![agent_a,lane_id])).unwrap();
+    store.with_board_write_for_test(|c| c.execute("UPDATE board_item SET state='blocked',wait_ref='ask:foreign-ask',wait_on='user',wait_since=1001 WHERE agent=?1 AND lane_id=?2 AND position=1", params![agent_a,lane_id])).unwrap();
     let version = || store.read_board_version(&owner).unwrap();
     let before = version();
     store.set_status(&work.id, WorkItemStatus::Done).unwrap();
