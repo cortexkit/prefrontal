@@ -171,3 +171,49 @@ async fn a_slow_read_is_single_flight_and_uses_the_old_snapshot_after_one_second
     assert!(Arc::ptr_eq(&original, &ready(second)));
     assert!(wire.steps.lock().unwrap().is_empty());
 }
+
+/// Agents and Projects recorded these replies from its own program.
+#[tokio::test]
+async fn the_recorded_pages_give_the_packages_that_are_not_installed() {
+    let cases: Vec<Value> = serde_json::from_str(include_str!(
+        "../../../../../test-vectors/ento-catalog-available-v1/available.json"
+    ))
+    .unwrap();
+    let case = |name: &str| cases.iter().find(|case| case["case"] == name).unwrap();
+    let recorded = |name| Reply::Value(case(name)["reply"]["result"].clone());
+
+    let (catalog, _) = consumer([(None, recorded("not_ready"))]);
+    assert!(matches!(
+        catalog.read_available().await,
+        Availability::Unavailable
+    ));
+
+    // Our own requests differ from the recorded ones only in the page size.
+    assert_eq!(
+        case("ready_page_1")["request"]["kinds"],
+        json!(["skill", "flow"])
+    );
+    let next = "@cortexkit/skill-code-review";
+    assert_eq!(case("ready_page_2")["request"]["after"], next);
+    let (catalog, wire) = consumer([
+        (None, recorded("ready_page_1")),
+        (Some(next), recorded("ready_page_2")),
+    ]);
+    let packages = ready(catalog.read_available().await);
+    assert!(wire.steps.lock().unwrap().is_empty());
+    assert_eq!(
+        packages.keys().collect::<Vec<_>>(),
+        [
+            "@cortexkit/skill-code-review",
+            "@cortexkit/skill-release-notes"
+        ]
+    );
+    let review = &packages["@cortexkit/skill-code-review"];
+    assert_eq!(review.title, None);
+    assert_eq!(review.summary, "Review code changes for defects.");
+    assert_eq!(review.publisher.as_deref(), Some("@cortexkit"));
+    assert_eq!(
+        packages["@cortexkit/skill-release-notes"].title.as_deref(),
+        Some("Release notes")
+    );
+}
