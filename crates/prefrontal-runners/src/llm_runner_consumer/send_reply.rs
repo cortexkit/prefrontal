@@ -259,6 +259,10 @@ mod broca_send_promote_tests;
 mod broca_spend_check_tests;
 
 #[cfg(test)]
+#[path = "thalamus_spend_check_tests.rs"]
+mod thalamus_spend_check_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::inbox::broca::{reply_verdict, BrocaVerdict};
