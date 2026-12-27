@@ -11,7 +11,7 @@ use crate::persona_selection_test_support::{activate_revision, catalog_fixture, 
 
 const OTHER: &str = "@example/persona-notes";
 const REFRESH_FAILED: &str =
-    "The persona is stored, but sending the head its new plan failed. Set it again to retry.";
+    "The persona is saved, but the chat didn't get it yet. Choose the persona again to retry.";
 
 fn sent() -> RefreshOutcome {
     RefreshOutcome {
@@ -161,7 +161,7 @@ async fn apply_now_retries_a_changed_refresh_and_marks_refusals_after_storing() 
     assert_eq!(refused.code, "runner_head_plan_unavailable");
     assert_eq!(
         refused.message,
-        "The persona is stored, but the runner hasn't accepted the new plan yet. Set it again to retry."
+        "The persona is saved, but the chat hasn't taken it yet. Choose the persona again to retry."
     );
     assert_eq!(refused.detail, Some(json!({"stored": true})));
 
@@ -187,7 +187,7 @@ async fn apply_now_retries_a_changed_refresh_and_marks_refusals_after_storing() 
     assert_eq!(refused.code, "store_error");
     assert_eq!(
         refused.message,
-        "The persona is stored, but prefrontal couldn't check whether a runner hosts this head. It applies at the head's next start."
+        "The persona is saved, but the chat couldn't be checked, so it didn't get the new persona yet. Choose the persona again to retry."
     );
     assert_eq!(refused.detail, Some(json!({"stored": true})));
     assert_eq!(

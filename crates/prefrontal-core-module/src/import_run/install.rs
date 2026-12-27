@@ -507,4 +507,45 @@ mod tests {
         assert_eq!(result["session_id_new"], "ses_0123abcd");
         assert_eq!(result["native_session"], "0123-abcd");
     }
+
+    /// Thalamus 0.1.1 gives a chat whose copy was deleted a new destination, and reads a
+    /// chat that went on in OpenCode 1 from there.
+    #[test]
+    fn recorded_thalamus_installs_name_the_chat_to_start() {
+        let install = |harness: &str, bytes: &[u8]| {
+            let reply = super::super::wire::decode(serde_json::from_slice(bytes).unwrap()).unwrap();
+            decode_thalamus_install(reply, harness).unwrap()
+        };
+        macro_rules! sample {
+            ($path:literal) => {
+                include_bytes!(concat!("../../../../test-vectors/", $path))
+            };
+        }
+        let first = install(
+            "pi",
+            sample!("thalamus-import-samples-v2.4/first-install.reply.json"),
+        );
+        let second = install(
+            "pi",
+            sample!("thalamus-import-samples-v2.4/second-install.reply.json"),
+        );
+        assert_eq!(first["native_session"], second["native_session"]);
+        for member in ["session_id_new", "session_ref_new"] {
+            assert_ne!(first[member], second[member], "{member}");
+        }
+        for (bytes, messages) in [
+            (
+                sample!("thalamus-import-opencode1-v4/not-converted-install.reply.json").as_slice(),
+                4,
+            ),
+            (
+                sample!("thalamus-import-opencode1-v4/went-on-install.reply.json").as_slice(),
+                6,
+            ),
+        ] {
+            let chat = install("opencode2", bytes);
+            assert_eq!(chat["session_id_new"], chat["native_session"]);
+            assert_eq!(chat["list"]["messages"], messages);
+        }
+    }
 }

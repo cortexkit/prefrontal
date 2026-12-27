@@ -480,7 +480,7 @@ pub(super) async fn record(vectors: &mut BTreeMap<String, Value>) {
     );
     assert_eq!(
         stored_refusal["message"],
-        "The persona is stored, but prefrontal couldn't check whether a runner hosts this head. It applies at the head's next start."
+        "The persona is saved, but the chat couldn't be checked, so it didn't get the new persona yet. Choose the persona again to retry."
     );
     assert_eq!(
         store

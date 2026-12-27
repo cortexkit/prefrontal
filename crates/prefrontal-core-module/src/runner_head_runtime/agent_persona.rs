@@ -90,7 +90,7 @@ impl ManagerRuntime {
                 .map_err(|_| {
                     refuse(
                         "store_error",
-                        "The persona is stored, but prefrontal couldn't check whether a runner hosts this head. It applies at the head's next start.",
+                        "The persona is saved, but the chat couldn't be checked, so it didn't get the new persona yet. Choose the persona again to retry.",
                     )
                     .with_detail(json!({"stored": true}))
                 })?
@@ -117,7 +117,7 @@ impl ManagerRuntime {
                     Err(error) => {
                         return Err(refuse(
                             &error.code,
-                            "The persona is stored, but sending the head its new plan failed. Set it again to retry.",
+                            "The persona is saved, but the chat didn't get it yet. Choose the persona again to retry.",
                         )
                         .with_detail(json!({"stored": true})));
                     }
@@ -127,7 +127,7 @@ impl ManagerRuntime {
                 RefreshAction::FixedMemberPending | RefreshAction::FixedMemberChanged => {
                     return Err(refuse(
                         "runner_head_plan_unavailable",
-                        "The persona is stored, but the runner hasn't accepted the new plan yet. Set it again to retry.",
+                        "The persona is saved, but the chat hasn't taken it yet. Choose the persona again to retry.",
                     )
                     .with_detail(json!({"stored": true})));
                 }
