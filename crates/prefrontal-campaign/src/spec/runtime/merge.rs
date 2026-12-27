@@ -1512,7 +1512,7 @@ pub fn remap_own_chair_supply_citations(raw: &mut Value, positions: &[Result<usi
 /// Attempt error code for a merge whose only defect was its chair_supply ids. The
 /// successor attempt asks for the corrected id list alone and reuses the rejected
 /// reply and its emitted sections (see `spec_merge_chair_supply_correction`).
-pub const SPEC_CHAIR_SUPPLY_REASK_CODE: &str = "aggregator_chair_supply_reask";
+pub const SPEC_CHAIR_SUPPLY_REASK_CODE: &str = prefrontal_core::campaign::spec::CHAIR_SUPPLY_REASK;
 /// Attempt error code for a chair_supply correction whose answer was not an id list.
 pub const SPEC_CHAIR_SUPPLY_CORRECTION_INVALID_CODE: &str =
     "aggregator_chair_supply_correction_invalid";

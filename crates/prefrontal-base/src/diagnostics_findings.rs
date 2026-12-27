@@ -423,6 +423,7 @@ mod seat_failure_tests {
         };
         for error in [
             r#"{"code":"fold_over_budget"}"#,
+            r#"{"code":"aggregator_chair_supply_reask"}"#,
             r#"{"code":"shared_serialized_paths_require_integration_ref"}"#,
             r#"{"code":"file_churn_rejected,mechanical_validation_rejected"}"#,
             &mechanical.attempt_error_json(),

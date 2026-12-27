@@ -1779,6 +1779,9 @@ pub const RULING_FOLD_GUARD: &str = "ruling_fold_guard";
 pub const RULING_MOVE_GUARD: &str = "ruling_move_guard";
 
 pub const SLICE_PLAN_CAP_REGRESSED: &str = "slice_plan_cap_regressed";
+/// A merge reply whose citations name no blocking finding of the round. Only that
+/// list is asked for again; the rest of the reply stands.
+pub const CHAIR_SUPPLY_REASK: &str = "aggregator_chair_supply_reask";
 
 const SLICE_PLAN_GUARD_REFUSAL_KEY: &str = "slice_plan_guard_refusal";
 
@@ -1869,6 +1872,7 @@ pub fn is_spec_attempt_guard_refusal(error: &serde_json::Value) -> bool {
             | RULING_FOLD_GUARD
             | RULING_MOVE_GUARD
             | SLICE_PLAN_CAP_REGRESSED
+            | CHAIR_SUPPLY_REASK
     ) {
         return true;
     }
