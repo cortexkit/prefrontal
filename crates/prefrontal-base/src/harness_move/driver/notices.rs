@@ -195,6 +195,11 @@ fn causes_cover_switch_stops_and_require_an_owner_for_owner_failures() {
             Some(json!({"module":"magic-context"})),
             "switch_part_not_understood",
         ),
+        (
+            CheckFailed,
+            Some(json!({"obstacles":[{"code":"history_changed","count":1}]})),
+            "switch_part_refused",
+        ),
         (OwnerRefused, None, general),
         (OwnerUnreachable, None, general),
         (OwnerReplyUnreadable, None, general),

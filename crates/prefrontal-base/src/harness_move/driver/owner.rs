@@ -35,6 +35,15 @@ fn owner_stop_message(module: &str, code: SwitchStopCode, path: Path) -> String 
 }
 
 pub(super) fn stop_cause(stopped: &SwitchStopped) -> Cause {
+    // Only Magic Context's check answers with obstacles, and it names no module.
+    if stopped.code == SwitchStopCode::CheckFailed
+        && stopped
+            .detail
+            .as_ref()
+            .is_some_and(|detail| detail["obstacles"].is_array())
+    {
+        return switch::switch_part_refused("magic-context");
+    }
     let Some(module) = stopped
         .detail
         .as_ref()

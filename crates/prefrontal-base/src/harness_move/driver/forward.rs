@@ -160,7 +160,7 @@ impl Driver<'_> {
                 let detail = json!(refusal);
                 if self.store().begin_app_runner_head_switch_check_abort(
                     self.id,
-                    STOP_MESSAGE,
+                    CHECK_REFUSED_MESSAGE,
                     &detail,
                     self.now(),
                 )? {
