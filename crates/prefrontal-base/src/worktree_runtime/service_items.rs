@@ -9,8 +9,6 @@ use serde_json::json;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::Mutex;
 
 pub const CONTINUED_DOC_SOURCE: &str = "_core_continued_doc_source";
 
@@ -635,9 +633,9 @@ pub fn append_removed_checkout_files(response: &mut Value, files: Vec<String>) {
 }
 
 #[cfg(any(test, feature = "test-support"))]
-pub static PLAN_WORKTREE_THREAD_RECORDER: Mutex<
-    Option<Arc<dyn Fn(std::thread::ThreadId) + Send + Sync>>,
-> = Mutex::new(None);
+pub static PLAN_WORKTREE_THREAD_RECORDER: std::sync::Mutex<
+    Option<std::sync::Arc<dyn Fn(std::thread::ThreadId) + Send + Sync>>,
+> = std::sync::Mutex::new(None);
 
 pub async fn plan_task_worktree_on_blocking_pool(
     config: crate::worktree::WorktreesConfig,

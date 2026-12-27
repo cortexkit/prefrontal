@@ -509,8 +509,17 @@ fn the_switch_table_rebuild_keeps_every_row_index_and_rule() {
                 .trim_end_matches(';')
                 .to_owned(),
             ));
-            expected.sort();
         }
+        let hold = "runner_head_session_hold_forget_aborted_switch";
+        let trigger = include_str!("../../migrations/937_runner_head_session_hold.sql")
+            .split_inclusive("END;\n")
+            .find(|sql| sql.contains(hold))
+            .unwrap();
+        expected.push((
+            hold.to_owned(),
+            squeezed(trigger).trim_end_matches(';').to_owned(),
+        ));
+        expected.sort();
         let table = &mut expected
             .iter_mut()
             .find(|(name, _)| name == "runner_head_harness_switch")
@@ -1176,6 +1185,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("runner_head", 29),
             ("runner_head_move_wait", 1),
             ("runner_head_restart_prompt", 1),
+            ("runner_head_session_hold", 1),
             ("runner_session_release", 6),
             ("runner_session_release", 7),
             ("session_description", 1),
