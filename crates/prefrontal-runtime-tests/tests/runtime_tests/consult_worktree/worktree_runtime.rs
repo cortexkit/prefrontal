@@ -7765,6 +7765,62 @@ async fn legacy_no_git_reclaim_completes_during_identity_outage_without_git() {
 }
 
 #[tokio::test]
+async fn a_recorded_folder_without_git_goes_only_from_where_core_makes_checkouts() {
+    let rt = runtime();
+    let root = PathBuf::from(rt.core_ctx.worktrees.lock().unwrap().root.clone().unwrap());
+    let elsewhere = rt.core_ctx.project_root.join("the-persons-own-folder");
+    for (id, parent, goes) in [
+        ("bg_recorded_inside", &root, true),
+        ("bg_recorded_elsewhere", &elsewhere, false),
+    ] {
+        let path = parent.join(id);
+        std::fs::create_dir_all(&path).unwrap();
+        let file = path.join("letter.txt");
+        std::fs::write(&file, "only copy").unwrap();
+        let row =
+            json!({"path":path, "branch":"old-task", "baseSha":"old-base", "repoRoot":"/gone"});
+        rt.store
+            .record_task(
+                &RecordTaskInput {
+                    background_task_id: id.into(),
+                    task_state: Some("completed".into()),
+                    status_snapshot: "completed".into(),
+                    worktree_json: Some(row.to_string()),
+                    ..Default::default()
+                },
+                0,
+            )
+            .unwrap();
+        rt.store
+            .mark_finalized_if_terminal(id, FinalizeDisposition::Accept, 1)
+            .unwrap();
+        let task = rt.store.get_task(id).unwrap().unwrap();
+        watch_worktree_removals_for_test(id);
+        rt.schedule_worktree_removal(
+            id,
+            parse_worktree(&task).unwrap(),
+            task.worktree_version,
+            false,
+            "settled",
+        );
+        assert_eq!(join_watched_worktree_removals_for_test(id).await, 1);
+        assert_eq!(file.exists(), !goes, "{id}");
+        let task = rt.store.get_task(id).unwrap().unwrap();
+        assert_eq!(worktree_cleanup_completed(&task), goes, "{id}");
+        if !goes {
+            let error = worktree_cleanup_value(&task, "cleanupError").unwrap();
+            assert!(
+                error
+                    .as_str()
+                    .unwrap()
+                    .contains("outside core's worktree folder"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn legacy_git_reclaim_retries_after_identity_outage_without_losing_ownership() {
     let rt = runtime();
     let id = "bg_legacy_identity_retry";

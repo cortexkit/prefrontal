@@ -1199,6 +1199,24 @@ impl Checkouts {
         let filesystem_only = !resume_branch_cleanup
             && (broken.is_some()
                 || git_free_reclaim_candidate(Path::new(&wt_try.path), Some(&wt_try)));
+        if filesystem_only && broken.is_none() {
+            if let Err(refusal) = crate::worktree_reclaim::admit_recorded_checkout(
+                &config,
+                &task_id_try,
+                &wt_try,
+                Path::new(&wt_try.path),
+            ) {
+                persist_identity_reclaim_refusal(
+                    store_try.as_ref(),
+                    &task_id_try,
+                    &wt_try,
+                    intent_version,
+                    &refusal,
+                    now_ms(),
+                );
+                return true;
+            }
+        }
         if !filesystem_only || broken.is_some() {
             use crate::execution_binding::RemovalKind;
             let kind = if broken.is_some() {

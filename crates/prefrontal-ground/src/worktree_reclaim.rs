@@ -685,10 +685,32 @@ pub fn admit_broken_checkout(
     worktree: &TaskWorktree,
     path: &Path,
 ) -> Result<DiskTruthCandidate, crate::git_policy::execution_root::BindingRefusal> {
-    let refuse = |code: &'static str| crate::git_policy::execution_root::BindingRefusal {
+    let candidate = admit_recorded_checkout(config, task_id, worktree, path)?;
+    if !git_link_is_broken(path) || !has_missing_worktree_registration(&candidate) {
+        return Err(broken_checkout_refusal("broken_checkout_git_link_invalid"));
+    }
+    Ok(candidate)
+}
+
+fn broken_checkout_refusal(
+    code: &'static str,
+) -> crate::git_policy::execution_root::BindingRefusal {
+    crate::git_policy::execution_root::BindingRefusal {
         code,
         message: broken_checkout_refusal_message(code).to_string(),
-    };
+    }
+}
+
+/// The recorded folder of a task, only where core makes checkouts and reached through no link.
+/// Nothing in such a folder tells whose it is once its Git files are gone, so a wrong path in the
+/// task's row must not be enough to remove one.
+pub fn admit_recorded_checkout(
+    config: &crate::worktree::WorktreesConfig,
+    task_id: &str,
+    worktree: &TaskWorktree,
+    path: &Path,
+) -> Result<DiskTruthCandidate, crate::git_policy::execution_root::BindingRefusal> {
+    let refuse = broken_checkout_refusal;
     if path != Path::new(&worktree.path) {
         return Err(refuse("broken_checkout_recorded_path_mismatch"));
     }
@@ -719,12 +741,8 @@ pub fn admit_broken_checkout(
         .iter()
         .map(std::path::PathBuf::from)
         .collect::<Vec<_>>();
-    let candidate = disk_truth::recorded_cache_candidate(&root, &nested, task_id, path)
-        .map_err(|_| refuse("broken_checkout_container_invalid"))?;
-    if !git_link_is_broken(path) || !has_missing_worktree_registration(&candidate) {
-        return Err(refuse("broken_checkout_git_link_invalid"));
-    }
-    Ok(candidate)
+    disk_truth::recorded_cache_candidate(&root, &nested, task_id, path)
+        .map_err(|_| refuse("broken_checkout_container_invalid"))
 }
 
 #[cfg(test)]
