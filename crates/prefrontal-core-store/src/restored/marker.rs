@@ -129,7 +129,8 @@ impl AlfonsoCoreStore {
             // read no longer joins it because the head was retired elsewhere.
             let scopes = conn.prepare_cached("WITH RECURSIVE held(ref) AS (
                 SELECT scope_ref FROM session_scope WHERE kind='head' AND agent_id IN (SELECT value FROM json_each(?1))
-                UNION SELECT s.scope_ref FROM session_scope s JOIN held ON held.ref=s.parent_ref
+                UNION SELECT s.scope_ref FROM held CROSS JOIN session_scope s
+                    ON s.parent_ref=held.ref AND s.removed_at IS NULL
             ) SELECT ref FROM held")?.query_map([encoded], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
             Ok(RestoreScopeHolds { agents, scopes })
         })
