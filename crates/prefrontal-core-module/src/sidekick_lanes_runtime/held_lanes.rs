@@ -274,8 +274,8 @@ impl ManagerRuntime {
         let owner = InboxTarget::Head(agent);
         let asleep = self
             .store
-            .inbox_dnd_active(&owner)
-            .and_then(|asleep| Ok(asleep || self.store.inbox_move_hold_active(&owner)?));
+            .inbox_dnd_hold(&owner)
+            .and_then(|hold| Ok(hold.is_active() || self.store.inbox_move_hold_active(&owner)?));
         asleep.map_err(|error| error.to_string())
     }
 

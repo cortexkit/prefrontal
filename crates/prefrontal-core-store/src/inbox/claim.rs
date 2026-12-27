@@ -395,15 +395,8 @@ pub(crate) fn residence(
     .transpose()
 }
 
-pub(super) fn dnd_active(c: &Connection, target: &InboxTarget) -> rusqlite::Result<bool> {
-    match target {
-        InboxTarget::Worker(_) => Ok(false),
-        InboxTarget::Head(id) => c
-            .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM inbox_dnd_layer WHERE agent_id='' OR agent_id=?1)",
-            )?
-            .query_row([id], |r| r.get(0)),
-    }
+pub(super) fn dnd_hold(c: &Connection, target: &InboxTarget) -> rusqlite::Result<super::DndHold> {
+    dnd_hold_for(c, target, None, true)
 }
 
 pub(super) fn move_hold_active(c: &Connection, target: &InboxTarget) -> rusqlite::Result<bool> {
@@ -444,26 +437,48 @@ pub(super) fn move_hold_active_at(
     }
 }
 
-/// Whether an ordinary do-not-disturb layer the self-diagnosis treats as
-/// still standing covers `target` at `now`: any fleet or per-head layer that
-/// is indefinite (the person's own hold) or dated in the future. An expired
-/// layer still blocks the scheduler until its expiry write commits, but the
-/// finding counts it: that hold should have ended.
-pub(super) fn dnd_active_at(
+/// The ordinary do-not-disturb hold still standing at `now`. A past-due
+/// layer still blocks the scheduler until its expiry write commits.
+pub(super) fn dnd_hold_at(
     c: &Connection,
     target: &InboxTarget,
     now: i64,
-) -> rusqlite::Result<bool> {
-    match target {
-        InboxTarget::Worker(_) => Ok(false),
-        InboxTarget::Head(id) => c
-            .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM inbox_dnd_layer
-                          WHERE (agent_id='' OR agent_id=?1) AND layer<>'move_hold'
-                            AND (until_ms IS NULL OR until_ms>?2))",
-            )?
-            .query_row(params![id, now], |r| r.get(0)),
-    }
+) -> rusqlite::Result<super::DndHold> {
+    dnd_hold_for(c, target, Some(now), false)
+}
+
+pub(super) fn dnd_hold_for(
+    c: &Connection,
+    target: &InboxTarget,
+    now: Option<i64>,
+    include_move: bool,
+) -> rusqlite::Result<super::DndHold> {
+    use super::DndHold;
+    let InboxTarget::Head(id) = target else {
+        return Ok(DndHold::None);
+    };
+    // Both of the person's layers may cover the head; use the earlier start. The
+    // four layer/agent pairs are exact matches on the layer table's key.
+    c.prepare_cached(
+        "SELECT max(layer='move_hold'), min(CASE WHEN layer IN ('user_fleet','user_agent')
+                          THEN created_at_ms END), max(layer='agent_self')
+           FROM inbox_dnd_layer
+          WHERE ((layer='user_fleet' AND agent_id='')
+              OR (layer IN ('user_agent','agent_self','move_hold') AND agent_id=?1))
+            AND (?2 IS NULL OR until_ms IS NULL OR until_ms>?2)
+            AND (?3 OR layer<>'move_hold')",
+    )?
+    .query_row(params![id, now, include_move], |row| {
+        Ok(if row.get::<_, Option<bool>>(0)?.unwrap_or(false) {
+            DndHold::Move
+        } else if let Some(started_at_ms) = row.get(1)? {
+            DndHold::Person { started_at_ms }
+        } else if row.get::<_, Option<bool>>(2)?.unwrap_or(false) {
+            DndHold::AgentSelf
+        } else {
+            DndHold::None
+        })
+    })
 }
 
 pub(super) const UNCOVERED_DND_INTERVALS: &str =
@@ -489,7 +504,12 @@ pub(super) fn dnd_expiry_due(c: &Connection, now: i64) -> rusqlite::Result<bool>
     .query_row([now], |row| row.get(0))
 }
 
-fn end_uncovered_dnd_intervals(tx: &Transaction<'_>, end: i64, now: i64) -> rusqlite::Result<()> {
+fn end_uncovered_dnd_intervals(
+    tx: &Transaction<'_>,
+    end: i64,
+    now: i64,
+    release_hold: super::DndHold,
+) -> rusqlite::Result<()> {
     let intervals = tx
         .prepare_cached(&format!("{UNCOVERED_DND_INTERVALS} ORDER BY episode_id"))?
         .query_map([], |r| {
@@ -501,7 +521,7 @@ fn end_uncovered_dnd_intervals(tx: &Transaction<'_>, end: i64, now: i64) -> rusq
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (episode, head, started) in intervals {
-        end_dnd_interval(tx, &head, episode, started, end, now)?;
+        end_dnd_interval(tx, &head, episode, started, end, now, release_hold)?;
     }
     Ok(())
 }
@@ -516,7 +536,15 @@ pub(crate) fn end_uncovered_imported_dnd_interval(
         .query_row([head], |r| Ok((r.get(0)?, r.get::<_, i64>(2)?)))
         .optional()?;
     if let Some((episode, started)) = interval {
-        end_dnd_interval(tx, head, episode, started, now.max(started), now)?;
+        end_dnd_interval(
+            tx,
+            head,
+            episode,
+            started,
+            now.max(started),
+            now,
+            super::DndHold::AgentSelf,
+        )?;
     }
     Ok(())
 }
@@ -528,6 +556,7 @@ fn end_dnd_interval(
     started: i64,
     end: i64,
     now: i64,
+    release_hold: super::DndHold,
 ) -> rusqlite::Result<()> {
     tx.execute(
         "UPDATE inbox_dnd_interval SET ended_at_ms=?2 WHERE episode_id=?1",
@@ -535,7 +564,7 @@ fn end_dnd_interval(
     )?;
     // Restore the peer messages' held time before selecting release members.
     super::dnd::resume_dnd_paused_expiry(tx, head, started, end)?;
-    super::release::create_record(tx, head, episode, end, now)?;
+    super::release::create_record(tx, head, episode, end, now, release_hold)?;
     Ok(())
 }
 
@@ -545,7 +574,7 @@ pub(super) fn expire_dnd(tx: &Transaction<'_>, now: i64) -> rusqlite::Result<()>
     use super::dnd;
     // Already-uncovered episodes have no expiry deadline. Close them before
     // processing timed layers so they don't inherit an unrelated deadline.
-    end_uncovered_dnd_intervals(tx, now, now)?;
+    end_uncovered_dnd_intervals(tx, now, now, dnd::DndHold::AgentSelf)?;
     let layers = tx
         .prepare_cached(&format!("{EXPIRING_DND_LAYERS} ORDER BY 3,1,2,5"))?
         .query_map([now], |r| {
@@ -577,7 +606,15 @@ pub(super) fn expire_dnd(tx: &Transaction<'_>, now: i64) -> rusqlite::Result<()>
             "DELETE FROM inbox_dnd_layer WHERE layer=?1 AND agent_id=?2",
             params![layer, agent],
         )?;
-        end_uncovered_dnd_intervals(tx, end, now)?;
+        let release_hold = match layer.as_str() {
+            "user_fleet" | "user_agent" => dnd::DndHold::Person {
+                started_at_ms: start,
+            },
+            // When the head's own hold or a move hold ends, delegated work
+            // and exempt items arrive by ordinary delivery, not in the digest.
+            _ => dnd::DndHold::AgentSelf,
+        };
+        end_uncovered_dnd_intervals(tx, end, now, release_hold)?;
     }
     Ok(())
 }
@@ -929,9 +966,9 @@ fn select_claim(
             return Ok(Err(ClaimReply::NothingClaimable));
         }
     }
-    let dnd = dnd_active(c, &request.target)?;
+    let dnd = dnd_hold(c, &request.target)?;
     let restore_first: Option<String> = match &request.target {
-        InboxTarget::Head(head) if !dnd => c
+        InboxTarget::Head(head) if !dnd.is_active() => c
             .prepare_cached(
                 "SELECT item_id FROM inbox_item WHERE target_kind='head' AND target_id=?1
                AND family=?2 AND state IN ('pending','in_flight') ORDER BY insert_seq LIMIT 1",
@@ -1066,7 +1103,7 @@ fn select_claim(
         if busy_room_prompt && !fold::interrupts_busy(c, &item)? {
             continue;
         }
-        if dnd && !item.passes_dnd() {
+        if !item.passes_dnd(dnd) {
             continue;
         }
         // A next-step send can pass a paused run, but it does not take ordinary
@@ -1270,7 +1307,7 @@ pub(crate) fn preview_anchor_conn(
     Ok(attempt::anchor(
         item,
         request.trigger,
-        dnd_active(c, &request.target)?,
+        dnd_hold(c, &request.target)?,
         &request.ride_only_ids,
     ))
 }

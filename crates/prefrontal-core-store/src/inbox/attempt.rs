@@ -476,7 +476,7 @@ pub(super) fn abandon(tx: &Transaction<'_>, id: &str, now: i64) -> rusqlite::Res
 pub(super) fn anchor(
     item: &InboxItem,
     trigger: super::ClaimTrigger,
-    dnd: bool,
+    dnd: super::DndHold,
     ride_only: &[String],
 ) -> bool {
     use super::ClaimTrigger;
@@ -490,8 +490,8 @@ pub(super) fn anchor(
         ClaimTrigger::Wake | ClaimTrigger::FollowUp => attention == Attention::Wake,
         ClaimTrigger::Ride => attention != Attention::Silent,
         ClaimTrigger::UserInput => {
-            if dnd {
-                item.passes_dnd()
+            if dnd.is_active() {
+                item.passes_dnd(dnd)
             } else {
                 attention != Attention::Silent
             }
@@ -1213,7 +1213,7 @@ impl AlfonsoCoreStore {
                     unsent(&tx, &item, &ReturnCause::Unblocked, request.now_ms)?;
                 } else { remaining.push(item); }
             }
-            let dnd = claim::dnd_active(&tx, &attempt.target)?;
+            let dnd = claim::dnd_hold(&tx, &attempt.target)?;
             if attempt.adapter == "opencode" && attempt.trigger == claim::ClaimTrigger::UserInput
                 && (remaining.len() != 1 || !remaining[0].is_user_turn() || !request.named_unconfirmed.is_empty())
             {

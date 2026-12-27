@@ -121,8 +121,8 @@ fn move_hold_blocks_passing_families_and_exempt_items_until_clear() {
         .unwrap()
         .is_empty());
     assert!(store.inbox_dnd_clear(&key, 201).unwrap().cleared);
-    // Clearing the move hold leaves the UserAgent DND layer intact: these four
-    // items pass it, while the ordinary item still waits.
+    // Clearing the move hold leaves the person's do-not-disturb intact: only
+    // the recorded exempt item passes, and the earlier delegated work waits.
     let ClaimReply::Claimed(claimed) = store
         .inbox_claim(&request(&store, &target, &ids, ClaimTrigger::Wake, 202))
         .unwrap()
@@ -135,13 +135,19 @@ fn move_hold_blocks_passing_families_and_exempt_items_until_clear() {
             .iter()
             .map(|item| &item.item_id)
             .collect::<Vec<_>>(),
-        ids.iter().collect::<Vec<_>>()
+        vec![&ids[3]]
     );
+    for id in &ids[..3] {
+        assert_eq!(
+            store.inbox_get(id).unwrap().unwrap().state,
+            ItemState::Pending
+        );
+    }
     assert_eq!(
         store.inbox_get(&ordinary).unwrap().unwrap().state,
         ItemState::Pending
     );
-    assert!(store.inbox_dnd_active(&target).unwrap());
+    assert!(store.inbox_dnd_hold(&target).unwrap().is_active());
     assert!(!store.inbox_move_hold_active(&target).unwrap());
 }
 

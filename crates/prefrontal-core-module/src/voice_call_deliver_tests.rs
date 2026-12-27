@@ -214,9 +214,8 @@ async fn the_samples_are_the_operations_answers() {
 
     let waiting = calls.waiting(AGENT);
     assert_eq!(waiting.len(), 2, "a repeat delivers nothing twice");
-    assert!(waiting
-        .iter()
-        .all(|item| item.family == FAMILY && item.passes_dnd()));
+    assert!(waiting.iter().all(|item| item.family == FAMILY
+        && item.passes_dnd(prefrontal_core_store::inbox::DndHold::Person { started_at_ms: 0 })));
 }
 
 #[tokio::test]

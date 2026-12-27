@@ -24,7 +24,7 @@ use prefrontal_core_store::awaited_work::delivery::{
     is_terminal_result_notice, IDLE_RESULT_TURN_MODE,
 };
 use prefrontal_core_store::inbox::{
-    ActivityObservation, BytesCommit, BytesReply, ClaimReply, ClaimTrigger, ClaimedInbox,
+    ActivityObservation, BytesCommit, BytesReply, ClaimReply, ClaimTrigger, ClaimedInbox, DndHold,
     InboxAttempt, InboxClaim, InboxItem, InboxResidence, InboxTarget, RenderedMember,
 };
 use prefrontal_core_store::wake_policy::{UrgencyAction, WakeSourceKind};
@@ -241,7 +241,7 @@ pub fn wire_mode(
 /// Whether `item` may justify a delivery with `trigger`, with ride-only wake
 /// items treated as ride. Mirrors the store's anchor rule, which receives the
 /// same ride-only ids.
-fn justifies(item: &InboxItem, trigger: ClaimTrigger, dnd: bool, ride_only: &[String]) -> bool {
+fn justifies(item: &InboxItem, trigger: ClaimTrigger, dnd: DndHold, ride_only: &[String]) -> bool {
     let attention = if item.notice.attention == Attention::Wake && ride_only.contains(&item.item_id)
     {
         Attention::Ride
@@ -251,7 +251,7 @@ fn justifies(item: &InboxItem, trigger: ClaimTrigger, dnd: bool, ride_only: &[St
     match trigger {
         ClaimTrigger::Wake | ClaimTrigger::FollowUp => attention == Attention::Wake,
         ClaimTrigger::Ride => attention != Attention::Silent,
-        ClaimTrigger::UserInput if dnd => item.passes_dnd(),
+        ClaimTrigger::UserInput if dnd.is_active() => item.passes_dnd(dnd),
         ClaimTrigger::UserInput => attention != Attention::Silent,
         ClaimTrigger::Release => true,
     }
@@ -898,7 +898,7 @@ impl InboxScheduler {
         } else {
             self.observer.observe(target, &residence)
         };
-        let dnd = self.store.inbox_dnd_active(target)?;
+        let dnd = self.store.inbox_dnd_hold(target)?;
         let mut candidates: Vec<&InboxItem> = Vec::new();
         let mut ride_only = Vec::new();
         let mut wake_ready = false;
@@ -911,7 +911,7 @@ impl InboxScheduler {
                 hold.clock_sensitive = false;
                 continue;
             }
-            if dnd && !item.passes_dnd() {
+            if !item.passes_dnd(dnd) {
                 hold.reason = Some("head_dnd".into());
                 continue;
             }
@@ -985,8 +985,8 @@ impl InboxScheduler {
                 }
             }
         }
-        if user_input && dnd {
-            candidates.retain(|item| item.passes_dnd());
+        if user_input && dnd.is_active() {
+            candidates.retain(|item| item.passes_dnd(dnd));
         }
         // OpenCode queues user prompts even during a turn. Only the user's own
         // messages bypass activity; notices must not ride on this admission.
@@ -1159,9 +1159,9 @@ impl InboxScheduler {
         let mode = RenderMode::for_delivery_mode(&attempt.delivery_mode);
         let runner_head = attempt.adapter == prefrontal_core_store::inbox::RUNNER_HEAD_ADAPTER;
         let force_plain = claimed.force_plain_runner_queue || (runner_head && required.is_some());
-        let dnd = self.store.inbox_dnd_active(&attempt.target)?;
+        let dnd = self.store.inbox_dnd_hold(&attempt.target)?;
         // A user-started turn during DND carries no notice line.
-        let notice = if attempt.trigger == ClaimTrigger::UserInput && dnd {
+        let notice = if attempt.trigger == ClaimTrigger::UserInput && dnd.is_active() {
             None
         } else {
             render::notice_line(

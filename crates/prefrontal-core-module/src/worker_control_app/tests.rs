@@ -211,7 +211,7 @@ async fn worker_control_vectors_match_serving_handler() {
     assert_eq!(items.len(), 1);
     assert_eq!(items[0].source["action"], "paused");
     assert_eq!(items[0].source["title"], "Repair the fixture");
-    assert!(items[0].passes_dnd());
+    assert!(items[0].passes_dnd(prefrontal_core_store::inbox::DndHold::Person { started_at_ms: 0 }));
     assert_eq!(
         recorder.read(Some("paused.json"), WORKER).await,
         json!({"worker":WORKER,"state":"paused","actions":["resume","cancel"],
@@ -235,7 +235,7 @@ async fn worker_control_vectors_match_serving_handler() {
     let items = notices(&state);
     assert_eq!(items.len(), 2);
     assert_eq!(items[1].source["action"], "resumed");
-    assert!(items[1].passes_dnd());
+    assert!(items[1].passes_dnd(prefrontal_core_store::inbox::DndHold::Person { started_at_ms: 0 }));
 
     assert_eq!(
         recorder
@@ -254,7 +254,7 @@ async fn worker_control_vectors_match_serving_handler() {
     let items = notices(&state);
     assert_eq!(items.len(), 3);
     assert_eq!(items[2].family, "worker_completion");
-    assert!(items[2].passes_dnd());
+    assert!(items[2].passes_dnd(prefrontal_core_store::inbox::DndHold::Person { started_at_ms: 0 }));
     let item = state.store.get_item("wi_worker_control").unwrap().unwrap();
     assert_eq!(serde_json::to_value(item.status).unwrap(), "cancelled");
 

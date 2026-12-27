@@ -276,6 +276,7 @@ pub(super) fn create_record(
     episode_id: i64,
     end: i64,
     now: i64,
+    release_hold: super::DndHold,
 ) -> rusqlite::Result<Option<String>> {
     let continuation = super::account_continuation::AccountContinuations::load(tx, head)?;
     continuation.withdraw_proven(tx, now)?;
@@ -314,7 +315,9 @@ pub(super) fn create_record(
             family != super::account_continuation::FAMILY
                 || continuation.pending_claimable() == Some(id.as_str())
         })
-        .filter(|(_, family, source, exempt, _)| !super::item::passes_dnd(family, source, *exempt))
+        .filter(|(_, family, source, exempt, _)| {
+            !super::item::passes_dnd(release_hold, family, source, *exempt)
+        })
         .map(|(id, family, _, _, attention)| (id, family, attention))
         .collect::<Vec<_>>();
     // On waking from a restore, leave the rest of the backlog for the next send.
@@ -560,7 +563,7 @@ pub(super) fn on_receipt(
             set_state(tx, &release_id, ReleaseState::Closed, now)?;
         }
         (ReleaseState::Claimed, ReceiptOutcome::Unsent(cause)) if sent && current => {
-            if claim::dnd_active(tx, &InboxTarget::Head(record.agent_id.clone()))? {
+            if claim::dnd_hold(tx, &InboxTarget::Head(record.agent_id.clone()))?.is_active() {
                 set_state(tx, &release_id, ReleaseState::Cancelled, now)?;
             } else {
                 record_block(tx, &release_id, cause, now)?;
@@ -835,7 +838,7 @@ fn claim_tx(
         set_state(tx, &record.release_id, ReleaseState::Closed, now)?;
         return Ok(ReleaseClaimReply::Closed);
     }
-    if claim::dnd_active(tx, &target)? {
+    if claim::dnd_hold(tx, &target)?.is_active() {
         return Ok(ReleaseClaimReply::DndActive);
     }
     let Some((epoch, harness, address)) = claim::residence(tx, &target)? else {

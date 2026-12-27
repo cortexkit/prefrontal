@@ -320,7 +320,9 @@ mod notices {
         assert_eq!(item.family, crate::ASK_KEPT_FOR_LATER_FAMILY);
         assert_eq!(item.target, InboxTarget::Head("head".to_string()));
         assert_eq!(item.notice.attention, Attention::Wake);
-        assert!(item.dnd_exempt && item.passes_dnd());
+        assert!(
+            item.dnd_exempt && item.passes_dnd(crate::inbox::DndHold::Person { started_at_ms: 0 })
+        );
         assert_eq!(
             body(item),
             notice_text("ask_noted", "Ship on Friday?", Some(NOTE))

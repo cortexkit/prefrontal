@@ -575,6 +575,107 @@ fn the_episode_end_creates_one_record_of_the_items_held_pending_non_exempt_unexp
 }
 
 #[tokio::test]
+async fn the_person_and_new_sidekick_pass_while_earlier_delegated_work_waits_for_release() {
+    let f = Fixture::new(RUNNER_HEAD_ADAPTER);
+    f.store.register_head_session_scope(HEAD, T0).unwrap();
+    let scope = f.store.session_scope_for_agent(HEAD).unwrap().unwrap();
+    let fleet = DndLayerKey::UserFleet;
+    let personal = DndLayerKey::UserAgent(HEAD.into());
+    let mut held = vec![
+        f.post(
+            "worker_completion",
+            "earlier-worker-result",
+            Attention::Wake,
+        ),
+        f.post("ask_wake", "earlier-worker-question", Attention::Wake),
+    ];
+    f.set(&fleet, T0 + 1_000, T0 + 1);
+    f.set(&personal, T0 + 1_000, T0 + 5);
+    for (context, key, now) in [
+        (user(), "person-message", T0 + 10),
+        (
+            core("user_answer").with_source(json!({}), true),
+            "person-answer",
+            T0 + 20,
+        ),
+    ] {
+        let id = f.post_at(context, notice(key, Attention::Wake), now);
+        f.lands();
+        f.pass(now).await;
+        assert_eq!(f.item(&id).state, ItemState::Landed, "{key}");
+        assert!(held.iter().all(|id| f.item(id).state == ItemState::Pending));
+    }
+
+    // Both results enter awaited work during the hold. The older request
+    // began before the hold; the new one began at the earlier fleet boundary.
+    let older = admit_sidekick_result(&f, &scope.scope_ref, "sk_earlier", T0);
+    assert!(!f.item(&older).dnd_exempt);
+    held.push(older);
+    let item_id = admit_sidekick_result(&f, &scope.scope_ref, "sk_new", T0 + 1);
+    assert!(f.item(&item_id).dnd_exempt);
+    f.lands();
+    f.pass(T0 + 30).await;
+    assert_eq!(f.item(&item_id).state, ItemState::Landed);
+    assert!(held.iter().all(|id| f.item(id).state == ItemState::Pending));
+    assert!(f
+        .store
+        .diagnostics_stranded_inbox(T0 + 900, T0 + 900)
+        .unwrap()
+        .is_empty());
+
+    f.lands();
+    f.pass(T0 + 1_001).await;
+    let records = f.releases();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].members, held);
+    assert!(held.iter().all(|id| f.item(id).state == ItemState::Landed));
+}
+
+fn admit_sidekick_result(f: &Fixture, owner_scope: &str, key: &str, started_at_ms: i64) -> String {
+    f.store
+        .record_agent_sidekick_work(key, HEAD, "Sidekick", started_at_ms)
+        .unwrap();
+    f.conn
+        .execute(
+            "INSERT INTO awaited_work(module_id,work_key,owner_kind,owner_id,label,state,instance,
+                                 opened_at_ms,ended_at_ms,summary)
+         VALUES('prefrontal',?1,'head',?2,'Sidekick','done','local',?3,?4,?1)",
+            rusqlite::params![key, owner_scope, T0 + 25, T0 + 30],
+        )
+        .unwrap();
+    let pending = f
+        .store
+        .awaited_work_pending_admissions()
+        .unwrap()
+        .pop()
+        .unwrap();
+    let handed = f
+        .store
+        .hand_off_awaited_work_notice(&pending, None, T0 + 30)
+        .unwrap()
+        .unwrap();
+    let result = CoreNotice {
+        family: "awaited_work_result",
+        idempotency_key: handed.idempotency_key(),
+        text: key.into(),
+        read_more: String::new(),
+        source: json!({"module": handed.module, "work_key": handed.key, "progress_seq": handed.progress_seq}),
+        template: None,
+        slots: Default::default(),
+        replace_key: None,
+        attention: Attention::Wake,
+    };
+    let Some(CoreNoticeOutcome::Inserted { item_id, .. }) = f
+        .store
+        .admit_awaited_work_notice(&pending, &handed, None, &result, T0 + 30)
+        .unwrap()
+    else {
+        panic!("the sidekick result should be admitted");
+    };
+    item_id
+}
+
+#[tokio::test]
 async fn recovery_after_layers_ending_at_100_and_200_releases_the_item_due_at_150_once_in_either_row_order(
 ) {
     for order in [[100, 200], [200, 100]] {

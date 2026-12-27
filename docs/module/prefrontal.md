@@ -7,7 +7,7 @@ Agent Coordination is the CortexKit module that runs your Fonsos and keeps their
 Prefrontal does these jobs for you:
 
 - **Delivers each agent's inbox.** Every result, answer, message from another agent, room post and notice for an agent goes into one inbox. The inbox is stored on disk, so each item is delivered once, even across restarts, and it is delivered to wherever the agent runs at that moment.
-- **Holds deliveries when you ask it to.** Do-not-disturb holds routine notices for an agent; your own messages, your answers and news about its delegated work still reach it. Sleep holds all of an agent's deliveries, including those, until you wake it or the end time you chose passes.
+- **Holds deliveries when you ask it to.** When you turn on Do not disturb for an agent, only you get through: your messages and your answers. Everything else waits and arrives together when it ends, except the results of work that the agent starts meanwhile. An agent can also ask for quiet itself, for an hour at most; news about its delegated work still reaches it then. Sleep holds all of an agent's deliveries until you wake it or the end time you chose passes.
 - **Runs delegated work.** Through the `work` tool a Fonso launches masons, each in its own git worktree (a separate checkout of the repository on its own branch), then reviews what the mason delivers and either merges it and settles the task, or sends it back. Prefrontal watches running workers and tells their Fonso when one looks stuck.
 - **Runs sidekick, Athena and spec campaigns.** These read-only research, review and specification workers run the same way as masons, without a checkout of their own.
 - **Carries asks to you.** When an agent needs your decision it files an ask, which reaches you in Alfonso, the CortexKit app, on your computer and on your phone. Prefrontal reminds you when an ask has waited a long time and delivers your answer back to the agent.
@@ -36,7 +36,7 @@ You use Prefrontal through your Fonsos and Alfonso; it has no screen of its own.
 
 **Answer an ask.** When an agent needs your decision, the ask appears in Alfonso and, if you have paired a phone, as a push there. Answer it in either place; the answer goes into the agent's inbox. If an ask waits three hours (see `/notices/decision_wait_minutes`), Prefrontal reminds you. How long an agent waits before going ahead on its own is set by `/autonomy`.
 
-**Pause a Fonso.** Use do-not-disturb or Sleep for that Fonso in Alfonso. Do-not-disturb holds routine notices; Sleep holds everything until you wake it or its end time passes. A Sleep with no end time can only be set in Alfonso, not by an agent.
+**Pause a Fonso.** Use do-not-disturb or Sleep for that Fonso in Alfonso. With Do not disturb only you get through; Sleep holds everything until you wake it or its end time passes. A Sleep with no end time can only be set in Alfonso, not by an agent.
 
 If you take back the approval of a folder, the Fonsos that work there get no more messages from automations, workers and other Fonsos until you approve it again.
 

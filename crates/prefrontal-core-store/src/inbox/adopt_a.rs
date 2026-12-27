@@ -229,7 +229,7 @@ pub(crate) fn insert_core_notice_timed_tx(
     due: Option<i64>,
     now: i64,
 ) -> rusqlite::Result<CoreNoticeOutcome> {
-    insert_core_notice_with_options(tx, target, notice, due, now)
+    insert_core_notice_with_options(tx, target, notice, due, false, now)
 }
 
 /// [`insert_core_notice_tx`] for a producer whose transaction is already open
@@ -240,7 +240,7 @@ pub(crate) fn insert_core_notice_conn(
     notice: &CoreNotice,
     now: i64,
 ) -> rusqlite::Result<CoreNoticeOutcome> {
-    insert_core_notice_with_options(conn, target, notice, None, now)
+    insert_core_notice_with_options(conn, target, notice, None, false, now)
 }
 
 fn insert_core_notice_with_options(
@@ -248,6 +248,7 @@ fn insert_core_notice_with_options(
     target: &InboxTarget,
     notice: &CoreNotice,
     due: Option<i64>,
+    dnd_exempt: bool,
     now: i64,
 ) -> rusqlite::Result<CoreNoticeOutcome> {
     // Display references are part of the durable notice's equality hash, not
@@ -265,7 +266,7 @@ fn insert_core_notice_with_options(
     wire.replace_key.clone_from(&notice.replace_key);
     wire.attention = notice.attention;
     let context = InboxContext::core(notice.family, notice.attention)
-        .with_source(notice.source.clone(), false);
+        .with_source(notice.source.clone(), dnd_exempt);
     // Only core may post a core template.
     let catalog = notice
         .template
@@ -451,13 +452,16 @@ pub(crate) fn insert_worker_completion_tx(
         notice.text.push('\n');
         notice.text.push_str(&counts.notice_line(task_id));
     }
-    insert_for_session_tx(
-        tx,
-        Some(task_id),
-        &completion.parent_session_id,
-        &notice,
-        now,
-    )
+    let session = &completion.parent_session_id;
+    let target = resolve_session_target_tx(tx, Some(task_id), session)?;
+    // The operator-cancel route supplies the actor on the terminal notice;
+    // a worker cancelled by an agent or by core does not have this marker.
+    if let Ok(target) = &target {
+        if notice.source["actor"] == "operator" {
+            return insert_core_notice_with_options(tx, target, &notice, None, true, now);
+        }
+    }
+    insert_for_resolved_session_tx(tx, target, session, &notice, now)
 }
 
 /// Insert a core notice for whoever lives in `session` (see

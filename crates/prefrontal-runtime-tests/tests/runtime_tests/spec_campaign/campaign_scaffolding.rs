@@ -30504,7 +30504,7 @@ Read the following references.
     /// head answers, like a worker's question, so do-not-disturb does not hold
     /// it. Once answered it never wakes the head again.
     #[tokio::test]
-    async fn campaign_mint_owner_question_passes_dnd_and_its_answer_ends_it() {
+    async fn campaign_mint_owner_question_passes_agent_dnd_and_its_answer_ends_it() {
         let (rt, mut stream, id) = filed_mint_owner_ask().await;
         let item = rt
             .store
@@ -30514,7 +30514,7 @@ Read the following references.
         let prefrontal_core_store::inbox::InboxTarget::Head(agent) = &item.target else {
             panic!("head target")
         };
-        let layer = prefrontal_core_store::inbox::DndLayerKey::UserAgent(agent.clone());
+        let layer = prefrontal_core_store::inbox::DndLayerKey::AgentSelf(agent.clone());
         let now = now_ms();
         rt.store
             .inbox_dnd_set(&layer, now + 60_000, now)

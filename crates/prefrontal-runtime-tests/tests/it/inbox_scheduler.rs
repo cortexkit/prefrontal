@@ -784,8 +784,8 @@ fn claim_never_includes_an_item_that_is_not_yet_due() {
     assert!(f.last_payload().contains("body of later"));
 }
 
-/// A worker's question blocks that worker until the head answers, so it
-/// reaches the head through do-not-disturb; ordinary notices stay held.
+/// A worker's question reaches the head through its own do-not-disturb;
+/// ordinary notices stay held.
 #[test]
 fn a_workers_question_passes_dnd_and_other_notices_wait() {
     let f = Fixture::new();
@@ -817,17 +817,18 @@ fn a_workers_question_passes_dnd_and_other_notices_wait() {
 }
 
 #[test]
-fn delegated_results_deliver_while_peer_and_flow_notices_wait_under_each_dnd_layer() {
+fn the_persons_dnd_takes_priority_until_it_ends_then_delegated_work_delivers() {
     for layer in [
         DndLayerKey::AgentSelf(HEAD.into()),
         DndLayerKey::UserAgent(HEAD.into()),
         DndLayerKey::UserFleet,
     ] {
         let f = Fixture::new();
-        f.store.inbox_dnd_set(&layer, 1_000, 1).unwrap().unwrap();
+        let own = DndLayerKey::AgentSelf(HEAD.into());
         let items = [
             ("worker_completion", true),
             ("sidekick_answer", true),
+            ("ask_wake", true),
             ("peer_message", false),
             ("flow_digest", false),
         ]
@@ -852,15 +853,27 @@ fn delegated_results_deliver_while_peer_and_flow_notices_wait_under_each_dnd_lay
                 .unwrap();
             (family, passes, id)
         });
-        f.pass(10);
+        f.store.inbox_dnd_set(&own, 1_000, 2).unwrap().unwrap();
+        if layer != own {
+            f.store.inbox_dnd_set(&layer, 1_000, 3).unwrap().unwrap();
+            f.pass(10);
+            assert!(f.sent().is_empty(), "{layer:?}");
+            let listing = f.store.inbox_listing(HEAD, 10).unwrap();
+            assert_eq!(listing.entries.len(), items.len());
+            assert!(listing.entries.iter().all(|entry| entry.held));
+            f.store.inbox_dnd_clear(&layer, 11).unwrap();
+            assert!(f.store.inbox_releases(HEAD).unwrap().is_empty());
+        }
+        f.pass(12);
         assert_eq!(f.sent().len(), 1, "{layer:?}");
         let payload = f.last_payload();
+        f.land_last(13);
         for (family, passes, id) in items {
             assert_eq!(payload.contains(family), passes, "{layer:?} {payload}");
             assert_eq!(
                 f.item(&id).state,
                 if passes {
-                    ItemState::InFlight
+                    ItemState::Landed
                 } else {
                     ItemState::Pending
                 },

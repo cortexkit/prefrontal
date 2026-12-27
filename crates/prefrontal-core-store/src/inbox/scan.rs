@@ -548,10 +548,10 @@ impl AlfonsoCoreStore {
         Ok(residence)
     }
 
-    /// Whether any DND layer is active for a head target, as the claim
-    /// transaction judges it. Workers are never held by DND.
-    pub fn inbox_dnd_active(&self, target: &InboxTarget) -> Result<bool, CoreStoreError> {
-        self.with_read(|c| claim::dnd_active(c, target))
+    /// The hold on a head target, as the claim transaction judges it. Workers
+    /// are never held.
+    pub fn inbox_dnd_hold(&self, target: &InboxTarget) -> Result<super::DndHold, CoreStoreError> {
+        self.with_read(|c| claim::dnd_hold(c, target))
     }
 
     /// A move hold blocks every item, unlike ordinary do-not-disturb, which lets some

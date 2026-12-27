@@ -208,9 +208,10 @@ fn layers() -> [DndLayerKey; 3] {
     ]
 }
 
-fn assert_family_delivery_under_dnd(family: &str, passes: bool) {
+fn assert_family_delivery_under_dnd(family: &str, passes: impl Fn(&DndLayerKey) -> bool) {
     for layer in layers() {
         let f = Fixture::new();
+        let passes = passes(&layer);
         f.set(&layer, 1_000, 100);
         let id = if family == "flow_digest" {
             f.post_with(
@@ -277,23 +278,80 @@ fn assert_family_delivery_under_dnd(family: &str, passes: bool) {
 }
 
 #[test]
-fn worker_completion_reaches_head_under_each_dnd_layer() {
-    assert_family_delivery_under_dnd("worker_completion", true);
+fn worker_completion_from_earlier_work_only_passes_agent_dnd() {
+    assert_family_delivery_under_dnd("worker_completion", |layer| {
+        matches!(layer, DndLayerKey::AgentSelf(_))
+    });
 }
 
 #[test]
-fn sidekick_answer_reaches_head_under_each_dnd_layer() {
-    assert_family_delivery_under_dnd("sidekick_answer", true);
+fn sidekick_answer_from_earlier_work_only_passes_agent_dnd() {
+    assert_family_delivery_under_dnd("sidekick_answer", |layer| {
+        matches!(layer, DndLayerKey::AgentSelf(_))
+    });
+}
+
+#[test]
+fn the_persons_review_notes_pass_the_persons_dnd() {
+    assert_family_delivery_under_dnd("review", |layer| {
+        !matches!(layer, DndLayerKey::AgentSelf(_))
+    });
+}
+
+#[test]
+fn a_replacement_uses_its_own_delegation_start() {
+    let f = Fixture::new();
+    let layer = DndLayerKey::UserAgent("head-a".into());
+    f.set(&layer, 1_000, 100);
+    f.conn.execute(
+        "INSERT INTO manager_task(background_task_id,task_state,status_snapshot,time_created,time_updated)
+         VALUES('new-worker','running','running',105,105)", [],
+    ).unwrap();
+    let post = |task: &str, now: i64| {
+        f.store
+            .inbox_insert(
+                &core("worker_completion").with_source(json!({"task_id":task}), false),
+                &head(),
+                &Notice::new(
+                    format!("{task}-{now}"),
+                    Content::text(task),
+                    Attention::Wake,
+                )
+                .with_replace_key("report"),
+                &[],
+                now,
+            )
+            .unwrap()
+            .unwrap()
+            .item_id
+            .unwrap()
+    };
+    let old = post("worker", 110);
+    assert_eq!(
+        f.claim(head(), std::slice::from_ref(&old), 111),
+        ClaimReply::NothingClaimable
+    );
+    let new = post("new-worker", 120);
+    assert_eq!(f.state(&old), ItemState::Retired);
+    assert!(f.store.inbox_get(&new).unwrap().unwrap().dnd_exempt);
+    let replacement = post("worker", 130);
+    assert_eq!(f.state(&new), ItemState::Retired);
+    assert_eq!(f.state(&replacement), ItemState::Pending);
+    assert!(!f.store.inbox_get(&replacement).unwrap().unwrap().dnd_exempt);
+    assert_eq!(
+        f.claim(head(), std::slice::from_ref(&replacement), 131),
+        ClaimReply::NothingClaimable
+    );
 }
 
 #[test]
 fn peer_message_stays_held_under_each_dnd_layer() {
-    assert_family_delivery_under_dnd("peer_message", false);
+    assert_family_delivery_under_dnd("peer_message", |_| false);
 }
 
 #[test]
 fn flow_digest_stays_held_under_each_dnd_layer() {
-    assert_family_delivery_under_dnd("flow_digest", false);
+    assert_family_delivery_under_dnd("flow_digest", |_| false);
 }
 
 #[test]
@@ -308,7 +366,12 @@ fn permission_unanswerable_stays_held_under_each_dnd_layer() {
             None,
             None,
         );
-        assert!(!f.store.inbox_get(&id).unwrap().unwrap().passes_dnd());
+        assert!(!f
+            .store
+            .inbox_get(&id)
+            .unwrap()
+            .unwrap()
+            .passes_dnd(prefrontal_core_store::inbox::DndHold::AgentSelf));
         assert_eq!(
             f.claim(head(), std::slice::from_ref(&id), 200),
             ClaimReply::NothingClaimable,
@@ -395,7 +458,6 @@ fn unrelated_manifest_families_remain_dnd_held_by_name() {
             "external_event",
             "schedule",
             "parent_question_reminder",
-            "review",
             "undelivered_notice_followup",
             "board_correction_nudge",
             "reasoning_stop_nudge",
@@ -427,7 +489,7 @@ fn each_of_three_layers_needs_a_future_until_ms_holds_the_head_and_is_replaced_b
         let item = f.post("completion", "held");
         let first = f.set(&key, 1_000, 10);
         assert_eq!(first.replaced_until_ms, None);
-        assert!(f.store.inbox_dnd_active(&head()).unwrap());
+        assert!(f.store.inbox_dnd_hold(&head()).unwrap().is_active());
         assert_eq!(
             f.claim(head(), std::slice::from_ref(&item), 20),
             ClaimReply::NothingClaimable,
@@ -444,10 +506,13 @@ fn each_of_three_layers_needs_a_future_until_ms_holds_the_head_and_is_replaced_b
         );
         // The replaced deadline no longer ends the layer.
         f.store.inbox_dnd_commit_expiries(1_500).unwrap();
-        assert!(f.store.inbox_dnd_active(&head()).unwrap(), "{key:?}");
+        assert!(
+            f.store.inbox_dnd_hold(&head()).unwrap().is_active(),
+            "{key:?}"
+        );
         let cleared = f.store.inbox_dnd_clear(&key, 1_600).unwrap();
         assert!(cleared.cleared);
-        assert!(!f.store.inbox_dnd_active(&head()).unwrap());
+        assert!(!f.store.inbox_dnd_hold(&head()).unwrap().is_active());
         assert!(!f.store.inbox_dnd_clear(&key, 1_700).unwrap().cleared);
         // The held item is now a release member, so it waits for the release
         // claim rather than an ordinary one.
@@ -469,7 +534,7 @@ fn effective_dnd_is_any_active_layer_and_ends_only_when_none_remains() {
     for (key, now) in [(&fleet, 100), (&own, 200)] {
         let change = f.store.inbox_dnd_clear(key, now).unwrap();
         assert!(change.cleared);
-        assert!(f.store.inbox_dnd_active(&head()).unwrap());
+        assert!(f.store.inbox_dnd_hold(&head()).unwrap().is_active());
     }
     assert_eq!(f.spans("head-a"), vec![(10, None)]);
     assert_eq!(f.spans("head-b"), vec![(10, Some(100))]);
@@ -482,11 +547,11 @@ fn effective_dnd_is_any_active_layer_and_ends_only_when_none_remains() {
             .collect::<Vec<_>>(),
         vec![("head-a", Some(300))]
     );
-    assert!(!f.store.inbox_dnd_active(&head()).unwrap());
+    assert!(!f.store.inbox_dnd_hold(&head()).unwrap().is_active());
 }
 
 #[test]
-fn unrelated_sources_stay_held_while_delegated_work_and_attested_input_pass_each_layer() {
+fn attested_input_always_passes_and_earlier_delegated_work_waits_for_the_person() {
     for key in layers() {
         let f = Fixture::new();
         f.set(&key, 10_000, 5);
@@ -495,7 +560,7 @@ fn unrelated_sources_stay_held_while_delegated_work_and_attested_input_pass_each
             flow_version: 1,
             code_hash: "0".repeat(64),
         };
-        let held = vec![
+        let mut held = vec![
             f.post("peer_message", "peer"),
             f.post_with(
                 InboxContext::flow_sink("reserved:basal", &stamp, Attention::Wake)
@@ -523,8 +588,6 @@ fn unrelated_sources_stay_held_while_delegated_work_and_attested_input_pass_each
             ),
         ];
         let mut exempt = vec![
-            f.post("worker_completion", "completion"),
-            f.post("sidekick_answer", "sidekick"),
             f.post_with(
                 core("user_phone").with_source(json!({"principal": "user", "via": "phone"}), true),
                 &head(),
@@ -540,6 +603,16 @@ fn unrelated_sources_stay_held_while_delegated_work_and_attested_input_pass_each
                 None,
             ),
         ];
+        let delegated = [
+            f.post("worker_completion", "completion"),
+            f.post("ask_wake", "question"),
+            f.post("sidekick_answer", "sidekick"),
+        ];
+        if matches!(key, DndLayerKey::AgentSelf(_)) {
+            exempt.extend(delegated);
+        } else {
+            held.extend(delegated);
+        }
         exempt.sort();
         let all = held.iter().chain(&exempt).cloned().collect::<Vec<_>>();
         assert_eq!(f.claimed_ids(head(), &all, 10), exempt, "{key:?}");
@@ -558,10 +631,10 @@ fn unrelated_sources_stay_held_while_delegated_work_and_attested_input_pass_each
 }
 
 #[test]
-fn fleet_dnd_holds_neither_a_worker_nor_its_completion_to_the_head() {
+fn fleet_dnd_does_not_hold_a_worker_but_holds_its_earlier_completion_to_the_head() {
     let f = Fixture::new();
     f.set(&DndLayerKey::UserFleet, 10_000, 5);
-    assert!(!f.store.inbox_dnd_active(&worker()).unwrap());
+    assert!(!f.store.inbox_dnd_hold(&worker()).unwrap().is_active());
     let mut to_worker = vec![
         f.post_with(core("parent_answer"), &worker(), "answer", None, None),
         f.post_with(core("parent_steer"), &worker(), "steer", None, None),
@@ -570,10 +643,10 @@ fn fleet_dnd_holds_neither_a_worker_nor_its_completion_to_the_head() {
     assert_eq!(f.claimed_ids(worker(), &to_worker, 10), to_worker);
     let completion = f.post("worker_completion", "completion");
     assert_eq!(
-        f.claimed_ids(head(), std::slice::from_ref(&completion), 10),
-        vec![completion.clone()]
+        f.claim(head(), std::slice::from_ref(&completion), 10),
+        ClaimReply::NothingClaimable
     );
-    assert_eq!(f.state(&completion), ItemState::InFlight);
+    assert_eq!(f.state(&completion), ItemState::Pending);
 }
 
 #[test]
@@ -627,10 +700,10 @@ fn expiry_write_commits_at_until_ms_and_a_late_write_still_ends_the_episode_ther
         .unwrap()
         .ended
         .is_empty());
-    assert!(f.store.inbox_dnd_active(&head()).unwrap());
+    assert!(f.store.inbox_dnd_hold(&head()).unwrap().is_active());
     let change = f.store.inbox_dnd_commit_expiries(100).unwrap();
     assert_eq!(change.ended.len(), 1);
-    assert!(!f.store.inbox_dnd_active(&head()).unwrap());
+    assert!(!f.store.inbox_dnd_hold(&head()).unwrap().is_active());
     assert_eq!(f.store.inbox_dnd_next_expiry().unwrap(), None);
 
     f.set(&key, 200, 120);
@@ -782,8 +855,9 @@ fn a_head_registered_under_an_active_fleet_layer_gets_its_episode_at_the_next_dn
     f.add_head("head-c", "project-c");
     assert!(f
         .store
-        .inbox_dnd_active(&InboxTarget::Head("head-c".into()))
-        .unwrap());
+        .inbox_dnd_hold(&InboxTarget::Head("head-c".into()))
+        .unwrap()
+        .is_active());
     assert_eq!(
         f.store.inbox_dnd_commit_expiries(3_200).unwrap().started,
         vec!["head-c".to_string()]

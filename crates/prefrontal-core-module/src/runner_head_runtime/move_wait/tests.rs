@@ -226,7 +226,7 @@ async fn a_move_wait_restarts_after_the_cancel_without_cancelling_or_filing_twic
         .find(|entry| entry.item.family == FAMILY)
         .unwrap()
         .item;
-    assert!(!item.passes_dnd());
+    assert!(!item.passes_dnd(prefrontal_core_store::inbox::DndHold::AgentSelf));
     reopened
         .observe_runner_head_turn_end(&binding, "newer-run", None, now + 1, |_| "fixture".into())
         .unwrap();

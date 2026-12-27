@@ -340,7 +340,7 @@ fn paused_worker_reminder_quotes_the_exact_reason_and_wakes_owner_through_dnd() 
         .unwrap();
     let notice = notices(&store).pop().unwrap();
     assert_eq!(notice.target, InboxTarget::Head("owner".into()));
-    assert!(notice.passes_dnd());
+    assert!(notice.passes_dnd(crate::inbox::DndHold::AgentSelf));
     assert_eq!(notice.notice.attention, Attention::Wake);
     assert_eq!(notice.source["paused_worker"]["reason"], REASON);
     assert_eq!(notice.source["paused_worker"]["paused_for_ms"], 7_200_000);

@@ -309,7 +309,7 @@ async fn a_pending_request_files_one_question_and_retries_return_it() {
 
     let item = f.question(&id(&first));
     assert_eq!(item.target, InboxTarget::Head("head-a".into()));
-    assert!(item.passes_dnd());
+    assert!(item.passes_dnd(prefrontal_core_store::inbox::DndHold::AgentSelf));
     let cortexkit_role_agent_inbox::post::Content::Text(text) = &item.notice.content else {
         panic!("question is text")
     };

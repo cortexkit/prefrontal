@@ -188,7 +188,7 @@ fn worktree_include_copy_notice_rides_and_deduplicates_by_launch() {
     };
     let original = read();
     assert_eq!(original.notice.attention, Attention::Ride);
-    assert!(original.passes_dnd());
+    assert!(original.passes_dnd(crate::inbox::DndHold::AgentSelf));
     f.store
         .with_conn(|c| {
             c.execute("DELETE FROM inbox_receipt WHERE item_id=?1", [item_id])?;

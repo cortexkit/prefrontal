@@ -1847,7 +1847,8 @@ fn ask_clock_after_expiry(
     };
     let age_ms = age(ask.asked_at)?;
     // The await deadline only runs after the parent has seen the question, and only while it
-    // could answer. A sleep often lies inside a DND episode, so the two are joined.
+    // could answer. This also covers a question held by the person's DND before its first
+    // delivery. A sleep often lies inside a DND episode, so the two are joined.
     let delivered_age_ms = match state.parent_delivered_at {
         None => None,
         Some(since) => {
@@ -1869,7 +1870,7 @@ fn ask_clock_after_expiry(
         state.interval_ms()
     };
     let held = match recipient {
-        Some(recipient) => super::claim::dnd_active(conn, recipient)?,
+        Some(recipient) => super::claim::dnd_hold(conn, recipient)?.is_active(),
         None => false,
     };
     let id = &ask.request_id;

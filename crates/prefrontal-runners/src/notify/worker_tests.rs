@@ -85,7 +85,7 @@ fn worker_send_returns_without_an_answer_and_maps_each_severity() {
         assert_eq!(item.family, "worker_notice");
         assert_eq!(item.target, InboxTarget::Head("head-a".into()));
         assert_eq!(item.notice.attention, attention);
-        assert!(item.passes_dnd());
+        assert!(item.passes_dnd(prefrontal_core_store::inbox::DndHold::AgentSelf));
         assert_eq!(item.source["requested_severity"], severity);
         assert_eq!(item.source["title"], "Build finished");
         assert_eq!(reply["deliveredSeverity"], severity);

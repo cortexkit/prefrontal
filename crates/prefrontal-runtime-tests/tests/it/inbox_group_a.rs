@@ -301,7 +301,7 @@ fn an_unresolvable_parent_commits_the_terminal_without_a_notice_and_counts_an_al
 fn the_65th_pending_completion_terminalizes_and_is_counted_as_an_alarm_even_under_dnd() {
     let f = Fixture::new();
     f.head("head-a", "ses-head");
-    // No scheduler runs here, so completions accumulate even though they pass DND.
+    // No scheduler runs here, so completions accumulate even if they qualify to pass DND.
     f.conn
         .execute(
             "INSERT INTO inbox_dnd_layer(layer,agent_id,until_ms,created_at_ms,updated_at_ms)

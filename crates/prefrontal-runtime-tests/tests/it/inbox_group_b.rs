@@ -371,11 +371,14 @@ fn question_and_answer_and_clarification_writes_are_atomic_with_items() {
 }
 
 #[test]
-fn an_answer_to_the_targets_own_ask_and_a_workers_question_both_pass_dnd() {
+fn an_answer_to_the_targets_own_ask_and_a_workers_question_both_pass_agent_dnd() {
     let f = Fixture::new();
     f.ask("question", false);
     f.ask("own", true);
-    f.hold(NOW + 100_000);
+    f.store
+        .inbox_dnd_set(&DndLayerKey::AgentSelf("head".into()), NOW + 100_000, NOW)
+        .unwrap()
+        .unwrap();
     f.store
         .request_ask_clarification("own", "More detail please", NOW + 1)
         .unwrap();
@@ -390,7 +393,10 @@ fn an_answer_to_the_targets_own_ask_and_a_workers_question_both_pass_dnd() {
     assert_eq!(answer.target, InboxTarget::Head("head".into()));
     // The question isn't recorded exempt; its family passes DND because it
     // blocks the worker until the head answers.
-    assert!(!question.dnd_exempt && question.passes_dnd());
+    assert!(
+        !question.dnd_exempt
+            && question.passes_dnd(prefrontal_core_store::inbox::DndHold::AgentSelf)
+    );
     let claim = f.claim(
         answer.target.clone(),
         vec![
@@ -402,7 +408,10 @@ fn an_answer_to_the_targets_own_ask_and_a_workers_question_both_pass_dnd() {
     );
     // The user's updates and the worker's question all pass.
     assert_eq!(claim.items.len(), 3);
-    assert!(claim.items.iter().all(|item| item.passes_dnd()));
+    assert!(claim
+        .items
+        .iter()
+        .all(|item| item.passes_dnd(prefrontal_core_store::inbox::DndHold::AgentSelf)));
     for id in [&question.item_id, &answer.item_id, &clarification.item_id] {
         assert!(claim.items.iter().any(|item| &item.item_id == id), "{id}");
     }

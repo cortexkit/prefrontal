@@ -331,12 +331,7 @@ pub(super) fn load(c: &Connection, agent: &str) -> rusqlite::Result<Option<Accou
         return Ok(None);
     }
     let target = InboxTarget::Head(agent.to_owned());
-    let asleep = c
-        .prepare_cached(
-            "SELECT EXISTS(SELECT 1 FROM inbox_dnd_layer
-         WHERE (agent_id='' OR agent_id=?1) AND layer<>'move_hold')",
-        )?
-        .query_row([agent], |r| r.get(0))?;
+    let asleep = super::claim::dnd_hold_for(c, &target, None, false)?.is_active();
     // The existing interval also detects Sleep starting and ending while the
     // reader was away, even if both endpoints look awake.
     let dnd_interval = c

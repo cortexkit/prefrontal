@@ -1191,9 +1191,13 @@ mod tests {
         for (family, exempt) in [("user_answer", true), ("ask_wake", false)] {
             let mut f = Fixture::new(true);
             let head = f.bind("head", "opencode2");
-            let layer = DndLayerKey::UserAgent("head".into());
+            let (layer, until) = if exempt {
+                (DndLayerKey::UserAgent("head".into()), None)
+            } else {
+                (DndLayerKey::AgentSelf("head".into()), Some(1 + 3_600_000))
+            };
             f.store
-                .inbox_dnd_set_for(&layer, None, 1, MoveHoldOwner::Person)
+                .inbox_dnd_set_for(&layer, until, 1, MoveHoldOwner::Person)
                 .unwrap()
                 .unwrap();
             f.reserve(&head, START, "selected");
@@ -1222,7 +1226,12 @@ mod tests {
                 .unwrap()
                 .item_id
                 .unwrap();
-            assert!(f.store.inbox_get(&id).unwrap().unwrap().passes_dnd());
+            assert!(f
+                .store
+                .inbox_get(&id)
+                .unwrap()
+                .unwrap()
+                .passes_dnd(prefrontal_core_store::inbox::DndHold::AgentSelf));
             f.pass().await;
             f.read()
                 .await

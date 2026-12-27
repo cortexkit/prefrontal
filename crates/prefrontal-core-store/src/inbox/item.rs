@@ -207,13 +207,8 @@ pub struct InboxItem {
 }
 prefrontal_core::held_bytes!(serialized: InboxItem);
 
-/// Families that pass do-not-disturb, beside items recorded exempt.
-/// A worker's question to its head (`ask_wake`) blocks that worker until the
-/// head answers, so holding it would stall the worker for the whole DND.
-/// Results and lifecycle notices for work the head delegated also pass: DND
-/// protects the head's focus, not from the work it launched and is waiting for.
-/// The note that replaces a question the head can't answer from its session
-/// (source `permission_unanswerable`) asks nothing, so DND holds it.
+/// Delegated work families that pass a head's own do-not-disturb. During the
+/// person's hold, a new edition is exempt only if its work began in the hold.
 pub const DND_PASSING_FAMILIES: &[&str] = &[
     "ask_wake",
     // A worker's sandbox-escape request holds its command until the head
@@ -239,9 +234,110 @@ pub const DND_PASSING_FAMILIES: &[&str] = &[
     "follow_up_preflight_failure",
 ];
 
-pub(super) fn passes_dnd(family: &str, source: &Value, dnd_exempt: bool) -> bool {
-    dnd_exempt
-        || (DND_PASSING_FAMILIES.contains(&family) && source["permission_unanswerable"] != true)
+pub fn passes_dnd(hold: super::DndHold, family: &str, source: &Value, dnd_exempt: bool) -> bool {
+    use super::DndHold;
+    match hold {
+        DndHold::None => true,
+        DndHold::Move => false,
+        DndHold::AgentSelf => dnd_exempt || passes_self_hold(family, source),
+        DndHold::Person { .. } => {
+            dnd_exempt
+                || matches!(
+                    family,
+                    "review" | crate::worker_pause::operator_notice::FAMILY
+                )
+        }
+    }
+}
+
+fn passes_self_hold(family: &str, source: &Value) -> bool {
+    // The fallback note for an unanswerable permission question asks nothing.
+    DND_PASSING_FAMILIES.contains(&family) && source["permission_unanswerable"] != true
+}
+
+/// A report's timestamp is not the start of its work. Resolve the work through
+/// the producer's durable identity, or leave the edition non-exempt if the
+/// originating record no longer exists.
+fn delegated_work_start(
+    c: &Connection,
+    family: &str,
+    source: &Value,
+) -> rusqlite::Result<Option<i64>> {
+    let task_sql = "SELECT time_created FROM manager_task WHERE background_task_id=?1";
+    let sidekick_sql = "SELECT started_at_ms FROM agent_sidekick_work WHERE request_id=?1";
+    let consult_sql = "SELECT created_at FROM consult WHERE consult_id=?1";
+    let campaign_sql = "SELECT created_at FROM campaign WHERE campaign_id=?1";
+    let (sql, key) =
+        match family {
+            "ask_wake" => (
+                "SELECT COALESCE(t.time_created, s.created_at, p.created_at) FROM ask_requests a
+               LEFT JOIN manager_task t ON t.background_task_id=a.task_id
+               LEFT JOIN consult s ON s.consult_id=a.asker_session_id AND a.task_id IS NULL
+               LEFT JOIN campaign p ON p.campaign_id=a.asker_session_id AND a.task_id IS NULL
+              WHERE a.request_id=?1",
+                &source["key"],
+            ),
+            crate::worker_escape::INBOX_FAMILY => (
+                "SELECT t.time_created FROM worker_escape_request r
+               JOIN manager_task t ON t.background_task_id=r.task_id WHERE r.request_id=?1",
+                &source["request_id"],
+            ),
+            "worker_queue" => (task_sql, &source["currentness"]["task_id"]),
+            "worker_scope_stop"
+            | "worker_completion"
+            | "worker_notice"
+            | "worker_stall_notice"
+            | "revival_notice"
+            | "launch_refusal_notice"
+            | "worktree_include_copy_notice"
+            | "broca_worker_notice"
+            | "follow_up_preflight_failure" => (task_sql, &source["task_id"]),
+            "consult_completion" => (consult_sql, &source["consult_id"]),
+            "campaign_notice" => (campaign_sql, &source["campaign_id"]),
+            "sidekick_answer" => (sidekick_sql, &source["key"]),
+            crate::sidekick_progress::SPEND_PAUSE_INBOX_FAMILY => {
+                (sidekick_sql, &source["currentness"]["request_id"])
+            }
+            "owned_execution_stall" if source["paused_worker"].is_object() => {
+                (task_sql, &source["paused_worker"]["execution_id"])
+            }
+            "owned_execution_stall" => {
+                let work = &source["owned_execution"];
+                let sql = match work["kind"].as_str() {
+                    Some("task") => task_sql,
+                    Some("sidekick") => sidekick_sql,
+                    Some("consult") => consult_sql,
+                    _ => return Ok(None),
+                };
+                (sql, &work["execution_id"])
+            }
+            crate::awaited_work::delivery::AWAITED_WORK_RESULT => {
+                let module = source["module"].as_str();
+                // A foreground sidekick can detach after it began. Its request's
+                // start, not the time it opened the awaited-work row, governs.
+                if module == Some(crate::awaited_work::sidekick::MODULE) {
+                    (sidekick_sql, &source["work_key"])
+                } else {
+                    return c
+                    .prepare_cached(
+                        "SELECT opened_at_ms FROM awaited_work WHERE module_id=?1 AND work_key=?2",
+                    )?
+                    .query_row(params![module, source["work_key"].as_str()], |row| row.get(0))
+                    .optional();
+                }
+            }
+            // After the store is restored from backup, one notice can cover
+            // several missing results without naming a single originating job.
+            // Operator control passes on its own.
+            _ => return Ok(None),
+        };
+    let Some(key) = key.as_str() else {
+        return Ok(None);
+    };
+    c.prepare_cached(sql)?
+        .query_row([key], |row| row.get::<_, Option<i64>>(0))
+        .optional()
+        .map(Option::flatten)
 }
 
 /// The chip label the apps show for a `notice` wake item. Every family core
@@ -325,9 +421,9 @@ impl InboxItem {
         self
     }
 
-    /// Whether this item is delivered while do-not-disturb holds its head.
-    pub fn passes_dnd(&self) -> bool {
-        passes_dnd(&self.family, &self.source, self.dnd_exempt)
+    /// Whether this item can be delivered under the given hold.
+    pub fn passes_dnd(&self, hold: super::DndHold) -> bool {
+        passes_dnd(hold, &self.family, &self.source, self.dnd_exempt)
     }
 }
 
@@ -713,6 +809,15 @@ fn insert_fresh_tx(
         )?;
     }
     let item_id = mint_id(tx, "inbox-item-")?;
+    let dnd_exempt = context.dnd_exempt
+        || (passes_self_hold(&context.family, &context.source)
+            && match super::claim::dnd_hold_at(tx, target, now)? {
+                super::DndHold::Person { started_at_ms } => {
+                    delegated_work_start(tx, &context.family, &context.source)?
+                        .is_some_and(|start| start >= started_at_ms && start <= now)
+                }
+                _ => false,
+            });
     let source = match source {
         Some(source) => source,
         None => encode(&context.source)?,
@@ -723,7 +828,7 @@ fn insert_fresh_tx(
           deliver_after_ms, expires_at_ms, created_at_ms, state, runner_next_step)
          VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17)",
         params![item_id, context.principal, context.delegated_source, kind, target_id, context.family,
-             source, context.dnd_exempt, stored.idempotency_key, stored.replace_key,
+             source, dnd_exempt, stored.idempotency_key, stored.replace_key,
             encode(&stored)?, attention_token(stored.attention), crate::sql_int::bind(stored.deliver_after_ms.unwrap_or(0))?,
             stored.expires_at_ms.map(crate::sql_int::bind).transpose()?, now,if context.legacy_adoption {"unconfirmed"}else{"pending"},
             super::runner_delivery::wakes_next_step(&context.family, &context.source)],

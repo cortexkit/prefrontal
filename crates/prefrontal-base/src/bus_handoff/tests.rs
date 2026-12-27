@@ -1368,7 +1368,7 @@ async fn chat_message_handoff_retries_after_an_old_receiver_refuses_the_frame() 
         .unwrap()
         .remove("handoff_preview");
     assert_eq!(item.source, origin_source);
-    assert!(!item.passes_dnd());
+    assert!(!item.passes_dnd(prefrontal_core_store::inbox::DndHold::AgentSelf));
     assert_eq!(item.notice.expires_at_ms, None);
     let text = crate::inbox::render::render_item(
         item,
@@ -1435,7 +1435,7 @@ async fn a_calls_words_reach_another_computer_whole_and_without_the_card() {
     assert_eq!(landed.len(), 1);
     let item = &landed[0].item;
     assert_eq!(item.family, FAMILY);
-    assert!(item.passes_dnd());
+    assert!(item.passes_dnd(prefrontal_core_store::inbox::DndHold::AgentSelf));
     assert_eq!(item.created_at_ms, NOW);
     assert_eq!(item.notice.data, None);
     let shown = render_body(

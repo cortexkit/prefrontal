@@ -5,7 +5,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use prefrontal_core_store::change_feed::ChangeSubscription;
-use prefrontal_core_store::inbox::InboxTarget;
+use prefrontal_core_store::inbox::{DndHold, InboxTarget};
 use prefrontal_core_store::AlfonsoCoreStore;
 use tokio::sync::Notify;
 
@@ -55,7 +55,7 @@ struct PendingSnapshot {
     activity: (Option<bool>, Option<i64>),
     residence_epoch: i64,
     move_held: bool,
-    dnd: bool,
+    dnd: DndHold,
     plain_queue_held: bool,
 }
 
@@ -160,7 +160,7 @@ impl RunnerInboxListener {
                 ),
                 residence_epoch: residence.epoch,
                 move_held: self.store.inbox_move_hold_active(&target)?,
-                dnd: self.store.inbox_dnd_active(&target)?,
+                dnd: self.store.inbox_dnd_hold(&target)?,
                 plain_queue_held: self.store.inbox_runner_head_queue_held(
                     &target,
                     residence.epoch,

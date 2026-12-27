@@ -23,7 +23,7 @@
 //! `parent_session_id`.
 
 use cortexkit_role_agent_inbox::{post::Content, read::ItemState};
-use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
+use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 use super::{attempt, decode, fold, load_item, FoldIdentity, FoldSnapshot, InboxItem, InboxTarget};
@@ -149,28 +149,11 @@ pub enum InboxReadOutcome {
     },
 }
 
-/// Active layers for one head at `now`: (any layer, any user layer, move hold). A layer
-/// whose `until_ms` has passed is treated as ended even before its expiry
-/// write commits; claims commit that write before admitting anything.
-fn active_layers(c: &Connection, agent_id: &str, now: i64) -> rusqlite::Result<(bool, bool, bool)> {
-    let layers = c
-        .prepare(
-            "SELECT layer FROM inbox_dnd_layer
-             WHERE (agent_id='' OR agent_id=?1) AND (until_ms IS NULL OR until_ms>?2)",
-        )?
-        .query_map(params![agent_id, now], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    let user = layers.iter().any(|layer| layer != "agent_self");
-    let move_hold = layers.iter().any(|layer| layer == "move_hold");
-    Ok((!layers.is_empty(), user, move_hold))
-}
-
-/// Whether DND would hold `item` for head `agent_id` while a layer is active.
-/// A move hold includes DND-passing items; worker items are never held.
-fn holdable(item: &InboxItem, agent_id: &str, move_hold: bool) -> bool {
+/// A pending item held for this head. Its workers' items are never held.
+fn held(item: &InboxItem, agent_id: &str, dnd: super::DndHold) -> bool {
     matches!(&item.target, InboxTarget::Head(id) if id == agent_id)
         && item.state == ItemState::Pending
-        && (move_hold || !item.passes_dnd())
+        && !item.passes_dnd(dnd)
 }
 
 fn fold_identity(item: &InboxItem) -> Option<FoldIdentity> {
@@ -298,7 +281,12 @@ impl AlfonsoCoreStore {
     /// its attested route.
     pub fn inbox_listing(&self, agent_id: &str, now: i64) -> Result<InboxListing, CoreStoreError> {
         self.with_read(|c| {
-            let (layer_active, _, move_hold) = active_layers(c, agent_id, now)?;
+            let dnd = super::claim::dnd_hold_for(
+                c,
+                &InboxTarget::Head(agent_id.into()),
+                Some(now),
+                true,
+            )?;
             let listable =
                 crate::startup_indexes::LISTABLE_INBOX.sql(c, inbox_listable_items_sql())?;
             let ids = c
@@ -308,7 +296,7 @@ impl AlfonsoCoreStore {
             let mut entries = Vec::new();
             for item_id in ids {
                 if let Some(item) = load_item(c, &item_id)? {
-                    let held = layer_active && holdable(&item, agent_id, move_hold);
+                    let held = held(&item, agent_id, dnd);
                     entries.push(InboxListEntry { item, held });
                 }
             }
@@ -356,8 +344,13 @@ impl AlfonsoCoreStore {
             else {
                 return Ok(InboxReadOutcome::NotFound);
             };
-            let (_, user_layer, move_hold) = active_layers(&tx, agent_id, now)?;
-            if user_layer && holdable(&item, agent_id, move_hold) {
+            let dnd = super::claim::dnd_hold_for(
+                &tx,
+                &InboxTarget::Head(agent_id.into()),
+                Some(now),
+                true,
+            )?;
+            if dnd != super::DndHold::AgentSelf && held(&item, agent_id, dnd) {
                 return Ok(InboxReadOutcome::HeldByUserDnd);
             }
             let fold = fold_view(&tx, &item)?;

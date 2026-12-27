@@ -35,6 +35,25 @@ pub use claims::{MoveHoldClaim, MoveHoldOwner};
 /// The longest an agent may hold its own layer: `until_ms ≤ now + 1 h`.
 pub const AGENT_DND_MAX_MS: i64 = 60 * 60 * 1000;
 
+/// The hold governing delivery to a head. The person's layers take priority
+/// over the head's own layer, and a move hold lets nothing through.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum DndHold {
+    #[default]
+    None,
+    AgentSelf,
+    Person {
+        started_at_ms: i64,
+    },
+    Move,
+}
+
+impl DndHold {
+    pub fn is_active(self) -> bool {
+        self != Self::None
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "layer", content = "agent_id", rename_all = "snake_case")]
 pub enum DndLayerKey {

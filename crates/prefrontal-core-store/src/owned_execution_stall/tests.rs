@@ -399,7 +399,7 @@ fn specimen_alerts_once_repeats_hourly_and_recovers_once_across_restart() {
     let first = notices(&store);
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].target, InboxTarget::Head(OWNER.into()));
-    assert!(first[0].passes_dnd());
+    assert!(first[0].passes_dnd(crate::inbox::DndHold::AgentSelf));
     let facts = &first[0].source["owned_execution"];
     assert_eq!(facts["work_item_id"], ITEM);
     assert_eq!(facts["execution_id"], TASK);

@@ -187,7 +187,7 @@ fn checked_send_abandons_an_exempt_member_when_sleep_starts_or_ends() {
     for asleep in [false, true] {
         let (store, target) = live_head();
         store.enable_inbox_account_gate();
-        let layer = DndLayerKey::UserAgent(HEAD.into());
+        let layer = DndLayerKey::AgentSelf(HEAD.into());
         if asleep {
             store.inbox_dnd_set(&layer, 1_000, 1).unwrap().unwrap();
         }

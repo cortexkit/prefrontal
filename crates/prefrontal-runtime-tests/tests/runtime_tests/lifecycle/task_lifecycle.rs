@@ -50547,7 +50547,8 @@ async fn parent_renudge_closes_expired_dnd_and_records_the_release() {
     );
     let releases = rt.store.inbox_open_releases().unwrap();
     assert_eq!(releases.len(), 1);
-    assert_eq!(releases[0].members, [item]);
+    let question = group_b_notice(&rt, "ask_wake", "expiring_dnd_ask");
+    assert_eq!(releases[0].members, [question.item_id, item]);
 }
 
 #[tokio::test]
@@ -51280,7 +51281,7 @@ fn age_permission_ask(rt: &Arc<ManagerRuntime>, request_id: &str, minutes: i64) 
 }
 
 #[tokio::test]
-async fn production_inbox_pass_delivers_a_workers_question_through_dnd_and_leaves_new_items_ordinary(
+async fn production_inbox_pass_delivers_a_workers_question_through_self_dnd_and_leaves_new_items_ordinary(
 ) {
     use cortexkit_role_agent_inbox::read::ItemState;
     use prefrontal_core_store::inbox::{ClaimTrigger, DndLayerKey};
@@ -51295,8 +51296,9 @@ async fn production_inbox_pass_delivers_a_workers_question_through_dnd_and_leave
     set_pi_head_idle(&rt, head, true);
     record_pi_head_child(&rt, "bg_held_release", head);
     let now = now_ms();
+    let layer = DndLayerKey::AgentSelf(format!("head-{head}"));
     rt.store
-        .inbox_dnd_set(&DndLayerKey::UserFleet, now + 60_000, now)
+        .inbox_dnd_set(&layer, now + 60_000, now)
         .unwrap()
         .unwrap();
     record_pi_head_ask(
@@ -51308,8 +51310,7 @@ async fn production_inbox_pass_delivers_a_workers_question_through_dnd_and_leave
         now,
     );
     rt.recover_inbox_on_boot();
-    // A worker's question blocks that worker until the head answers, so
-    // do-not-disturb never holds it: it goes out on an ordinary pass.
+    // The head's own hold still lets a worker's question through on an ordinary pass.
     rt.run_inbox_scheduler_pass().await;
     let delivered = next_notice(&mut stream).await;
     assert!(delivered.text.contains("A held B question"));
@@ -51328,9 +51329,7 @@ async fn production_inbox_pass_delivers_a_workers_question_through_dnd_and_leave
         group_b_notice(&rt, "ask_wake", "ask_held_release").state,
         ItemState::Landed
     );
-    rt.store
-        .inbox_dnd_clear(&DndLayerKey::UserFleet, now_ms())
-        .unwrap();
+    rt.store.inbox_dnd_clear(&layer, now_ms()).unwrap();
     rt.run_inbox_scheduler_pass().await;
     assert!(rt.store.inbox_open_releases().unwrap().is_empty());
     record_pending_user_clarification_ask(&rt, "ask_after_release", head, "prov-enqueue-test");

@@ -719,7 +719,14 @@ fn round_delivery(
             json!({"state": "held", "reason": "harness_cannot_start_turn", "harness": residence.harness})
         }
         _ if !pending => json!({"state": "not_delivered", "reason": "inbox_refused"}),
-        Ok(Some(_)) if store.inbox_dnd_active(&target).unwrap_or(false) => {
+        Ok(Some(_))
+            if !prefrontal_core_store::inbox::passes_dnd(
+                store.inbox_dnd_hold(&target).unwrap_or_default(),
+                "review",
+                &Value::Null,
+                false,
+            ) =>
+        {
             json!({"state": "held", "reason": "do_not_disturb"})
         }
         _ => json!({"state": "pending"}),

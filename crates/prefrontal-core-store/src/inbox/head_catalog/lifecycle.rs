@@ -15,7 +15,8 @@ pub(super) fn release_eligible(
     let target = InboxTarget::Head(scope.agent_id.clone());
     Ok(scope.is_current(c)?
         && !claim::move_hold_active(c, &target)?
-        && (kind == HeadCatalogKind::PendingInbox || !claim::dnd_active_at(c, &target, now)?))
+        && (kind == HeadCatalogKind::PendingInbox
+            || !claim::dnd_hold_at(c, &target, now)?.is_active()))
 }
 
 fn matches(c: &Connection, expected: &HeadCatalogHold) -> rusqlite::Result<bool> {

@@ -109,7 +109,7 @@ pub use claim::*;
 pub(crate) use dnd::{establish_agent_move_hold, install_imported_move_hold};
 pub(crate) use dnd::{move_hold_claims, move_hold_started_at};
 pub use dnd::{
-    DndChange, DndInterval, DndLayer, DndLayerKey, DndRefusal, DndRestore, DndSetReply,
+    DndChange, DndHold, DndInterval, DndLayer, DndLayerKey, DndRefusal, DndRestore, DndSetReply,
     MoveHoldClaim, MoveHoldOwner, PersonWroteReply, AGENT_DND_MAX_MS,
 };
 pub use fold::*;
@@ -297,8 +297,7 @@ pub(crate) fn held_by_dnd(conn: &Connection, id: &str) -> rusqlite::Result<bool>
             let family: String = row.get(2)?;
             let source: serde_json::Value = decode(row.get(3)?)?;
             Ok(claim::move_hold_active(conn, &target)?
-                || (claim::dnd_active(conn, &target)?
-                    && !item::passes_dnd(&family, &source, row.get(4)?)))
+                || !item::passes_dnd(claim::dnd_hold(conn, &target)?, &family, &source, row.get(4)?))
         },
     )
 }
@@ -330,8 +329,7 @@ pub(crate) fn held_by_active_hold(conn: &Connection, id: &str, now: i64) -> rusq
             }
             let source: serde_json::Value = decode(row.get(3)?)?;
             Ok(claim::move_hold_active_at(conn, &target, now)?
-                || (claim::dnd_active_at(conn, &target, now)?
-                    && !item::passes_dnd(&family, &source, row.get(4)?)))
+                || !item::passes_dnd(claim::dnd_hold_at(conn, &target, now)?, &family, &source, row.get(4)?))
         },
     )
 }

@@ -140,10 +140,9 @@ pub const HEADS: &[Residence] = &[Residence::OpenCode, Residence::Pi];
 /// Worker residence: every live worker runs on Broca.
 pub const WORKERS: &[Residence] = &[Residence::Broca];
 
-/// The family's do-not-disturb rule. The user's own input passes DND (input
-/// whose attested principal is the user, and answers or clarifications to an
-/// ask the target owns), as do a worker's blocking question and news about work
-/// the head delegated.
+/// The family's do-not-disturb rule. Recorded exemptions pass both ordinary
+/// holds. A worker's blocking question and delegated reports also pass a
+/// head's own hold, and can earn an exemption for work begun in the person's hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dnd {
     /// Held while effective DND is active for the head target.
@@ -153,11 +152,13 @@ pub enum Dnd {
     ExemptUserInput,
     /// Passes: an answer or clarification to an ask the target owns.
     ExemptAnswerToOwnAsk,
-    /// Passes: a question that blocks a worker until the head answers it
+    /// Passes the person's hold but not the head's own: document review notes.
+    ExemptPersonAct,
+    /// Passes the head's own hold: a question that blocks a worker until the head answers it
     /// (`prefrontal_core_store::inbox::DND_PASSING_FAMILIES`).
     ExemptBlockingQuestion,
-    /// Passes: results and lifecycle notices for work the head delegated. DND
-    /// protects the head's focus without holding the work it is waiting for.
+    /// Passes the head's own hold: results and lifecycle notices for work the head delegated.
+    /// Operator worker-control notices pass both holds.
     ExemptDelegatedWork,
     /// Not applicable: worker targets are never held by DND, and excluded rows
     /// insert no item.

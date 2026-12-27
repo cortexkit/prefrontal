@@ -331,8 +331,8 @@ fn legacy_notice_to_former_owner_stays_obsolete_after_real_follow_up() {
     assert_eq!(ids(&claimed), [&fresh.item_id]);
 }
 
-fn sleep_release(store: &AlfonsoCoreStore, old: &str) -> (String, String) {
-    let layer = DndLayerKey::UserAgent(FORMER_OWNER.into());
+fn self_hold_release(store: &AlfonsoCoreStore, old: &str) -> (String, String) {
+    let layer = DndLayerKey::AgentSelf(FORMER_OWNER.into());
     store
         .inbox_dnd_set(&layer, OBSERVED + 120_000, OBSERVED)
         .unwrap()
@@ -348,8 +348,8 @@ fn sleep_release(store: &AlfonsoCoreStore, old: &str) -> (String, String) {
     store.inbox_dnd_clear(&layer, OBSERVED + 2).unwrap();
     let release = store.inbox_open_releases().unwrap().pop().unwrap();
     assert_eq!(release.members, [survivor.clone()]);
-    // New Sleep cohorts omit DND-exempt stall alerts. Exercise revalidation
-    // of an already persisted cohort containing the alert, too.
+    // The former owner's own hold lets the stall alert through. Add the alert
+    // to the saved release to verify that an old record is checked again.
     store
         .with_conn(|c| {
             c.execute(
@@ -401,12 +401,12 @@ fn freeze(store: &AlfonsoCoreStore, claimed: &ClaimedInbox, now_ms: i64) -> Byte
 }
 
 #[test]
-fn sleep_release_filters_stale_legacy_member() {
+fn self_hold_release_filters_stale_legacy_member() {
     let (_dir, store) = fixture();
     specimen(&store);
     former_head(&store);
     let old = post_about(&store, FORMER_OWNER, "task", TASK);
-    let (release, survivor) = sleep_release(&store, &old);
+    let (release, survivor) = self_hold_release(&store, &old);
     finish(&store);
     let claimed = claim_release(&store, &release, FINISHED + 1);
     assert_eq!(ids(&claimed), [&survivor]);
@@ -447,7 +447,7 @@ fn stale_frozen_release_requeues_other_members_under_the_same_release() {
     specimen(&store);
     former_head(&store);
     let old = post_about(&store, FORMER_OWNER, "task", TASK);
-    let (release, survivor) = sleep_release(&store, &old);
+    let (release, survivor) = self_hold_release(&store, &old);
     let claimed = claim_release(&store, &release, OBSERVED + 3);
     assert_eq!(ids(&claimed), [&old, &survivor]);
     assert_eq!(freeze(&store, &claimed, OBSERVED + 4), BytesReply::Ready);

@@ -191,7 +191,10 @@ async fn a_served_head_scope_post_lands_once_and_replays_or_conflicts_by_key() {
     assert_eq!(item.principal, "reserved:aft");
     assert_eq!(item.delegated_source, "aft");
     assert_eq!(item.family, "module_notice");
-    assert!(!item.passes_dnd(), "DND holds module notices");
+    assert!(
+        !item.passes_dnd(prefrontal_core_store::inbox::DndHold::AgentSelf),
+        "DND holds module notices"
+    );
     let rendered = render_item(item, None, RenderMode::Idle, &EmptyTemplateCatalog).unwrap();
     assert!(
         rendered.contains("## Module notices\nFrom aft\nFinished"),

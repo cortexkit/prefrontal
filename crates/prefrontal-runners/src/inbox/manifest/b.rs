@@ -295,7 +295,7 @@ pub const ROWS: &[FamilyRow] = &[
         currentness: "none: each send keeps its own message, even if a note changes again",
         principal: "core",
         delegated_source: "review",
-        dnd: Dnd::Held,
+        dnd: Dnd::ExemptPersonAct,
         target: Target::Head,
         attention: Attention::Wake,
         replace_key: "none",

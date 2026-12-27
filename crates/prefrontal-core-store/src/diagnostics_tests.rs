@@ -568,7 +568,10 @@ fn stranded_inbox_ignores_dnd_holds_until_the_last_applicable_layer_ends() {
             .inbox_dnd_set(&layer, now + 100, now)
             .unwrap()
             .unwrap();
-        let mut expected = vec!["ii_exempt", "ii_question", "ii_completion", "ii_sidekick"];
+        let mut expected = vec!["ii_exempt"];
+        if matches!(layer, DndLayerKey::AgentSelf(_)) {
+            expected.extend(["ii_question", "ii_completion", "ii_sidekick"]);
+        }
         if layer != DndLayerKey::UserFleet {
             expected.push("ii_other");
         }

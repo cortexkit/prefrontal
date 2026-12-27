@@ -60,10 +60,11 @@ impl ManagerRuntime {
             if row.policy.state == HeadCatalogState::Waiting
                 && !self
                     .store
-                    .inbox_dnd_active(&prefrontal_core_store::inbox::InboxTarget::Head(
+                    .inbox_dnd_hold(&prefrontal_core_store::inbox::InboxTarget::Head(
                         row.scope.agent_id.clone(),
                     ))
                     .map_err(|error| error.to_string())?
+                    .is_active()
             {
                 if let Some(hold) = head_catalog_snapshot(&row) {
                     waiting.push((row, hold));

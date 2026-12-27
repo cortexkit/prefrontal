@@ -437,10 +437,10 @@ async fn chat_message_wakes_an_idle_head_but_dnd_holds_it_and_never_folds_it() {
             .collect::<Vec<_>>(),
         ids
     );
-    assert!(listing
-        .entries
-        .iter()
-        .all(|entry| entry.held && !entry.item.passes_dnd()));
+    assert!(listing.entries.iter().all(|entry| entry.held
+        && !entry
+            .item
+            .passes_dnd(prefrontal_core_store::inbox::DndHold::Person { started_at_ms: 0 })));
     assert!(listing
         .entries
         .iter()

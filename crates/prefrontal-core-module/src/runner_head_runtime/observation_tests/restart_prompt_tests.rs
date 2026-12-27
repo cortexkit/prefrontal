@@ -134,7 +134,10 @@ async fn every_restart_cut_gets_the_prompt_from_the_stream_and_from_a_head_read(
             let prompt = &prompts[0];
             assert_eq!(prompt.notice.content, Content::text(TEXT));
             assert_eq!(prompt.notice.attention, Attention::Wake);
-            assert!(!prompt.dnd_exempt && !prompt.passes_dnd());
+            assert!(
+                !prompt.dnd_exempt
+                    && !prompt.passes_dnd(prefrontal_core_store::inbox::DndHold::AgentSelf)
+            );
             assert_eq!(prompt.source["run_id"], "cut");
             let due = prompt.notice.deliver_after_ms.unwrap() as i64;
             assert!((0..=10_000).contains(&(due - prompt.created_at_ms)));

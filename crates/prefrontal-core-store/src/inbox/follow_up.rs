@@ -572,7 +572,7 @@ impl AlfonsoCoreStore {
                 ordered.push(item);
             }
             let anchored = ordered.iter().any(|item| {
-                attempt::anchor(item, ClaimTrigger::FollowUp, false, &request.ride_only_ids)
+                attempt::anchor(item, ClaimTrigger::FollowUp, super::DndHold::None, &request.ride_only_ids)
                     && limit.is_none_or(|limit| limit.admits(item, request.now_ms))
             });
             // Read the hold after the retirements above: they can end it.

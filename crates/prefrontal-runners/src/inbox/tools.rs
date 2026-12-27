@@ -93,7 +93,7 @@ pub mod text {
         "Your inbox and your own do-not-disturb. Choose one action. ",
         "list: shows items for you and for workers you launched, as metadata only. It counts unread and already-read items apart. ",
         "family, state and task_id narrow the list; limit and offset page it. held: true means do-not-disturb holds the item. ",
-        "read: shows one item's body by its item_id from list, and marks it read. What you read here, room posts included, won't also arrive as a notice, unless it was already on its way. You can't read an item the user's do-not-disturb holds until it ends. dnd_set: turns on your own do-not-disturb for the next `minutes`, 1 to 60. Notices wait, except the user's messages, answers to your asks, and news about work you delegated: your workers' results, questions and problems, sidekick answers, and Athena and campaign results. Calling it again replaces the end time. dnd_end: ends your own do-not-disturb now, and the held notices arrive together. It can't end the user's do-not-disturb."
+        "read: shows one item's body by its item_id from list, and marks it read. What you read here, room posts included, won't also arrive as a notice, unless it was already on its way. You can't read an item the user's do-not-disturb holds until it ends. dnd_set: turns on your own do-not-disturb for the next `minutes`, 1 to 60. Notices wait, except the user's messages, answers to your asks, and news about work you delegated: your workers' results, questions and problems, sidekick answers, and Athena and campaign results. Calling it again replaces the end time. dnd_end: ends your own do-not-disturb now, and the held notices arrive together. It can't end the user's do-not-disturb, which holds the news about your delegated work, too, unless that work began while it was on."
     );
     pub const ACTION_ARGUMENT: &str = "What to do: list, read, dnd_set or dnd_end.";
     pub const FAMILY_ARGUMENT: &str = "list: only items of this producer family.";
@@ -758,7 +758,7 @@ pub fn render_reply(arguments: &Value, reply: &Value) -> String {
             text
         }
         _ if reply["ended"] == true => {
-            "Do-not-disturb ended. Held notices arrive together.".to_string()
+            "Your do-not-disturb ended. Held notices arrive together; if the user has one on, when that ends.".to_string()
         }
         _ => "You had no do-not-disturb of your own on.".to_string(),
     }
@@ -1134,7 +1134,7 @@ mod render_tests {
         );
         assert_eq!(
             render_reply(&json!({"action": "dnd_end"}), &json!({"ended": true})),
-            "Do-not-disturb ended. Held notices arrive together."
+            "Your do-not-disturb ended. Held notices arrive together; if the user has one on, when that ends."
         );
     }
 }

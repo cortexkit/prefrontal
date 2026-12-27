@@ -342,9 +342,9 @@ impl AlfonsoCoreStore {
             let Some(scope) = HeadCatalogScope::of_attempt(&attempt) else {
                 return Ok(None);
             };
-            let asleep = claim::dnd_active(c, &attempt.target)?;
+            let asleep = claim::dnd_hold(c, &attempt.target)?;
             if claim::move_hold_active(c, &attempt.target)?
-                || asleep && !members_pass_sleep(c, &attempt)?
+                || asleep.is_active() && !members_pass_hold(c, &attempt, asleep)?
             {
                 return Ok(Some(HeadRepeat::Asleep));
             }
@@ -354,7 +354,7 @@ impl AlfonsoCoreStore {
             for hold in current_holds(c, &scope)?.into_iter().flatten() {
                 // A message that may pass Sleep does not wait for a stopped turn,
                 // because its continuation sleeps with the head.
-                if hold.kind == HeadCatalogKind::StoppedTurn && asleep {
+                if hold.kind == HeadCatalogKind::StoppedTurn && asleep.is_active() {
                     continue;
                 }
                 if !hold.snapshot_supported()
@@ -488,7 +488,7 @@ pub(super) fn admission(
         return Ok(Admission::Blocked);
     }
     for hold in holds.into_iter().flatten() {
-        if hold.kind == HeadCatalogKind::StoppedTurn && claim::dnd_active(c, target)? {
+        if hold.kind == HeadCatalogKind::StoppedTurn && claim::dnd_hold(c, target)?.is_active() {
             // The claim still excludes items that do not pass do-not-disturb.
             // The continuation cannot dispatch until the head wakes.
             continue;
@@ -519,7 +519,11 @@ fn current_holds(
     ])
 }
 
-fn members_pass_sleep(c: &Connection, attempt: &InboxAttempt) -> rusqlite::Result<bool> {
+fn members_pass_hold(
+    c: &Connection,
+    attempt: &InboxAttempt,
+    dnd: super::DndHold,
+) -> rusqlite::Result<bool> {
     let mut statement = c.prepare_cached(
         "SELECT i.family,i.source_json,i.dnd_exempt,
         coalesce(i.attempt_id=?1 AND i.state='in_flight',0)
@@ -532,6 +536,7 @@ fn members_pass_sleep(c: &Connection, attempt: &InboxAttempt) -> rusqlite::Resul
         present = true;
         if !row.get::<_, bool>(3)?
             || !super::item::passes_dnd(
+                dnd,
                 &row.get::<_, String>(0)?,
                 &super::decode(row.get(1)?)?,
                 row.get(2)?,
@@ -568,10 +573,10 @@ pub(super) fn can_dispatch(
     {
         return Ok(false);
     }
-    let asleep = claim::dnd_active_at(c, &attempt.target, now)?;
+    let asleep = claim::dnd_hold_at(c, &attempt.target, now)?;
     let mut matched = None;
     for hold in holds.into_iter().flatten() {
-        if hold.kind == HeadCatalogKind::StoppedTurn && asleep {
+        if hold.kind == HeadCatalogKind::StoppedTurn && asleep.is_active() {
             continue;
         }
         match hold.policy.state {
@@ -584,7 +589,7 @@ pub(super) fn can_dispatch(
             _ => {}
         }
     }
-    if asleep && !members_pass_sleep(c, attempt)? {
+    if asleep.is_active() && !members_pass_hold(c, attempt, asleep)? {
         return Ok(false);
     }
     if let Some(kind) = matched {
