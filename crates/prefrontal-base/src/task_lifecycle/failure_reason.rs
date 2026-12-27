@@ -1,10 +1,11 @@
 //! Why a worker failed, in words: the detail in the notice to its head, and the
 //! text the apps show for it.
 
-use cortexkit_role_routing::errors::RefusalCode;
+use cortexkit_role_routing::errors::{Refusal, RefusalCode};
 use prefrontal_core::causes::{task, Cause, Causes};
 use prefrontal_core::manager::provider_policy::{ProviderPolicyRefusal, PROVIDER_POLICY_REFUSAL};
 use prefrontal_ground::cause_answer;
+use prefrontal_ground::routing_target::ROUTING_MODULE_ID;
 
 use crate::llm_runner_consumer::refusal_rule::SPENDING_PLACEMENT_CHANGED;
 use crate::routing_cooldown::{
@@ -140,14 +141,27 @@ pub fn app_failure_state(
     last_error: Option<&str>,
     progress_json: Option<&str>,
 ) -> (String, Option<Causes>) {
+    let code = terminal_reason.unwrap_or_default();
+    let own = cause_answer::for_answer([failure_cause(code, last_error, progress_json)]);
+    let causes = own.map(|own| {
+        // Routing knows more about why no model was chosen than our own cause says.
+        let routings = no_model_refusal(code, last_error)
+            .and_then(|refusal| Causes::from_object(&refusal.detail.into()));
+        Causes::pass_on(own.first().clone(), routings.as_ref(), ROUTING_MODULE_ID)
+    });
     (
         app_failure(terminal_reason, last_error, progress_json),
-        cause_answer::for_answer([failure_cause(
-            terminal_reason.unwrap_or_default(),
-            last_error,
-            progress_json,
-        )]),
+        causes,
     )
+}
+
+fn no_model_refusal(code: &str, last_error: Option<&str>) -> Option<Refusal> {
+    matches!(
+        code,
+        ROUTING_LAUNCH_REFUSED | "account_selection_final" | "no_route"
+    )
+    .then(|| last_error.and_then(v1_select_refusal))
+    .flatten()
 }
 
 fn failure_cause(code: &str, last_error: Option<&str>, progress_json: Option<&str>) -> Cause {
@@ -159,8 +173,7 @@ fn failure_cause(code: &str, last_error: Option<&str>, progress_json: Option<&st
         PROVIDER_QUOTA_EXHAUSTED => task::task_account_used_up(),
         "quota_model_move" => task::task_went_on_elsewhere(),
         ROUTING_LAUNCH_REFUSED | "account_selection_final" | "no_route" => {
-            let refusal = last_error
-                .and_then(v1_select_refusal)
+            let refusal = no_model_refusal(code, last_error)
                 .filter(|refusal| refusal.code == RefusalCode::NoRoute);
             match refusal
                 .as_ref()
@@ -415,6 +428,36 @@ mod tests {
             let stored = crate::routing_cooldown::v1_select_refusal_error(&refusal);
             let (_, causes) = app_failure_state(Some(ROUTING_LAUNCH_REFUSED), Some(&stored), None);
             assert_eq!(causes.unwrap().first().code, cause, "{reason}");
+        }
+    }
+
+    /// Recorded from Routing's own handler, with Settings simulated.
+    #[test]
+    fn a_projects_provider_list_is_named_as_the_cause() {
+        for (recorded, sentence, code) in [
+            (
+                include_str!("../../../../test-vectors/route-project-providers-v1/select-blocked.json"),
+                "No model was available for it. This project's settings don't allow the model providers that could do this work.",
+                "project_provider_not_allowed",
+            ),
+            (
+                include_str!("../../../../test-vectors/route-project-providers-v1/select-unusable.json"),
+                "No model was available for it. This project's list of allowed model providers can't be used as it is written, so no model can be chosen for its work.",
+                "project_provider_rule_unusable",
+            ),
+        ] {
+            let pair: serde_json::Value = serde_json::from_str(recorded).unwrap();
+            let refusal = serde_json::from_value(pair["refusal"].clone()).unwrap();
+            let stored = crate::routing_cooldown::v1_select_refusal_error(&refusal);
+            let (text, causes) =
+                app_failure_state(Some(ROUTING_LAUNCH_REFUSED), Some(&stored), None);
+            assert_eq!(text, sentence);
+            let causes = causes.unwrap().into_vec();
+            assert_eq!(causes[0].code, "no_model_available");
+            assert_eq!(causes[0].module, None);
+            assert_eq!(causes[1].code, code);
+            assert_eq!(causes[1].module.as_deref(), Some("striatum"));
+            assert_eq!(causes.len(), 2);
         }
     }
 

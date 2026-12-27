@@ -41,6 +41,7 @@ present in the `agent.details` work list.
 | --- | --- |
 | `worker-by-item.json`, `worker-by-execution.json` | The same completed worker row, past the first `agent.details` page, from the direct desktop route. |
 | `worker-failed.json`, `worker-failed-no-detail.json`, `worker-delivered.json` | A failed worker with `failure` and the known cause after its sentence, one with the sentence alone, and one that delivered and so has no `failure`. |
+| `worker-failed-project-provider-not-allowed.json`, `worker-failed-project-provider-rule-unusable.json` | A worker that never started, because the project's own list of model providers (`delegated_providers`) left no model, or can't be used as it is written. The first cause is ours; the second is Routing's own, passed on with `module`. |
 | `spend-limit-with-card.json`, `spend-limit-no-card.json` | A live worker run paused by the runner at a spending limit, with `runState.state: "paused"`, `waitingOn: "spend_limit"`, and `spendLimit` from `budget/v1`, with and without a pending approval card. |
 | `campaign-slice-by-item.json` | A campaign slice whose launcher differs from its campaign owner; the row names the campaign's owner. |
 | `module-sidekick-no-agent.json` | A module's sidekick request, which has no delegating agent, so the field is omitted. |

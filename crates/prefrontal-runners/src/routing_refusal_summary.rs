@@ -27,10 +27,13 @@ pub fn routing_refusal_summary(evidence: &str) -> String {
     let cause = if refusal.code != RefusalCode::NoRoute {
         field(&refusal.message, 180)
     } else if let Some(reason) = refusal.detail.get("reason").and_then(Value::as_str) {
-        no_route_sentence(reason).map_or_else(
-            || format!("Routing found no model ({}).", field(reason, 48)),
-            str::to_owned,
-        )
+        match (project_providers_sentence(&refusal), no_route_sentence(reason)) {
+            (Some(rule), _) => format!(
+                "{rule} The list is delegated_providers in .cortexkit/striatum.jsonc; the person can change it in the project's settings."
+            ),
+            (None, Some(sentence)) => sentence.to_owned(),
+            (None, None) => format!("Routing found no model ({}).", field(reason, 48)),
+        }
     } else {
         "Routing found no model.".to_owned()
     };
@@ -50,11 +53,29 @@ pub fn routing_refusal_summary(evidence: &str) -> String {
     )
 }
 
+/// The project's own list of allowed providers left no model. This doesn't end by itself.
+fn project_providers_sentence(refusal: &Refusal) -> Option<&'static str> {
+    if refusal.detail.get("reason").and_then(Value::as_str)
+        != Some(crate::routing_wait::PROJECT_SETTINGS)
+    {
+        return None;
+    }
+    let unusable = array(refusal.detail.get("causes"))
+        .iter()
+        .any(|cause| cause["code"] == "project_provider_rule_unusable");
+    Some(if unusable {
+        "This project's list of allowed model providers can't be used as it is written, so no model can be chosen for its work."
+    } else {
+        "This project's settings don't allow the model providers that could do this work."
+    })
+}
+
 /// Why Routing found no model, when it gave one of the known reasons.
 pub fn no_route_cause(evidence: &str) -> Option<&'static str> {
     let refusal =
         v1_select_refusal(evidence).filter(|refusal| refusal.code == RefusalCode::NoRoute)?;
-    no_route_sentence(refusal.detail.get("reason")?.as_str()?)
+    project_providers_sentence(&refusal)
+        .or_else(|| no_route_sentence(refusal.detail.get("reason")?.as_str()?))
 }
 
 fn no_route_sentence(reason: &str) -> Option<&'static str> {
@@ -485,6 +506,58 @@ mod tests {
                 expected.iter().any(|part| part.contains("Launch it again")),
                 "{text}"
             );
+        }
+    }
+
+    /// Recorded from Routing's own handler, with Settings simulated.
+    #[test]
+    fn a_projects_provider_list_holds_work_only_while_it_cannot_be_read() {
+        use crate::routing_wait::{mason_selection_wait, RoutingWait, PROJECT_SETTINGS};
+        const NOW: i64 = 1_800_000_000_000;
+        let refused = |recorded: &str| {
+            let pair: Value = serde_json::from_str(recorded).unwrap();
+            let refusal: Refusal = serde_json::from_value(pair["refusal"].clone()).unwrap();
+            v1_select_refusal_error(&refusal)
+        };
+        for recorded in [
+            include_str!("../../../test-vectors/route-project-providers-v1/select-waiting.json"),
+            include_str!("../../../test-vectors/route-project-providers-v1/panel-waiting.json"),
+        ] {
+            let error = refused(recorded);
+            for wait in [
+                mason_selection_wait(&error, NOW, 0),
+                RoutingWait::select_after(&error, NOW, NOW + 1_800_000, 0),
+                RoutingWait::select_for_review(&error, NOW, None),
+            ] {
+                assert_eq!(wait.unwrap().reason, PROJECT_SETTINGS, "{recorded}");
+            }
+        }
+        for (recorded, words) in [
+            (
+                include_str!(
+                    "../../../test-vectors/route-project-providers-v1/select-blocked.json"
+                ),
+                "no_route: This project's settings don't allow the model providers",
+            ),
+            (
+                include_str!(
+                    "../../../test-vectors/route-project-providers-v1/select-unusable.json"
+                ),
+                "no_route: This project's list of allowed model providers can't be used",
+            ),
+            (
+                include_str!(
+                    "../../../test-vectors/route-project-providers-v1/chair-pin-blocked.json"
+                ),
+                "pin_unavailable: The project's delegated_providers",
+            ),
+        ] {
+            let error = refused(recorded);
+            assert!(mason_selection_wait(&error, NOW, 0).is_none(), "{recorded}");
+            assert!(RoutingWait::select_after(&error, NOW, NOW + 1_800_000, 0).is_none());
+            assert!(RoutingWait::select_for_review(&error, NOW, None).is_none());
+            let text = routing_refusal_summary(&error);
+            assert!(text.starts_with(words), "{text}");
         }
     }
 

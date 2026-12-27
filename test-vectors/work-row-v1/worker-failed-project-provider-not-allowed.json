@@ -1,0 +1,53 @@
+{
+  "reply": {
+    "result": {
+      "causes": [
+        {
+          "code": "no_model_available",
+          "group": "other"
+        },
+        {
+          "code": "project_provider_not_allowed",
+          "group": "settings",
+          "module": "striatum",
+          "values": {
+            "provider": {
+              "id": "example-keyless"
+            }
+          }
+        }
+      ],
+      "endedAtMs": 350,
+      "executions": [
+        {
+          "executionId": "bg_f_refused",
+          "harness": "broca",
+          "rawSession": "session-bg_f_refused",
+          "runIds": [],
+          "runner": "broca",
+          "session": "alfonso:session-bg_f_refused"
+        }
+      ],
+      "failure": "No model was available for it. This project's settings don't allow the model providers that could do this work.",
+      "id": "wi_bg_f_refused",
+      "kind": "mason",
+      "model": "fixture/worker",
+      "ownerAgentId": "agent_99999999",
+      "pausedTotalMs": 0,
+      "prompt": "Port the parser",
+      "startedAtMs": 300,
+      "status": "error",
+      "title": "Port the parser"
+    }
+  },
+  "request": {
+    "method": "work.row",
+    "params": {
+      "id": "wi_bg_f_refused"
+    }
+  },
+  "route": {
+    "harness": "ckdesk",
+    "principal": "direct"
+  }
+}

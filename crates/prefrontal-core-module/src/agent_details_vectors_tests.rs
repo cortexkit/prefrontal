@@ -1860,6 +1860,35 @@ async fn work_row_vectors_match_real_handler() {
         assert_eq!(reply["result"]["failure"].is_string(), says_why, "{name}");
         vectors.insert(format!("{name}.json"), json!({"request":{"method":WORK_ROW_OP,"params":params},"route":{"principal":"direct","harness":"ckdesk"},"reply":reply}));
     }
+    // Routing chose no model because of the project's own list of providers.
+    for (name, recorded) in [
+        (
+            "worker-failed-project-provider-not-allowed",
+            include_str!("../../../test-vectors/route-project-providers-v1/select-blocked.json"),
+        ),
+        (
+            "worker-failed-project-provider-rule-unusable",
+            include_str!("../../../test-vectors/route-project-providers-v1/select-unusable.json"),
+        ),
+    ] {
+        let recorded: Value = serde_json::from_str(recorded).unwrap();
+        let refusal = serde_json::from_value(recorded["refusal"].clone()).unwrap();
+        let error = prefrontal_core_module::routing_cooldown::v1_select_refusal_error(&refusal);
+        state.store.with_board_write_for_test(|conn| {
+            conn.execute("UPDATE manager_task SET terminal_reason='routing_launch_refused',last_error=?1 WHERE background_task_id='bg_f_refused'", [&error])?;
+            Ok(())
+        }).unwrap();
+        let params = json!({"id":"wi_bg_f_refused"});
+        let reply = request_op(&mut module, desktop, WORK_ROW_OP, params.clone()).await;
+        let causes = reply["result"]["causes"].as_array().unwrap();
+        assert_eq!(causes[0]["code"], "no_model_available");
+        assert_eq!(
+            causes[1]["code"],
+            recorded["refusal"]["detail"]["causes"][0]["code"]
+        );
+        assert_eq!(causes[1]["module"], "striatum");
+        vectors.insert(format!("{name}.json"), json!({"request":{"method":WORK_ROW_OP,"params":params},"route":{"principal":"direct","harness":"ckdesk"},"reply":reply}));
+    }
     // A campaign slice names its campaign's owner, not the slice's launcher.
     let params = json!({"id":"wi_slice_demo"});
     let reply = request_op(&mut module, desktop, WORK_ROW_OP, params.clone()).await;
