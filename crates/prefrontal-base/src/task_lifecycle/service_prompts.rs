@@ -79,6 +79,7 @@ use prefrontal_core::effects::types::IntentOutcome;
 use prefrontal_core::effects::types::RecordIntentInput;
 use prefrontal_core::effects::EffectStore;
 use prefrontal_core::manager::candidacy::SessionCandidacy;
+use prefrontal_core::manager::provider_policy::{ProviderPolicyRefusal, PROVIDER_POLICY_REFUSAL};
 use prefrontal_core::manager::session_status::WaitingOn;
 use prefrontal_core::manager::store::TaskCasOutcome;
 use prefrontal_core::manager::task_record::FinalizationIntentSpec;
@@ -444,6 +445,15 @@ impl WorkService {
                 Ok(None) => {} // no prior intent → first delivery, proceed normally
                 Err(e) => return Err(ManagerOpError::store(e.to_string())), // fail closed
             }
+        }
+
+        // The worker's chat still holds the refused input, so any prompt would send it to
+        // the same provider again.
+        if state == "error" && task.terminal_reason.as_deref() == Some(PROVIDER_POLICY_REFUSAL) {
+            return Ok(prompt_err(
+                "provider_refused_input",
+                &self.refused_input_advice(&task)?,
+            ));
         }
 
         if slot_prompt(&task).is_some() {
@@ -850,6 +860,30 @@ impl WorkService {
             }
             reply
         })
+    }
+
+    fn refused_input_advice(&self, task: &ManagerTaskRecord) -> Result<String, ManagerOpError> {
+        let store = self.ctx.store.as_ref();
+        let item = store
+            .work_item_for_execution(&task.background_task_id)
+            .map_err(|error| ManagerOpError::store(error.to_string()))?;
+        let pin = match item.as_deref() {
+            Some(item) => store
+                .get_item(item)
+                .map_err(|error| ManagerOpError::store(error.to_string()))?
+                .and_then(|item| item.model_pin),
+            None => None,
+        };
+        let next = ProviderPolicyRefusal::from_task(task)
+            .zip(item.as_deref())
+            .map_or_else(
+                || "Launch it again on a different provider.".to_owned(),
+                |(refusal, item)| {
+                    let refused = crate::llm_runner_consumer::refused_send_input(task);
+                    refusal.retry_advice(item, refused, pin.as_deref())
+                },
+            );
+        Ok(format!("Nothing was sent. The provider refused this worker's input on policy, and the worker's chat still contains that input, so a prompt would send it to the same provider again. {next}"))
     }
 
     pub async fn dispatch_slot_prompt(

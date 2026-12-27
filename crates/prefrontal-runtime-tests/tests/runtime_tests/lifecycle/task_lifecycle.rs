@@ -61934,6 +61934,36 @@ async fn policy_refusal_notice_recommends_plain_retry_on_a_different_provider() 
     assert!(worker_prompts(&rt, "").is_empty());
 }
 
+/// The worker's chat still holds the refused input, so a prompt would only repeat the refusal.
+#[tokio::test]
+async fn a_prompt_to_a_worker_whose_input_was_refused_sends_nothing() {
+    let rt = runtime();
+    register_parent_heads(&rt);
+    let item = seed_policy_refusal_item(&rt);
+    observe_policy_refusal(&rt, true).await;
+
+    let reply = rt
+        .work
+        .task_lifecycle_prompt_op(
+            rt.owned_work_ports(),
+            json!({"backgroundTaskId":"bg_policy_refused", "prompt":"Please go on.", "instructionSupplied":true}),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(reply["ok"], false);
+    assert_eq!(reply["code"], "provider_refused_input");
+    let text = reply["error"].as_str().unwrap();
+    assert!(text.starts_with("Nothing was sent."), "{text}");
+    assert!(
+        text.contains(&format!("work(action=\"run\", id=\"{item}\")")),
+        "{text}"
+    );
+    let task = rt.store.get_task("bg_policy_refused").unwrap().unwrap();
+    assert_eq!(task.task_state.as_deref(), Some("error"));
+    assert!(worker_prompts(&rt, "").is_empty());
+}
+
 /// A provider can refuse an owner prompt sent after launch, such as a round-2 prompt that
 /// revives a completed worker. Both the minted failure notice and its later refresh say
 /// that a plain retry sends that prompt again with the brief.
