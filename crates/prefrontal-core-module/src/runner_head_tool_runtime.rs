@@ -541,6 +541,7 @@ async fn wait_until_cancelled(
         signal = wait_control(control) => {
             let (text, outcome) = match signal {
                 session_tool_control::Signal::Yield => ("This wait ended because the user sent a message. What it was waiting on is unaffected: its result or new posts still arrive as notices, or you can wait again.", "yielded"),
+                session_tool_control::Signal::Restart => ("This wait ended because Agent Coordination is restarting, for example for an update. What it was waiting on is unaffected: its result or new posts still arrive as notices, or you can wait again in a minute.", "restarting"),
                 _ => ("This wait ended because the user stopped this agent's work.", "stopped"),
             };
             reply(Ok(ProgramReply::structured(text.into(), json!({"outcome":outcome}))))

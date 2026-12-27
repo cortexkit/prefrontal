@@ -449,6 +449,15 @@ impl ManagerRuntime {
             })
     }
 
+    /// Move every request that still answers its caller directly to the background.
+    /// Used before this program stops: the caller gets the request's id instead of
+    /// losing its call, and the next start goes on with the request.
+    pub async fn hand_back_sidekicks(self: &Arc<Self>) {
+        for (request_id, caller) in self.sidekick_inflight.attached() {
+            self.promote_sidekick(&request_id, &caller).await;
+        }
+    }
+
     /// Serve one call of independently selected read-only tasks.
     pub async fn serve_sidekick_tool(
         self: &Arc<Self>,

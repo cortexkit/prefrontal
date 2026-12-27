@@ -342,6 +342,18 @@ impl SidekickInflight {
         DetachOutcome::Detached
     }
 
+    /// The running requests that still answer their caller directly, each with the
+    /// caller's session.
+    pub fn attached(&self) -> Vec<(String, String)> {
+        self.entries
+            .lock()
+            .expect("sidekick inflight poisoned")
+            .iter()
+            .filter(|(_, entry)| !entry.detached && !entry.stopped)
+            .map(|(id, entry)| (id.clone(), entry.caller_session.clone()))
+            .collect()
+    }
+
     /// Prevent new detaches while handing sidekick items to boot, then suspend existing handlers.
     pub fn shut_down<T, E>(&self, hand_to_boot: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
         let entries = self.entries.lock().expect("sidekick inflight poisoned");

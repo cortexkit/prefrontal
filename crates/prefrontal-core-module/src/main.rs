@@ -2484,9 +2484,10 @@ impl ModuleHandler for CoreHandler {
         BindDecision::accept()
     }
 
-    async fn on_draining(&self, _reason: subc_client_rs::RouteCloseReason, _deadline: SystemTime) {
+    async fn on_draining(&self, _reason: subc_client_rs::RouteCloseReason, deadline: SystemTime) {
         self.inner.requests.start_draining();
         self.inner.phone_watches.end_all();
+        session_tool_control::hand_back_before_exit(self.state(), deadline);
     }
 
     async fn on_route_gone(&self, handle: &RouteHandle) {
@@ -2507,9 +2508,8 @@ impl ModuleHandler for CoreHandler {
         self.current_health().into()
     }
 
-    /// Keep requests running even if their consumer closes its route. The client
-    /// bounds its writer on module GOODBYE or EOF; unfinished requests are named
-    /// by the shutdown ledger before the runtime releases their tasks.
+    /// Keep requests running even if their consumer closes its route. The client bounds its writer
+    /// on module GOODBYE or EOF; the shutdown ledger names unfinished requests before they end.
     async fn handle(&self, ctx: RequestCtx, body: Vec<u8>) -> HandlerOutcome {
         if let Some(error) = prefrontal_core_module::lock_recovery::process().failure() {
             return prefrontal_core_module::lock_recovery::RefuseLock::refuse(error.clone());

@@ -29,6 +29,8 @@ pub(super) enum Signal {
     Running,
     Yield,
     Stop,
+    /// This program is about to stop.
+    Restart,
 }
 
 struct OpenCall {
@@ -266,6 +268,15 @@ impl Controls {
         Ok(call.finished.subscribe())
     }
 
+    /// End every call that only waits. A sidekick request goes to the background instead.
+    fn hand_back_waits(&self) {
+        for call in self.calls.lock().unwrap().values() {
+            if call.waiting && call.name != "sidekick" && *call.tx.borrow() == Signal::Running {
+                let _ = call.tx.send(Signal::Restart);
+            }
+        }
+    }
+
     /// The calls of a session that wait for something, each with its call key.
     fn waiting_calls(&self, session: &SessionKey) -> Vec<(u64, Option<String>)> {
         self.calls
@@ -297,6 +308,23 @@ impl Controls {
             })
             .collect()
     }
+}
+
+/// The daemon asks this program to finish before it stops it. A call that waits for
+/// minutes would use up all the time given, hold up an update that long and then be
+/// lost, so answer it now. Repeated, because a call can arrive just before the request
+/// and begin to wait after it.
+pub(super) fn hand_back_before_exit(state: Option<Arc<CoreState>>, deadline: SystemTime) {
+    let Some(state) = state else {
+        return;
+    };
+    tokio::spawn(async move {
+        while SystemTime::now() < deadline {
+            state.tool_control.hand_back_waits();
+            state.manager.hand_back_sidekicks().await;
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+    });
 }
 
 pub(super) async fn signal(rx: &mut watch::Receiver<Signal>, wanted: Signal) {

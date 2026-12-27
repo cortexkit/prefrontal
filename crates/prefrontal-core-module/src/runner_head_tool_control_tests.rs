@@ -554,6 +554,73 @@ async fn yield_sidekick_hands_back_its_request_id_and_keeps_the_late_result() {
     module.shutdown().await;
 }
 
+/// An update of this program came while a sidekick answered its caller directly. The
+/// request held the update up for 30 seconds, and then the call, the runs and what they
+/// had read were lost.
+#[tokio::test]
+async fn a_sidekick_and_a_wait_are_handed_back_when_the_program_is_about_to_stop() {
+    use prefrontal_core_module::manager_runtime::sidekick_tool::SidekickToolReply;
+    let f = Fixture::new(&["sidekick", "work"]).await;
+    let waited_for = "sk_66666666666666666666666666666666";
+    seed_sidekick_item(&f.state.store, waited_for, "ses_caller", now_ms() as i64);
+    let (_finish, finished) = tokio::sync::oneshot::channel();
+    let (started, started_rx) = tokio::sync::oneshot::channel();
+    let engine = Arc::new(HeldEngine {
+        hooks: std::sync::Mutex::new(Some((finished, started))),
+    });
+    let caller = research_caller(&f);
+    let state = f.state.clone();
+    let serving = tokio::spawn(async move {
+        state
+            .manager
+            .serve_sidekick_tool_with(
+                engine,
+                std::time::Duration::from_secs(60),
+                json!({"tasks":[{"explore":"how is this implemented?"}]}),
+                caller,
+                std::future::pending(),
+            )
+            .await
+    });
+    let cancelled = started_rx.await.unwrap();
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let route = bind(&f, &mut module, RUNNER, 977, true).await;
+    let corr = start_held_wait(
+        &f,
+        &mut module,
+        route,
+        "work",
+        json!({"action":"wait","id":format!("wi_{waited_for}"),"timeout_ms":100_000}),
+    )
+    .await;
+
+    f.handler
+        .on_draining(
+            subc_client_rs::RouteCloseReason::Restart,
+            SystemTime::now() + std::time::Duration::from_secs(5),
+        )
+        .await;
+
+    let reply = module.read_reply(route, corr).await;
+    let body: Value = serde_json::from_slice(&reply.body).unwrap();
+    assert_eq!(body["isError"], false);
+    assert!(
+        reply_text(&body).starts_with("This wait ended because Agent Coordination is restarting"),
+        "{body}"
+    );
+    let SidekickToolReply::Pending { handle, .. } = serving.await.unwrap() else {
+        panic!("the sidekick call must hand back its request id");
+    };
+    let id = handle["requestId"].as_str().unwrap();
+    // The run goes on, and the next start finds the request.
+    assert!(!*cancelled.borrow());
+    assert_eq!(
+        owned_sidekick_item(&f.state.store, id, "ses_caller").state,
+        ItemState::Open
+    );
+    module.shutdown().await;
+}
+
 #[tokio::test]
 async fn stop_session_cancels_background_sidekick_and_ends_its_own_wait_not_another_sessions() {
     use prefrontal_core_module::manager_runtime::sidekick_tool::SidekickToolReply;
