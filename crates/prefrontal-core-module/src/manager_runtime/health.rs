@@ -127,7 +127,8 @@ impl ManagerRuntime {
             }
         }
         let mut current = self
-            .health_store_snapshot
+            .checkouts
+            .health()
             .lock()
             .expect("health snapshot poisoned");
         snap.worktree_preservation_failures = current.worktree_preservation_failures.clone();
@@ -156,7 +157,8 @@ impl ManagerRuntime {
         // a CPU-loaded machine turned into supervisor kill + reconnect storm. The recovery cadence
         // precomputes these counters; a probe reads memory only.
         let snap = self
-            .health_store_snapshot
+            .checkouts
+            .health()
             .lock()
             .expect("health snapshot poisoned")
             .clone();

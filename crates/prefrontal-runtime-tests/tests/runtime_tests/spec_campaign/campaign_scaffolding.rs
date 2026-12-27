@@ -22625,7 +22625,11 @@ Read the following references.
                     crate::continue_from::campaign_retry_source(
                         &rt.store,
                         &empty.bg_task_id,
-                        |id| { rt.checkout_slots.claim(id, "inspect campaign slice retry") }
+                        |id| {
+                            rt.checkouts
+                                .slots()
+                                .claim(id, "inspect campaign slice retry")
+                        }
                     )
                     .unwrap(),
                     Some(saved.bg_task_id.clone())
@@ -47216,7 +47220,7 @@ Read the following references.
         let now = now_ms();
         // Force the snapshot age high: the WHOLE detail must carry the loud marker,
         // even when every other gauge is clean.
-        *rt.health_store_snapshot.lock().unwrap() = HealthStoreSnapshot {
+        *rt.checkouts.health().lock().unwrap() = HealthStoreSnapshot {
             computed_at: now - 38 * 60_000,
             ..Default::default()
         };
@@ -47232,7 +47236,7 @@ Read the following references.
         );
 
         // A fresh snapshot carries no marker.
-        *rt.health_store_snapshot.lock().unwrap() = HealthStoreSnapshot {
+        *rt.checkouts.health().lock().unwrap() = HealthStoreSnapshot {
             computed_at: now - 30_000,
             ..Default::default()
         };

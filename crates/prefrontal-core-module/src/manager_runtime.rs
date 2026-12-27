@@ -23,6 +23,7 @@ mod agent_retire;
 mod attribution_read;
 mod board_liveness;
 mod campaign_ports;
+mod checkout_host;
 mod completion_recovery;
 mod delivery_backfill;
 mod feature_adapters;
@@ -327,13 +328,14 @@ crate::wake_external_events::wake_external_events_runtime_items!();
 crate::attachments::attachments_runtime_items!();
 crate::llm_runner_consumer::llm_runner_consumer_runtime_items!();
 pub use crate::worktree_reclaim::git_free_reclaim_candidate;
-use prefrontal_base::checkouts::pool::{PoolAuditState, PoolRoot};
+pub use prefrontal_base::checkouts::pool::WorktreePoolTickTelemetry;
 use prefrontal_base::checkouts::preserve::KeptLeftovers;
 use prefrontal_base::checkouts::reclaim::{
     DiskReclaimCleanup, DiskReclaimPrepared, WorktreeReclaimWindow,
     WORKTREE_MARKER_PRUNE_INTERVAL_MS, WORKTREE_RECLAIM_INTERVAL_MS,
 };
 use prefrontal_base::checkouts::remove::{QueuedDiskRemoval, ScheduledWorktreeRemoval};
+use prefrontal_base::checkouts::{CheckoutSettings, Checkouts};
 pub use prefrontal_base::health_snapshot::HealthStoreSnapshot;
 use prefrontal_base::worktree_runtime::service_items::{
     abort_intent_allows_cancel_cleanup, finalized_cleanup_complete, finalized_git_free_husk,
@@ -720,12 +722,6 @@ struct RecoveryCadenceProbe {
     panicking_passes: AtomicUsize,
     /// How many upcoming Broca run-event wake batches panic before taking their wakes.
     panicking_run_event_batches: AtomicUsize,
-}
-
-#[derive(Debug, Default, Clone, Copy)]
-pub struct WorktreePoolTickTelemetry {
-    discovery_duration_ms: u64,
-    pub discovery_population: usize,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -1254,14 +1250,7 @@ pub struct ManagerRuntime {
     /// The first recovery tick runs payload/blob aging immediately; later ticks wait ten minutes
     /// so these day-scale scans do not run on the 30-second recovery cadence.
     last_aging_retention_at: Arc<AtomicI64>,
-    /// Background creation and hydration use one permit, preventing several expensive cache copies
-    /// from running concurrently and competing with launch work.
-    pool_fill_lane: Arc<tokio::sync::Semaphore>,
-    /// Per-repository orphan-audit cadence and mutation triggers. This is process-local because every
-    /// daemon boot intentionally audits once before switching to the ten-minute backstop.
-    pub pool_audit_state: Arc<Mutex<HashMap<String, PoolAuditState>>>,
-    /// Repository discovery and launch ranking shared by pool maintenance passes.
-    pool_maintenance: Arc<crate::worktree_runtime::pool_ranking::PoolMaintenanceState>,
+    pub checkouts: Arc<Checkouts>,
     /// Bound for a launch that never bound a session. Default five minutes.
     pub unbound_launch_timeout_ms: Arc<AtomicI64>,
     /// Accepted-but-unreplied request tracking: every data request registers here for its
@@ -1310,7 +1299,6 @@ pub struct ManagerRuntime {
     /// rather than on every recovery tick.
     pub last_worktree_reclaim_at: Arc<AtomicI64>,
     artifact_prune_schedule: Arc<crate::worktree_runtime::janitor::ArtifactPruneSchedule>,
-    pub terminal_cache_state: crate::worktree_runtime::cache_timer::TerminalCacheState,
     /// Set when the next completed-delivery backfill pass must scan the whole window: at
     /// boot, and after a pass that left more work than its batch.
     delivery_backfill_due: Arc<AtomicBool>,
@@ -1326,18 +1314,12 @@ pub struct ManagerRuntime {
     last_gate_off_warn_at: Arc<std::sync::atomic::AtomicI64>,
     /// In-memory throttle for the informational log after repeated idle nudges. The nudge
     /// itself is durable; only this low-value log is intentionally process-local.
-    pub checkout_slots: prefrontal_base::checkouts::slots::CheckoutSlots,
     #[cfg(windows)]
     pool_load_probe: Arc<Mutex<prefrontal_process::WindowsLoadProbe>>,
     /// Last observed busy-state per parent session with pending asks (renudge sweep only).
     /// Lets the sweep detect a busy→idle transition: the moment a parent finishes the turn it
     /// was in when the question arrived, and renudge then instead of interrupting mid-turn.
     /// In-memory: a restart loses one observation and the time-based debounce still covers it.
-    /// Store-derived health counters, precomputed on the recovery cadence. `health.check` reads
-    /// THIS instead of the store: the supervisor's probe has a hard 5s deadline and kills the
-    /// module on a miss, so a health answer must never queue behind the busy single-writer store
-    ///: a CPU-loaded machine turned that exact queueing into supervisor kill + reconnect storm.
-    pub health_store_snapshot: Arc<Mutex<HealthStoreSnapshot>>,
     unshipped_settled_work_in_flight: Arc<AtomicBool>,
     /// Campaign-owned factory state stays private to its domain component.
     credential_resolver: Arc<dyn cortexkit_claustrum_client::CredentialResolver>,
@@ -2535,6 +2517,15 @@ impl ManagerRuntime {
                 connection_file.clone(),
             ),
         );
+        let checkouts = Arc::new(Checkouts::new(
+            Arc::clone(&store),
+            CheckoutSettings {
+                worktrees: Arc::clone(&core_ctx.worktrees),
+                project_root: core_ctx.project_root.clone(),
+            },
+            core_ctx.projects_consumer.clone(),
+            Arc::new(Mutex::new(HealthStoreSnapshot::default())),
+        ));
         Self {
             core_ctx,
             work,
@@ -2624,9 +2615,7 @@ impl ManagerRuntime {
                 entered_by_provider: Mutex::new(HashMap::new()),
                 release: Notify::new(),
             }),
-            pool_fill_lane: Arc::new(tokio::sync::Semaphore::new(1)),
-            pool_audit_state: Arc::new(Mutex::new(HashMap::new())),
-            pool_maintenance: Arc::default(),
+            checkouts,
             unbound_launch_timeout_ms: Arc::new(AtomicI64::new(
                 crate::task_lifecycle::worker_visibility::UNBOUND_LAUNCH_TIMEOUT_MS,
             )),
@@ -2665,16 +2654,13 @@ impl ManagerRuntime {
             recovery_cadence_probe: Arc::new(RecoveryCadenceProbe::default()),
             last_worktree_reclaim_at: Arc::new(AtomicI64::new(0)),
             artifact_prune_schedule: Arc::default(),
-            terminal_cache_state: Default::default(),
             delivery_backfill_due: Arc::new(AtomicBool::new(true)),
             delivery_backfill_rearmed: Arc::default(),
             last_delivery_backfill_at: Arc::new(AtomicI64::new(-1)),
             delivery_backfill_in_flight: Arc::new(AtomicBool::new(false)),
             last_gate_off_warn_at: Arc::new(std::sync::atomic::AtomicI64::new(0)),
-            checkout_slots: prefrontal_base::checkouts::slots::CheckoutSlots::default(),
             #[cfg(windows)]
             pool_load_probe: Arc::new(Mutex::new(prefrontal_process::WindowsLoadProbe::default())),
-            health_store_snapshot: Arc::new(Mutex::new(HealthStoreSnapshot::default())),
             unshipped_settled_work_in_flight: Arc::new(AtomicBool::new(false)),
             credential_resolver,
         }
@@ -5184,7 +5170,8 @@ impl ManagerRuntime {
     }
 
     pub fn schedule_terminal_worktree_cache_purge(&self, task_id: &str) {
-        self.worktree_runtime_schedule_terminal_worktree_cache_purge(task_id);
+        self.checkouts
+            .schedule_terminal_worktree_cache_purge(task_id);
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -8296,7 +8283,7 @@ pub(crate) mod tests {
         while (snapshot_times.len() < 4 || probe.reconcile_ticks.load(Ordering::SeqCst) < 3)
             && std::time::Instant::now() < give_up
         {
-            snapshot_times.insert(runtime.health_store_snapshot.lock().unwrap().computed_at);
+            snapshot_times.insert(runtime.checkouts.health().lock().unwrap().computed_at);
             // A write that re-arms the owner while its run is still in flight makes it due
             // again at once; only the single-flight guard stops a second copy starting.
             if probe.hung_owner_starts.load(Ordering::SeqCst) > 0 {

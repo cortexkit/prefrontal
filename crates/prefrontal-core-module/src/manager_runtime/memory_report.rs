@@ -188,9 +188,7 @@ impl ManagerRuntime {
             aging_retention_config: _,
             last_retention_enabled: _,
             last_aging_retention_at: _,
-            pool_fill_lane: _,
-            pool_audit_state,
-            pool_maintenance: _,
+            checkouts,
             unbound_launch_timeout_ms: _,
             request_liveness,
             model_fact_cache,
@@ -208,7 +206,6 @@ impl ManagerRuntime {
                 recovery_cadence_probe: _,
             last_worktree_reclaim_at: _,
             artifact_prune_schedule: _,
-            terminal_cache_state: _,
             delivery_backfill_due: _,
             delivery_backfill_rearmed,
             last_delivery_backfill_at: _,
@@ -216,8 +213,6 @@ impl ManagerRuntime {
             last_gate_off_warn_at: _,
             #[cfg(windows)]
                 pool_load_probe: _,
-            checkout_slots,
-            health_store_snapshot: _,
             unshipped_settled_work_in_flight: _,
             credential_resolver: _,
         } = self;
@@ -256,7 +251,7 @@ impl ManagerRuntime {
         sidekick_web_search.held_memory(report);
         sidekick_tools.held_memory(report);
         event_cadence.held_memory(report);
-        report.collection("worktree.pool_audits", pool_audit_state);
+        checkouts.report_pool_audits(report);
         request_liveness.held_memory(report);
         report.collection("routing.model_facts", model_fact_cache);
         let emitter = session_liveness_emitter.try_hold(LOCK_WAIT, Arc::clone);
@@ -266,7 +261,7 @@ impl ManagerRuntime {
         }
         wake_external_events.held_memory(report);
         report.collection("work.delivery_backfills", delivery_backfill_rearmed);
-        checkout_slots.held(report);
+        checkouts.slots().held(report);
     }
 }
 

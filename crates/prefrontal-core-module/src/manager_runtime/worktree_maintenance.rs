@@ -232,14 +232,9 @@ impl ManagerRuntime {
     }
 
     pub async fn recover_worktree_pool_rows(self: &Arc<Self>, now: i64) {
-        self.worktree_runtime_recover_worktree_pool_rows(now).await
-    }
-
-    pub(super) async fn maintain_worktree_pool(
-        self: &Arc<Self>,
-        now: i64,
-    ) -> WorktreePoolTickTelemetry {
-        self.worktree_runtime_maintain_worktree_pool(now).await
+        self.checkouts
+            .recover_worktree_pool_rows(self.as_ref(), now)
+            .await
     }
 
     pub async fn maintain_worktree_pool_with_path_reader<F>(
@@ -250,7 +245,38 @@ impl ManagerRuntime {
     where
         F: FnOnce() -> super::ManagerStoreResult<Vec<String>>,
     {
-        self.worktree_runtime_maintain_worktree_pool_with_path_reader(now, read_paths)
+        self.checkouts
+            .maintain_worktree_pool_with_path_reader(self.clone(), now, read_paths)
+            .await
+    }
+
+    pub fn worktree_runtime_schedule_terminal_worktree_cache_purge(
+        &self,
+        task_id: &str,
+    ) -> Option<crate::worktree_runtime::cache_timer::TerminalCacheTimer> {
+        self.checkouts
+            .schedule_terminal_worktree_cache_purge(task_id)
+    }
+
+    pub fn worktree_runtime_schedule_terminal_worktree_cache_purge_with_initial_retry_delay(
+        &self,
+        task_id: &str,
+        initial_retry_delay_ms: u64,
+    ) -> Option<crate::worktree_runtime::cache_timer::TerminalCacheTimer> {
+        self.checkouts
+            .schedule_terminal_worktree_cache_purge_with_initial_retry_delay(
+                task_id,
+                initial_retry_delay_ms,
+            )
+    }
+
+    pub async fn worktree_runtime_purge_terminal_candidate_caches(
+        &self,
+        candidates: &mut [crate::disk_truth::DiskTruthCandidate],
+        now: i64,
+    ) -> u64 {
+        self.checkouts
+            .purge_terminal_candidate_caches(candidates, now)
             .await
     }
 }
@@ -270,8 +296,14 @@ async fn run_project_maintenance(
                     .await;
             }
             let reclaim = runtime.worktree_runtime_reclaim_with_project_io(now).await;
-            runtime.recover_worktree_pool_rows(now).await;
-            let pool = runtime.maintain_worktree_pool(now).await;
+            runtime
+                .checkouts
+                .recover_worktree_pool_rows(runtime.as_ref(), now)
+                .await;
+            let pool = runtime
+                .checkouts
+                .maintain_worktree_pool(runtime.clone(), now)
+                .await;
             (reclaim, pool)
         }))
         .await;
@@ -321,13 +353,13 @@ mod tests {
             .await
             .expect("maintenance did not reach the injected opener")
             .unwrap();
-        let first = runtime.health_store_snapshot.lock().unwrap().computed_at;
+        let first = runtime.checkouts.health().lock().unwrap().computed_at;
         assert!(first > 0);
 
         timeout(bound, async {
             loop {
                 probe.recovery_pass_finished.notified().await;
-                if runtime.health_store_snapshot.lock().unwrap().computed_at > first {
+                if runtime.checkouts.health().lock().unwrap().computed_at > first {
                     break;
                 }
             }

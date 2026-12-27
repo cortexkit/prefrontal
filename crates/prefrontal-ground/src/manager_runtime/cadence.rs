@@ -11,8 +11,8 @@ macro_rules! cadence_methods {
     async fn task_lifecycle_run_sweep_op(self: &Arc<Self>) -> Result<Value, ManagerOpError> {
         self.run_status_sweep().await?;
         let now = now_ms();
-        self.recover_worktree_pool_rows(now).await;
-        self.maintain_worktree_pool(now).await;
+        self.checkouts.recover_worktree_pool_rows(self.as_ref(), now).await;
+        self.checkouts.maintain_worktree_pool(self.clone(), now).await;
         self.run_rooms_deadline_sweep(now).await;
         // The drains retain large liveness futures. Keep them out of the
         // management request's nested poll frames, which share a worker stack.

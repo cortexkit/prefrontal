@@ -250,7 +250,8 @@ async fn wait_for_preservation_cleared(rt: &Arc<ManagerRuntime>, task_id: &str) 
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             if rt
-                .health_store_snapshot
+                .checkouts
+                .health()
                 .lock()
                 .unwrap()
                 .worktree_preservation_failures
@@ -275,7 +276,8 @@ async fn wait_for_preservation_retry(
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let recorded = rt
-                .health_store_snapshot
+                .checkouts
+                .health()
                 .lock()
                 .unwrap()
                 .worktree_preservation_failures
@@ -541,7 +543,8 @@ async fn evidence_reclaim_skips_the_pass_while_the_shared_delete_slot_is_busy() 
     .expect("a busy slot must not hold the reclaim pass");
     assert_eq!(skipped, 0);
     let guard = rt
-        .checkout_slots
+        .checkouts
+        .slots()
         .claim(id, "test queued reclaim")
         .expect("a skipped evidence cleanup must not hold its task busy");
     drop(guard);
@@ -2718,7 +2721,7 @@ async fn half_removed_worktree_reclaim_keeps_and_reports_unsettled_untracked_fil
     assert_eq!(join_watched_worktree_removals_for_test(id).await, 1);
     assert!(path.join("uncommitted.txt").is_file());
     assert!(rt.store.worktree_reclaimed_at(id).unwrap().is_none());
-    let health = rt.health_store_snapshot.lock().unwrap();
+    let health = rt.checkouts.health().lock().unwrap();
     let notice = health
         .worktree_retention_notices
         .get(id)
@@ -2754,7 +2757,7 @@ async fn half_removed_worktree_reclaim_keeps_ignored_authored_files() {
         "authored work not held by a ref"
     );
     assert!(rt.store.worktree_reclaimed_at(id).unwrap().is_none());
-    let health = rt.health_store_snapshot.lock().unwrap();
+    let health = rt.checkouts.health().lock().unwrap();
     assert!(health
         .worktree_retention_notices
         .get(id)
@@ -3359,7 +3362,14 @@ fn authorize_single_root_pool_fixtures(rt: &Arc<ManagerRuntime>) {
             .map(|row| row.repo_root),
     );
     // Removing a pool row must not remove that repository from the test registry.
-    roots.extend(rt.pool_audit_state.lock().unwrap().keys().cloned());
+    roots.extend(
+        rt.checkouts
+            .pool_audit_state()
+            .lock()
+            .unwrap()
+            .keys()
+            .cloned(),
+    );
     roots.push(rt.core_ctx.project_root.to_string_lossy().into_owned());
     roots.sort();
     roots.dedup();
@@ -3544,7 +3554,13 @@ async fn bound_pool_task(
 ) -> (ManagerTaskRecord, crate::worktree::TaskWorktree) {
     let base = crate::worktree::repository_head_sha(root).unwrap();
     let (task, mut planned) = pool_planned_task(rt, root, &base, task_id);
-    let owner = rt.pool_roots().await.unwrap().remove(root).unwrap();
+    let owner = rt
+        .checkouts
+        .pool_roots()
+        .await
+        .unwrap()
+        .remove(root)
+        .unwrap();
     planned.project_id_hint = Some(owner.project_id);
     planned.execution_binding = owner.binding;
     rt.store
@@ -3637,7 +3653,8 @@ async fn multi_root_pool_caps_ready_slots_across_roots_and_adopts_only_the_selec
                 &task,
                 &planned,
                 &config,
-                rt.checkout_slots
+                rt.checkouts
+                    .slots()
                     .claim(id, "worktree preparation/readiness or removal")
                     .unwrap(),
                 &Default::default(),
@@ -3756,7 +3773,13 @@ async fn pool_cross_root_adoption_guard_rejects_foreign_candidate() {
     configure_healthy_pool(&rt);
     let (_, root, base, slot) = reserve_ready_pool_slot(&rt, "guard", now_ms(), true);
     pool_authority(&rt, vec![vec![root.clone()]]);
-    let owner = rt.pool_roots().await.unwrap().remove(&root).unwrap();
+    let owner = rt
+        .checkouts
+        .pool_roots()
+        .await
+        .unwrap()
+        .remove(&root)
+        .unwrap();
     let row = rt
         .store
         .get_worktree_pool_slot(slot.pool_id)
@@ -3818,7 +3841,7 @@ async fn multi_root_pool_audit_preserves_another_roots_pool_in_a_shared_prefix()
     let home = canonical_pool_root(&home);
     let second = canonical_pool_root(&second);
     approved_pool_authority(&rt, vec![home.clone(), second.clone()]);
-    let roots = rt.pool_roots().await.unwrap();
+    let roots = rt.checkouts.pool_roots().await.unwrap();
     let prefix = rt.core_ctx.project_root.join("shared-pool");
     let mut slots = Vec::new();
     for root in [&home, &second] {
@@ -3868,7 +3891,8 @@ async fn multi_root_pool_audit_preserves_another_roots_pool_in_a_shared_prefix()
         .success());
     let config = rt.core_ctx.worktrees.lock().unwrap().clone();
     assert_eq!(
-        rt.audit_pool_repository(home.clone(), config, Arc::new(HashSet::new()), now_ms())
+        rt.checkouts
+            .audit_pool_repository(home.clone(), config, Arc::new(HashSet::new()), now_ms())
             .await,
         Some(0)
     );
@@ -4104,14 +4128,14 @@ async fn pool_authority_outage_and_disabled_fail_closed() {
     let other = rt.core_ctx.project_root.join("outage-other");
     init_git_repo(&other);
     let consumer = approved_pool_authority(&rt, vec![root.clone(), canonical_pool_root(&other)]);
-    assert!(rt.pool_roots().await.unwrap()[&root].eligible);
+    assert!(rt.checkouts.pool_roots().await.unwrap()[&root].eligible);
     rt.core_ctx.worktrees.lock().unwrap().pool.size = 2;
     record_pool_launch(&rt, &root, now_ms());
     fill_pool_slots(&rt, 2).await;
     let rows = rt.store.list_worktree_pool_slots(None).unwrap();
     *consumer.enumerate_result.lock().unwrap() =
         Err(crate::projects_consumer::UnavailableCause::Transport);
-    assert!(rt.pool_roots().await.is_none());
+    assert!(rt.checkouts.pool_roots().await.is_none());
     let (task, planned) = pool_planned_task(
         &rt,
         &root,
@@ -4124,7 +4148,8 @@ async fn pool_authority_outage_and_disabled_fail_closed() {
             &task,
             &planned,
             &config,
-            rt.checkout_slots
+            rt.checkouts
+                .slots()
                 .claim("bg_outage", "worktree preparation/readiness or removal")
                 .unwrap(),
             &Default::default(),
@@ -4139,7 +4164,8 @@ async fn pool_authority_outage_and_disabled_fail_closed() {
         .await;
     rt.recover_worktree_pool_rows(now_ms()).await;
     assert_eq!(
-        rt.audit_pool_repository(root.clone(), config, Arc::new(HashSet::new()), now_ms())
+        rt.checkouts
+            .audit_pool_repository(root.clone(), config, Arc::new(HashSet::new()), now_ms())
             .await,
         None
     );
@@ -4147,7 +4173,7 @@ async fn pool_authority_outage_and_disabled_fail_closed() {
     rt.core_ctx
         .projects_consumer
         .store(Arc::new(crate::projects_consumer::DisabledProjectsConsumer));
-    assert!(rt.pool_roots().await.is_none());
+    assert!(rt.checkouts.pool_roots().await.is_none());
 }
 
 #[tokio::test]
@@ -4203,7 +4229,8 @@ async fn pool_slot_of_a_replaced_incarnation_is_not_adopted() {
             &task,
             &planned,
             &config,
-            rt.checkout_slots
+            rt.checkouts
+                .slots()
                 .claim(
                     &task.background_task_id,
                     "worktree preparation/readiness or removal",
@@ -4248,7 +4275,8 @@ async fn single_root_pool_adopts_a_legacy_slot_unchanged() {
             &task,
             &planned,
             &config,
-            rt.checkout_slots
+            rt.checkouts
+                .slots()
                 .claim(
                     "bg_legacy_adopt",
                     "worktree preparation/readiness or removal",
@@ -4373,7 +4401,13 @@ async fn work_attach_keeps_ready_pool_slot_and_restores_after_interrupted_checko
         before_copy: Notify::new(),
     });
     rt.core_ctx.projects_consumer.store(authority.clone());
-    let owner = rt.pool_roots().await.unwrap().remove(&root).unwrap();
+    let owner = rt
+        .checkouts
+        .pool_roots()
+        .await
+        .unwrap()
+        .remove(&root)
+        .unwrap();
     let binding = serde_json::to_string(owner.binding.as_ref().unwrap()).unwrap();
     let prefix = rt.core_ctx.project_root.join("attach-pool");
     let slot = rt
@@ -4656,7 +4690,8 @@ async fn pool_retry_checks_out_carried_tip_without_replacing_dispatch_base() {
             &task,
             &planned,
             &config,
-            rt.checkout_slots
+            rt.checkouts
+                .slots()
                 .claim("bg_pool_retry", "worktree preparation/readiness or removal")
                 .unwrap(),
             &Default::default(),
@@ -4706,7 +4741,8 @@ async fn single_root_pool_keeps_the_bound_checkout_approval_exemption() {
             &task,
             &planned,
             &config,
-            rt.checkout_slots
+            rt.checkouts
+                .slots()
                 .claim(
                     "bg_single_bound",
                     "worktree preparation/readiness or removal",
@@ -5330,7 +5366,8 @@ async fn slot_adoption_audits_only_its_repository_and_deletes_an_orphan_branch()
         .unwrap();
     let task = rt.store.get_task(task_id).unwrap().unwrap();
     let task_guard = rt
-        .checkout_slots
+        .checkouts
+        .slots()
         .claim(task_id, "worktree preparation/readiness or removal")
         .expect("adoption task guard");
     let config = rt.core_ctx.worktrees.lock().unwrap().clone();
@@ -6367,7 +6404,8 @@ async fn reclaim_refuses_unpreservable_scratch_notifies_owner_once_and_resumes_a
     let effect_id = format!("worktree-untracked-retained-{task_id}");
     let initial_head = leftover_git(&path, &["rev-parse", "HEAD"]);
     // Reclassifying a previous preservation failure as owner scratch must clear the old row.
-    rt.health_store_snapshot
+    rt.checkouts
+        .health()
         .lock()
         .unwrap()
         .worktree_preservation_failures
@@ -6392,14 +6430,15 @@ async fn reclaim_refuses_unpreservable_scratch_notifies_owner_once_and_resumes_a
         rt.run_worktree_reclaim(now).await;
         assert_eq!(join_watched_worktree_removals_for_test(task_id).await, 1);
         assert!(
-            rt.health_store_snapshot
+            rt.checkouts
+                .health()
                 .lock()
                 .unwrap()
                 .worktree_retention_notices
                 .contains_key(task_id),
             "scratch retention refusal must be queued"
         );
-        assert!(!rt.checkout_slots.in_flight(task_id));
+        assert!(!rt.checkouts.slots().in_flight(task_id));
         assert!(path.exists());
         assert_eq!(
             leftover_git(&path, &["rev-parse", "HEAD"]),
@@ -6407,7 +6446,8 @@ async fn reclaim_refuses_unpreservable_scratch_notifies_owner_once_and_resumes_a
             "reclaim must not hash even the small source when it cannot safely delete the worktree"
         );
         assert!(rt
-            .health_store_snapshot
+            .checkouts
+            .health()
             .lock()
             .unwrap()
             .worktree_preservation_failures
@@ -6504,7 +6544,7 @@ async fn reclaim_waits_for_skipped_untracked_witness_and_notifies_owner_once() {
     let mut now = i64::MAX / 4;
     let effect_id = format!("worktree-skipped-untracked-retained-{task_id}");
     let wait_row = || {
-        let health = rt.health_store_snapshot.lock().unwrap();
+        let health = rt.checkouts.health().lock().unwrap();
         health
             .worktree_preservation_failures
             .iter()
@@ -6780,7 +6820,8 @@ async fn reclaim_releases_done_items_unpreservable_scratch_preserves_tracked_edi
             "released tracked edits and scratch must be logged: {logs:?}"
         );
         assert!(!rt
-            .health_store_snapshot
+            .checkouts
+            .health()
             .lock()
             .unwrap()
             .worktree_retention_notices
@@ -6879,7 +6920,8 @@ async fn preservation_failure_terminalizes_after_ten_consecutive_failures() {
         // and releases the removal slot. Wait for the worker, not just the row.
         assert_eq!(join_watched_worktree_removals_for_test(task_id).await, 1);
         assert!(
-            rt.health_store_snapshot
+            rt.checkouts
+                .health()
                 .lock()
                 .unwrap()
                 .worktree_preservation_failures
@@ -6890,7 +6932,8 @@ async fn preservation_failure_terminalizes_after_ten_consecutive_failures() {
         assert!(path.exists());
     }
     let row = rt
-        .health_store_snapshot
+        .checkouts
+        .health()
         .lock()
         .unwrap()
         .worktree_preservation_failures
@@ -6965,7 +7008,8 @@ async fn preservation_failure_terminalizes_after_ten_consecutive_failures() {
     rt.run_worktree_reclaim(now).await;
     assert_eq!(join_watched_worktree_removals_for_test(task_id).await, 0);
     let again = rt
-        .health_store_snapshot
+        .checkouts
+        .health()
         .lock()
         .unwrap()
         .worktree_preservation_failures
@@ -7245,7 +7289,8 @@ async fn worktree_head_mismatch_notifies_owner_once_without_degrading_health() {
     );
     assert!(path.exists());
     assert!(rt
-        .health_store_snapshot
+        .checkouts
+        .health()
         .lock()
         .unwrap()
         .worktree_preservation_failures
@@ -7326,7 +7371,7 @@ async fn symlinked_worktree_root_keeps_preservation_retry_history() {
         watch_worktree_removals_for_test(task_id);
         rt.run_worktree_reclaim(now).await;
         assert_eq!(join_watched_worktree_removals_for_test(task_id).await, 1);
-        let snapshot = rt.health_store_snapshot.lock().unwrap();
+        let snapshot = rt.checkouts.health().lock().unwrap();
         let failure = snapshot
             .worktree_preservation_failures
             .iter()
@@ -7351,7 +7396,8 @@ async fn disk_reclaim_skipped_for_a_busy_slot_retries_on_the_next_pass() {
     // Another operation (a cache purge, readiness) holds the task's slot when the removal
     // starts, so that removal never runs.
     let blocker = rt
-        .checkout_slots
+        .checkouts
+        .slots()
         .claim(task_id, "worktree preparation/readiness or removal")
         .unwrap();
     now += WORKTREE_RECLAIM_INTERVAL_MS + 1;
@@ -7506,7 +7552,8 @@ async fn removed_worktree_clears_preservation_health_on_next_pass() {
             .unwrap(),
     )
     .join("bg_gone_preservation");
-    rt.health_store_snapshot
+    rt.checkouts
+        .health()
         .lock()
         .unwrap()
         .worktree_preservation_failures
@@ -7620,7 +7667,8 @@ async fn branch_readiness_error_refuses_deletion_and_revalidates_identity() {
     assert!(moved.exists(), "original worktree must remain available");
     assert!(moved.join("uncommitted.txt").exists());
     assert!(rt
-        .health_store_snapshot
+        .checkouts
+        .health()
         .lock()
         .unwrap()
         .worktree_preservation_failures
@@ -8403,19 +8451,22 @@ async fn worktree_op_slot_serializes_reclaim_against_revival() {
     let rt = runtime();
     // Revival path holds the slot…
     let guard = rt
-        .checkout_slots
+        .checkouts
+        .slots()
         .claim("bg_race", "worktree preparation/readiness or removal")
         .expect("first claim wins");
     // …so the reclaim path (same task) must skip.
     assert!(
-        rt.checkout_slots
+        rt.checkouts
+            .slots()
             .claim("bg_race", "worktree preparation/readiness or removal")
             .is_none(),
         "second claimant must be refused"
     );
     // Other tasks are unaffected.
     assert!(rt
-        .checkout_slots
+        .checkouts
+        .slots()
         .claim("bg_other", "worktree preparation/readiness or removal")
         .is_some());
     // The initial-prompt give-up asks this question rather than claiming the
@@ -8423,22 +8474,23 @@ async fn worktree_op_slot_serializes_reclaim_against_revival() {
     // that deferred because preparation is RUNNING must not be terminalized
     // as undeliverable.
     assert!(
-        rt.checkout_slots.in_flight("bg_race"),
+        rt.checkouts.slots().in_flight("bg_race"),
         "a held slot must read as work in flight"
     );
     assert!(
-        !rt.checkout_slots.in_flight("bg_idle"),
+        !rt.checkouts.slots().in_flight("bg_idle"),
         "a task with no operation must not read as in flight"
     );
     drop(guard);
     assert!(
-        rt.checkout_slots
+        rt.checkouts
+            .slots()
             .claim("bg_race", "worktree preparation/readiness or removal")
             .is_some(),
         "slot frees on guard drop"
     );
     assert!(
-        !rt.checkout_slots.in_flight("bg_race"),
+        !rt.checkouts.slots().in_flight("bg_race"),
         "the slot must stop reading as in flight once released"
     );
 }
@@ -9238,7 +9290,8 @@ async fn a_launch_is_not_undeliverable_while_its_worktree_is_being_prepared() {
         .expect("task exists");
 
     let preparing = rt
-        .checkout_slots
+        .checkouts
+        .slots()
         .claim(task_id, "worktree preparation/readiness or removal")
         .expect("preparation owns the slot");
     rt.work
@@ -9344,10 +9397,12 @@ async fn a_hydration_slower_than_the_prompt_deadline_still_delivers_the_first_pr
     let task_id = "bg_slow_hydration";
     let task = seed_bound_worktree_launch(&rt, task_id, 12 * 60_000);
     // Preparation began at launch and is still running after ten minutes.
-    rt.checkout_slots
+    rt.checkouts
+        .slots()
         .preparation_started(task_id, now_ms() - 10 * 60_000);
     let preparing = rt
-        .checkout_slots
+        .checkouts
+        .slots()
         .claim(task_id, "worktree preparation/readiness or removal")
         .expect("preparation owns the slot");
     rt.work
@@ -9385,7 +9440,7 @@ async fn a_hydration_slower_than_the_prompt_deadline_still_delivers_the_first_pr
         "the first prompt is delivered once the worktree is ready"
     );
     assert!(
-        rt.checkout_slots.preparation_of(task_id).is_none(),
+        rt.checkouts.slots().preparation_of(task_id).is_none(),
         "the preparation record is dropped once the first prompt is settled"
     );
 }
@@ -9397,9 +9452,11 @@ async fn a_launch_held_back_by_our_own_pace_outlives_the_prompt_deadline() {
     let rt = runtime();
     let task_id = "bg_waits_its_turn";
     let task = seed_bound_worktree_launch(&rt, task_id, 12 * 60_000);
-    rt.checkout_slots
+    rt.checkouts
+        .slots()
         .preparation_started(task_id, now_ms() - 12 * 60_000);
-    rt.checkout_slots
+    rt.checkouts
+        .slots()
         .preparation_ready(task_id, now_ms() - 11 * 60_000);
     let model = resolve_model_key(&task);
     rt.work
@@ -9438,10 +9495,12 @@ async fn a_worktree_preparation_that_never_finishes_fails_the_task_by_name() {
     let rt = runtime();
     let task_id = "bg_stuck_preparation";
     let task = seed_bound_worktree_launch(&rt, task_id, WORKTREE_PREPARATION_LIMIT_MS + 60_000);
-    rt.checkout_slots
+    rt.checkouts
+        .slots()
         .preparation_started(task_id, now_ms() - WORKTREE_PREPARATION_LIMIT_MS - 1_000);
     let _stuck = rt
-        .checkout_slots
+        .checkouts
+        .slots()
         .claim(task_id, "worktree preparation/readiness or removal")
         .expect("the stuck preparation owns the slot");
     rt.work
@@ -9527,20 +9586,22 @@ fn initial_prompt_give_up_runs_from_readiness_and_bounds_preparation() {
 fn pool_slot_and_claim_guards_release_without_clobbering_other_slots() {
     let rt = runtime();
     let slot = rt
-        .checkout_slots
+        .checkouts
+        .slots()
         .claim_pool_slot(7)
         .expect("first slot claimant");
-    assert!(rt.checkout_slots.claim_pool_slot(7).is_none());
-    assert!(rt.checkout_slots.claim_pool_slot(8).is_some());
+    assert!(rt.checkouts.slots().claim_pool_slot(7).is_none());
+    assert!(rt.checkouts.slots().claim_pool_slot(8).is_some());
     let claim = rt
-        .checkout_slots
+        .checkouts
+        .slots()
         .claim_pool_acquire(7)
         .expect("first acquire claimant");
-    assert!(rt.checkout_slots.claim_pool_acquire(7).is_none());
+    assert!(rt.checkouts.slots().claim_pool_acquire(7).is_none());
     drop(claim);
-    assert!(rt.checkout_slots.claim_pool_acquire(7).is_some());
+    assert!(rt.checkouts.slots().claim_pool_acquire(7).is_some());
     drop(slot);
-    assert!(rt.checkout_slots.claim_pool_slot(7).is_some());
+    assert!(rt.checkouts.slots().claim_pool_slot(7).is_some());
 }
 
 #[test]
@@ -11560,7 +11621,7 @@ async fn resumable_error_keeps_caches_until_discard() {
     let kept = rt.store.get_task(task_id).unwrap().unwrap();
     assert_eq!(kept.worktree_version, before.worktree_version);
     assert_eq!(kept.worktree_json, before.worktree_json);
-    assert!(!rt.checkout_slots.in_flight(task_id));
+    assert!(!rt.checkouts.slots().in_flight(task_id));
     age_build_output_activity(path);
     let reply = rt
         .discard_op(json!({"backgroundTaskId": task_id, "outcome": "discarded"}))
@@ -12365,7 +12426,8 @@ async fn scheduled_terminal_cache_purge_ignores_revived_run() {
             reconcile_deadline: None,
         };
         let guard = rt
-            .checkout_slots
+            .checkouts
+            .slots()
             .claim(task_id, "worktree preparation/readiness or removal")
             .unwrap();
         assert!(matches!(
@@ -12437,7 +12499,7 @@ async fn scheduled_terminal_cache_purge_ignores_revived_run() {
         let kept = rt.store.get_task(task_id).unwrap().unwrap();
         assert_eq!(kept.worktree_version, before_fire.worktree_version);
         assert_eq!(kept.worktree_json, before_fire.worktree_json);
-        assert!(!rt.checkout_slots.in_flight(task_id));
+        assert!(!rt.checkouts.slots().in_flight(task_id));
         if finish_run {
             rt.worktree_runtime_schedule_terminal_worktree_cache_purge(task_id)
                 .expect("the new completed run schedules its own purge")
@@ -13564,7 +13626,11 @@ async fn eligible_disk_cache_after_first_32_candidates_is_eventually_visited() {
     // Move the database task cursor beyond the fixture owner, so only the
     // disk-candidate iterator can prove that the eligible output is visited.
     for _ in 0..2 {
-        *rt.terminal_cache_state.row_cursor.lock().unwrap() = "zzzz".into();
+        *rt.checkouts
+            .terminal_cache_state()
+            .row_cursor
+            .lock()
+            .unwrap() = "zzzz".into();
         rt.worktree_runtime_purge_terminal_candidate_caches(&mut candidates, now_ms())
             .await;
     }
@@ -13606,7 +13672,8 @@ async fn finalized_reclaim_after_seed_keep_records_real_result() {
     age_cache_output(&path.join("target"));
     rt.core_ctx.worktrees.lock().unwrap().review_grace_ms = 0;
     let guard = rt
-        .checkout_slots
+        .checkouts
+        .slots()
         .claim(id, "worktree preparation/readiness or removal")
         .unwrap();
     let task = rt.store.get_task(id).unwrap().unwrap();
@@ -14231,7 +14298,8 @@ async fn delivered_build_output_drops_immediately_and_rehydrates_before_revival(
     }
     let row = rt.store.get_task(id).unwrap().unwrap();
     let guard = rt
-        .checkout_slots
+        .checkouts
+        .slots()
         .claim(id, "worktree preparation/readiness or removal")
         .unwrap();
     assert_eq!(
@@ -14515,7 +14583,11 @@ async fn periodic_terminal_cache_sweep_loads_no_tasks_for_absent_checkouts() {
         0
     );
     assert_eq!(
-        &*rt.terminal_cache_state.row_cursor.lock().unwrap(),
+        &*rt.checkouts
+            .terminal_cache_state()
+            .row_cursor
+            .lock()
+            .unwrap(),
         "bg_absent_cache_31"
     );
     assert_eq!(
@@ -15704,7 +15776,8 @@ async fn declared_artifact_survives_rehydrate_before_revival() {
 
     let row = rt.store.get_task(id).unwrap().unwrap();
     let guard = rt
-        .checkout_slots
+        .checkouts
+        .slots()
         .claim(id, "worktree preparation/readiness or removal")
         .unwrap();
     let ready = rt
@@ -15960,7 +16033,8 @@ async fn scheduled_purge_keeps_the_dependency_clone_source_until_the_idle_sweep(
 async fn revival_readiness(rt: &Arc<ManagerRuntime>, task_id: &str) -> Option<String> {
     let row = rt.store.get_task(task_id).unwrap().unwrap();
     let guard = rt
-        .checkout_slots
+        .checkouts
+        .slots()
         .claim(task_id, "worktree preparation/readiness or removal")
         .unwrap();
     let ready = rt
@@ -18363,7 +18437,8 @@ async fn inactive_reclaim_keeps_ignored_reports_out_of_a_resumable_task_branch()
         "written by the worker\n"
     );
     let notice = rt
-        .health_store_snapshot
+        .checkouts
+        .health()
         .lock()
         .unwrap()
         .worktree_retention_notices

@@ -1,5 +1,466 @@
 //! Bounded cleanup of regenerable build output.
 
+use super::Checkouts;
+use crate::clock::now_ms;
+use crate::worktree_runtime::timing as worktree_timing;
+
+impl Checkouts {
+    pub fn schedule_terminal_worktree_cache_purge(
+        &self,
+        task_id: &str,
+    ) -> Option<crate::worktree_runtime::cache_timer::TerminalCacheTimer> {
+        self.schedule_terminal_worktree_cache_purge_with_initial_retry_delay(task_id, 1_000)
+    }
+
+    /// The scheduled cache purge retries after activity defers deletion; tests shorten that delay without skipping the retry.
+    pub fn schedule_terminal_worktree_cache_purge_with_initial_retry_delay(
+        &self,
+        task_id: &str,
+        initial_retry_delay_ms: u64,
+    ) -> Option<crate::worktree_runtime::cache_timer::TerminalCacheTimer> {
+        use crate::checkouts::caches::{
+            run_terminal_cache_pass, terminal_cache_windows,
+            terminal_worktree_cache_purge_due_in_store, TerminalCachePurgeMode,
+        };
+        use crate::checkouts::reclaim::{
+            task_is_terminal_for_worktree_reclaim, worktree_resume_retention_active,
+        };
+        use crate::checkouts::remove::WORKTREE_BUSY_RETRY_WINDOW_MS;
+        use crate::worktree_runtime::cache_timer::{retry_until_idle, TimerRetry};
+        let config = self
+            .settings
+            .worktrees
+            .lock()
+            .expect("worktrees poisoned")
+            .clone();
+        if config.inactive_timeout_ms <= 0 {
+            return None;
+        }
+        let task = terminal_cache_task(
+            self.store.as_ref(),
+            task_id,
+            task_is_terminal_for_worktree_reclaim,
+        )?;
+        let task_path = parse_worktree(&task)?.path;
+        if !task_is_terminal_for_worktree_reclaim(&task) {
+            return None;
+        }
+        let now = now_ms();
+        let delay_ms =
+            if terminal_worktree_cache_purge_due_in_store(self.store.as_ref(), &task, now, &config)
+            {
+                0
+            } else {
+                let (inactive, review) =
+                    terminal_cache_windows(self.store.as_ref(), &task, now, &config);
+                let window = if task.task_state.as_deref() == Some("completed") {
+                    review
+                } else {
+                    inactive
+                };
+                let mut due_at = task
+                    .completed_at
+                    .unwrap_or(0)
+                    .max(task.time_updated)
+                    .saturating_add(window);
+                if task.public_state_token() == "interrupt"
+                    && worktree_resume_retention_active(
+                        self.store.as_ref(),
+                        &task,
+                        now,
+                        config.review_grace_ms,
+                    )
+                {
+                    due_at = due_at.max(
+                        task.completed_at
+                            .unwrap_or(task.time_updated)
+                            .saturating_add(24 * 60 * 60_000),
+                    );
+                }
+                due_at.saturating_sub(now).max(0)
+            };
+        let run_anchor = task.started_at.unwrap_or(task.time_created);
+        let ops = self.slots.clone();
+        let store = Arc::clone(&self.store);
+        let worktrees = Arc::clone(&self.settings.worktrees);
+        let task_id = task_id.to_string();
+        Some(self.terminal_cache_state.start_or_join(
+            &task_id,
+            run_anchor,
+            retry_until_idle(
+                delay_ms as u64,
+                initial_retry_delay_ms,
+                WORKTREE_BUSY_RETRY_WINDOW_MS,
+                {
+                    let task_id = task_id.clone();
+                    move || {
+                        // Honor policy changes made while this timer was waiting.
+                        let config = worktrees.lock().expect("worktrees poisoned").clone();
+                        let (store, ops, task_id, task_path) = (
+                            Arc::clone(&store),
+                            ops.clone(),
+                            task_id.clone(),
+                            task_path.clone(),
+                        );
+                        async move {
+                            run_terminal_cache_pass(config.clone(), move |mut pass| async move {
+                                let Some(guard) = ops.claim(&task_id, "terminal cache purge")
+                                else {
+                                    crate::worktree_runtime::cache_diagnostics::record(
+                                        &task_id,
+                                        Path::new(&task_path),
+                                        "operation",
+                                        "operation_busy",
+                                        "cache purge operation slot is occupied",
+                                    );
+                                    return Some(TimerRetry::OperationBusy);
+                                };
+                                pass.purge(
+                                    guard,
+                                    store,
+                                    task_id,
+                                    run_anchor,
+                                    None,
+                                    now_ms(),
+                                    config,
+                                    TerminalCachePurgeMode::Scheduled,
+                                )
+                                .0
+                                .retry
+                                .map(TimerRetry::Activity)
+                            })
+                            .await
+                            .flatten()
+                        }
+                    }
+                },
+            ),
+        ))
+    }
+
+    pub async fn purge_terminal_candidate_caches(
+        &self,
+        candidates: &mut [crate::disk_truth::DiskTruthCandidate],
+        now: i64,
+    ) -> u64 {
+        use crate::checkouts::caches::{
+            run_terminal_cache_pass, terminal_cache_sweep_due,
+            terminal_worktree_cache_purge_due_in_store, TerminalCachePurgeMode,
+            TERMINAL_CACHE_SWEEP_CHUNK,
+        };
+        use crate::checkouts::preserve::worktree_preservation_waits_for_owner;
+        use crate::checkouts::reclaim::task_is_terminal_for_worktree_reclaim;
+        use crate::checkouts::remove::cleanup_slot_busy;
+        let _step = worktree_timing::Step::enter("worktree_terminal_caches");
+        // Skip this pass's purge while a removal holds the cleanup slot,
+        // rather than holding the whole reclaim pass behind it.
+        if cleanup_slot_busy() {
+            return 0;
+        }
+        let config = self
+            .settings
+            .worktrees
+            .lock()
+            .expect("worktrees poisoned")
+            .clone();
+        let store = Arc::clone(&self.store);
+        let ops = self.slots.clone();
+        let row_cursor_slot = Arc::clone(&self.terminal_cache_state.row_cursor);
+        let disk_cursor_slot = Arc::clone(&self.terminal_cache_state.disk_cursor);
+        let projects = self.projects.load();
+        let pass_candidates = candidates.to_vec();
+        let health = Arc::clone(&self.health);
+        let Some((bytes, updated)) =
+            run_terminal_cache_pass(config.clone(), move |mut pass| async move {
+                let mut candidates = pass_candidates;
+                let mut bytes_reclaimed = 0_u64;
+                // The sweep also reads terminal task rows from the store: completion timers are lost on
+                // restart, and finalized tasks or tasks whose checkout reclaim was deferred can still own
+                // build output. A bounded page that rotates through the rows also reaches checkouts that
+                // started as pre-warmed pool slots (`pool-N` paths), without scanning sibling folders.
+                let row_cursor = row_cursor_slot
+                    .lock()
+                    .expect("cache sweep cursor poisoned")
+                    .clone();
+                let rows = worktree_timing::measure("worktree_cache_rows", || {
+                    store.terminal_worktree_cache_page(&row_cursor, TERMINAL_CACHE_SWEEP_CHUNK)
+                });
+                // Enumerated checkout paths go first and task rows second, but when rows are waiting the
+                // paths get only part of the pass, so a long backlog of paths cannot starve the rows.
+                let disk_quota = match &rows {
+                    Ok(rows) if !rows.is_empty() => pass.max_checkouts - pass.max_checkouts / 2,
+                    _ => pass.max_checkouts,
+                };
+                let mut visited_tasks = HashSet::new();
+                // Rotate batches of enumerated checkout paths separately from database
+                // task rows. Ineligible paths in the first batch must not prevent later
+                // batches from visiting checkouts whose caches can be removed, and a pass
+                // that runs out of budget resumes at the first path it did not reach.
+                let start = if candidates.is_empty() {
+                    0
+                } else {
+                    *disk_cursor_slot.lock().expect("disk cache cursor poisoned") % candidates.len()
+                };
+                let mut disk_visited = 0;
+                while disk_visited < TERMINAL_CACHE_SWEEP_CHUNK.min(candidates.len())
+                    && !pass.exhausted()
+                    && pass.visited < disk_quota
+                {
+                    let index = (start + disk_visited) % candidates.len();
+                    disk_visited += 1;
+                    let candidate = &mut candidates[index];
+                    if worktree_preservation_waits_for_owner(&health, &candidate.task_id) {
+                        continue;
+                    }
+                    if store.is_task_paused(&candidate.task_id).unwrap_or(true) {
+                        continue;
+                    }
+                    visited_tasks.insert(candidate.task_id.clone());
+                    let Some(task) = terminal_cache_task(&store, &candidate.task_id, |task| {
+                        task_is_terminal_for_worktree_reclaim(task)
+                            && !terminal_cache_sweep_due(task, now, &config)
+                    }) else {
+                        crate::worktree_runtime::cache_diagnostics::record(
+                            &candidate.task_id,
+                            &candidate.path,
+                            "eligibility",
+                            "task_unavailable",
+                            "disk owner absent or store lookup failed",
+                        );
+                        continue;
+                    };
+                    let idle_due = terminal_cache_sweep_due(&task, now, &config);
+                    if !idle_due
+                        && !terminal_worktree_cache_purge_due_in_store(
+                            store.as_ref(),
+                            &task,
+                            now,
+                            &config,
+                        )
+                    {
+                        crate::worktree_runtime::cache_diagnostics::record(
+                            &candidate.task_id,
+                            &candidate.path,
+                            "eligibility",
+                            "not_due",
+                            "disk owner not terminal, retained for recovery or too young",
+                        );
+                        continue;
+                    }
+                    let Some(bound) = parse_worktree(&task) else {
+                        crate::worktree_runtime::cache_diagnostics::record(
+                            &candidate.task_id,
+                            &candidate.path,
+                            "ownership",
+                            "worktree_unavailable",
+                            "no current worktree record",
+                        );
+                        continue;
+                    };
+                    let _folder =
+                        crate::worktree_runtime::janitor::project_io::enter(&bound.repo_root);
+                    if finalized_git_free_husk(&store, &task, Path::new(&bound.path)) {
+                        continue;
+                    }
+                    if crate::worktree_runtime::cache_scan::unchanged(&task, &bound.path, idle_due)
+                    {
+                        crate::worktree_runtime::cache_diagnostics::record(
+                            &candidate.task_id,
+                            &candidate.path,
+                            "selection",
+                            "unchanged_since_clean_scan",
+                            "an earlier scan found no build output and nothing has changed since",
+                        );
+                        continue;
+                    }
+                    if crate::execution_binding::verify(
+                        projects.as_ref(),
+                        store.as_ref(),
+                        &bound,
+                        true,
+                    )
+                    .await
+                    .is_err()
+                    {
+                        crate::worktree_runtime::cache_diagnostics::record(
+                            &candidate.task_id,
+                            &candidate.path,
+                            "identity",
+                            "identity_unverifiable",
+                            "execution binding verification refused",
+                        );
+                        continue;
+                    }
+                    let Some(guard) = ops.claim(&candidate.task_id, "terminal cache purge") else {
+                        crate::worktree_runtime::cache_diagnostics::record(
+                            &candidate.task_id,
+                            &candidate.path,
+                            "operation",
+                            "operation_busy",
+                            "disk cache purge operation slot is occupied",
+                        );
+                        continue;
+                    };
+                    let run_anchor = task.started_at.unwrap_or(task.time_created);
+                    let (attempt, witnessed) = pass.purge(
+                        guard,
+                        Arc::clone(&store),
+                        candidate.task_id.clone(),
+                        run_anchor,
+                        Some(candidate.clone()),
+                        now,
+                        config.clone(),
+                        TerminalCachePurgeMode::IdleSweep,
+                    );
+                    if let Some(witnessed) = witnessed {
+                        bytes_reclaimed = bytes_reclaimed.saturating_add(attempt.bytes);
+                        *candidate = witnessed;
+                    }
+                }
+                *disk_cursor_slot.lock().expect("disk cache cursor poisoned") =
+                    if candidates.is_empty() {
+                        0
+                    } else {
+                        (start + disk_visited) % candidates.len()
+                    };
+                let Ok(task_paths) = rows else {
+                    return (bytes_reclaimed, candidates);
+                };
+                let mut rows_visited = 0;
+                while rows_visited < task_paths.len() && !pass.exhausted() {
+                    let (task_id, recorded_path) = &task_paths[rows_visited];
+                    rows_visited += 1;
+                    let folder = recorded_path
+                        .as_deref()
+                        .and_then(crate::worktree_runtime::janitor::project_io::enter);
+                    if worktree_preservation_waits_for_owner(&health, task_id)
+                        || visited_tasks.contains(task_id)
+                        || crate::worktree_runtime::cache_diagnostics::recorded_checkout_absent(
+                            task_id,
+                            recorded_path.as_deref(),
+                        )
+                    {
+                        continue;
+                    }
+                    drop(folder);
+                    let task_id = task_id.clone();
+                    if store.is_task_paused(&task_id).unwrap_or(true) {
+                        continue;
+                    }
+                    visited_tasks.insert(task_id.clone());
+                    let Some(task) = terminal_cache_task(&store, &task_id, |task| {
+                        task_is_terminal_for_worktree_reclaim(task)
+                            && !terminal_cache_sweep_due(task, now, &config)
+                    }) else {
+                        continue;
+                    };
+                    let Some(bound) = parse_worktree(&task) else {
+                        continue;
+                    };
+                    let _folder =
+                        crate::worktree_runtime::janitor::project_io::enter(&bound.repo_root);
+                    if finalized_git_free_husk(&store, &task, Path::new(&bound.path)) {
+                        continue;
+                    }
+                    let idle_due = terminal_cache_sweep_due(&task, now, &config);
+                    if !Path::new(&bound.path).is_dir()
+                        || (!idle_due
+                            && !terminal_worktree_cache_purge_due_in_store(
+                                store.as_ref(),
+                                &task,
+                                now,
+                                &config,
+                            ))
+                    {
+                        crate::worktree_runtime::cache_diagnostics::record(
+                            &task_id,
+                            Path::new(&bound.path),
+                            "eligibility",
+                            "not_due_or_absent",
+                            "row owner has no live checkout or is not cache-eligible",
+                        );
+                        continue;
+                    }
+                    if crate::worktree_runtime::cache_scan::unchanged(&task, &bound.path, idle_due)
+                    {
+                        crate::worktree_runtime::cache_diagnostics::record(
+                            &task_id,
+                            Path::new(&bound.path),
+                            "selection",
+                            "unchanged_since_clean_scan",
+                            "an earlier scan found no build output and nothing has changed since",
+                        );
+                        continue;
+                    }
+                    if crate::execution_binding::verify(
+                        projects.as_ref(),
+                        store.as_ref(),
+                        &bound,
+                        true,
+                    )
+                    .await
+                    .is_err()
+                    {
+                        crate::worktree_runtime::cache_diagnostics::record(
+                            &task_id,
+                            Path::new(&bound.path),
+                            "identity",
+                            "identity_unverifiable",
+                            "row execution binding verification refused",
+                        );
+                        continue;
+                    }
+                    let Some(guard) = ops.claim(&task_id, "terminal cache purge") else {
+                        crate::worktree_runtime::cache_diagnostics::record(
+                            &task_id,
+                            Path::new(&bound.path),
+                            "operation",
+                            "operation_busy",
+                            "row cache purge operation slot is occupied",
+                        );
+                        continue;
+                    };
+                    let run_anchor = task.started_at.unwrap_or(task.time_created);
+                    let (attempt, _) = pass.purge(
+                        guard,
+                        Arc::clone(&store),
+                        task_id,
+                        run_anchor,
+                        None,
+                        now,
+                        config.clone(),
+                        TerminalCachePurgeMode::IdleSweep,
+                    );
+                    bytes_reclaimed = bytes_reclaimed.saturating_add(attempt.bytes);
+                }
+                // A pass that ran out of budget resumes after the last row it reached; a full page
+                // continues from its end; a short page wraps around to the first row.
+                *row_cursor_slot.lock().expect("cache sweep cursor poisoned") =
+                    if rows_visited < task_paths.len() {
+                        if rows_visited == 0 {
+                            row_cursor
+                        } else {
+                            task_paths[rows_visited - 1].0.clone()
+                        }
+                    } else if task_paths.len() == TERMINAL_CACHE_SWEEP_CHUNK {
+                        task_paths
+                            .last()
+                            .map(|(id, _)| id.clone())
+                            .unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                (bytes_reclaimed, candidates)
+            })
+            .await
+        else {
+            return 0;
+        };
+        candidates.clone_from_slice(&updated);
+        bytes
+    }
+}
+
 use super::pool::worktree_path_held_by_live_pool_slot;
 use super::reclaim::{
     task_is_terminal_for_worktree_reclaim, worktree_reclaim_due, worktree_resume_retention_active,

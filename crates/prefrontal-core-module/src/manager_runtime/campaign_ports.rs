@@ -49,7 +49,7 @@ impl CampaignPorts for ManagerRuntime {
     }
 
     fn checkout_slots(&self) -> &CheckoutSlots {
-        &self.checkout_slots
+        self.checkouts.slots()
     }
 
     fn rearm_recovery(&self, site: RecoveryRearmSite) {

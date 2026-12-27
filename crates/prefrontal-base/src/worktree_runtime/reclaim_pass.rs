@@ -165,7 +165,7 @@ pub async fn worktree_runtime_run_worktree_reclaim(&self, now: i64) -> WorktreeR
             .min(u128::from(u64::MAX)) as u64;
         let cache_started = Instant::now();
         telemetry.terminal_cache_purge_bytes = self
-            .worktree_runtime_purge_terminal_candidate_caches(&mut candidates, now)
+            .checkouts.purge_terminal_candidate_caches(&mut candidates, now)
             .await;
         telemetry.terminal_cache_purge_duration_ms = cache_started
             .elapsed()
@@ -200,7 +200,7 @@ pub async fn worktree_runtime_run_worktree_reclaim(&self, now: i64) -> WorktreeR
             // the repository's registrations with Git, and record retry state on disk, so they run
             // on the blocking pool rather than on the async workers.
             let prefilter_store = Arc::clone(&self.store);
-            let prefilter_health = Arc::clone(&self.health_store_snapshot);
+            let prefilter_health = Arc::clone(self.checkouts.health());
             let prefilter_registrations = Arc::clone(&registrations);
             let prefilter_pool = Arc::clone(&pool_snapshot);
             let prepared = match tokio::task::spawn_blocking(project_io::wrap_blocking(move || {

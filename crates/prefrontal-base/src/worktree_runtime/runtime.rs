@@ -64,73 +64,6 @@ macro_rules! worktree_runtime_methods {
         Ok(cfg)
     }
 
-    /// One authority snapshot per pass: an outage is not a root removal and must
-    /// never turn into permission to adopt, refill, or delete worktrees.
-    pub async fn pool_roots(&self) -> Option<HashMap<String, PoolRoot>> {
-        let _step = worktree_timing::Step::enter("worktree_pool_roots");
-        let consumer = self.core_ctx.projects_consumer.load();
-        let Ok(Ok(snapshot)) =
-            worktree_timing::measure_async("worktree_registry", tokio::time::timeout(Duration::from_secs(3), consumer.enumerate())).await
-        else {
-            return None;
-        };
-        let mut roots = HashMap::new();
-        for project in snapshot.projects {
-            let scope = crate::projects_consumer::ProjectScope {
-                roots: project.roots.clone(),
-                root_records: project.root_records.clone(),
-                ..Default::default()
-            };
-            worktree_timing::measure("worktree_root_policy", || crate::task_lifecycle::launch_admission::remember_root_approval_policy(
-                &self.store, &project.project_id, &scope, now_ms(),
-            )).ok()?;
-            let paths = project.root_records.as_ref().map(|records| {
-                records.iter().map(|record| record.root.clone()).collect::<Vec<_>>()
-            }).unwrap_or(project.roots);
-            for root in paths {
-                let _folder = $crate::worktree_runtime::janitor::project_io::enter(&root);
-                let gated = worktree_timing::measure("worktree_root_policy", || crate::task_lifecycle::launch_admission::root_admission_is_sticky(
-                    &self.store, &root, Some(&project.project_id),
-                )).ok()?;
-                let record = project.root_records.as_ref()
-                    .and_then(|records| records.iter().find(|record| record.root == root));
-                // Single-root projects keep launch admission's approval exemption;
-                // explicit revocation still drains a pool. Multi-root and formerly
-                // multi-root projects require the complete bound approval record.
-                let binding = record.filter(|record| {
-                    record.identity == Some(crate::projects_consumer::RootIdentity::Bound)
-                        && record.registration_epoch.as_ref().is_some_and(|epoch| !epoch.is_empty())
-                        && if gated {
-                            record.has_bound_approval()
-                        } else {
-                            record.approval.as_ref().is_none_or(|approval| approval.state == "approved")
-                        }
-                })
-                    .and_then(|record| {
-                        let (common_dir, incarnation) =
-                            worktree_timing::measure("worktree_root_identity", || crate::task_lifecycle::launch_admission::read_checkout_identity(&root)).ok()?;
-                        (Some(&incarnation) == record.incarnation.as_ref()).then(|| {
-                            crate::projects_consumer::ExecutionBinding {
-                                project_id: project.project_id.clone(),
-                                root: root.clone(),
-                                incarnation,
-                                registration_epoch: record.registration_epoch.clone().unwrap(),
-                                common_dir,
-                            }
-                        })
-                    });
-                let eligible = binding.is_some()
-                    || (!gated && project.root_records.is_none());
-                let owner = PoolRoot { project_id: project.project_id.clone(), root: root.clone(), binding, eligible };
-                if roots.insert(root, owner).is_some() {
-                    // Conflicting project owners cannot share a repository pool.
-                    return None;
-                }
-            }
-        }
-        Some(roots)
-    }
-
 pub async fn acquire_pool_worktree(
         &self,
         task: &ManagerTaskRecord,
@@ -149,7 +82,7 @@ pub async fn acquire_pool_worktree(
         if !cfg.pool.enabled || cfg.pool.size <= 0 {
             return Ok((None, Some(task_guard)));
         }
-        let Some(owner) = self.pool_roots().await
+        let Some(owner) = self.checkouts.pool_roots().await
             .and_then(|mut roots| roots.remove(&planned.repo_root))
             .filter(|root| root.eligible) else {
             return Ok((None, Some(task_guard)));
@@ -212,10 +145,10 @@ pub async fn acquire_pool_worktree(
 
         // Record the live launch before changing the database row. Keep that record until the task
         // and pool rows are committed together, or until recovery becomes responsible for the path.
-        let Some(claim) = self.checkout_slots.claim_pool_acquire(slot.pool_id) else {
+        let Some(claim) = self.checkouts.slots().claim_pool_acquire(slot.pool_id) else {
             return Ok((None, Some(task_guard)));
         };
-        let Some(slot_guard) = self.checkout_slots.claim_pool_slot(slot.pool_id) else {
+        let Some(slot_guard) = self.checkouts.slots().claim_pool_slot(slot.pool_id) else {
             drop(claim);
             return Ok((None, Some(task_guard)));
         };
@@ -257,7 +190,7 @@ pub async fn acquire_pool_worktree(
         .await
         .map_err(|e| ManagerOpError::store(format!("pool checkout join: {e}")))?;
         let (checkout, slot_guard, task_guard) = mutation;
-        if !self.checkout_slots.pool_claim_live(slot.pool_id)
+        if !self.checkouts.slots().pool_claim_live(slot.pool_id)
         {
             // Recovery may have taken ownership while the blocking git command was still running.
             // This late completion only releases its task and slot locks; it performs no later update
@@ -380,7 +313,7 @@ pub async fn acquire_pool_worktree(
                         now_ms(),
                     );
                 }
-                self.mark_pool_audit_due(&planned.repo_root);
+                self.checkouts.mark_pool_audit_due(&planned.repo_root);
                 // Return the record produced by the final cache/configuration pass so the launch
                 // tail uses the current hydration status when it sends the first prompt.
                 adopted = post;
@@ -436,7 +369,7 @@ pub async fn acquire_pool_worktree(
                     next,
                     now_ms(),
                 );
-                self.mark_pool_audit_due(&planned.repo_root);
+                self.checkouts.mark_pool_audit_due(&planned.repo_root);
                 drop(claim);
                 Err(WorktreeMaterializeError::Retry(ManagerOpError::store(
                     "pool adoption lost; recovery reconciled the acquired directory",
@@ -452,7 +385,7 @@ pub async fn worktree_runtime_materialize_pending_worktree(
         use $crate::checkouts::make::{prepend_to_first_text, worktree_context_block};
         use $crate::checkouts::pool::PoolAcquireIntent;
         use $crate::checkouts::remove::maybe_interfere_worktree_cas;
-        let Some(task_guard) = self.checkout_slots.claim(task_id, "initial worktree preparation") else {
+        let Some(task_guard) = self.checkouts.slots().claim(task_id, "initial worktree preparation") else {
             return Err(WorktreeMaterializeError::Retry(ManagerOpError::store(
                 "another worktree operation is in progress for this task",
             )));
@@ -562,7 +495,7 @@ pub async fn worktree_runtime_materialize_pending_worktree(
         }
 
         if preparation_guard.is_none() {
-            preparation_guard = self.checkout_slots.claim(task_id, "initial prerequisite preparation");
+            preparation_guard = self.checkouts.slots().claim(task_id, "initial prerequisite preparation");
         }
         let preparation_guard = preparation_guard.ok_or_else(|| WorktreeMaterializeError::Retry(
             ManagerOpError::store("worktree operation won the preparation guard; retry launch")))?;
@@ -874,7 +807,7 @@ fn cancel_abort_intents_allow_cleanup(&self, intent_ids: &[String]) -> bool {
     /// no longer admits the directory (for example, after removal or fresh checkout activity).
     async fn worktree_runtime_reconcile_preservation_failures(&self) {
         use $crate::checkouts::preserve::clear_worktree_preservation_failure;
-        let failures = self.health_store_snapshot
+        let failures = self.checkouts.health()
             .lock()
             .expect("health snapshot poisoned")
             .worktree_preservation_failures.clone();
@@ -887,12 +820,12 @@ fn cancel_abort_intents_allow_cleanup(&self, intent_ids: &[String]) -> bool {
                 if matches!(Path::new(&failure.path).join(witness).symlink_metadata(), Err(error) if matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory))
                     || work_item_releases_untracked(self.store.as_ref(), &failure.task_id)
                 {
-                    clear_worktree_preservation_failure(&self.health_store_snapshot, &failure.task_id);
+                    clear_worktree_preservation_failure(self.checkouts.health(), &failure.task_id);
                 }
                 continue;
             }
             if matches!(Path::new(&failure.path).try_exists(), Ok(false)) {
-                clear_worktree_preservation_failure(&self.health_store_snapshot, &failure.task_id);
+                clear_worktree_preservation_failure(self.checkouts.health(), &failure.task_id);
                 continue;
             }
             if failure.error_code != Some("worktree_head_mismatch") {
@@ -905,18 +838,18 @@ fn cancel_abort_intents_allow_cleanup(&self, intent_ids: &[String]) -> bool {
                 continue;
             };
             if !prefrontal_process::paths_equal(Path::new(&wt.path), Path::new(&failure.path)) {
-                clear_worktree_preservation_failure(&self.health_store_snapshot, &failure.task_id);
+                clear_worktree_preservation_failure(self.checkouts.health(), &failure.task_id);
                 continue;
             }
             drop(folder);
             let _folder = $crate::worktree_runtime::janitor::project_io::enter(&wt.repo_root);
             let Some(guard) = self
-                .checkout_slots
+                .checkouts.slots()
                 .claim(&failure.task_id, "preservation revalidation")
             else {
                 continue;
             };
-            let snapshot = Arc::clone(&self.health_store_snapshot);
+            let snapshot = Arc::clone(self.checkouts.health());
             let task_id = failure.task_id.clone();
             let worktree = wt.clone();
             let checked = tokio::task::spawn_blocking(move || {
@@ -1060,7 +993,7 @@ fn worktree_runtime_continue_cancel_worktree_cleanup_after_abort(&self, intent: 
             return;
         };
         let Some(cleanup_run) = store.get_task(&task_id).ok().flatten() else { return; };
-        self.schedule_terminal_worktree_cache_purge(&task_id);
+        self.checkouts.schedule_terminal_worktree_cache_purge(&task_id);
         self.worktree_runtime_spawn_worktree_removal(
             ScheduledWorktreeRemoval {
                 task_id, wt, intent_version, cleanup_run, delete_branch, validate_integration, reason, resume_branch_cleanup,
@@ -1089,7 +1022,7 @@ fn worktree_runtime_continue_cancel_worktree_cleanup_after_abort(&self, intent: 
         let ScheduledWorktreeRemoval {
             task_id, wt, intent_version, cleanup_run, delete_branch, validate_integration, reason, resume_branch_cleanup,
         } = run;
-        let ops = self.checkout_slots.clone();
+        let ops = self.checkouts.slots().clone();
         let store = Arc::clone(&self.store);
         let runtime = self.clone();
         #[cfg(any(test, feature = "test-support"))]
@@ -1433,67 +1366,6 @@ fn worktree_runtime_continue_cancel_worktree_cleanup_after_abort(&self, intent: 
         )
     }
 
-    pub fn worktree_runtime_schedule_terminal_worktree_cache_purge(&self, task_id: &str) -> Option<crate::worktree_runtime::cache_timer::TerminalCacheTimer> {
-        self.worktree_runtime_schedule_terminal_worktree_cache_purge_with_initial_retry_delay(task_id, 1_000)
-    }
-
-    /// The scheduled cache purge retries after activity defers deletion; tests shorten that delay without skipping the retry.
-    pub fn worktree_runtime_schedule_terminal_worktree_cache_purge_with_initial_retry_delay(
-        &self,
-        task_id: &str,
-        initial_retry_delay_ms: u64,
-    ) -> Option<crate::worktree_runtime::cache_timer::TerminalCacheTimer> {
-        use $crate::checkouts::caches::{
-            run_terminal_cache_pass, terminal_cache_windows,
-            terminal_worktree_cache_purge_due_in_store, TerminalCachePurgeMode,
-        };
-        use $crate::checkouts::reclaim::{
-            task_is_terminal_for_worktree_reclaim, worktree_resume_retention_active,
-        };
-        use $crate::checkouts::remove::WORKTREE_BUSY_RETRY_WINDOW_MS;
-        use crate::worktree_runtime::cache_timer::{retry_until_idle, TimerRetry};
-        let config = self.core_ctx.worktrees.lock().expect("worktrees poisoned").clone();
-        if config.inactive_timeout_ms <= 0 { return None; }
-        let task = terminal_cache_task(self.store.as_ref(), task_id, task_is_terminal_for_worktree_reclaim)?;
-        let task_path = parse_worktree(&task)?.path;
-        if !task_is_terminal_for_worktree_reclaim(&task) { return None; }
-        let now = now_ms();
-        let delay_ms = if terminal_worktree_cache_purge_due_in_store(self.store.as_ref(), &task, now, &config) {
-            0
-        } else {
-            let (inactive, review) = terminal_cache_windows(self.store.as_ref(), &task, now, &config);
-            let window = if task.task_state.as_deref() == Some("completed") { review } else { inactive };
-            let mut due_at = task.completed_at.unwrap_or(0).max(task.time_updated).saturating_add(window);
-            if task.public_state_token() == "interrupt" && worktree_resume_retention_active(self.store.as_ref(), &task, now, config.review_grace_ms) {
-                due_at = due_at.max(task.completed_at.unwrap_or(task.time_updated).saturating_add(24 * 60 * 60_000));
-            }
-            due_at.saturating_sub(now).max(0)
-        };
-        let run_anchor = task.started_at.unwrap_or(task.time_created);
-        let ops = self.checkout_slots.clone();
-        let store = Arc::clone(&self.store);
-        let worktrees = Arc::clone(&self.core_ctx.worktrees);
-        let task_id = task_id.to_string();
-        Some(self.terminal_cache_state.start_or_join(&task_id, run_anchor, retry_until_idle(
-            delay_ms as u64, initial_retry_delay_ms, WORKTREE_BUSY_RETRY_WINDOW_MS, {
-            let task_id = task_id.clone();
-            move || {
-                // Honor policy changes made while this timer was waiting.
-                let config = worktrees.lock().expect("worktrees poisoned").clone();
-                let (store, ops, task_id, task_path) = (Arc::clone(&store), ops.clone(), task_id.clone(), task_path.clone());
-                async move {
-                    run_terminal_cache_pass(config.clone(), move |mut pass| async move {
-                        let Some(guard) = ops.claim(&task_id, "terminal cache purge") else {
-                            crate::worktree_runtime::cache_diagnostics::record(&task_id, Path::new(&task_path), "operation", "operation_busy", "cache purge operation slot is occupied");
-                            return Some(TimerRetry::OperationBusy);
-                        };
-                        pass.purge(guard, store, task_id, run_anchor, None, now_ms(), config, TerminalCachePurgeMode::Scheduled).0.retry.map(TimerRetry::Activity)
-                    }).await.flatten()
-                }
-            }
-        })))
-    }
-
 pub async fn worktree_runtime_sweep_evidence_candidates(
         &self,
         candidates: Vec<crate::disk_truth::EvidenceWorktreeCandidate>,
@@ -1527,7 +1399,7 @@ pub async fn worktree_runtime_sweep_evidence_candidates(
             let consult_id = candidate.consult_id.clone();
             let removed = run_bounded_worktree_removal(
                 worktree_removal_permits(),
-                || self.checkout_slots.claim(&consult_id, "evidence reclaim"),
+                || self.checkouts.slots().claim(&consult_id, "evidence reclaim"),
                 move |guard| {
                 let _guard = guard;
                 let candidate = crate::disk_truth::revalidate_evidence_candidate(&candidate).ok()?;
@@ -1586,149 +1458,6 @@ pub async fn worktree_runtime_sweep_evidence_candidates(
         reclaimed
     }
 
-pub async fn worktree_runtime_purge_terminal_candidate_caches(
-        &self,
-        candidates: &mut [crate::disk_truth::DiskTruthCandidate],
-        now: i64,
-    ) -> u64 {
-        use $crate::checkouts::caches::{
-            run_terminal_cache_pass, terminal_cache_sweep_due,
-            terminal_worktree_cache_purge_due_in_store, TerminalCachePurgeMode,
-            TERMINAL_CACHE_SWEEP_CHUNK,
-        };
-        use $crate::checkouts::preserve::worktree_preservation_waits_for_owner;
-        use $crate::checkouts::reclaim::task_is_terminal_for_worktree_reclaim;
-        use $crate::checkouts::remove::cleanup_slot_busy;
-        let _step = worktree_timing::Step::enter("worktree_terminal_caches");
-        // As for evidence: skip this pass's purge while a removal holds the cleanup slot,
-        // rather than holding the whole reclaim pass behind it.
-        if cleanup_slot_busy() {
-            return 0;
-        }
-        let config = self.core_ctx.worktrees.lock().expect("worktrees poisoned").clone();
-        let store = Arc::clone(&self.store);
-        let ops = self.checkout_slots.clone();
-        let row_cursor_slot = Arc::clone(&self.terminal_cache_state.row_cursor);
-        let disk_cursor_slot = Arc::clone(&self.terminal_cache_state.disk_cursor);
-        let projects = self.projects_consumer();
-        let pass_candidates = candidates.to_vec();
-        let health = Arc::clone(&self.health_store_snapshot);
-        let Some((bytes, updated)) = run_terminal_cache_pass(config.clone(), move |mut pass| async move {
-        let mut candidates = pass_candidates;
-        let mut bytes_reclaimed = 0_u64;
-        // The sweep also reads terminal task rows from the store: completion timers are lost on
-        // restart, and finalized tasks or tasks whose checkout reclaim was deferred can still own
-        // build output. A bounded page that rotates through the rows also reaches checkouts that
-        // started as pre-warmed pool slots (`pool-N` paths), without scanning sibling folders.
-        let row_cursor = row_cursor_slot.lock().expect("cache sweep cursor poisoned").clone();
-        let rows = worktree_timing::measure("worktree_cache_rows", || store.terminal_worktree_cache_page(&row_cursor, TERMINAL_CACHE_SWEEP_CHUNK));
-        // Enumerated checkout paths go first and task rows second, but when rows are waiting the
-        // paths get only part of the pass, so a long backlog of paths cannot starve the rows.
-        let disk_quota = match &rows {
-            Ok(rows) if !rows.is_empty() => pass.max_checkouts - pass.max_checkouts / 2,
-            _ => pass.max_checkouts,
-        };
-        let mut visited_tasks = HashSet::new();
-        // Rotate batches of enumerated checkout paths separately from database
-        // task rows. Ineligible paths in the first batch must not prevent later
-        // batches from visiting checkouts whose caches can be removed, and a pass
-        // that runs out of budget resumes at the first path it did not reach.
-        let start = if candidates.is_empty() { 0 } else { *disk_cursor_slot.lock().expect("disk cache cursor poisoned") % candidates.len() };
-        let mut disk_visited = 0;
-        while disk_visited < TERMINAL_CACHE_SWEEP_CHUNK.min(candidates.len()) && !pass.exhausted() && pass.visited < disk_quota {
-            let index = (start + disk_visited) % candidates.len();
-            disk_visited += 1;
-            let candidate = &mut candidates[index];
-            if worktree_preservation_waits_for_owner(&health, &candidate.task_id) { continue; }
-            if store.is_task_paused(&candidate.task_id).unwrap_or(true) { continue; }
-            visited_tasks.insert(candidate.task_id.clone());
-            let Some(task) = terminal_cache_task(&store, &candidate.task_id, |task| task_is_terminal_for_worktree_reclaim(task) && !terminal_cache_sweep_due(task, now, &config)) else {
-                crate::worktree_runtime::cache_diagnostics::record(&candidate.task_id, &candidate.path, "eligibility", "task_unavailable", "disk owner absent or store lookup failed");
-                continue;
-            };
-            let idle_due = terminal_cache_sweep_due(&task, now, &config);
-            if !idle_due && !terminal_worktree_cache_purge_due_in_store(store.as_ref(), &task, now, &config) {
-                crate::worktree_runtime::cache_diagnostics::record(&candidate.task_id, &candidate.path, "eligibility", "not_due", "disk owner not terminal, retained for recovery or too young");
-                continue;
-            }
-            let Some(bound) = parse_worktree(&task) else {
-                crate::worktree_runtime::cache_diagnostics::record(&candidate.task_id, &candidate.path, "ownership", "worktree_unavailable", "no current worktree record");
-                continue;
-            };
-            let _folder = $crate::worktree_runtime::janitor::project_io::enter(&bound.repo_root);
-            if finalized_git_free_husk(&store, &task, Path::new(&bound.path)) { continue; }
-            if crate::worktree_runtime::cache_scan::unchanged(&task, &bound.path, idle_due) {
-                crate::worktree_runtime::cache_diagnostics::record(&candidate.task_id, &candidate.path, "selection", "unchanged_since_clean_scan", "an earlier scan found no build output and nothing has changed since");
-                continue;
-            }
-            if crate::execution_binding::verify(projects.as_ref(), store.as_ref(), &bound, true).await.is_err() {
-                crate::worktree_runtime::cache_diagnostics::record(&candidate.task_id, &candidate.path, "identity", "identity_unverifiable", "execution binding verification refused");
-                continue;
-            }
-            let Some(guard) = ops.claim(&candidate.task_id, "terminal cache purge") else {
-                crate::worktree_runtime::cache_diagnostics::record(&candidate.task_id, &candidate.path, "operation", "operation_busy", "disk cache purge operation slot is occupied");
-                continue;
-            };
-            let run_anchor = task.started_at.unwrap_or(task.time_created);
-            let (attempt, witnessed) = pass.purge(guard, Arc::clone(&store), candidate.task_id.clone(), run_anchor, Some(candidate.clone()), now, config.clone(), TerminalCachePurgeMode::IdleSweep);
-            if let Some(witnessed) = witnessed {
-                bytes_reclaimed = bytes_reclaimed.saturating_add(attempt.bytes);
-                *candidate = witnessed;
-            }
-        }
-        *disk_cursor_slot.lock().expect("disk cache cursor poisoned") =
-            if candidates.is_empty() { 0 } else { (start + disk_visited) % candidates.len() };
-        let Ok(task_paths) = rows else { return (bytes_reclaimed, candidates) };
-        let mut rows_visited = 0;
-        while rows_visited < task_paths.len() && !pass.exhausted() {
-            let (task_id, recorded_path) = &task_paths[rows_visited];
-            rows_visited += 1;
-            let folder = recorded_path.as_deref().and_then($crate::worktree_runtime::janitor::project_io::enter);
-            if worktree_preservation_waits_for_owner(&health, task_id) || visited_tasks.contains(task_id) || crate::worktree_runtime::cache_diagnostics::recorded_checkout_absent(task_id, recorded_path.as_deref()) { continue; }
-            drop(folder);
-            let task_id = task_id.clone();
-            if store.is_task_paused(&task_id).unwrap_or(true) { continue; }
-            visited_tasks.insert(task_id.clone());
-            let Some(task) = terminal_cache_task(&store, &task_id, |task| task_is_terminal_for_worktree_reclaim(task) && !terminal_cache_sweep_due(task, now, &config)) else { continue };
-            let Some(bound) = parse_worktree(&task) else { continue };
-            let _folder = $crate::worktree_runtime::janitor::project_io::enter(&bound.repo_root);
-            if finalized_git_free_husk(&store, &task, Path::new(&bound.path)) { continue; }
-            let idle_due = terminal_cache_sweep_due(&task, now, &config);
-            if !Path::new(&bound.path).is_dir() || (!idle_due && !terminal_worktree_cache_purge_due_in_store(store.as_ref(), &task, now, &config)) {
-                crate::worktree_runtime::cache_diagnostics::record(&task_id, Path::new(&bound.path), "eligibility", "not_due_or_absent", "row owner has no live checkout or is not cache-eligible");
-                continue;
-            }
-            if crate::worktree_runtime::cache_scan::unchanged(&task, &bound.path, idle_due) {
-                crate::worktree_runtime::cache_diagnostics::record(&task_id, Path::new(&bound.path), "selection", "unchanged_since_clean_scan", "an earlier scan found no build output and nothing has changed since");
-                continue;
-            }
-            if crate::execution_binding::verify(projects.as_ref(), store.as_ref(), &bound, true).await.is_err() {
-                crate::worktree_runtime::cache_diagnostics::record(&task_id, Path::new(&bound.path), "identity", "identity_unverifiable", "row execution binding verification refused");
-                continue;
-            }
-            let Some(guard) = ops.claim(&task_id, "terminal cache purge") else {
-                crate::worktree_runtime::cache_diagnostics::record(&task_id, Path::new(&bound.path), "operation", "operation_busy", "row cache purge operation slot is occupied");
-                continue;
-            };
-            let run_anchor = task.started_at.unwrap_or(task.time_created);
-            let (attempt, _) = pass.purge(guard, Arc::clone(&store), task_id, run_anchor, None, now, config.clone(), TerminalCachePurgeMode::IdleSweep);
-            bytes_reclaimed = bytes_reclaimed.saturating_add(attempt.bytes);
-        }
-        // A pass that ran out of budget resumes after the last row it reached; a full page
-        // continues from its end; a short page wraps around to the first row.
-        *row_cursor_slot.lock().expect("cache sweep cursor poisoned") = if rows_visited < task_paths.len() {
-            if rows_visited == 0 { row_cursor } else { task_paths[rows_visited - 1].0.clone() }
-        } else if task_paths.len() == TERMINAL_CACHE_SWEEP_CHUNK {
-            task_paths.last().map(|(id, _)| id.clone()).unwrap_or_default()
-        } else {
-            String::new()
-        };
-        (bytes_reclaimed, candidates)
-        }).await else { return 0 };
-        candidates.clone_from_slice(&updated);
-        bytes
-    }
-
     $crate::worktree_reclaim_pass_methods!();
 
 
@@ -1736,20 +1465,20 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
         use $crate::checkouts::preserve::PRESERVATION_FAILURE_TERMINAL_RETRIES;
         // Blocking reclaim workers cannot dispatch owner wakes. Drain their notices before
         // the sweep cadence gate, so a refusal is routed on the next maintenance tick.
-        let notices = std::mem::take(&mut self.health_store_snapshot.lock().expect("health snapshot poisoned").worktree_retention_notices);
+        let notices = std::mem::take(&mut self.checkouts.health().lock().expect("health snapshot poisoned").worktree_retention_notices);
         for (task_id, error) in notices {
             self.notify_parent_of_worktree_retention(&task_id, format!("worktree-untracked-retained-{task_id}"), system_reminder(&format!("Background task {task_id}: reclaim kept its worktree rather than hashing or deleting untracked scratch. {error}"))).await;
         }
-        let skipped = std::mem::take(&mut self.health_store_snapshot.lock().expect("health snapshot poisoned").worktree_skipped_untracked_notices);
+        let skipped = std::mem::take(&mut self.checkouts.health().lock().expect("health snapshot poisoned").worktree_skipped_untracked_notices);
         for (task_id, text) in skipped {
             self.notify_parent_of_worktree_retention(&task_id, format!("worktree-skipped-untracked-retained-{task_id}"), system_reminder(&text)).await;
         }
         // Terminal preservation failures notify the owner once (the effect id
         // deduplicates across passes): the checkout is kept, retries stop, and
         // the exact remaining paths stay on the task's work show record.
-        let exhausted = std::mem::take(&mut self.health_store_snapshot.lock().expect("health snapshot poisoned").worktree_exhausted_notices);
+        let exhausted = std::mem::take(&mut self.checkouts.health().lock().expect("health snapshot poisoned").worktree_exhausted_notices);
         for (task_id, error) in exhausted {
-            let path = self.health_store_snapshot.lock().expect("health snapshot poisoned")
+            let path = self.checkouts.health().lock().expect("health snapshot poisoned")
                 .worktree_preservation_failures.iter()
                 .find(|row| row.task_id == task_id)
                 .map(|row| row.path.clone())
@@ -1775,7 +1504,7 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
             Ok(candidates) => {
                 let task_owners = Arc::new($crate::worktree_runtime::checkout_owners::CheckoutTaskOwners::default());
                 for task in candidates.into_iter().map(WorktreeReclaimCandidate::into_task_record) {
-                    if worktree_preservation_waits_for_owner(&self.health_store_snapshot, &task.background_task_id) { continue; }
+                    if worktree_preservation_waits_for_owner(self.checkouts.health(), &task.background_task_id) { continue; }
                     if self.work.worker_is_paused(&task.background_task_id) { continue; }
                     if worktree_retained_for_task(self.store.as_ref(), &task, now) {
                         crate::worktree_runtime::janitor::post_closed_overflow_notice(self.store.as_ref(), &task, now);
@@ -1952,10 +1681,10 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
                 return;
             }
         }
-        let ops = self.checkout_slots.clone();
+        let ops = self.checkouts.slots().clone();
         let task_id = candidate.task_id.clone();
         let store = Arc::clone(&self.store);
-        let health_store_snapshot = Arc::clone(&self.health_store_snapshot);
+        let health_store_snapshot = Arc::clone(self.checkouts.health());
         let identity_consumer = self.projects_consumer();
         let runtime = self.clone();
         let mismatch_slot = Arc::new(Mutex::new(None));
@@ -2738,8 +2467,8 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
     /// prompt path with the typed `worktree_not_ready` retryable result instead of clobbering a newer
     /// worktree owner.
     async fn worktree_runtime_ensure_worktree_ready_detail(&self, task: &ManagerTaskRecord, mode: $crate::worktree_runtime::WorktreeReadinessMode) -> Option<String> {
-        let Some(guard) = self.checkout_slots.claim(&task.background_task_id, "worktree readiness/hydration") else {
-            return Some(self.checkout_slots.busy_reason(&task.background_task_id));
+        let Some(guard) = self.checkouts.slots().claim(&task.background_task_id, "worktree readiness/hydration") else {
+            return Some(self.checkouts.slots().busy_reason(&task.background_task_id));
         };
         self.worktree_runtime_ensure_worktree_ready_detail_held(task, &guard, mode).await
     }
@@ -2918,953 +2647,6 @@ pub async fn worktree_runtime_purge_terminal_candidate_caches(
 
     $crate::worktree_task_log_claim_methods!();
 
-/// The hung-guard escalation clock starts when the acquire CLAIMED the slot (the
-    /// claim CAS stamps last_verified_at), never when the slot was first created: an
-    /// hours-old ready slot is claimed with a fresh clock. Anchoring on created_at
-    /// judged live sub-second-old acquires as hung and rip their claims mid-git-
-    /// conversion when an hours-old ready slot has just been claimed.
-    fn pool_escalation_anchor(row: &WorktreePoolRecord) -> i64 {
-        row.last_verified_at.unwrap_or(row.created_at)
-    }
-
-async fn worktree_runtime_recover_worktree_pool_rows(self: &Arc<Self>, now: i64) {
-        use $crate::checkouts::pool::{
-            pool_recovery_can_forward_adopt, pool_slot_checkout_is_current, pool_slot_matches_task,
-            PoolAcquireIntent, PoolRecoveryClassification, POOL_GUARD_ESCALATION_MS,
-        };
-        let _step = worktree_timing::Step::enter("worktree_pool_recovery");
-        let rows = worktree_timing::measure("worktree_pool_rows", || self
-            .store
-            .list_worktree_pool_slots(None)
-            .unwrap_or_default());
-        let mut roots = None;
-        for row in rows {
-            if !matches!(
-                row.state,
-                WorktreePoolState::Acquiring | WorktreePoolState::QuarantinedPendingGuard
-            ) {
-                continue;
-            }
-            let claim_live = self.checkout_slots.pool_claim_live(row.pool_id);
-            // The escalation clock starts when the ACQUIRE claimed the slot, not when the
-            // slot was first created: the claim CAS stamps last_verified_at. Anchoring on
-            // created_at would judge a just-claimed but hours-old ready slot as
-            // instantly hung and rip the claim out from under a live sub-second
-            // git conversion.
-            if claim_live
-                && now.saturating_sub(Self::pool_escalation_anchor(&row)) < POOL_GUARD_ESCALATION_MS
-            {
-                continue;
-            }
-            if roots.is_none() { roots = self.pool_roots().await; }
-            let Some(roots) = &roots else { return; };
-            // A launch may have moved the slot while recovery waited for the registry.
-            if !pool_slot_checkout_is_current(&row) || !self.store.get_worktree_pool_slot(row.pool_id)
-                .is_ok_and(|current| current.is_some_and(|current| current.row_version == row.row_version)) { continue; }
-            if claim_live && row.state == WorktreePoolState::Acquiring {
-                // Drop the live-launch marker before publishing the pending-guard state. The delayed
-                // launch can only lose its next database update; it cannot become a second filesystem
-                // owner while its task and slot locks are still held.
-                eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] pool slot {} acquire exceeded the guard escalation window; revoking the live claim",
-                    row.pool_id
-                );
-                self.checkout_slots.revoke_pool_claim(row.pool_id);
-                let _ = self.store.transition_worktree_pool(
-                    row.pool_id,
-                    row.row_version,
-                    WorktreePoolState::Acquiring,
-                    WorktreePoolState::QuarantinedPendingGuard,
-                    now,
-                );
-                continue;
-            }
-            let Some(intent_json) = row.acquire_intent_json.as_deref() else {
-                let _ = self.store.transition_worktree_pool(
-                    row.pool_id,
-                    row.row_version,
-                    row.state,
-                    WorktreePoolState::Quarantined,
-                    now,
-                );
-                continue;
-            };
-            let Ok(intent) = serde_json::from_str::<PoolAcquireIntent>(intent_json) else {
-                let _ = self.store.transition_worktree_pool(
-                    row.pool_id,
-                    row.row_version,
-                    row.state,
-                    WorktreePoolState::Quarantined,
-                    now,
-                );
-                continue;
-            };
-            // The database row and the saved transfer request must agree before recovery changes
-            // anything. This rejects operator edits or partial writes rather than guessing which path
-            // or branch should be treated as authoritative.
-            if intent.expected_pool_branch != row.branch {
-                let _ = self.store.transition_worktree_pool(
-                    row.pool_id,
-                    row.row_version,
-                    row.state,
-                    WorktreePoolState::Quarantined,
-                    now,
-                );
-                continue;
-            }
-            let Some(_task_guard) = self.checkout_slots.claim(&intent.task_id, "pool acquisition recovery") else {
-                continue;
-            };
-            let Some(slot_guard) = self.checkout_slots.claim_pool_slot(row.pool_id) else {
-                continue;
-            };
-            let task_snapshot = match self.store.get_task(&intent.task_id) {
-                Ok(Some(task)) => task,
-                Ok(None) => {
-                    let _ = self.store.transition_worktree_pool(
-                        row.pool_id,
-                        row.row_version,
-                        row.state,
-                        WorktreePoolState::Quarantined,
-                        now,
-                    );
-                    continue;
-                }
-                Err(error) => {
-                    eprintln!(
-                        "[{PREFRONTAL_MODULE_ID}] pool slot {} task read failed: {error}; deferring recovery",
-                        row.pool_id
-                    );
-                    continue;
-                }
-            };
-            let Some(planned_snapshot) = parse_worktree(&task_snapshot) else {
-                let _ = self.store.transition_worktree_pool(
-                    row.pool_id,
-                    row.row_version,
-                    row.state,
-                    WorktreePoolState::Quarantined,
-                    now,
-                );
-                continue;
-            };
-            if planned_snapshot.branch != intent.target_task_branch
-                || planned_snapshot.checkout_sha() != intent.expected_base_sha
-                || !roots.get(&row.repo_root).is_some_and(|owner| {
-                    owner.eligible && pool_slot_matches_task(&row, &planned_snapshot, owner)
-                })
-            {
-                let _ = self.store.transition_worktree_pool(
-                    row.pool_id,
-                    row.row_version,
-                    row.state,
-                    WorktreePoolState::Quarantined,
-                    now,
-                );
-                continue;
-            }
-            let repo_root = row.repo_root.clone();
-            let path = row.path.clone();
-            let pool_branch = intent.expected_pool_branch.clone();
-            let target_branch = intent.target_task_branch.clone();
-            let expected_pool_sha = intent.expected_pool_sha.clone();
-            let expected_base_sha = intent.expected_base_sha.clone();
-            let _folder = $crate::worktree_runtime::janitor::project_io::enter(&repo_root);
-            let classification = tokio::task::spawn_blocking(move || {
-                let _slot_guard = slot_guard;
-                let pool_sha = crate::worktree::branch_head_sha(&repo_root, &pool_branch);
-                let target_sha = crate::worktree::branch_head_sha(&repo_root, &target_branch);
-                let pool_clean = crate::worktree::pool_git_scope(&repo_root, &path, &expected_base_sha).ok().and_then(|_git| crate::worktree::read_worktree_dirty_status(&path))
-                    .as_deref()
-                    .is_some_and(str::is_empty);
-                let pool_expected = pool_sha.as_deref() == Some(expected_pool_sha.as_str())
-                    && crate::worktree::registered_worktree_on_branch_at(
-                        &repo_root,
-                        &path,
-                        &pool_branch,
-                        &expected_pool_sha,
-                    )
-                    && pool_clean;
-                if pool_recovery_can_forward_adopt(
-                    &repo_root,
-                    &path,
-                    &target_branch,
-                    &expected_base_sha,
-                ) {
-                    return PoolRecoveryClassification::Forward;
-                }
-                if target_sha.is_some() {
-                    return PoolRecoveryClassification::Quarantine;
-                }
-                if pool_expected {
-                    return PoolRecoveryClassification::Unmutated;
-                }
-                if pool_sha.is_some()
-                    && Path::new(&path).exists()
-                    && crate::worktree::restore_pool_worktree(
-                        &repo_root,
-                        &path,
-                        &pool_branch,
-                        &expected_pool_sha,
-                    )
-                    .is_ok()
-                {
-                    PoolRecoveryClassification::Restored
-                } else {
-                    PoolRecoveryClassification::Quarantine
-                }
-            })
-            .await
-            .unwrap_or(PoolRecoveryClassification::Quarantine);
-            match classification {
-                PoolRecoveryClassification::Unmutated | PoolRecoveryClassification::Restored => {
-                    if matches!(
-                        self.store.transition_worktree_pool(
-                            row.pool_id,
-                            row.row_version,
-                            row.state,
-                            WorktreePoolState::Stale,
-                            now,
-                        ),
-                        Ok(WorktreePoolCasOutcome::Applied { .. })
-                    ) {
-                        self.requeue_pool_task(&intent.task_id).await;
-                    }
-                }
-                PoolRecoveryClassification::Forward => {
-                    let planned = planned_snapshot;
-                    let mut adopted = planned.clone();
-                    adopted.path = row.path.clone();
-                    adopted.branch = intent.target_task_branch.clone();
-                    adopted.pending_create = false;
-                    adopted.hydration_pending = true; // conversion skipped it; the requeued launch hydrates
-                    adopted.hydrated_paths.clear();
-                    adopted.hydration_errors.clear();
-                    let Ok(adopted_json) = serde_json::to_string(&adopted) else {
-                        continue;
-                    };
-                    let adoption = self.store.adopt_worktree_pool_slot(
-                        &intent.task_id,
-                        intent.task_worktree_version,
-                        &planned.path,
-                        &adopted_json,
-                        row.pool_id,
-                        row.row_version,
-                        now,
-                    );
-                    if matches!(adoption, Ok(WorktreePoolAdoptionOutcome::Applied { .. })) {
-                        self.mark_pool_audit_due(&row.repo_root);
-                        self.requeue_pool_task(&intent.task_id).await;
-                    } else {
-                        let _ = self.store.transition_worktree_pool(
-                            row.pool_id,
-                            row.row_version,
-                            row.state,
-                            WorktreePoolState::Quarantined,
-                            now,
-                        );
-                    }
-                }
-                PoolRecoveryClassification::Quarantine => {
-                    let _ = self.store.transition_worktree_pool(
-                        row.pool_id,
-                        row.row_version,
-                        row.state,
-                        WorktreePoolState::Quarantined,
-                        now,
-                    );
-                }
-            }
-        }
-    }
-
-async fn requeue_pool_task(&self, task_id: &str) {
-        if matches!(
-            self.work.transition_task(self.work_context().ports, task_id, TaskTransitionEvent::CreateNotSentRollback, |_u| {})
-                .await,
-            Ok(TransitionResult::Applied)
-        ) {
-            if let Ok(Some(task)) = self.store.get_task(task_id) {
-                self.work.queued.lock().expect("queued poisoned").insert(
-                    task_id.to_string(),
-                    QueuedTask::from_record(&task, now_ms()),
-                );
-            }
-        }
-    }
-
-    fn pool_project_repo_root(&self) -> Option<String> {
-        self.pool_maintenance.project_repo_root
-            .get_or_init(|| {
-                let _folder = $crate::worktree_runtime::janitor::project_io::enter(&self.core_ctx.project_root);
-                crate::worktree::repository_root(&self.core_ctx.project_root.to_string_lossy()).ok()
-            })
-            .clone()
-    }
-
-    fn mark_pool_audit_due(&self, repo_root: &str) {
-        self.pool_audit_state
-            .lock()
-            .expect("pool audit state poisoned")
-            .entry(repo_root.to_string())
-            .or_default()
-            .audit_due = true;
-    }
-
-    fn claim_due_pool_audits(&self, repos: HashSet<String>, now: i64) -> Vec<String> {
-        use $crate::checkouts::pool::WORKTREE_POOL_AUDIT_INTERVAL_MS;
-        let mut repos = repos.into_iter().collect::<Vec<_>>();
-        repos.sort();
-        let mut state = self
-            .pool_audit_state
-            .lock()
-            .expect("pool audit state poisoned");
-        repos
-            .into_iter()
-            .filter(|repo_root| {
-                let repo = state.entry(repo_root.clone()).or_default();
-                let periodic_due = repo.last_audit_at.is_none_or(|last| {
-                    now.saturating_sub(last) >= WORKTREE_POOL_AUDIT_INTERVAL_MS
-                });
-                if repo.audit_in_flight || (!repo.audit_due && !periodic_due) {
-                    return false;
-                }
-                repo.audit_due = false;
-                repo.audit_in_flight = true;
-                true
-            })
-            .collect()
-    }
-
-    fn finish_pool_audit(&self, repo_root: &str, now: i64, remaining_orphans: Option<usize>) {
-        let mut state = self
-            .pool_audit_state
-            .lock()
-            .expect("pool audit state poisoned");
-        let repo = state.entry(repo_root.to_string()).or_default();
-        repo.audit_in_flight = false;
-        match remaining_orphans {
-            Some(remaining) => {
-                repo.last_audit_at = Some(now);
-                repo.remaining_orphan_directories = remaining;
-            }
-            None => repo.audit_due = true,
-        }
-    }
-
-    /// Pool directories the last audits could not remove, across every repository.
-    fn known_pool_orphan_directory_total(&self) -> usize {
-        self.pool_audit_state
-            .lock()
-            .expect("pool audit state poisoned")
-            .values()
-            .map(|state| state.remaining_orphan_directories)
-            .sum()
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub async fn audit_pool_repository(
-        &self,
-        repo_root: String,
-        cfg: crate::worktree::WorktreesConfig,
-        manager_paths: Arc<HashSet<String>>,
-        now: i64,
-    ) -> Option<usize> {
-        let roots = self.pool_roots().await?;
-        let owner = roots.get(&repo_root).filter(|owner| owner.eligible)?;
-        self.audit_pool_repository_with_authority(owner, cfg, manager_paths, now).await
-    }
-
-    async fn audit_pool_repository_with_authority(
-        &self, owner: &PoolRoot, cfg: crate::worktree::WorktreesConfig,
-        manager_paths: Arc<HashSet<String>>, now: i64,
-    ) -> Option<usize> {
-        use $crate::checkouts::pool::pool_slot_checkout_is_current;
-        let repo_root = owner.root.clone();
-        let repo_slots = match self.store.list_worktree_pool_slots(Some(&repo_root)) {
-            Ok(slots) => slots,
-            Err(error) => {
-                eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] worktree pool audit row enumeration failed for {repo_root}: {error}"
-                );
-                return None;
-            }
-        };
-        if repo_slots.iter().any(|row| !pool_slot_checkout_is_current(row)) {
-            return None;
-        }
-        let live = repo_slots
-            .iter()
-            .map(|row| row.branch.clone())
-            .collect::<HashSet<_>>();
-        // Prefixes from legacy rows or custom configuration can overlap. Every
-        // root's durable pool paths are a deletion fence, not just this root's.
-        let live_paths = self.store.list_worktree_pool_slots(None).ok()?
-            .iter()
-            .map(|row| row.path.clone())
-            .collect::<HashSet<_>>();
-        let prefix = repo_slots
-            .first()
-            .and_then(|slot| Path::new(&slot.path).parent().map(Path::to_path_buf))
-            .or_else(|| crate::worktree::pool_path_prefix(&cfg, &repo_root).ok())?;
-        let (repo_for_audit, binding) = (repo_root.clone(), owner.binding.clone());
-        let outcome = tokio::task::spawn_blocking(move || {
-            $crate::worktree_runtime::pool_audit::audit_artifacts(
-                &repo_for_audit, binding.as_ref(), &prefix, &live, &live_paths, &manager_paths,
-            )
-        })
-        .await;
-        let (remaining_orphan_directories, failed_branches) = match outcome {
-            Ok(Ok(outcome)) => outcome,
-            Ok(Err(error)) => {
-                eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] worktree pool branch audit failed for {repo_root}: {error}"
-                );
-                return None;
-            }
-            Err(error) => {
-                eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] worktree pool audit join failed for {repo_root}: {error}"
-                );
-                return None;
-            }
-        };
-        for branch in failed_branches {
-            let _ = self.store.record_worktree_pool_label_failure(
-                &repo_root,
-                &format!("failed to reconcile escaped pool label {branch}"),
-                now,
-            );
-        }
-        Some(remaining_orphan_directories)
-    }
-
-    async fn run_due_pool_audits(
-        self: &Arc<Self>,
-        repos: HashSet<String>,
-        cfg: &crate::worktree::WorktreesConfig,
-        manager_paths: Arc<HashSet<String>>,
-        now: i64,
-    ) {
-        use $crate::checkouts::pool::POOL_AUDIT_CONCURRENCY;
-        let due = self.claim_due_pool_audits(repos, now);
-        if due.is_empty() { return; }
-        // Revalidate once after row maintenance. An unavailable or conflicting
-        // census, or an unapproved or missing root, leaves its audit due.
-        let authority = self.pool_roots().await;
-        let mut audits = tokio::task::JoinSet::new();
-        for repo_root in due {
-            let Some(owner) = authority.as_ref().and_then(|roots| roots.get(&repo_root)).filter(|owner| owner.eligible).cloned() else {
-                self.finish_pool_audit(&repo_root, now, None);
-                continue;
-            };
-            while audits.len() >= POOL_AUDIT_CONCURRENCY {
-                if let Some(Err(error)) = audits.join_next().await {
-                    eprintln!("[{PREFRONTAL_MODULE_ID}] worktree pool audit task failed: {error}");
-                }
-            }
-            let runtime = Arc::clone(self);
-            let config = cfg.clone();
-            let paths = Arc::clone(&manager_paths);
-            let folder = $crate::worktree_runtime::janitor::project_io::enter(&owner.root);
-            audits.spawn(worktree_timing::off_runtime(async move {
-                let _folder = folder;
-                let result = runtime
-                    .audit_pool_repository_with_authority(&owner, config, paths, now)
-                    .await;
-                runtime.finish_pool_audit(&repo_root, now, result);
-            }));
-        }
-        while let Some(result) = audits.join_next().await {
-            if let Err(error) = result {
-                eprintln!("[{PREFRONTAL_MODULE_ID}] worktree pool audit task failed: {error}");
-            }
-        }
-    }
-
-    async fn worktree_runtime_maintain_worktree_pool(
-        self: &Arc<Self>,
-        now: i64,
-    ) -> WorktreePoolTickTelemetry {
-        self.maintain_worktree_pool_with_path_reader(now, || self.store.list_worktree_task_paths())
-            .await
-    }
-
-async fn worktree_runtime_maintain_worktree_pool_with_path_reader<F>(self: &Arc<Self>, now: i64, read_paths: F) -> WorktreePoolTickTelemetry
-    where
-        F: FnOnce() -> ManagerStoreResult<Vec<String>>,
-    {
-        use $crate::checkouts::pool::{
-            excess_ready_pool_slots, pool_slot_checkout_is_current,
-            WORKTREE_POOL_FILL_ZOMBIE_AGE_MS,
-        };
-        let mut telemetry = WorktreePoolTickTelemetry::default();
-        let cfg = self.core_ctx.worktrees.lock().expect("worktrees poisoned").clone();
-        let Some(roots) = self.pool_roots().await else { return telemetry; };
-        let mut rows = match worktree_timing::measure("worktree_pool_rows", || self.store.list_worktree_pool_slots(None)) {
-            Ok(rows) => rows,
-            Err(error) => {
-                eprintln!("[{PREFRONTAL_MODULE_ID}] worktree pool enumeration failed: {error}");
-                return telemetry;
-            }
-        };
-        // A replacement checkout must never reclaim the previous incarnation's
-        // paths or labels, even when it occupies the same filesystem path.
-        worktree_timing::measure("worktree_pool_identity", || rows.retain(pool_slot_checkout_is_current));
-        // A filling row with no directory cannot still have a useful in-flight materialization.
-        // Prune only after a generous age and only on a definitive absence; a present path remains
-        // under the existing fill-recovery logic, and an inspection error fails closed.
-        let zombie_step = worktree_timing::Step::enter("worktree_pool_zombies");
-        let mut pruned_zombie_ids = HashSet::new();
-        for row in &rows {
-            if row.state != WorktreePoolState::Filling
-                || now.saturating_sub(row.created_at) <= WORKTREE_POOL_FILL_ZOMBIE_AGE_MS
-            {
-                continue;
-            }
-            let Some(_slot_guard) = self.checkout_slots.claim_pool_slot(row.pool_id) else {
-                continue;
-            };
-            let _folder = $crate::worktree_runtime::janitor::project_io::enter(&row.path);
-            if !matches!(Path::new(&row.path).try_exists(), Ok(false)) {
-                continue;
-            }
-            if matches!(
-                self.store.delete_worktree_pool_slot(
-                    row.pool_id,
-                    row.row_version,
-                    WorktreePoolState::Filling,
-                ),
-                Ok(WorktreePoolCasOutcome::Applied { .. })
-            ) {
-                pruned_zombie_ids.insert(row.pool_id);
-                self.mark_pool_audit_due(&row.repo_root);
-            }
-        }
-        rows.retain(|row| !pruned_zombie_ids.contains(&row.pool_id));
-        drop(zombie_step);
-
-        let mut repos = rows
-            .iter()
-            .map(|row| row.repo_root.clone())
-            .collect::<HashSet<_>>();
-        repos.extend(roots.values().filter(|root| root.eligible).map(|root| root.root.clone()));
-        if let Some(repo_root) = self.pool_project_repo_root() {
-            repos.insert(repo_root);
-        }
-        repos.extend(
-            self.pool_audit_state
-                .lock()
-                .expect("pool audit state poisoned")
-                .keys()
-                .cloned(),
-        );
-        if repos.is_empty() && (!cfg.pool.enabled || cfg.pool.size <= 0) {
-            return telemetry;
-        }
-        let manager_paths = match worktree_timing::measure("worktree_owned_paths", read_paths) {
-            Ok(paths) => Arc::new(paths.into_iter().collect::<HashSet<_>>()),
-            Err(error) => {
-                // A failed path snapshot must stop cleanup, not fabricate an empty set.
-                eprintln!("[{PREFRONTAL_MODULE_ID}] worktree task path snapshot failed: {error}");
-                return telemetry;
-            }
-        };
-
-        // `pool.size` caps ready slots across all repositories, not per repository: every
-        // approved root holding `size` warm checkouts multiplied the disk (and the code index
-        // each checkout gets) by the number of roots. Warm slots go to the repositories that
-        // launched worktree tasks most recently, and none to a repository without a launch in
-        // the last week. A failed read keeps every slot and skips refill for this tick.
-        let recent_launches = match worktree_timing::measure("worktree_recent_launches", || self.pool_maintenance.recent_launches(&self.store, now)) {
-            Ok(recent) => recent,
-            Err(error) => {
-                eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] pool recent-launch read failed: {error}; keeping ready slots and deferring refill"
-                );
-                None
-            }
-        };
-        let warm_order = recent_launches
-            .as_deref()
-            .map(|recent| crate::worktree_runtime::pool_ranking::warm_repository_order(recent, self.pool_project_repo_root()));
-        let excess_ready = warm_order.as_deref().map_or_else(HashSet::new, |order| {
-            excess_ready_pool_slots(&rows, order, cfg.pool.size, |row| {
-                roots.get(&row.repo_root).is_some_and(|root| root.eligible && root.matches_slot(row))
-            })
-        });
-
-        // An authoritative removal, revocation, or owner change drains unadopted
-        // slots. In-flight acquisitions remain under recovery's task/slot guards.
-        let drain_step = worktree_timing::Step::enter("worktree_pool_drain");
-        for row in &rows {
-            let _folder = $crate::worktree_runtime::janitor::project_io::enter(&row.repo_root);
-            let missing_repo_root = crate::worktree::pool_repo_root_is_missing(&row.repo_root);
-            let retired = missing_repo_root
-                || !roots.get(&row.repo_root).is_some_and(|root| root.eligible && root.matches_slot(row));
-            let should_drain = match row.state {
-                WorktreePoolState::Ready => {
-                    let digest_changed = match crate::worktree::hydration_config_digest(
-                        &cfg,
-                        &row.repo_root,
-                    ) {
-                        Ok(digest) => row.hydration_config_digest.as_deref() != Some(digest.as_str()),
-                        Err(error) => {
-                            eprintln!(
-                                "[{PREFRONTAL_MODULE_ID}] pool hydration config read failed for {}: {error}; holding the slot",
-                                row.repo_root
-                            );
-                            false
-                        }
-                    };
-                    retired || !cfg.pool.enabled
-                        || cfg.pool.size <= 0
-                        || excess_ready.contains(&row.pool_id)
-                        || row.last_verified_at.is_some_and(|verified| {
-                            now.saturating_sub(verified) > cfg.pool.slot_max_age_ms
-                        })
-                        || digest_changed
-                }
-                WorktreePoolState::Reserved | WorktreePoolState::Filling => {
-                    retired || !cfg.pool.enabled
-                        || cfg.pool.size <= 0
-                        || now.saturating_sub(row.created_at) > 60_000
-                }
-                WorktreePoolState::Stale | WorktreePoolState::TearingDown => true,
-                WorktreePoolState::Quarantined => retired,
-                _ => false,
-            };
-            if !should_drain {
-                continue;
-            }
-            let Some(_task_guard) =
-                self.checkout_slots.claim(&format!("pool:repo:{}", row.repo_root), "pool repository maintenance")
-            else {
-                continue;
-            };
-            let Some(slot_guard) = self.checkout_slots.claim_pool_slot(row.pool_id) else {
-                continue;
-            };
-            let referenced = manager_paths.contains(&row.path);
-            if referenced {
-                let _ = self.store.transition_worktree_pool(
-                    row.pool_id,
-                    row.row_version,
-                    row.state,
-                    WorktreePoolState::Quarantined,
-                    now,
-                );
-                continue;
-            }
-            // Claim TearingDown from the row's actual durable state. Fabricating Applied for
-            // Ready/Reserved/Filling leaves the store unchanged, so the later delete (which
-            // requires TearingDown) loses and the same row is selected again on the next tick.
-            // A crash-orphaned TearingDown row takes this same CAS so the winner still owns the
-            // incremented version before touching the filesystem.
-            let claim = self.store.transition_worktree_pool(
-                row.pool_id,
-                row.row_version,
-                row.state,
-                WorktreePoolState::TearingDown,
-                now,
-            );
-            let WorktreePoolCasOutcome::Applied { row_version } =
-                claim.unwrap_or(WorktreePoolCasOutcome::Lost {
-                    current: Some(row.row_version),
-                })
-            else {
-                continue;
-            };
-            let repo_root = row.repo_root.clone();
-            let path = row.path.clone();
-            let branch = row.branch.clone();
-            let config = cfg.clone();
-            let store = Arc::clone(&self.store);
-            let removed = tokio::task::spawn_blocking(move || {
-                let _slot_guard = slot_guard;
-                if missing_repo_root {
-                    crate::worktree::remove_missing_repo_pool_slot(&config, &repo_root, &path, &branch)
-                        .is_ok()
-                } else {
-                    crate::worktree::remove_pool_worktree(&store, &repo_root, &path, &branch, now)
-                        .is_ok()
-                }
-            })
-            .await
-            .unwrap_or(false);
-            self.mark_pool_audit_due(&row.repo_root);
-            if removed {
-                let _ = self.store.delete_worktree_pool_slot(
-                    row.pool_id,
-                    row_version,
-                    WorktreePoolState::TearingDown,
-                );
-            } else {
-                let _ = self.store.transition_worktree_pool(
-                    row.pool_id,
-                    row_version,
-                    WorktreePoolState::TearingDown,
-                    WorktreePoolState::Quarantined,
-                    now,
-                );
-            }
-        }
-
-        // A consumed directory belongs to its task, but its old pool branch is still cleaned up by
-        // this pass. Delete that branch before its registry row, recording failures in one bounded
-        // per-repository counter instead of leaving unbounded error rows.
-        drop(drain_step);
-        let labels_step = worktree_timing::Step::enter("worktree_pool_labels");
-        for row in &rows {
-            if row.state != WorktreePoolState::Consumed {
-                continue;
-            }
-            let Some(slot_guard) = self.checkout_slots.claim_pool_slot(row.pool_id) else {
-                continue;
-            };
-            let repo_root = row.repo_root.clone();
-            let branch = row.branch.clone();
-            let _folder = $crate::worktree_runtime::janitor::project_io::enter(&repo_root);
-            let deleted = tokio::task::spawn_blocking(move || {
-                let _slot_guard = slot_guard;
-                crate::worktree::delete_pool_branch(&repo_root, &branch).is_ok()
-            })
-            .await
-            .unwrap_or(false);
-            self.mark_pool_audit_due(&row.repo_root);
-            if deleted {
-                let _ = self.store.delete_worktree_pool_slot(
-                    row.pool_id,
-                    row.row_version,
-                    WorktreePoolState::Consumed,
-                );
-            } else {
-                let _ = self.store.record_worktree_pool_label_failure(
-                    &row.repo_root,
-                    &format!("failed to delete consumed pool label {}", row.branch),
-                    now,
-                );
-            }
-        }
-
-        // Load shedding applies only after row-state cleanup, but before any repository audit. A
-        // skipped audit keeps its due bit and retries on the next unloaded tick.
-        drop(labels_step);
-        let host_is_loaded = self.host_load_1m() > cfg.pool.load_threshold_1m;
-        if !host_is_loaded {
-            repos.retain(|repo| roots.get(repo).is_some_and(|root| root.eligible));
-            worktree_timing::measure_async("worktree_pool_audits", self.run_due_pool_audits(repos, &cfg, Arc::clone(&manager_paths), now))
-                .await;
-        }
-
-        if !cfg.pool.enabled || cfg.pool.size <= 0 || host_is_loaded {
-            return telemetry;
-        }
-        let _refill_step = worktree_timing::Step::enter("worktree_pool_refill");
-        // Fill candidates are the repositories that launched worktree tasks in the last week,
-        // most recent first, not this process's own project_root: in production that path is a
-        // per-process temp directory that exists only to give the daemon a location for its
-        // shell state. Test rigs run the daemon inside a real repository, which
-        // `warm_repository_order` ranks it after every recently launched one.
-        let discovery_started = Instant::now();
-        let Some(candidate_repos) = warm_order else {
-            return telemetry;
-        };
-        telemetry.discovery_population = candidate_repos.len();
-        telemetry.discovery_duration_ms = discovery_started
-            .elapsed()
-            .as_millis()
-            .min(u128::from(u64::MAX)) as u64;
-        // The cap counts every repository's slots together. Reserved and filling rows, quarantined
-        // rows and known orphan directories count towards the `size + 2` occupancy bound, so a
-        // failing fill cannot keep adding checkouts.
-        let current_rows = match worktree_timing::measure("worktree_pool_rows", || self.store.list_worktree_pool_slots(None)) {
-            Ok(rows) => rows.into_iter().filter(pool_slot_checkout_is_current).collect::<Vec<_>>(),
-            Err(error) => {
-                eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] pool slot count read failed: {error}; skipping refill"
-                );
-                return telemetry;
-            }
-        };
-        let occupied = current_rows
-            .iter()
-            .filter(|row| row.state != WorktreePoolState::Consumed)
-            .count()
-            + self.known_pool_orphan_directory_total();
-        let ready = current_rows
-            .iter()
-            .filter(|row| {
-                row.state == WorktreePoolState::Ready
-                    && roots.get(&row.repo_root).is_some_and(|root| root.matches_slot(row))
-            })
-            .count();
-        if ready >= cfg.pool.size as usize || occupied >= cfg.pool.size as usize + 2 {
-            return telemetry;
-        }
-        let live_starting_repos = match worktree_timing::measure_async("worktree_starting_tasks", crate::worktree_runtime::pool_refill::starting_repositories(Arc::clone(&self.store))).await {
-            Ok(repos) => repos,
-            Err(error) => {
-                eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] starting worktree task read failed: {error}; deferring refill"
-                );
-                return telemetry;
-            }
-        };
-        // At most one new slot reservation per maintenance pass across all repositories, for the
-        // most recently launched eligible repository. Full pools skip checkout reads and Git HEAD
-        // discovery, but still use the launch ranking above to retire dormant slots.
-        let eligible_repos = candidate_repos
-            .into_iter()
-            .filter(|repo| roots.get(repo).is_some_and(|root| root.eligible) && !live_starting_repos.contains(repo))
-            .collect::<Vec<_>>();
-        // Reading a repository's HEAD runs Git, so the search runs on the blocking pool.
-        let head = tokio::task::spawn_blocking($crate::worktree_runtime::janitor::project_io::wrap_blocking(move || {
-            eligible_repos.into_iter().find_map(|repo| {
-                let _folder = $crate::worktree_runtime::janitor::project_io::enter(&repo);
-                // A repository whose checkout is missing is skipped, rather than reserving a slot
-                // that fails to fill and is drained again on every maintenance pass.
-                crate::worktree::repository_head_sha(&repo)
-                    .ok()
-                    .map(|base_sha| (repo, base_sha))
-            })
-        }))
-        .await;
-        let Ok(Some((repo_root, base_sha))) = head else {
-            return telemetry;
-        };
-        let Ok(fill_permit) = Arc::clone(&self.pool_fill_lane).try_acquire_owned() else {
-            return telemetry;
-        };
-        let _folder = $crate::worktree_runtime::janitor::project_io::enter(&repo_root);
-        let Ok(prefix) = crate::worktree::pool_path_prefix(&cfg, &repo_root) else { return telemetry; };
-        let token = format!("fill-{}-{now}", std::process::id());
-        let owner = &roots[&repo_root];
-        if self.serve_core_config_project(Some(std::path::Path::new(&repo_root)), Some(&owner.project_id)).await.is_err() { return telemetry; }
-        let binding_json = owner.binding.as_ref().and_then(|binding| serde_json::to_string(binding).ok());
-        let Ok(slot) = self.store.reserve_owned_worktree_pool_slot(
-            &repo_root,
-            Some(&owner.project_id),
-            binding_json.as_deref(),
-            &prefix.to_string_lossy(),
-            "alfonso/pool/",
-            &token,
-            now,
-        ) else {
-            return telemetry;
-        };
-        let runtime = Arc::clone(self);
-        let config = $crate::worktree_runtime::service_items::settings_for_repository(&cfg, &repo_root, &self.core_ctx.project_root);
-        let repo_for_fill = repo_root.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            let _fill_permit = fill_permit;
-            let Some(_slot_guard) = runtime.checkout_slots.claim_pool_slot(slot.pool_id) else {
-                return;
-            };
-            let Ok(Some(current)) = runtime.store.get_worktree_pool_slot(slot.pool_id) else {
-                return;
-            };
-            if current.state != WorktreePoolState::Reserved
-                || current.fill_attempt_token != slot.fill_attempt_token
-            {
-                return;
-            }
-            let Ok(WorktreePoolCasOutcome::Applied { row_version }) =
-                runtime.store.transition_worktree_pool(
-                    slot.pool_id,
-                    current.row_version,
-                    WorktreePoolState::Reserved,
-                    WorktreePoolState::Filling,
-                    now,
-                )
-            else {
-                return;
-            };
-            // Look up links to sibling repositories just once during pool fill.
-            let launch = crate::worktree::LaunchMemo::new();
-            let _launch = launch.enter();
-            let result = crate::worktree::materialize_pool_worktree(
-                &repo_for_fill,
-                &slot.path,
-                &slot.branch,
-                &base_sha,
-            )
-            .map(|_| {
-                let mut worktree = crate::worktree::TaskWorktree::new(
-                    slot.path.clone(),
-                    slot.branch.clone(),
-                    base_sha.clone(),
-                    repo_for_fill.clone(),
-                    config.hydrate_enabled_for(&repo_for_fill),
-                    false,
-                    Vec::new(),
-                );
-                let config = config.for_preparation(&worktree);
-                crate::worktree::worktree_include::copy_before_dependencies(&worktree.repo_root, &worktree.path);
-                crate::worktree::hydrate_task_worktree(&mut worktree, &config);
-                crate::worktree::prepare::run(&worktree, &config)
-                    .map_err(crate::worktree::WorktreeError::Io)?;
-                if crate::worktree::hydration_has_failures(&worktree)
-                    || worktree.recorded_dirty_status(&slot.branch)
-                        .as_deref()
-                        .is_none_or(|status| !status.is_empty())
-                {
-                    return Err(crate::worktree::WorktreeError::Io(
-                        "pool hydration or clean-status verification failed".to_string(),
-                    ));
-                }
-                let latest = runtime
-                    .store
-                    .get_worktree_pool_slot(slot.pool_id)
-                    .map_err(|error| crate::worktree::WorktreeError::Io(error.to_string()))?
-                    .ok_or_else(|| {
-                        crate::worktree::WorktreeError::Io("pool row disappeared".to_string())
-                    })?;
-                if latest.state != WorktreePoolState::Filling
-                    || latest.row_version != row_version
-                    || latest.fill_attempt_token != slot.fill_attempt_token
-                {
-                    return Err(crate::worktree::WorktreeError::Io(
-                        "pool fill claim was lost before publish".to_string(),
-                    ));
-                }
-                let head = crate::worktree::branch_head_sha(&repo_for_fill, &slot.branch)
-                    .ok_or_else(|| {
-                        crate::worktree::WorktreeError::Git("pool branch disappeared".to_string())
-                    })?;
-                let digest = crate::worktree::hydration_config_digest(&config, &repo_for_fill)
-                    .map_err(crate::worktree::WorktreeError::Io)?;
-                match runtime.store.publish_worktree_pool_ready(
-                    slot.pool_id,
-                    row_version,
-                    &slot.fill_attempt_token,
-                    &head,
-                    &digest,
-                    now,
-                ) {
-                    Ok(WorktreePoolCasOutcome::Applied { .. }) => Ok(()),
-                    Ok(WorktreePoolCasOutcome::Lost { .. }) => Err(
-                        crate::worktree::WorktreeError::Io("pool fill claim was lost".to_string()),
-                    ),
-                    Err(error) => Err(crate::worktree::WorktreeError::Io(error.to_string())),
-                }
-            });
-            if result.is_err() {
-                // The upkeep drops the row of a changed folder and leaves the folder. A preparation
-                // that keeps failing would leave one more each time, so clean up right here.
-                let _ = crate::worktree::discard_pool_worktree(&repo_for_fill, &slot.path, &slot.branch);
-                let _ = runtime.store.transition_worktree_pool(
-                    slot.pool_id,
-                    row_version,
-                    WorktreePoolState::Filling,
-                    WorktreePoolState::Stale,
-                    now,
-                );
-                runtime.mark_pool_audit_due(&repo_for_fill);
-            }
-        });
-        telemetry
-    }
     };
 }
 pub use crate::worktree_runtime_methods;
