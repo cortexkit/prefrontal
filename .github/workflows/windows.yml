@@ -1,0 +1,80 @@
+name: Windows
+
+# The other tests run on Linux and macOS, where the rules of Windows for paths,
+# locked files and processes never apply.
+on:
+  push:
+    # A preview/windows branch runs these tests alone.
+    branches: [main, 'next/**', 'preview/windows-**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref != 'refs/heads/main' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  rust-windows:
+    name: rust tests (${{ matrix.name }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The parts that touch files, Git, processes and the store.
+          - name: Windows x64, lower crates
+            runner: windows-2025
+            packages: -p prefrontal-ground -p prefrontal-core -p prefrontal-core-store -p prefrontal-process -p cortexkit-cow -p prefrontal-build-slot
+          - name: Windows ARM, lower crates
+            runner: windows-11-arm
+            packages: -p prefrontal-ground -p prefrontal-core -p prefrontal-core-store -p prefrontal-process -p cortexkit-cow -p prefrontal-build-slot
+          # Workers and their folders.
+          - name: Windows x64, work service
+            runner: windows-2025
+            packages: -p prefrontal-base -p prefrontal-runners -p prefrontal-campaign
+    env:
+      CARGO_BUILD_JOBS: 3
+      CARGO_PROFILE_DEV_DEBUG: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep the committed line endings
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Read shared tool versions
+        id: inputs
+        run: bash scripts/ci/read-tool-versions.sh
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ steps.inputs.outputs.rust-toolchain }}
+      # Holds only the finished dependencies, as on macOS.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: public-rust-v2
+          shared-key: public-rust-${{ matrix.runner }}
+          # Other branches can read only main's cache.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: ${{ steps.inputs.outputs.bun-version }}
+      # The runner names its temporary folder in the short form (RUNNER~1), and Git and
+      # Cargo answer with the long one.
+      - name: Give the temporary folder its long name
+        run: |
+          long="$(cygpath -wl "$TEMP")"
+          printf 'TEMP=%s\nTMP=%s\n' "$long" "$long" | tee -a "$GITHUB_ENV"
+      - run: bun install --frozen-lockfile
+      - run: bash scripts/ci/install-nextest.sh
+      - name: Install the pinned NATS server for the bus tests
+        run: bash scripts/ci/install-nats-server.sh
+      - name: Run the tests
+        run: |
+          filter="$(python scripts/ci/public-tests.py filter | tr -d '\r')"
+          cargo nextest run --locked --no-fail-fast ${{ matrix.packages }} -E "$filter"
