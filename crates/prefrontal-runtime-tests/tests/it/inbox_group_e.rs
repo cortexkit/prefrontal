@@ -408,7 +408,7 @@ fn template_expiry_filed_when_the_watch_expires() {
                 template: "nightly".into(),
                 version: 1,
                 agent_id: "owner".into(),
-                expires_at: NOW - 1,
+                expires_at: Some(NOW - 1),
                 seq: 3,
                 params: None,
                 next_fire_at_ms: None,

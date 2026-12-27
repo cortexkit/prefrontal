@@ -410,6 +410,67 @@ async fn thalamus_send_awaits_drain_head_follows_the_original_send_until_status_
 }
 
 #[tokio::test]
+async fn spending_placement_changed_retires_words_and_makes_refused_notices_ride() {
+    let (f, sender, clock) = setup_on_runner("broca", "broca");
+    let body: ErrorBody = serde_json::from_slice(include_bytes!(
+        "../../../../../../test-vectors/broca-spending-placement-v1/placement.session.send.reply.json"
+    )).unwrap();
+    let words = f.notice("person-message");
+    f.conn
+        .execute(
+            "UPDATE inbox_item SET family='user_message',principal='user' WHERE item_id=?1",
+            [&words],
+        )
+        .unwrap();
+    *sender.reply.lock().unwrap() = Err(body);
+    send_at(&f, &clock, "head", 10).await.unwrap();
+    assert_eq!(f.item(&words).state, ItemState::Retired);
+
+    let key = "head-delivery-refusals:head:spending";
+    let notice = || {
+        f.store
+            .get_user_notice_by_key("system", "system", key)
+            .unwrap()
+            .unwrap()
+    };
+    let first = notice();
+    assert!(first.title.ends_with(" waits for a new spending check"));
+    assert!(first.body.unwrap().starts_with(
+        "The spending approval from before no longer fits this work, so nothing was sent."
+    ));
+    assert!(send_at(&f, &clock, "head", 10_000).await.is_none());
+
+    let refused_notice = f.notice_at("queued-notice", 10_001);
+    let pending = json!({"state":"pending", "submission_id":"sub-5"});
+    *sender.reply.lock().unwrap() = Ok(pending.clone());
+    *sender.status.lock().unwrap() = Some(pending);
+    send_at(&f, &clock, "head", 10_500).await.unwrap();
+    let result = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).unwrap()["result"].clone();
+    *sender.status.lock().unwrap() = Some(result(include_bytes!(
+        "../../../../../../test-vectors/broca-spending-placement-v1/placement.session.send_status.reply.json"
+    )));
+    *sender.result.lock().unwrap() = Ok(result(include_bytes!(
+        "../../../../../../test-vectors/broca-spending-placement-v1/placement.run.status.reply.json"
+    )));
+    f.adapter.reconcile_queued(10_501).await.unwrap();
+    let item = f.item(&refused_notice);
+    assert_eq!(item.state, ItemState::Pending);
+    assert_eq!(item.notice.attention, Attention::Ride);
+    assert_eq!(notice().update_count, first.update_count);
+    assert!(send_at(&f, &clock, "head", 20_000).await.is_none());
+    assert_eq!(sender.sent_to.lock().unwrap().len(), 2);
+
+    let fresh = f.notice_at("new-waking-notice", 20_001);
+    *sender.reply.lock().unwrap() =
+        Ok(json!({"state":"active", "run_id":"landed", "delivered":{"as":"turn", "ref":"landed"}}));
+    send_at(&f, &clock, "head", 20_500).await.unwrap();
+    assert_eq!(f.item(&fresh).state, ItemState::Landed);
+    assert_eq!(f.item(&refused_notice).state, ItemState::Landed);
+    assert!(notice().resolved_at.is_some());
+    assert_eq!(f.item(&words).state, ItemState::Retired);
+}
+
+#[tokio::test]
 async fn recorded_broca_ordered_refusal_returns_items_for_retry() {
     let result = |bytes: &[u8]| -> Value {
         serde_json::from_slice::<Value>(bytes).unwrap()["result"].clone()

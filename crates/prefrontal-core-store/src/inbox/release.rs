@@ -398,7 +398,7 @@ fn record_block(
         "UPDATE inbox_release SET block_kind=NULL,block_boot_id=NULL,block_activity_seq=NULL,
         block_residence_epoch=NULL,block_capabilities_json=NULL,retry_at_ms=NULL";
     match cause {
-        ReturnCause::Unblocked => {
+        ReturnCause::Unblocked | ReturnCause::SpendingPlacementChanged => {
             tx.execute(
                 &format!("{clear},refusal_count=0 WHERE release_id=?1"),
                 [release_id],

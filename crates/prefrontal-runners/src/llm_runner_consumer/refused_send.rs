@@ -645,6 +645,7 @@ impl super::LlmRunnerEffectExecutor {
         };
         let can_hold = admission.can_hold();
         let error = admission.error;
+        let spending_changed = refusal_rule::spending_placement_run_error(&error);
         if self.run_error_is_withdrawal(&error) {
             return Ok(DispatchOutcome::Deferred {
                 retry_at: now_ms().saturating_add(worker_catalog::CATALOG_REREAD_MS),
@@ -670,7 +671,15 @@ impl super::LlmRunnerEffectExecutor {
         state.record_failed_admission_run(send_id, run_id.to_owned());
         state.pending_steers.remove(effect_id);
         state.pending_answer_ids.retain(|id| id != effect_id);
-        super::record_send_refusal(state, send_id, error.to_string());
+        super::record_send_refusal(
+            state,
+            send_id,
+            if spending_changed {
+                refusal_rule::SPENDING_PLACEMENT_CHANGED.to_owned()
+            } else {
+                error.to_string()
+            },
+        );
         self.update_run_state(&task.background_task_id, state.clone())?;
         self.end_catalog_hold(
             &task.background_task_id,
@@ -679,6 +688,13 @@ impl super::LlmRunnerEffectExecutor {
         )?;
         remove_refused_send(&self.store, &task.background_task_id, effect_id, now_ms())
             .map_err(crate::effect_dispatch::DispatchError::Executor)?;
+        if spending_changed {
+            tracing::warn!(%error, "queued worker send stopped before spending approval could be reused");
+            return Ok(DispatchOutcome::Terminal {
+                error_code: Some(refusal_rule::SPENDING_PLACEMENT_CHANGED.to_owned()),
+                error_json: None,
+            });
+        }
         Ok(DispatchOutcome::Terminal {
             error_code: Some(
                 error["provider_code"]

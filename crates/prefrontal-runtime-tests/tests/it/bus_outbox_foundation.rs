@@ -1273,7 +1273,7 @@ async fn agent_and_flow_commits_round_trip_wire_samples() {
                 template: "sample-template".into(),
                 version: 1,
                 agent_id: "ag_survivor_sample".into(),
-                expires_at: 9999,
+                expires_at: Some(9999),
                 seq: 1,
                 next_fire_at_ms: None,
                 fire_is_due: false,

@@ -251,7 +251,7 @@ fn instance() -> InstanceRecord {
         template: "wait-flow".into(),
         version: 1,
         agent_id: "ag_wait".into(),
-        expires_at: 1000,
+        expires_at: Some(1000),
         seq: 1,
         params: None,
         next_fire_at_ms: None,

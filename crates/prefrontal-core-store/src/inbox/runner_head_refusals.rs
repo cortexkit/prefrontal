@@ -97,6 +97,41 @@ pub(super) fn release_scope_holds(c: &Connection) -> rusqlite::Result<usize> {
 }
 
 impl AlfonsoCoreStore {
+    pub fn inbox_runner_head_spending_refusal(
+        &self,
+        id: &str,
+        now: i64,
+    ) -> Result<ReceiptReport, CoreStoreError> {
+        self.with_inbox_writer("runner_head_spending_refusal", |conn| {
+            let tx = crate::board_generations::transaction_with_behavior(
+                conn,
+                TransactionBehavior::Immediate,
+            )?;
+            let Some(attempt) = attempt::get_attempt(&tx, id)? else {
+                return Ok(ReceiptReport::default());
+            };
+            let InboxTarget::Head(agent) = &attempt.target else {
+                return Ok(ReceiptReport::default());
+            };
+            if attempt.adapter != RUNNER_HEAD_ADAPTER || attempt.phase != AttemptPhase::Sending {
+                return Ok(ReceiptReport::default());
+            }
+            let report = attempt::receipt_tx(
+                &tx,
+                id,
+                &ReceiptOutcome::Unsent(ReturnCause::SpendingPlacementChanged),
+                now,
+                "runner_head_spending_refusal",
+            )?;
+            if report.changed_items > 0 {
+                head_delivery_refusals::spending_refused(&tx, agent, now)?;
+            }
+            attempt::stamp_returned_with_outcome(&tx, id, now);
+            tx.commit_input()?;
+            Ok(report)
+        })
+    }
+
     /// Account admission refuses the bundle before writing, and blocks other
     /// bundles on the same head binding and model until its next check.
     pub fn inbox_runner_head_account_refusal(

@@ -63,6 +63,20 @@ fn streak_notice(
 }
 
 impl AlfonsoCoreStore {
+    pub fn observe_runner_head_spending_refusal(
+        &self,
+        binding: &RunnerHeadBinding,
+        now: i64,
+    ) -> Result<(), CoreStoreError> {
+        self.with_conn(|conn| {
+            let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+            if binding_is_current(&tx, binding)? {
+                super::head_delivery_refusals::spending_refused(&tx, &binding.agent_id, now)?;
+            }
+            tx.commit()
+        })
+    }
+
     /// Commit the terminal-run identity, streak and notice together. A replay
     /// after a restart must neither count twice nor lose a threshold notice.
     pub fn observe_runner_head_turn_end(

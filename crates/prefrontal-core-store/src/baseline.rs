@@ -333,6 +333,15 @@ pub const AFTER: &[(&str, &[Migration])] = &[
             statements: include_str!("../migrations/937_runner_head_session_hold.sql"),
         }],
     ),
+    (
+        "flow_template_instance_optional_expiry",
+        &[Migration {
+            version: 1,
+            statements: include_str!(
+                "../migrations/938_flow_template_instance_optional_expiry.sql"
+            ),
+        }],
+    ),
 ];
 
 /// A namespace whose recorded version differs from what this build expects.

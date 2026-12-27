@@ -1,4 +1,12 @@
 use super::*;
+
+fn complete_snapshot(instances: &[InstanceRecord]) -> InstanceSnapshot<'_> {
+    InstanceSnapshot {
+        instances,
+        unreadable_ids: &[],
+        has_unidentified_row: false,
+    }
+}
 use crate::{dev_descriptor, open_migrated_for_tests, ScratchDir};
 use serde_json::json;
 
@@ -23,7 +31,7 @@ fn record(id: &str, seq: i64) -> InstanceRecord {
         template: "watch".into(),
         version: 1,
         agent_id: "ag_test".into(),
-        expires_at: 1000,
+        expires_at: Some(1000),
         seq,
         params: None,
         next_fire_at_ms: None,
@@ -69,7 +77,7 @@ fn template_reconcile_rechecks_watermarks_after_planning() {
     present.fire_is_due = true;
     let snapshot = [present];
     let changes = store
-        .with_read(|c| ReconcileChanges::load(c, Some(&snapshot), &[], 20))
+        .with_read(|c| ReconcileChanges::load(c, Some(complete_snapshot(&snapshot)), &[], 20))
         .unwrap();
 
     for id in ["absent", "present"] {
@@ -97,7 +105,7 @@ fn template_large_snapshot_and_buffered_events_commit_in_bounded_chunks() {
     let before = store.writer_access_call_count();
     let mut committed_sizes = Vec::new();
     store
-        .reconcile_with_chunk_hook(Some(&snapshot), &buffered, 20, || {
+        .reconcile_with_chunk_hook(Some(complete_snapshot(&snapshot)), &buffered, 20, || {
             committed_sizes.push(
                 conn.query_row("SELECT count(*) FROM flow_template_instance", [], |r| {
                     r.get::<_, i64>(0)
@@ -166,11 +174,11 @@ fn template_expiry_cannot_interleave_snapshot_and_buffered_chunks() {
     let mut snapshot = vec![record("extended", 1)];
     snapshot.extend((1..RECONCILE_CHUNK).map(|i| {
         let mut r = record(&format!("snapshot-{i}"), 1);
-        r.expires_at = 4000;
+        r.expires_at = Some(4000);
         r
     }));
     let mut extension = record("extended", 2);
-    extension.expires_at = 3000;
+    extension.expires_at = Some(3000);
     let buffered = [(InstanceEvent::Extended, extension)];
     std::thread::scope(|scope| {
         let (committed, chunk_ready) = std::sync::mpsc::channel();
@@ -179,12 +187,17 @@ fn template_expiry_cannot_interleave_snapshot_and_buffered_chunks() {
         let reconcile = scope.spawn(move || {
             let mut first = true;
             store
-                .reconcile_with_chunk_hook(Some(&snapshot), &buffered, 2000, || {
-                    if std::mem::take(&mut first) {
-                        committed.send(()).unwrap();
-                        next_chunk.recv().unwrap();
-                    }
-                })
+                .reconcile_with_chunk_hook(
+                    Some(complete_snapshot(&snapshot)),
+                    &buffered,
+                    2000,
+                    || {
+                        if std::mem::take(&mut first) {
+                            committed.send(()).unwrap();
+                            next_chunk.recv().unwrap();
+                        }
+                    },
+                )
                 .unwrap();
         });
         chunk_ready.recv().unwrap();
@@ -587,7 +600,7 @@ fn template_unchanged_snapshot_writes_nothing_but_lifecycle_changes_invalidate()
     let expired_generation = generation();
     let mut renewed = live.clone();
     renewed.seq = 2;
-    renewed.expires_at = 3000;
+    renewed.expires_at = Some(3000);
     store
         .flow_template_snapshot(std::slice::from_ref(&renewed), 1100)
         .unwrap();
@@ -638,7 +651,7 @@ fn template_rescheduled_event_updates_schedule_and_ignores_stale_or_equal_seq() 
         .unwrap();
 
     let mut rescheduled = record("timer", 2);
-    rescheduled.expires_at = 2000;
+    rescheduled.expires_at = Some(2000);
     rescheduled.next_fire_at_ms = Some(Some(200));
     assert!(store
         .flow_template_apply_event(InstanceEvent::Rescheduled, &rescheduled, 10)
@@ -649,7 +662,7 @@ fn template_rescheduled_event_updates_schedule_and_ignores_stale_or_equal_seq() 
 
     for seq in [1, 2] {
         let mut stale = record("timer", seq);
-        stale.expires_at = 500;
+        stale.expires_at = Some(500);
         stale.next_fire_at_ms = Some(Some(50));
         assert!(!store
             .flow_template_apply_event(InstanceEvent::Rescheduled, &stale, 10)
@@ -834,7 +847,7 @@ fn template_clock_and_snapshot_expiry_file_once_before_the_expiry_event() {
         "Your watch watch expired without firing: watch"
     );
     let mut reopened = record("clock", 4);
-    reopened.expires_at = 4000;
+    reopened.expires_at = Some(4000);
     store
         .flow_template_apply_event(InstanceEvent::Created, &reopened, 2000)
         .unwrap();
@@ -845,7 +858,7 @@ fn template_clock_and_snapshot_expiry_file_once_before_the_expiry_event() {
 fn template_reconciliation_does_not_expire_a_snapshot_superseded_by_buffered_extension_or_end() {
     let (_dir, store, conn) = fixture();
     let mut extended = record("extended", 2);
-    extended.expires_at = 3000;
+    extended.expires_at = Some(3000);
     store
         .flow_template_reconcile(
             Some(&[record("extended", 1), record("ended", 1)]),

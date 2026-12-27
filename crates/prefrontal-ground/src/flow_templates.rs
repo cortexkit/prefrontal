@@ -13,7 +13,7 @@
 //! seconds, and early when a notice's body cannot be fetched. It is the
 //! authority for template state: it rebuilds core's retained watches from that
 //! snapshot, not from the bus's retained history.
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex,
@@ -23,19 +23,50 @@ use std::time::Duration;
 use cortexkit_bus_naming::AccountNames;
 use cortexkit_bus_trait::{BusError, Message, StreamCursor, StreamDelivery};
 use prefrontal_core_store::{
-    flow_templates::{InstanceEvent, InstanceRecord},
+    flow_templates::{InstanceEvent, InstanceRecord, InstanceSnapshot},
     AlfonsoCoreStore,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::sync::mpsc;
 
 use crate::basal_core_client::{BasalCoreClient, BasalCoreError};
 use crate::bus::event_readers::DeliveryFailures;
 use crate::bus::module_events::{self, BodyFetcher, Notice};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct LiveReply {
     pub instances: Vec<InstanceRecord>,
+    #[serde(skip)]
+    unreadable: Vec<(Option<String>, String)>,
+}
+
+impl<'de> Deserialize<'de> for LiveReply {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct WireReply {
+            instances: Vec<Value>,
+        }
+
+        let mut reply = Self::default();
+        for row in WireReply::deserialize(deserializer)?.instances {
+            let flow_id = row["flow_id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned);
+            match serde_json::from_value::<InstanceRecord>(row) {
+                Ok(record) if record.is_valid() => reply.instances.push(record),
+                outcome => {
+                    let error = match outcome {
+                        Ok(_) => "invalid instance fields".into(),
+                        Err(error) => error.to_string(),
+                    };
+                    reply.unreadable.push((flow_id, error));
+                }
+            }
+        }
+        Ok(reply)
+    }
 }
 
 pub const EVENTS: [InstanceEvent; 5] = [
@@ -63,6 +94,7 @@ pub struct TemplateTracker {
     client: Arc<BasalCoreClient>,
     unavailable_logged: AtomicBool,
     template_read_errors_logged: Mutex<BTreeSet<String>>,
+    unreadable_logged: Mutex<HashSet<Option<String>>>,
     presence: Option<Arc<crate::flow_presence::FlowPresence>>,
     /// Notices validated by the durable's consumer loop, waiting for the
     /// template task.
@@ -83,9 +115,24 @@ pub fn finish_reconciliation(
     now: i64,
 ) -> Result<(), String> {
     let snapshot = snapshot.ok();
+    let mut unreadable_ids = Vec::new();
+    let mut has_unidentified_row = false;
+    if let Some(reply) = &snapshot {
+        for (flow_id, _) in &reply.unreadable {
+            if let Some(id) = flow_id {
+                unreadable_ids.push(id.clone());
+            } else {
+                has_unidentified_row = true;
+            }
+        }
+    }
     store
-        .flow_template_reconcile(
-            snapshot.as_ref().map(|s| s.instances.as_slice()),
+        .flow_template_reconcile_snapshot(
+            snapshot.as_ref().map(|s| InstanceSnapshot {
+                instances: &s.instances,
+                unreadable_ids: &unreadable_ids,
+                has_unidentified_row,
+            }),
             &buffered,
             now,
         )
@@ -285,6 +332,7 @@ impl TemplateTracker {
             client,
             unavailable_logged: AtomicBool::new(false),
             template_read_errors_logged: Mutex::default(),
+            unreadable_logged: Mutex::default(),
             presence: None,
             queue,
             queued: tokio::sync::Mutex::new(queued),
@@ -435,6 +483,18 @@ impl TemplateTracker {
         if let Err(error) = &reply {
             if !self.unavailable_logged.swap(true, Ordering::Relaxed) {
                 tracing::warn!(%error, "flow.instance.live unavailable; retaining rows and retrying on the slow tick");
+            }
+        }
+        if let Ok(reply) = &reply {
+            let mut logged = self
+                .unreadable_logged
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            for (flow_id, error) in &reply.unreadable {
+                if logged.insert(flow_id.clone()) {
+                    tracing::warn!(flow_id = flow_id.as_deref().unwrap_or("<unknown>"), %error,
+                        "flow.instance.live ignored an unreadable row");
+                }
             }
         }
         // Read the clock after the snapshot arrived, so local expiry is not

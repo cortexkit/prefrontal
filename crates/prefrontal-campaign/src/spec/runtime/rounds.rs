@@ -721,6 +721,17 @@ impl CampaignService {
                 waiting = true;
                 continue;
             };
+            if matches!(
+                current.state,
+                LlmAttemptState::Failed | LlmAttemptState::Dead
+            ) && attempt_error_code(current).as_deref()
+                == Some(
+                    prefrontal_base::llm_runner_consumer::refusal_rule::SPENDING_PLACEMENT_CHANGED,
+                )
+            {
+                dropped.push((slot, current));
+                continue;
+            }
             if let Some(refusal) = PreStartSeatRefusal::of(current) {
                 if self
                     .reseat_review_seat(

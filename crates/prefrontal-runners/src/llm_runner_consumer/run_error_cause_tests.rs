@@ -7,6 +7,127 @@ pub fn status(bytes: &[u8]) -> LlmRunnerStatusSnapshot {
     status_snapshot_from_advertised_envelope(parse_envelope(OP_RUN_STATUS, bytes).unwrap(), false)
 }
 
+#[test]
+fn spending_placement_changed_survives_the_runner_readers() {
+    macro_rules! sample {
+        ($name:literal) => {
+            include_bytes!(concat!(
+                "../../../../test-vectors/broca-spending-placement-v1/",
+                $name
+            ))
+        };
+    }
+    use refusal_rule::{
+        spending_placement_run_error as run_changed,
+        spending_placement_send_refusal as send_changed,
+    };
+    let direct: subc_protocol::ErrorBody =
+        serde_json::from_slice(sample!("placement.session.send.reply.json")).unwrap();
+    assert!(send_changed(&direct.code, direct.detail.as_ref()));
+    let mut unknown = direct.detail.unwrap();
+    unknown["cause"] = json!("future_cause");
+    assert!(!send_changed(&direct.code, Some(&unknown)));
+
+    for (status_bytes, result_bytes) in [
+        (
+            &sample!("placement.run.status.reply.json")[..],
+            &sample!("placement.run.result.reply.json")[..],
+        ),
+        (
+            &sample!("resumed.run.status.reply.json")[..],
+            &sample!("resumed.run.result.reply.json")[..],
+        ),
+    ] {
+        let snapshot = status(status_bytes);
+        assert_eq!(snapshot.state, Some(LlmRunnerLineageRunState::Error));
+        assert!(snapshot.error.as_ref().is_some_and(run_changed));
+        let result: LlmRunnerRunResult = parse_envelope(OP_RUN_RESULT, result_bytes).unwrap();
+        assert_eq!(result.state, LlmRunnerLineageRunState::Error);
+        assert!(result.error.as_ref().is_some_and(run_changed));
+    }
+
+    let head =
+        |bytes: &[u8]| decode_head_reply(parse_envelope("session.head", bytes).unwrap()).unwrap();
+    let previous = head(sample!("placement.session.head.reply.json"));
+    assert_eq!(previous["last_run_state"]["state"], "completed");
+    let resumed = head(sample!("resumed.session.head.reply.json"));
+    assert!(run_changed(&resumed["last_run_error"]));
+    assert_eq!(resumed["last_run_state"]["run_id"], "saved-admission-run");
+
+    let stream = std::str::from_utf8(sample!("placement.session.subscribe.frames.jsonl")).unwrap();
+    let mut saw_error = false;
+    for line in stream.lines() {
+        let parsed = parse_subscription_event("s1", line.as_bytes(), false).unwrap();
+        saw_error |= parsed.events.iter().any(|event| {
+            matches!(event,
+            CanonicalEvent::SessionError { name, message, .. } if name == "spending_placement_changed" && message.is_empty())
+        });
+    }
+    assert!(saw_error);
+}
+
+#[cfg(test)]
+#[test]
+fn spending_placement_changed_survives_thalamus_readers() {
+    macro_rules! case {
+        ($case:literal) => {{
+            let sample = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).unwrap();
+            macro_rules! file {
+                ($suffix:literal) => {
+                    include_bytes!(concat!(
+                        "../../../../test-vectors/thalamus-spending-placement-v1/",
+                        $case,
+                        ".",
+                        $suffix
+                    ))
+                };
+            }
+            (
+                sample(file!("run-status.reply.json")),
+                sample(file!("run-result.reply.json")),
+                sample(file!("session-head.reply.json")),
+                sample(file!("session-send_status.reply.json")),
+                &file!("run-finished.frame.json")[..],
+            )
+        }};
+    }
+    use refusal_rule::spending_placement_run_error as run_changed;
+    let envelope = |body: Value| serde_json::to_vec(&json!({"result": body})).unwrap();
+    for (status_body, result_body, head_body, send_body, finish) in
+        [case!("first-question"), case!("after-a-pause")]
+    {
+        let snapshot = status(&envelope(status_body));
+        assert_eq!(snapshot.state, Some(LlmRunnerLineageRunState::Error));
+        assert!(snapshot.error.as_ref().is_some_and(run_changed));
+
+        let result: LlmRunnerRunResult =
+            parse_envelope(OP_RUN_RESULT, &envelope(result_body)).unwrap();
+        assert_eq!(result.state, LlmRunnerLineageRunState::Error);
+        assert!(result.error.as_ref().is_some_and(run_changed));
+
+        let head = decode_head_reply(parse_envelope("session.head", &envelope(head_body)).unwrap())
+            .unwrap();
+        assert!(run_changed(&head["last_run_error"]));
+        assert_eq!(head["last_run_state"]["run_id"], result.run_id);
+        assert_eq!(head["last_run_state"]["state"], "error");
+
+        let send = decode_send_reply_envelope("session.send_status", &envelope(send_body)).unwrap();
+        assert!(
+            matches!(send.response, LlmRunnerSendResponse::Finished { run_id, .. } if run_id == result.run_id)
+        );
+        assert_eq!(send.delivered, Some(LlmRunnerDeliveredAs::Turn));
+
+        let live_end = parse_subscription_event("s1", finish, false).unwrap();
+        assert_eq!(live_end.run_id.as_deref(), Some(result.run_id.as_str()));
+        assert_eq!(
+            live_end.run_outcome.unwrap().state,
+            LlmRunnerLineageRunState::Error
+        );
+        assert!(!live_end.events.iter().any(|event| matches!(event,
+            CanonicalEvent::SessionError { name, .. } if name == "spending_placement_changed")));
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn signed_reasoning_cause_run_status_reader() {

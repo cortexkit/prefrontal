@@ -716,6 +716,12 @@ impl CampaignService {
                 self.park_spec_merge_exhausted(ports.as_ref(), snapshot, attempt, &reason)
             }
             LlmAttemptState::Failed | LlmAttemptState::Dead
+                if attempt_error_code(attempt).as_deref() == Some(prefrontal_base::llm_runner_consumer::refusal_rule::SPENDING_PLACEMENT_CHANGED) =>
+            {
+                self.park_spec_merge_exhausted(ports.as_ref(), snapshot, attempt,
+                    prefrontal_base::llm_runner_consumer::refusal_rule::SPENDING_PLACEMENT_CHANGED)
+            }
+            LlmAttemptState::Failed | LlmAttemptState::Dead
                 if attempt.attempt_n == 1
                     && attempt_error_code(attempt).as_deref() == Some(FOLD_OVER_BUDGET) =>
             {

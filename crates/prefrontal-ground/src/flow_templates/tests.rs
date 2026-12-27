@@ -17,7 +17,7 @@ fn record(id: &str, seq: i64) -> InstanceRecord {
         template: "watch".into(),
         version: 1,
         agent_id: "agent_head".into(),
-        expires_at: 1000,
+        expires_at: Some(1000),
         seq,
         params: None,
         next_fire_at_ms: None,
@@ -35,11 +35,12 @@ fn template_restart_applies_snapshot_then_buffered_events_above_its_seq_and_ends
         .flow_template_apply_event(InstanceEvent::Created, &record("present", 1), 10)
         .unwrap();
     let mut newest = record("present", 5);
-    newest.expires_at = 2000;
+    newest.expires_at = Some(2000);
     finish_reconciliation(
         &store,
         Ok(LiveReply {
             instances: vec![record("present", 3)],
+            ..LiveReply::default()
         }),
         vec![
             (InstanceEvent::Ended, record("present", 2)),
@@ -81,6 +82,66 @@ fn template_restart_applies_snapshot_then_buffered_events_above_its_seq_and_ends
             .unwrap()
             .state,
         "live"
+    );
+}
+
+#[test]
+fn template_live_reader_keeps_bad_rows_and_accepts_both_forms_of_no_end() {
+    let (_dir, store) = fixture();
+    for id in ["unreadable", "absent", "no-end"] {
+        store
+            .flow_template_apply_event(InstanceEvent::Created, &record(id, 1), 0)
+            .unwrap();
+    }
+    let unreadable = store.flow_template_instance("unreadable").unwrap().unwrap();
+    let mut broken = serde_json::to_value(record("unreadable", 2)).unwrap();
+    broken["expires_at"] = json!("bad date");
+    let mut no_end = serde_json::to_value(record("no-end", 2)).unwrap();
+    no_end["expires_at"] = Value::Null;
+    let mut missing = serde_json::to_value(record("missing-end", 1)).unwrap();
+    missing.as_object_mut().unwrap().remove("expires_at");
+    let snapshot = serde_json::from_value(json!({"instances": [broken, no_end, missing]})).unwrap();
+    finish_reconciliation(&store, Ok(snapshot), vec![], 10).unwrap();
+
+    assert_eq!(
+        store.flow_template_instance("unreadable").unwrap().unwrap(),
+        unreadable
+    );
+    assert_eq!(
+        store
+            .flow_template_instance("absent")
+            .unwrap()
+            .unwrap()
+            .state,
+        "ended"
+    );
+    for id in ["no-end", "missing-end"] {
+        let row = store.flow_template_instance(id).unwrap().unwrap();
+        assert_eq!(row.record.expires_at, None);
+        assert!(serde_json::to_value(row.record)
+            .unwrap()
+            .get("expires_at")
+            .is_none());
+    }
+    let dated = record("no-end", 3);
+    let snapshot = serde_json::from_value(json!({"instances": [null, {}, dated]})).unwrap();
+    finish_reconciliation(&store, Ok(snapshot), vec![], 11).unwrap();
+    assert_eq!(
+        store
+            .flow_template_instance("missing-end")
+            .unwrap()
+            .unwrap()
+            .state,
+        "live"
+    );
+    assert_eq!(
+        store
+            .flow_template_instance("no-end")
+            .unwrap()
+            .unwrap()
+            .record
+            .expires_at,
+        Some(1000)
     );
 }
 
@@ -335,7 +396,7 @@ async fn template_fire_time_rescheduled_body_advances_stored_schedule() {
     assert!(!expected.fire_is_due);
     let initial = InstanceRecord {
         seq: 1,
-        expires_at: 1_777_597_140_000,
+        expires_at: Some(1_777_597_140_000),
         next_fire_at_ms: Some(Some(1_777_593_660_000)),
         ..expected.clone()
     };
@@ -368,7 +429,7 @@ async fn template_fire_time_rescheduled_body_advances_stored_schedule() {
         .unwrap();
     assert_eq!(row.state, "live");
     assert_eq!(row.record, expected);
-    assert_eq!(row.record.expires_at, 1_777_597_200_000);
+    assert_eq!(row.record.expires_at, Some(1_777_597_200_000));
     let sums =
         include_str!("../../../../test-vectors/basal-template-instance-fire-time-v1/SHA256SUMS");
     assert!(sums.lines().any(|line| line
@@ -851,11 +912,18 @@ async fn template_captured_expiry_body_queues_one_owner_notice_and_ended_queues_
     let fetcher = event_fetcher(Ok(reply_value(&event)));
     let expiry = notice(&event);
     assert_eq!(
-        consume_notice(&store, &fetcher, &expiry, 1, expected.expires_at).await,
+        consume_notice(&store, &fetcher, &expiry, 1, expected.expires_at.unwrap()).await,
         NoticeOutcome::Applied
     );
     assert_eq!(
-        consume_notice(&store, &fetcher, &expiry, 2, expected.expires_at + 1).await,
+        consume_notice(
+            &store,
+            &fetcher,
+            &expiry,
+            2,
+            expected.expires_at.unwrap() + 1
+        )
+        .await,
         NoticeOutcome::Dropped
     );
     assert_eq!(fetcher.calls.lock().unwrap().len(), 1);
@@ -873,7 +941,7 @@ async fn template_captured_expiry_body_queues_one_owner_notice_and_ended_queues_
             &end_fetcher,
             &notice(&ended),
             1,
-            expected.expires_at + 2
+            expected.expires_at.unwrap() + 2
         )
         .await,
         NoticeOutcome::Applied
@@ -918,7 +986,7 @@ fn core_template_instance_ids_preserve_basal_canonical_vectors() {
             template: vector["template"].as_str().unwrap().into(),
             agent_id: vector["agent_id"].as_str().unwrap().into(),
             version: 1,
-            expires_at: 2_000_000_000_000,
+            expires_at: Some(2_000_000_000_000),
             seq: 1,
             params: Some(vector["params"].clone()),
             next_fire_at_ms: None,
@@ -1101,6 +1169,37 @@ impl MethodWire {
 }
 
 const EMPTY_LIVE: &str = r#"{"instances":[]}"#;
+
+#[tokio::test]
+async fn template_live_reader_logs_an_unreadable_flow_only_once() {
+    let (_dir, store) = fixture();
+    let store = Arc::new(store);
+    let good = InstanceRecord {
+        expires_at: None,
+        ..record("readable", 1)
+    };
+    let reply = json!({"instances": [{"flow_id": "unreadable"}, good]}).to_string();
+    let (tracker, wire) = tracker_with(&store, &[("flow.instance.live", &reply)], QUEUE_CAPACITY);
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let _capture = tracing::subscriber::set_default(WarnLog(log.clone()));
+    let mut reconcile_failed = false;
+    tracker.reconcile(&mut reconcile_failed).await;
+    tracker.reconcile(&mut reconcile_failed).await;
+    assert!(!reconcile_failed);
+    assert_eq!(wire.calls("flow.instance.live"), 2);
+    assert!(store.flow_template_instance("readable").unwrap().is_some());
+    assert_eq!(
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter(|line| {
+                line.contains("ignored an unreadable row")
+                    && line.contains("flow_id=\"unreadable\"")
+            })
+            .count(),
+        1
+    );
+}
 
 fn tracker_with(
     store: &Arc<AlfonsoCoreStore>,
@@ -1417,7 +1516,7 @@ async fn template_reconcile_store_failure_keeps_event_consumer_up_and_retries_on
     )
     .unwrap();
     let mut expected = record("retry-flow", 1);
-    expected.expires_at = i64::MAX;
+    expected.expires_at = Some(i64::MAX);
     let snapshot = json!({"instances": [&expected]}).to_string();
     let (tracker, wire) =
         tracker_with(&store, &[("flow.instance.live", &snapshot)], QUEUE_CAPACITY);

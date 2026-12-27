@@ -55,7 +55,8 @@ pub fn counts_as_failure(state: &str, error: Option<&Value>) -> bool {
         // An ended scope stops the turn, not the model: `run.result` gives it as
         // an interruption, while a head read still names the error.
         "error" => !error.is_some_and(|error| {
-            crate::llm_runner_consumer::provider_message::is_scope_end(error)
+            crate::llm_runner_consumer::refusal_rule::spending_placement_run_error(error)
+                || crate::llm_runner_consumer::provider_message::is_scope_end(error)
                 || error["provider_code"]
                     .as_str()
                     .is_some_and(cortexkit_role_llm_runner::errors::is_wait)
@@ -321,6 +322,15 @@ impl RunnerHeadSubscription {
     ) -> Result<(), String> {
         if self.is_window_canary()? {
             return Ok(());
+        }
+        if state == "error"
+            && error
+                .is_some_and(crate::llm_runner_consumer::refusal_rule::spending_placement_run_error)
+        {
+            return self
+                .store
+                .observe_runner_head_spending_refusal(&self.binding, now)
+                .map_err(|error| error.to_string());
         }
         // Auth pauses are nonterminal and belong to the runner. Cancellation and
         // other stopped runs are not evidence that the agent can answer again.

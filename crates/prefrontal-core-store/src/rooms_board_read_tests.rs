@@ -1447,7 +1447,7 @@ fn idle_expiry_reads_no_blocks_or_writer_but_resolves_late_ended_waits() {
         template: "watch".into(),
         version: 1,
         agent_id: "reader-agent".into(),
-        expires_at: 10000,
+        expires_at: Some(10000),
         seq: 1,
         params: None,
         next_fire_at_ms: None,
@@ -1638,7 +1638,7 @@ fn a_lane_can_hold_two_items_waiting_on_one_flow() {
         template: "watch".into(),
         version: 1,
         agent_id: "reader-agent".into(),
-        expires_at: 1000,
+        expires_at: Some(1000),
         seq: 1,
         params: None,
         next_fire_at_ms: None,
@@ -1684,7 +1684,7 @@ fn expiry_preflight_preserves_deadlines_end_markers_and_notices() {
         template: "watch".into(),
         version: 1,
         agent_id: "deadline-agent".into(),
-        expires_at: 1000,
+        expires_at: Some(1000),
         seq: 1,
         params: None,
         next_fire_at_ms: None,
@@ -1727,7 +1727,7 @@ fn expiry_preflight_preserves_deadlines_end_markers_and_notices() {
         })
         .unwrap();
     record.seq = 2;
-    record.expires_at = 2000;
+    record.expires_at = Some(2000);
     store
         .flow_template_apply_event(InstanceEvent::Extended, &record, 1500)
         .unwrap();

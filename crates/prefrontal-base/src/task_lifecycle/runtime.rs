@@ -85,6 +85,11 @@ pub async fn ingest_canonical_event(
         }
 
         if let CanonicalEvent::SessionError { name, message, .. } = &event {
+            if name == crate::llm_runner_consumer::refusal_rule::SPENDING_PLACEMENT_CHANGED {
+                // This control frame does not identify a run. Let the run-finished
+                // status reader settle the right request rather than failing the active one.
+                return Ok(json!({"ok": true}));
+            }
             self.work.spawn_rate_limit_capture(self.work_context().ports, session_id.clone(), name.clone(), message.clone());
         }
         if self.work.worker_session_is_paused(&session_id) {

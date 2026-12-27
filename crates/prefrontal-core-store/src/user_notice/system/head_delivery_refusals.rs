@@ -11,6 +11,28 @@ pub(crate) fn head_delivery_refusals_key(agent: &str) -> String {
     SystemNoticePrefix::HeadDeliveryRefusals.key(agent)
 }
 
+fn spending_key(agent: &str) -> String {
+    format!("{}:spending", head_delivery_refusals_key(agent))
+}
+
+pub(crate) fn spending_refused(conn: &Connection, agent: &str, now: i64) -> rusqlite::Result<()> {
+    let name = agent_name(conn, agent)?;
+    let key = spending_key(agent);
+    if get_by_key_conn(conn, "system", "system", &key)?.is_some_and(|row| row.resolved_at.is_none())
+    {
+        return Ok(());
+    }
+    let content = UserNoticeContent {
+        severity: "attention".into(),
+        key: None,
+        title: format!("{name} waits for a new spending check"),
+        body: Some(format!("The spending approval from before no longer fits this work, so nothing was sent. Write to {name} to go on; the cost is checked again then.")),
+        attachments: None,
+    };
+    reconcile_conn(conn, &key, Some(agent), true, &content, now)?;
+    Ok(())
+}
+
 fn notice_is_due(first_refused_at: i64, now: i64) -> bool {
     now.saturating_sub(first_refused_at) >= REFUSAL_NOTICE_DELAY_MS
 }
@@ -271,6 +293,16 @@ pub(crate) fn refused(
 }
 
 pub(crate) fn landed(conn: &Connection, agent: &str, now: i64) -> rusqlite::Result<()> {
+    let key = spending_key(agent);
+    if let Some(mut row) =
+        get_by_key_conn(conn, "system", "system", &key)?.filter(|r| r.resolved_at.is_none())
+    {
+        row.resolved_at = Some(now);
+        if row.state != "dismissed" {
+            row.state = "resolved".into();
+        }
+        save_conn(conn, &row)?;
+    }
     if conn.query_row("SELECT EXISTS(SELECT 1 FROM runner_head_delivery_refusals WHERE agent_id=?1 AND (host_refused=1 OR account_epoch IS NOT NULL))", [agent], |row| row.get::<_, bool>(0))? {
         return Ok(());
     }

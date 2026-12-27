@@ -317,6 +317,25 @@ impl WorkService {
         {
             self.runner_session_readable(session_id, now);
         }
+        use crate::llm_runner_consumer::refusal_rule::{
+            spending_placement_run_error, SPENDING_PLACEMENT_CHANGED,
+        };
+        if snapshot.state == Some(LlmRunnerLineageRunState::Error)
+            && snapshot
+                .error
+                .as_ref()
+                .is_some_and(spending_placement_run_error)
+        {
+            self.terminalize_session(
+                ports,
+                session_id,
+                TaskTransitionEvent::SessionError,
+                SPENDING_PLACEMENT_CHANGED,
+                None,
+            )
+            .await;
+            return true;
+        }
         if self.runner_outage_for_task(task) {
             return true;
         }

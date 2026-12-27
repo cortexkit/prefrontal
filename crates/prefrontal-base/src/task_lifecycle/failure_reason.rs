@@ -3,6 +3,7 @@
 
 use prefrontal_core::manager::provider_policy::{ProviderPolicyRefusal, PROVIDER_POLICY_REFUSAL};
 
+use crate::llm_runner_consumer::refusal_rule::SPENDING_PLACEMENT_CHANGED;
 use crate::routing_cooldown::{no_route_cause, routing_refusal_summary, ROUTING_LAUNCH_REFUSED};
 use crate::task_lifecycle::work_recovery_items::notice_failure_detail;
 use crate::worker_liveness::{parse_host_rate_limit_text, PROVIDER_QUOTA_EXHAUSTED};
@@ -21,6 +22,10 @@ const FAILURE_SENTENCES: &[(&str, &str)] = &[
     ),
     (ROUTING_LAUNCH_REFUSED, NO_MODEL),
     ("account_selection_final", NO_MODEL),
+    (
+        SPENDING_PLACEMENT_CHANGED,
+        "Its spending approval no longer fits. Start it again to check the current cost.",
+    ),
     ("no_route", NO_MODEL),
     (
         "routing_launch_changed",
@@ -60,6 +65,12 @@ const NO_MODEL: &str = "No model was available for it.";
 const NEVER_STARTED: &str = "It never started, because its first instructions didn't arrive.";
 const RUNNER_UNREACHABLE: &str = "The program that runs it couldn't be reached.";
 const CHECKOUT_FAILED: &str = "Its copy of the project couldn't be prepared.";
+
+pub(super) fn spending_placement_notice(id: &str) -> String {
+    format!(
+        r#"Its earlier spending approval no longer covers this work, so it stopped before the next step, and nothing more was spent. work(action="run", id="{id}") starts it again and checks the current cost."#
+    )
+}
 
 /// The reason of a failure notice without the code in front of it.
 pub(super) struct NoticeReason {

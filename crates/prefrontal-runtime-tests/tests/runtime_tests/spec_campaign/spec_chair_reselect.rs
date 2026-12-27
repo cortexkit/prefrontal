@@ -420,6 +420,31 @@ async fn campaign_account_refusal_on_a_continuation_parks_if_no_login_serves_the
 }
 
 #[tokio::test]
+async fn spending_placement_changed_fails_the_plan_seat_without_reselecting() {
+    let id = "ct_spending_placement_changed";
+    let (rt, recorder) = chair_merge_fixture(id, false);
+    let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+    let first = rt.campaign.prepare_spec_merge_attempt(rt.owned_campaign_ports(), &snapshot).await.unwrap();
+    let refusal: subc_protocol::ErrorBody = serde_json::from_slice(include_bytes!(
+        "../../../../../test-vectors/broca-spending-placement-v1/placement.session.send.reply.json"
+    )).unwrap();
+    rt.campaign.settle_failed_consult_send(rt.owned_campaign_ports(), &first, &first,
+        crate::llm_runner_consumer::LlmRunnerConsumerError::Module {
+            method: crate::llm_runner_consumer::OP_SESSION_SEND.into(),
+            code: refusal.code, message: refusal.message, detail: refusal.detail,
+        }, now_ms()).await;
+    let failed = rt.store.get_llm_attempt(&first.attempt_id).unwrap().unwrap();
+    assert_eq!(failed.state, LlmAttemptState::Failed);
+    assert_eq!(serde_json::from_str::<Value>(failed.error_json.as_deref().unwrap()).unwrap(),
+        json!({"code":"spending_placement_changed"}));
+
+    *recorder.chair_select_result.lock().unwrap() = Some(chair_reselect_answer(CHAIR_SUBSCRIPTION_ROUTE));
+    drive_chair_merge(&rt, id).await;
+    assert_eq!(chair_merge_attempts(&rt, id).len(), 1);
+    assert!(recorder.chair_select_calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn campaign_account_refusal_on_first_send_keeps_the_routing_cause_and_reroutes() {
     let id = "ct_account_refused_at_send";
     let (rt, recorder) = chair_merge_fixture(id, false);

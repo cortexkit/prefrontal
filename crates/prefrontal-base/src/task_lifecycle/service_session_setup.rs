@@ -544,6 +544,15 @@ impl WorkService {
             // so the task would strand `starting` forever (no candidacy, no stall ladder, slot held).
             // Fail the task + abort the bound session.
             Ok(DispatchOutcome::Terminal {
+                error_code: Some(code),
+                ..
+            }) if code == crate::llm_runner_consumer::refusal_rule::SPENDING_PLACEMENT_CHANGED => {
+                InitialPromptOutcome::SendFailure {
+                    code,
+                    message: super::failure_reason::spending_placement_notice(task_id),
+                }
+            }
+            Ok(DispatchOutcome::Terminal {
                 error_code,
                 error_json,
             }) => InitialPromptOutcome::SendFailure {
@@ -1261,6 +1270,9 @@ impl WorkService {
             InitialPromptOutcome::TerminalFailure => None,
         };
         if check_session_refusal
+            && named.as_ref().is_none_or(|(code, _)| {
+                code != crate::llm_runner_consumer::refusal_rule::SPENDING_PLACEMENT_CHANGED
+            })
             && self
                 .handle_session_open_refusal(ports, session_id, provider_id)
                 .await
@@ -1282,6 +1294,12 @@ impl WorkService {
             // The host's terminal effect already records the rejection. Carry its
             // message into the task and wake instead of losing the cause at this boundary.
             let (refusal, detail) = match named {
+                Some((code, _))
+                    if code
+                        == crate::llm_runner_consumer::refusal_rule::SPENDING_PLACEMENT_CHANGED =>
+                {
+                    (Some(code), None)
+                }
                 Some((code, reason)) => (Some(code), Some(reason)),
                 None => (
                     intent()

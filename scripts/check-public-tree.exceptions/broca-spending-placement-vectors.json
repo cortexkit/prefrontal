@@ -1,0 +1,26 @@
+[
+  {
+    "path": "test-vectors/broca-spending-placement-v1/placement.run.result.reply.json",
+    "category": "execution-id",
+    "sha256": "20ae2c1cd7693139f93bc06ae66c169b496274c29a8954a3af028643f1cfae2e",
+    "reason": "Model Runner spending-check replay with synthetic sessions and accounts; the run ID belongs to the recording."
+  },
+  {
+    "path": "test-vectors/broca-spending-placement-v1/placement.session.head.reply.json",
+    "category": "execution-id",
+    "sha256": "8c4353f7682d864b3fe63534a6d7c82610085d398025f35158c82aed55c37c1f",
+    "reason": "Model Runner spending-check replay with synthetic sessions and accounts; the run ID belongs to the recording."
+  },
+  {
+    "path": "test-vectors/broca-spending-placement-v1/placement.session.send_status.reply.json",
+    "category": "execution-id",
+    "sha256": "2488d6e2135a1108e9f67861ee1f5906054af4c7b1967a108ecc8d92db121cad",
+    "reason": "Model Runner spending-check replay with synthetic sessions and accounts; the run ID belongs to the recording."
+  },
+  {
+    "path": "test-vectors/broca-spending-placement-v1/placement.session.subscribe.frames.jsonl",
+    "category": "execution-id",
+    "sha256": "e2c57d5ca4a5a9a86e2d05f5973280c22760bb024ed50afdb08aed9b872b796d",
+    "reason": "Model Runner spending-check replay with synthetic sessions and accounts; the run IDs belong to the recording."
+  }
+]

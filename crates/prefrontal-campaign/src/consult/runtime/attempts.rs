@@ -1759,10 +1759,25 @@ impl CampaignService {
         error: prefrontal_base::llm_runner_consumer::LlmRunnerConsumerError,
         now: i64,
     ) {
+        use prefrontal_base::llm_runner_consumer::refusal_rule::{
+            spending_placement_consumer_error, SPENDING_PLACEMENT_CHANGED,
+        };
         use prefrontal_base::llm_runner_consumer::{
             refusal_rule::session_release_deadline, session_retention::SESSION_RELEASED,
             LlmRunnerConsumerError, OP_SESSION_SEND,
         };
+        if spending_placement_consumer_error(&error) {
+            tracing::warn!(attempt_id = %attempt.attempt_id, ?error, "consult stopped before spending approval could be reused");
+            let failure = json!({"code": SPENDING_PLACEMENT_CHANGED});
+            if ports
+                .store()
+                .fail_llm_attempt_send(&attempt.attempt_id, &failure.to_string(), now)
+                .is_ok()
+            {
+                self.kick_consult(ports.as_ref(), attempt.consult_id.clone());
+            }
+            return;
+        }
         let mut release_retry_exhausted = false;
         if let LlmRunnerConsumerError::Module {
             method,

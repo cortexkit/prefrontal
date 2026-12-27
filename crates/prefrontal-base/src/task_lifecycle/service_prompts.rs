@@ -2755,6 +2755,13 @@ impl WorkService {
                 let terminalized = self
                     .finalize_prompt_delivery_refusal(ports, task_id, claimed_row_version, &code)
                     .await?;
+                if code == crate::llm_runner_consumer::refusal_rule::SPENDING_PLACEMENT_CHANGED {
+                    return Ok(json!({
+                        "ok": false, "code": code,
+                        "error": super::failure_reason::spending_placement_notice(task_id),
+                        "taskState": if terminalized { "error" } else { "unchanged_concurrent" },
+                    }));
+                }
                 let mut reply = json!({
                     "ok": false,
                     "code": "prompt_delivery_refused",
@@ -2791,7 +2798,11 @@ impl WorkService {
             return Ok(false);
         }
         let paused = parse_llm_runner_run_state(&task).run_paused_failure;
-        let reason = if paused.is_some() {
+        let spending_changed =
+            host_code == crate::llm_runner_consumer::refusal_rule::SPENDING_PLACEMENT_CHANGED;
+        let reason = if spending_changed {
+            host_code
+        } else if paused.is_some() {
             "run_paused"
         } else {
             "prompt_delivery_refused"
@@ -2810,7 +2821,7 @@ impl WorkService {
                 &task,
                 TaskTransitionEvent::SessionError,
                 reason,
-                Some(error),
+                (!spending_changed).then_some(error),
                 false,
                 false,
                 false,

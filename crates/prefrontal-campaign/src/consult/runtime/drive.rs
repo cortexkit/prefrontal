@@ -1555,6 +1555,11 @@ impl CampaignService {
                         canonical.push(Some(current));
                         continue;
                     }
+                    if crate::consult::query_items::attempt_error_code(current).as_deref() == Some(prefrontal_base::llm_runner_consumer::refusal_rule::SPENDING_PLACEMENT_CHANGED) {
+                        dropped.push((slot, current));
+                        canonical.push(None);
+                        continue;
+                    }
                     if let Some(refusal) = review_reseat::PreStartSeatRefusal::of(current) {
                         if self
                             .reseat_review_seat(

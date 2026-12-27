@@ -161,6 +161,24 @@ fn assert_mason_send_refusal_kind(
     launch: bool,
     steer: bool,
 ) {
+    assert_mason_send_outcome(
+        label,
+        body,
+        retryable,
+        launch,
+        steer,
+        body["code"].as_str().unwrap(),
+    );
+}
+
+fn assert_mason_send_outcome(
+    label: &str,
+    body: &Value,
+    retryable: bool,
+    launch: bool,
+    steer: bool,
+    terminal_code: &str,
+) {
     let rt = runtime();
     static CASE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let case = CASE.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -212,7 +230,7 @@ fn assert_mason_send_refusal_kind(
             assert_eq!(sends[0], sends[1], "{label}: the resend repeats the refused request");
         } else {
             assert!(
-                matches!(&outcome, DispatchOutcome::Terminal { error_code: Some(code), .. } if code == body["code"].as_str().unwrap()),
+                matches!(&outcome, DispatchOutcome::Terminal { error_code: Some(code), .. } if code == terminal_code),
                 "{label}: {outcome:?}"
             );
             assert!(slot_prompt(&task).is_none(), "{label}: a final refusal is not kept");
@@ -232,6 +250,72 @@ fn assert_mason_send_refusal_kind(
             rt.run_reconcile_tick().await;
             assert_eq!(daemon.sends().len(), 1, "{label}: the refused bytes are never sent again");
         }
+    });
+}
+
+#[test]
+fn spending_placement_changed_ends_the_worker_launch_and_prompt() {
+    let direct: Value = serde_json::from_slice(include_bytes!(
+        "../../../../../test-vectors/broca-spending-placement-v1/placement.session.send.reply.json"
+    ))
+    .unwrap();
+    for (launch, steer) in [(true, false), (false, true)] {
+        assert_mason_send_outcome(
+            "changed spending placement",
+            &direct,
+            false,
+            launch,
+            steer,
+            "spending_placement_changed",
+        );
+    }
+}
+
+#[test]
+fn spending_placement_changed_fails_the_worker_after_a_runner_pause() {
+    let rt = runtime();
+    let daemon = FakeSubcDaemon::for_refused_send_tests("spending-placement-resume");
+    let bytes = include_bytes!(
+        "../../../../../test-vectors/broca-spending-placement-v1/resumed.run.status.reply.json"
+    );
+    let result: Value = serde_json::from_slice(include_bytes!(
+        "../../../../../test-vectors/broca-spending-placement-v1/resumed.run.result.reply.json"
+    ))
+    .unwrap();
+    let run = result["result"]["run_id"].as_str().unwrap();
+    let wire: Value = serde_json::from_slice(bytes).unwrap();
+    daemon.set_prompt_status(wire["result"].clone(), result["result"].clone());
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    executor.block_on(async {
+        connect_refusal_daemon(&rt, &daemon).await;
+        let (id, session) = ("bg_spending_resume", "ses_spending_resume");
+        seed_running_broca_task(&rt, id, session);
+        set_latest_run(&rt, id, run);
+        let mut status = crate::llm_runner_consumer::run_error_cause_tests::status(bytes);
+        status.run_id = Some(run.to_owned());
+        let task = rt.store.get_task(id).unwrap().unwrap();
+        assert!(
+            rt.work
+                .handle_broca_terminal_status(
+                    rt.work_context().ports,
+                    &task,
+                    session,
+                    BROCA_SUBSTRATE_OWNER,
+                    &status,
+                    now_ms()
+                )
+                .await
+        );
+        let failed = rt.store.get_task(id).unwrap().unwrap();
+        assert_eq!(failed.task_state.as_deref(), Some("error"));
+        assert_eq!(
+            failed.terminal_reason.as_deref(),
+            Some("spending_placement_changed")
+        );
+        assert!(daemon.sends().is_empty());
     });
 }
 

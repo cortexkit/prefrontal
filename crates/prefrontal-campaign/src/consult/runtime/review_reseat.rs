@@ -54,6 +54,9 @@ pub(super) fn review_seat(attempt: &LlmAttemptRecord) -> bool {
 }
 
 pub(super) fn send_refusal(error: &LlmRunnerConsumerError) -> Option<PreStartSeatRefusal> {
+    if runner::refusal_rule::spending_placement_consumer_error(error) {
+        return None;
+    }
     let LlmRunnerConsumerError::Module {
         method,
         code,
@@ -123,6 +126,9 @@ fn asks_for_a_resend(error: &Value) -> bool {
 /// session, or when the error was recorded as a rate limit or quota wall.
 pub(super) fn run_refusal(error: Option<&Value>, repeatable: bool) -> Option<PreStartSeatRefusal> {
     if let Some(error) = error {
+        if runner::refusal_rule::spending_placement_run_error(error) {
+            return None;
+        }
         if repeatable && asks_for_a_resend(error) {
             return Some(PreStartSeatRefusal::AskAgain);
         }
@@ -276,6 +282,9 @@ pub(super) fn account_login_refusal(code: &str) -> bool {
 }
 
 pub(super) fn account_send_refusal(error: &LlmRunnerConsumerError) -> Option<Value> {
+    if runner::refusal_rule::spending_placement_consumer_error(error) {
+        return None;
+    }
     let LlmRunnerConsumerError::Module { method, detail, .. } = error else {
         return None;
     };
@@ -316,6 +325,11 @@ pub(crate) fn account_refused_attempt(error_json: Option<&str>) -> bool {
         .get("provider")
         .filter(|provider| provider.is_object())
         .unwrap_or(&error);
+    if error["code"] == runner::refusal_rule::SPENDING_PLACEMENT_CHANGED
+        || runner::refusal_rule::spending_placement_run_error(provider)
+    {
+        return false;
+    }
     !has_account_wait_hint(provider) && account_login_error(provider)
 }
 

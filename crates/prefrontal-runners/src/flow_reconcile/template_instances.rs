@@ -283,7 +283,7 @@ impl FlowReconciler {
                         template: row.package,
                         version,
                         agent_id: agent.into(),
-                        expires_at: row.expires_at_ms,
+                        expires_at: Some(row.expires_at_ms),
                         seq: 0,
                         next_fire_at_ms: Some(reply.next_fire_at_ms),
                         fire_is_due: reply.fire_is_due,

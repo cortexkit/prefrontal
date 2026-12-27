@@ -1512,6 +1512,10 @@ impl CampaignService {
         let recorded_provider_error = provider_error
             .as_ref()
             .filter(|error| !error.is_null() && resume_refusal.is_none());
+        use prefrontal_base::llm_runner_consumer::refusal_rule::{
+            spending_placement_run_error, SPENDING_PLACEMENT_CHANGED,
+        };
+        let spending_changed = recorded_provider_error.is_some_and(spending_placement_run_error);
         // An accepted submit is complete even if the closing step failed. Keep
         // recording the provider outcome, but recover only runs without a submit.
         let run_errored = run_state == Some(LlmRunnerLineageRunState::Error);
@@ -1547,7 +1551,7 @@ impl CampaignService {
                 catalog_hold::CatalogStop::Other => {}
             }
         }
-        let cooldown_signal = if catalog_withdrawn {
+        let cooldown_signal = if catalog_withdrawn || spending_changed {
             None
         } else {
             self.capture_consult_cooldown_sources(
@@ -1560,7 +1564,8 @@ impl CampaignService {
         };
         let cooldown_classified = cooldown_signal.is_some();
         let run_interrupted = run_state == Some(LlmRunnerLineageRunState::Interrupted);
-        if run_interrupted && resume_refusal.is_none() && !has_submitted_reply {
+        if run_interrupted && resume_refusal.is_none() && !has_submitted_reply && !spending_changed
+        {
             match self
                 .continue_interrupted_consult_attempt(
                     ports.as_ref(),
@@ -1867,15 +1872,19 @@ impl CampaignService {
         let mut refusal_evidence = None;
         if let Some(provider_error) = recorded_provider_error {
             let mut error_value = json!({
-                "code": if is_spec_merge {
+                "code": if spending_changed {
+                    SPENDING_PLACEMENT_CHANGED
+                } else if is_spec_merge {
                     provider_error.get("code").and_then(Value::as_str)
                         .or_else(|| provider_error.get("provider_code").and_then(Value::as_str))
                         .unwrap_or_else(|| terminal_provider_error_code(text.as_deref()))
                 } else {
                     terminal_provider_error_code(text.as_deref())
                 },
-                "provider": provider_error,
             });
+            if !spending_changed {
+                error_value["provider"] = provider_error.clone();
+            }
             // A failed run still spent tokens; the row says how many beside the cause.
             if let Some(usage) = usage.as_ref() {
                 error_value["input_tokens"] = json!(usage.input_tokens);
@@ -2069,7 +2078,7 @@ impl CampaignService {
                 now,
             );
         }
-        if run_errored && is_spec_gather && !has_submitted_reply {
+        if run_errored && is_spec_gather && !has_submitted_reply && !spending_changed {
             // A terminal Broca run cannot answer on this send id. The gather driver
             // reads the stored cause and decides whether it can start a fresh run.
             let settled = attempt_write_applied(
@@ -2096,7 +2105,9 @@ impl CampaignService {
         // a provider's retry-after date delays the next request, not this failure.
         // Other phases keep their own missing-reply recovery, including Classify's
         // conservative default.
-        if run_errored && (is_spec_merge || billing_exhausted_at_synthesis) && !has_submitted_reply
+        if run_errored
+            && (is_spec_merge || billing_exhausted_at_synthesis || spending_changed)
+            && !has_submitted_reply
         {
             if !attempt_write_applied(
                 &attempt.attempt_id,

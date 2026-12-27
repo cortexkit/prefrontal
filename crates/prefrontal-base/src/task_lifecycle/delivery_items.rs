@@ -721,6 +721,12 @@ pub(super) fn build_notify_payload_with_state(
         }
         None => crate::delivery::worker_completion_header(&task.background_task_id, verb, &reason),
     };
+    if terminal_reason == crate::llm_runner_consumer::refusal_rule::SPENDING_PLACEMENT_CHANGED {
+        body.push('\n');
+        body.push_str(&super::failure_reason::spending_placement_notice(
+            &task.background_task_id,
+        ));
+    }
     if !routing_blockers.is_empty() {
         body.push('\n');
         body.push_str(&routing_blockers);

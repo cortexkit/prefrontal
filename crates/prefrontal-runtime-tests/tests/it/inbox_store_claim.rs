@@ -868,7 +868,7 @@ fn claim_blocks_survive_reopen_and_clear_only_on_their_own_conditions() {
                 );
                 req.now_ms = retry_at_ms;
             }
-            ReturnCause::Unblocked => unreachable!(),
+            ReturnCause::Unblocked | ReturnCause::SpendingPlacementChanged => unreachable!(),
         }
         assert!(matches!(
             f.store.inbox_claim(&req).unwrap(),

@@ -130,6 +130,8 @@ pub enum BytesReply {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum ReturnCause {
     Unblocked,
+    /// Do not send the person's words again; notices can ride a later send.
+    SpendingPlacementChanged,
     Busy {
         boot_id: String,
         activity_seq: i64,
@@ -368,6 +370,23 @@ pub(super) fn unsent(
     if replaced {
         return retire(tx, item, "replaced", now);
     }
+    if matches!(cause, ReturnCause::SpendingPlacementChanged) {
+        let person = super::runner_delivery::carries_person_words(&item.family);
+        tx.execute(
+            "INSERT OR REPLACE INTO inbox_target_refusal(item_id,code,reason,permanent,created_at_ms)
+             VALUES(?1,'spending_placement_changed','spending_placement_changed',?2,?3)",
+            params![item.item_id, person, now],
+        )?;
+        if person {
+            return retire_quietly(tx, item, "undeliverable", now);
+        }
+        // A refused notice must not start another head turn by itself, even after restart.
+        tx.execute(
+            "UPDATE inbox_item SET attention='ride',notice_json=json_set(notice_json,'$.attention','ride')
+             WHERE item_id=?1 AND attention='wake'",
+            [&item.item_id],
+        )?;
+    }
     tx.execute(
         "UPDATE inbox_item SET state='pending', attempt_id=NULL WHERE item_id=?1",
         [&item.item_id],
@@ -376,7 +395,7 @@ pub(super) fn unsent(
         fold::finish(tx, item, attempt, "free", now)?;
     }
     match cause {
-        ReturnCause::Unblocked => {
+        ReturnCause::Unblocked | ReturnCause::SpendingPlacementChanged => {
             tx.execute(
                 "DELETE FROM inbox_claim_block WHERE item_id=?1",
                 [&item.item_id],

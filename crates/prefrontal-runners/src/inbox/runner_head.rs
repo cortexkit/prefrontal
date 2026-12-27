@@ -32,6 +32,9 @@ use crate::llm_runner_consumer::refusal_rule::{
     prewrite_run_refusal, retryable_refusal_code, send_id_spent, send_retracted,
     unusable_model_code, wait_refusal_code,
 };
+use crate::llm_runner_consumer::refusal_rule::{
+    spending_placement_run_error, spending_placement_send_refusal,
+};
 use crate::scope_owner::upgrade_readiness::{self, current_readiness_owner, is_upgrade_refusal};
 use crate::upgrade_readiness::ReadinessOwner;
 
@@ -439,6 +442,9 @@ fn failed_run_refusal(status: &Value) -> Option<ErrorBody> {
         || !status["delivered"].is_null()
     {
         return None;
+    }
+    if spending_placement_run_error(error) {
+        return admission_run_refusal(error);
     }
     if let Some(refusal) = prewrite_run_refusal(error) {
         return Some(refusal);
@@ -1668,7 +1674,8 @@ impl RunnerHeadAdapter {
             .await
             .ok()??;
         admission_run_refusal(&run["error"]).filter(|body| {
-            account_wait_code(&body.code)
+            spending_placement_send_refusal(&body.code, body.detail.as_ref())
+                || account_wait_code(&body.code)
                 || unusable_model_code(&body.code)
                 || body
                     .detail
@@ -1685,6 +1692,10 @@ impl RunnerHeadAdapter {
         refusal: ErrorBody,
         now: i64,
     ) -> Result<(), prefrontal_core_store::CoreStoreError> {
+        if spending_placement_send_refusal(&refusal.code, refusal.detail.as_ref()) {
+            self.store.inbox_runner_head_spending_refusal(id, now)?;
+            return Ok(());
+        }
         let reply = Err(refusal);
         let Some(body) = final_refusal(&reply) else {
             return self.record_retry_refusal(id, &reply, None, now).map(|_| ());
@@ -1708,7 +1719,9 @@ impl RunnerHeadAdapter {
         refusal: &ErrorBody,
         now: i64,
     ) -> Result<(), prefrontal_core_store::CoreStoreError> {
-        if unusable_model_code(&refusal.code) {
+        if spending_placement_send_refusal(&refusal.code, refusal.detail.as_ref())
+            || unusable_model_code(&refusal.code)
+        {
             return self.record_unstarted_refusal(id, refusal.clone(), now);
         }
         let reason = format!(
@@ -2519,6 +2532,20 @@ impl RunnerHeadAdapter {
                     tracing::error!(attempt_id = id, %error, "runner head queued currentness unavailable");
                     return;
                 }
+            }
+        }
+        if let Err(body) = &reply {
+            if spending_placement_send_refusal(&body.code, body.detail.as_ref()) {
+                tracing::warn!(
+                    attempt_id = id,
+                    agent_id,
+                    ?body,
+                    "runner head send stopped before spending approval could be reused"
+                );
+                if let Err(error) = self.store.inbox_runner_head_spending_refusal(id, now) {
+                    tracing::error!(attempt_id = id, %error, "runner head spending refusal could not be recorded");
+                }
+                return;
             }
         }
         let receipt = reply.as_ref().ok().and_then(delivery_receipt);

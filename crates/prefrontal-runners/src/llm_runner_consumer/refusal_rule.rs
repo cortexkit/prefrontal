@@ -19,6 +19,23 @@
 use serde_json::Value;
 use subc_protocol::ErrorBody;
 
+pub const SPENDING_PLACEMENT_CHANGED: &str = "spending_placement_changed";
+
+pub fn spending_placement_send_refusal(code: &str, detail: Option<&Value>) -> bool {
+    code == "account_selection_final"
+        && detail.is_some_and(|detail| detail["cause"] == SPENDING_PLACEMENT_CHANGED)
+}
+
+pub fn spending_placement_run_error(error: &Value) -> bool {
+    error["provider_code"] == "account_selection_final"
+        && error["cause"] == SPENDING_PLACEMENT_CHANGED
+}
+
+pub fn spending_placement_consumer_error(error: &super::LlmRunnerConsumerError) -> bool {
+    matches!(error, super::LlmRunnerConsumerError::Module { method, code, detail, .. }
+        if method == super::OP_SESSION_SEND && spending_placement_send_refusal(code, detail.as_ref()))
+}
+
 /// A retracted send never starts, so its items can be delivered by a new send.
 pub(crate) fn send_retracted(code: &str) -> bool {
     code == cortexkit_role_llm_runner::errors::SEND_RETRACTED
@@ -33,6 +50,11 @@ pub fn send_id_spent(code: &str) -> bool {
 
 /// Evidence from a refusal, not from the existence or terminal state of a run.
 pub fn prewrite_refusal(code: &str, message: &str, detail: Option<&Value>) -> bool {
+    if spending_placement_send_refusal(code, detail) {
+        // The spending refusal settles separately. It must not enter the path
+        // that returns a send for retry, whatever diagnostic text it carries.
+        return false;
+    }
     fn no_write_text(message: &str) -> bool {
         let message = message.to_ascii_lowercase();
         [

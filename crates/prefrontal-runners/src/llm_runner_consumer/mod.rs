@@ -5182,33 +5182,6 @@ fn map_run_finished_unit(
     }
 }
 
-fn provider_error_event(session_id: &str, error: &Value) -> CanonicalEvent {
-    let name = error
-        .get("provider_code")
-        .or_else(|| error.get("providerCode"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .or_else(|| error.get("class").and_then(Value::as_str))
-        .unwrap_or("LlmRunnerProviderError")
-        .to_string();
-    let message = error
-        .get("message")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .unwrap_or_else(|| {
-            if error.is_null() {
-                "Broca reported an error".to_string()
-            } else {
-                error.to_string()
-            }
-        });
-    CanonicalEvent::SessionError {
-        session_id: session_id.to_string(),
-        name,
-        message,
-    }
-}
-
 pub use crate::harness_attach::LlmRunnerLineageRunState;
 pub use crate::runner_bind_identity::{
     bind_identity, tool_route_harness, unwrap_broca_session, worker_bind_identity,
@@ -7242,20 +7215,6 @@ pub struct SendRefusal {
 /// a steer that lost its pin, or carried a stale one after a revival switched keys,
 /// reads as that and not as a generic malformed send.
 pub const STEER_AUTH_REFUSED: &str = "steer_auth_refused";
-
-/// The reason recorded for a `session.send` Broca refused under its own code.
-pub fn send_refusal_reason(body: &subc_protocol::ErrorBody) -> String {
-    let auth_field = body
-        .detail
-        .as_ref()
-        .and_then(|detail| detail.get("field"))
-        .and_then(Value::as_str)
-        == Some("auth");
-    if body.code == "invalid_params" && auth_field {
-        return format!("{STEER_AUTH_REFUSED}: {}", body.message);
-    }
-    format!("{}: {}", body.code, body.message)
-}
 
 fn record_send_refusal(state: &mut LlmRunnerRunState, send_id: &str, reason: String) {
     state.last_send_refusal = Some(SendRefusal {
@@ -10955,6 +10914,24 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                         }
                         self.update_run_state(&task.background_task_id, state)?;
                         if refused_send::terminal_send_refusal(&body, refused_retry.as_ref()) {
+                            if refusal_rule::spending_placement_send_refusal(
+                                &body.code,
+                                body.detail.as_ref(),
+                            ) {
+                                tracing::warn!(
+                                    ?body,
+                                    "worker send stopped before spending approval could be reused"
+                                );
+                                return Ok((
+                                    DispatchOutcome::Terminal {
+                                        error_code: Some(
+                                            refusal_rule::SPENDING_PLACEMENT_CHANGED.to_owned(),
+                                        ),
+                                        error_json: None,
+                                    },
+                                    None,
+                                ));
+                            }
                             return Ok((
                                 DispatchOutcome::Terminal {
                                     error_code: Some(body.code),
@@ -11246,6 +11223,9 @@ mod output_cut;
 #[cfg(any(test, feature = "test-support"))]
 pub mod reader_0854_tests;
 pub mod refusal_rule;
+mod refusal_words;
+use refusal_words::provider_error_event;
+pub use refusal_words::send_refusal_reason;
 mod refused_continuation;
 pub mod refused_send;
 #[cfg(any(test, feature = "test-support"))]

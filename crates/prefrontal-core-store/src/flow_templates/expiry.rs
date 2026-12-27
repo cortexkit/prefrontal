@@ -67,7 +67,7 @@ impl Notice {
         let filed = tx
             .prepare_cached(
                 "UPDATE flow_template_instance SET expiry_notified=1,expiry_notice_seq=seq
-            WHERE flow_id=?1 AND seq=?2 AND state='expired' AND expiry_notified=0
+            WHERE flow_id=?1 AND seq=?2 AND state='expired' AND expires_at IS NOT NULL AND expiry_notified=0
               AND EXISTS(SELECT 1 FROM agent WHERE agent_id=?3 AND terminal_reason IS NULL)",
             )?
             .execute(params![flow, seq, self.agent])?;
@@ -108,10 +108,12 @@ macro_rules! candidates {
        params_json,next_fire_at_ms,fire_is_due,due,ended,marked,notice,
        EXISTS(SELECT 1 FROM flow_delivery_evidence e WHERE e.agent=agent_id AND e.flow=flow_id)
     FROM (
-      SELECT t.*, t.rowid AS retained_order, t.state='live' AND t.expires_at<=?1 AS due,
+       SELECT t.*, t.rowid AS retained_order,
+        t.state='live' AND t.expires_at IS NOT NULL AND t.expires_at<=?1 AS due,
        t.state IN ('ended','expired') AS ended,
         t.end_marked AS marked,
-       t.expiry_notified=0 AND (t.state='expired' OR (t.state='live' AND t.expires_at<=?1))
+        t.expiry_notified=0 AND t.expires_at IS NOT NULL
+          AND (t.state='expired' OR (t.state='live' AND t.expires_at<=?1))
          AND EXISTS(SELECT 1 FROM agent a WHERE a.agent_id=t.agent_id AND a.terminal_reason IS NULL) AS notice
        FROM flow_template_instance t ", $index, "
       WHERE ", $filter, ") WHERE due OR ended IS NOT marked OR notice ORDER BY retained_order")
@@ -225,6 +227,55 @@ impl AlfonsoCoreStore {
 mod perf_tests {
     use super::*;
     use rusqlite::StatementStatus;
+
+    #[test]
+    fn migration_938_preserves_dated_rows_and_keeps_undated_live_rows_out_of_repair() {
+        let conn = crate::baseline::test_connection();
+        conn.execute_batch(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<2000)
+             INSERT INTO flow_template_instance(rowid,flow_id,template,version,agent_id,expires_at,seq,state)
+             SELECT i,'old-'||i,'watch',1,'agent',10000+i,i,'live' FROM n;",
+        ).unwrap();
+        let started = std::time::Instant::now();
+        conn.execute_batch(concat!(
+            "BEGIN;",
+            include_str!("../../migrations/938_flow_template_instance_optional_expiry.sql"),
+            "COMMIT;"
+        ))
+        .unwrap();
+        eprintln!("migration 938 on 2,000 rows: {:?}", started.elapsed());
+        let retained: (i64,i64) = conn.query_row(
+            "SELECT count(*),sum(flow_id='old-'||rowid AND expires_at=10000+rowid AND seq=rowid) FROM flow_template_instance",
+            [], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).unwrap();
+        assert_eq!(retained, (2000, 2000));
+
+        conn.execute_batch(
+            "INSERT INTO flow_template_instance(flow_id,template,version,agent_id,expires_at,seq,state)
+             VALUES ('undated','watch',1,'agent',NULL,0,'live');",
+        ).unwrap();
+        let repair_ids = || {
+            conn.prepare(EXPIRY_CANDIDATES)
+                .unwrap()
+                .query_map([10001], |row| row.get::<_, String>(0))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+        };
+        assert_eq!(repair_ids(), ["old-1"]);
+        conn.execute(
+            "UPDATE flow_template_instance SET expires_at=10001 WHERE flow_id='undated'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(repair_ids(), ["old-1", "undated"]);
+        conn.execute(
+            "UPDATE flow_template_instance SET expires_at=NULL WHERE flow_id='undated'",
+            [],
+        )
+        .unwrap();
+        assert_eq!(repair_ids(), ["old-1"]);
+    }
 
     #[test]
     fn expiry_index_keeps_due_mismatched_and_unnotified_templates() {

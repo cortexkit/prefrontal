@@ -66,6 +66,7 @@ pub(crate) fn capability_declarations(projects_registry_enabled: bool) -> Capabi
             prefrontal_core_module::flow_wait_resolve::CAPABILITY.to_string(),
             "flow-room-post/v1".to_string(),
             "flow-notice/v1".to_string(),
+            "flow-instances-without-end/v1".to_string(),
             "flow-owner-notice/v1".to_string(),
             prefrontal_core_module::flow_owner_notice::UNDECIDED_CAPABILITY.to_string(),
             prefrontal_core_module::flow_owner_cards::CAPABILITY.to_string(),

@@ -17,7 +17,8 @@ pub struct InstanceRecord {
     pub template: String,
     pub version: i64,
     pub agent_id: String,
-    pub expires_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
     pub seq: i64,
     /// Missing preserves the retained schedule; null explicitly clears it.
     #[serde(
@@ -100,14 +101,19 @@ pub(crate) fn lookup(conn: &Connection, id: &str) -> rusqlite::Result<Option<Ins
     conn.query_row("SELECT flow_id,template,version,agent_id,expires_at,seq,state,expiry_notified,params_json,next_fire_at_ms,fire_is_due FROM flow_template_instance WHERE flow_id=?1", [id], read_row).optional()
 }
 
-fn validate(r: &InstanceRecord) -> rusqlite::Result<()> {
-    if r.flow_id.is_empty()
-        || r.template.is_empty()
-        || r.agent_id.is_empty()
-        || r.version <= 0
-        || r.seq < 0
-        || r.expires_at < 0
-    {
+impl InstanceRecord {
+    pub fn is_valid(&self) -> bool {
+        !self.flow_id.is_empty()
+            && !self.template.is_empty()
+            && !self.agent_id.is_empty()
+            && self.version > 0
+            && self.seq >= 0
+            && self.expires_at.is_none_or(|end| end >= 0)
+    }
+}
+
+fn validate(event: InstanceEvent, r: &InstanceRecord) -> rusqlite::Result<()> {
+    if !r.is_valid() || (event == InstanceEvent::Expired && r.expires_at.is_none()) {
         return Err(rusqlite::Error::InvalidQuery);
     }
     Ok(())
@@ -138,7 +144,8 @@ fn apply(
         params_json=coalesce(excluded.params_json,params_json),
         next_fire_at_ms=CASE WHEN ?11 THEN excluded.next_fire_at_ms ELSE next_fire_at_ms END,
         fire_is_due=excluded.fire_is_due,
-        expiry_notified=CASE WHEN ?9 OR excluded.expires_at>expires_at THEN 0 ELSE expiry_notified END
+        expiry_notified=CASE WHEN ?9 OR excluded.expires_at>expires_at
+          OR (excluded.expires_at IS NULL) != (expires_at IS NULL) THEN 0 ELSE expiry_notified END
         WHERE excluded.seq>flow_template_instance.seq")?.execute(
         params![r.flow_id,r.template,r.version,r.agent_id,r.expires_at,r.seq,event.state(),input.params_json,event == InstanceEvent::Created,r.next_fire_at_ms.flatten(),r.next_fire_at_ms.is_some(),r.fire_is_due])?;
     if changed == 0 {
@@ -163,6 +170,14 @@ type LifecycleEvent = (InstanceEvent, InstanceRecord);
 
 const RECONCILE_CHUNK: usize = 32;
 
+pub struct InstanceSnapshot<'a> {
+    pub instances: &'a [InstanceRecord],
+    /// Two ways a bad row can prevent absence from proving that a flow ended:
+    /// a known ID protects that flow, and an unknown ID could be any omitted flow.
+    pub unreadable_ids: &'a [String],
+    pub has_unidentified_row: bool,
+}
+
 enum ReconcileChange<'a> {
     End {
         id: String,
@@ -183,34 +198,41 @@ struct ReconcileChanges<'a> {
 impl<'a> ReconcileChanges<'a> {
     fn load(
         conn: &Connection,
-        instances: Option<&'a [InstanceRecord]>,
+        snapshot: Option<InstanceSnapshot<'a>>,
         buffered: &'a [LifecycleEvent],
         now: i64,
     ) -> rusqlite::Result<Self> {
         let mut changes = Self::default();
         let mut planned = HashMap::new();
-        if let Some(instances) = instances {
-            let live: HashSet<_> = instances.iter().map(|r| r.flow_id.as_str()).collect();
-            let mut present = conn.prepare(
-                "SELECT flow_id,seq FROM flow_template_instance WHERE state IS NOT 'ended'",
-            )?;
-            for row in present.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))? {
-                let (id, seq) = row?;
-                if !live.contains(id.as_str()) {
-                    changes.ordered.push(ReconcileChange::End { id, seq });
+        if let Some(snapshot) = snapshot {
+            if !snapshot.has_unidentified_row {
+                let live: HashSet<_> = snapshot
+                    .instances
+                    .iter()
+                    .map(|r| r.flow_id.as_str())
+                    .chain(snapshot.unreadable_ids.iter().map(String::as_str))
+                    .collect();
+                let mut present = conn.prepare(
+                    "SELECT flow_id,seq FROM flow_template_instance WHERE state IS NOT 'ended'",
+                )?;
+                for row in present.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get(1)?)))? {
+                    let (id, seq) = row?;
+                    if !live.contains(id.as_str()) {
+                        changes.ordered.push(ReconcileChange::End { id, seq });
+                    }
                 }
             }
             let mut inspect = conn.prepare(
                 "SELECT seq, params_json, fire_is_due, next_fire_at_ms,
-                    state IS NOT 'live' AND expires_at>?2
+                    state IS NOT 'live' AND (expires_at IS NULL OR expires_at>?2)
                  FROM flow_template_instance WHERE flow_id=?1",
             )?;
-            for r in instances {
+            for r in snapshot.instances {
                 // A repeated ID can depend on an earlier record in this snapshot.
                 // Keep those records in input order and re-check them on the writer.
                 if let Some(seq) = planned.get_mut(r.flow_id.as_str()) {
                     if r.seq != *seq {
-                        validate(r)?;
+                        validate(InstanceEvent::Extended, r)?;
                     }
                     if r.seq >= *seq {
                         changes.ordered.push(ReconcileChange::Snapshot {
@@ -242,7 +264,7 @@ impl<'a> ReconcileChanges<'a> {
                             || restore
                     }
                     _ => {
-                        validate(r)?;
+                        validate(InstanceEvent::Extended, r)?;
                         advance
                     }
                 };
@@ -255,7 +277,7 @@ impl<'a> ReconcileChanges<'a> {
             }
         }
         for (event, r) in buffered {
-            validate(r)?;
+            validate(*event, r)?;
             let seq = match planned.get(r.flow_id.as_str()) {
                 Some(&seq) => Some(seq),
                 None => retained_seq(conn, &r.flow_id)?,
@@ -288,10 +310,10 @@ fn apply_snapshot(
         "UPDATE flow_template_instance SET
          params_json=coalesce(?3,params_json), fire_is_due=?4,
          next_fire_at_ms=CASE WHEN ?5 THEN ?6 ELSE next_fire_at_ms END,
-         state=CASE WHEN expires_at>?7 THEN 'live' ELSE state END
+         state=CASE WHEN expires_at IS NULL OR expires_at>?7 THEN 'live' ELSE state END
          WHERE flow_id=?1 AND seq=?2 AND ((?3 IS NOT NULL AND params_json IS NOT ?3)
          OR fire_is_due IS NOT ?4 OR (?5 AND next_fire_at_ms IS NOT ?6)
-         OR (state IS NOT 'live' AND expires_at>?7))",
+          OR (state IS NOT 'live' AND (expires_at IS NULL OR expires_at>?7)))",
     )?
     .execute(params![
         r.flow_id,
@@ -318,7 +340,7 @@ impl AlfonsoCoreStore {
         let input = PreparedRecord::new(record);
         let _lifecycle = self.flow_template_lifecycle_gate.lock().unwrap();
         let applied = self.with_conn(|c| {
-            validate(record)?;
+            validate(event, record)?;
             let tx = crate::board_generations::transaction(c)?;
             let applied = apply(&tx, event, &input)?;
             if applied {
@@ -349,18 +371,35 @@ impl AlfonsoCoreStore {
         buffered: &[(InstanceEvent, InstanceRecord)],
         now: i64,
     ) -> Result<(), CoreStoreError> {
-        self.reconcile_with_chunk_hook(instances, buffered, now, || {})
+        self.flow_template_reconcile_snapshot(
+            instances.map(|instances| InstanceSnapshot {
+                instances,
+                unreadable_ids: &[],
+                has_unidentified_row: false,
+            }),
+            buffered,
+            now,
+        )
+    }
+
+    pub fn flow_template_reconcile_snapshot(
+        &self,
+        snapshot: Option<InstanceSnapshot<'_>>,
+        buffered: &[LifecycleEvent],
+        now: i64,
+    ) -> Result<(), CoreStoreError> {
+        self.reconcile_with_chunk_hook(snapshot, buffered, now, || {})
     }
 
     fn reconcile_with_chunk_hook(
         &self,
-        instances: Option<&[InstanceRecord]>,
+        snapshot: Option<InstanceSnapshot<'_>>,
         buffered: &[LifecycleEvent],
         now: i64,
         after_chunk: impl FnMut(),
     ) -> Result<(), CoreStoreError> {
         let _lifecycle = self.flow_template_lifecycle_gate.lock().unwrap();
-        let changes = self.with_read(|c| ReconcileChanges::load(c, instances, buffered, now))?;
+        let changes = self.with_read(|c| ReconcileChanges::load(c, snapshot, buffered, now))?;
         self.write_template_reconcile(changes, now, after_chunk)?;
         self.repair_template_expiry(now)?;
         Ok(())

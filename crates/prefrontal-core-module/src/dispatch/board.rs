@@ -1297,7 +1297,7 @@ mod tests {
                         template: "remind-at".into(),
                         version: 1,
                         agent_id: agent.clone(),
-                        expires_at: now + 30 * 86_400_000,
+                        expires_at: Some(now + 30 * 86_400_000),
                         seq: 1,
                         params: None,
                         next_fire_at_ms: Some(Some(now + offset)),

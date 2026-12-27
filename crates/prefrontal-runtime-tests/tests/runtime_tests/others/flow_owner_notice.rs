@@ -647,7 +647,7 @@ fn owner_notice_for_a_template_instance_reaches_the_instance_owner() {
         template: "watch".into(),
         version: 1,
         agent_id: "ag_other".into(),
-        expires_at: 1_000_000,
+        expires_at: Some(1_000_000),
         seq: 1,
         params: None,
         next_fire_at_ms: None,
