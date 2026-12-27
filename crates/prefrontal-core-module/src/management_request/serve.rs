@@ -27,6 +27,9 @@ pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
         AgentChatSwitches => heap_future(|| app_operation::chat_switches(request)).await,
         AgentSleep => heap_future(|| app_operation::sleep(request)).await,
         AgentPersonWrote => heap_future(|| app_operation::person_wrote(request)).await,
+        CommandsDescribe | CommandsPreview | CommandsRun => {
+            heap_future(|| app_operation::chat_commands::serve(request, op)).await
+        }
         WorkerControl | WorkerControlState => {
             heap_future(|| app_operation::worker_control(request)).await
         }

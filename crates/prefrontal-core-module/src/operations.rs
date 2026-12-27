@@ -200,6 +200,7 @@ mod ask;
 mod athena;
 mod awaited_work;
 mod board;
+mod commands;
 mod fleet;
 mod import;
 mod manager;
@@ -462,6 +463,9 @@ operations! {
     AgentChatSwitches => agent::AGENT_CHAT_SWITCHES,
     AgentSleep => agent::AGENT_SLEEP,
     AgentPersonWrote => agent::AGENT_PERSON_WROTE,
+    CommandsDescribe => commands::DESCRIBE,
+    CommandsPreview => commands::PREVIEW,
+    CommandsRun => commands::RUN,
     SessionDescribe => session::SESSION_DESCRIBE,
     WorkerControl => worker::WORKER_CONTROL,
     WorkerControlState => worker::WORKER_CONTROL_STATE,

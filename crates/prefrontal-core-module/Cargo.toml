@@ -120,6 +120,7 @@ cortexkit-role-tool-provider = { workspace = true }
 cortexkit-role-tool-display = { workspace = true }
 cortexkit-role-llm-runner = { workspace = true }
 cortexkit-role-compaction = { workspace = true }
+cortexkit-role-user-commands = "=0.1.8"
 cortexkit-role-step-transform-provider = { workspace = true }
 # The routing/v1 contract: core declares its routing consumers in its manifest's
 # role_declarations slot with this crate's typed, validated ConsumerDeclarations.

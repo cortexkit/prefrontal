@@ -86,6 +86,7 @@ pub(crate) fn capability_declarations(projects_registry_enabled: bool) -> Capabi
             // agent.person_wrote ends a Fonso's Sleep when the person writes to
             // its chat. Chat Views calls it instead of dnd.clear.
             "person-wrote/v1".to_string(),
+            cortexkit_role_user_commands::PROVIDES.to_string(),
         ]
         .into_iter()
         .chain(prefrontal_core_module::catalog_generation::CONSUMER_CAPABILITIES.map(str::to_owned))

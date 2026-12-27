@@ -1,6 +1,67 @@
 use super::*;
 
 impl ManagerRuntime {
+    pub async fn stop_runner_head_session(
+        &self,
+        agent: &str,
+        runner: &str,
+        harness: &str,
+        session: &str,
+        params: cortexkit_role_llm_runner::stop_all::StopAllRequest,
+    ) -> Result<cortexkit_role_llm_runner::stop_all::StopAllReply, CallError> {
+        let binding = self
+            .store
+            .runner_head_route(agent)
+            .map_err(|error| CallError::NotSent(error.into()))?
+            .filter(|binding| {
+                binding.runner_module == runner
+                    && binding.harness == harness
+                    && binding.native_session == session
+            })
+            .ok_or_else(|| {
+                CallError::Module(refuse(
+                    "runner_head_residence_changed",
+                    "The agent's current chat changed.",
+                ))
+            })?;
+        let not_sent = |error: ErrorBody| CallError::NotSent(error.message.into());
+        let (port, _) = self
+            .runner_head_port(
+                agent,
+                harness,
+                session,
+                Path::new(&binding.project_root),
+                runner,
+            )
+            .await
+            .map_err(not_sent)?;
+        let options = CallOptions {
+            timeout: Duration::from_secs(20),
+            ..Default::default()
+        };
+        let method = "session.stop_all";
+        let handle = port
+            .open_with_options(method, options.clone())
+            .await
+            .map_err(not_sent)?;
+        let body = crate::message_marks::wire_body(
+            method,
+            serde_json::to_value(params).expect("stop request serializes"),
+        )
+        .map_err(|error| CallError::NotSent(error.into()))?;
+        let reply = port
+            .consumer
+            .request(&handle, body, options)
+            .await
+            .inspect_err(|error| {
+                if !matches!(error, CallError::Module(_)) {
+                    port.forget_connection();
+                }
+            })?;
+        cortexkit_role_llm_runner::wire::read_reply(&reply)
+            .map_err(|error| CallError::OutcomeUnknown(error.to_string().into()))
+    }
+
     pub(super) async fn runner_head_port_for_scope(
         &self,
         head_scope: HeadScope,

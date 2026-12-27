@@ -51,6 +51,8 @@ pub struct FakeDaemonState {
     /// Every `session.send` params object, in arrival order. Each send is answered
     /// `active` with the run `run-<send_id>`.
     pub sends: Vec<Value>,
+    pub stop_all_calls: Vec<Value>,
+    pub stop_all_replies: VecDeque<Option<(FrameType, Value)>>,
     pub refreshes: Vec<Value>,
     refetch_fixture: Option<(Value, Value)>,
     /// A module that offers these tools as `tool-provider/v1` in every preset.
@@ -608,6 +610,33 @@ async fn serve_connection(
                             .unwrap(),
                         );
                     });
+                    continue;
+                }
+                if body["method"] == "session.stop_all" {
+                    let reply = {
+                        let mut state = egress.state.lock().unwrap();
+                        state.stop_all_calls.push(body["params"].clone());
+                        state
+                            .stop_all_replies
+                            .pop_front()
+                            .expect("script a stop_all answer")
+                    };
+                    if let Some((ty, reply)) = reply {
+                        egress.push(
+                            Frame::build_with_version(
+                                header.ver,
+                                ty,
+                                header.flags,
+                                header.channel,
+                                header.epoch,
+                                header.corr,
+                                serde_json::to_vec(&reply).unwrap(),
+                            )
+                            .unwrap(),
+                        );
+                    } else {
+                        egress.close_connection();
+                    }
                     continue;
                 }
                 if body.get("method").and_then(Value::as_str) == Some("session.send") {

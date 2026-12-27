@@ -8,6 +8,8 @@ pub(super) mod agent_configuration_app;
 mod agent_person_wrote;
 #[path = "../agent_sleep.rs"]
 mod agent_sleep;
+#[path = "../chat_commands/mod.rs"]
+pub(super) mod chat_commands;
 #[path = "../chat_hosts.rs"]
 pub(crate) mod chat_hosts;
 #[path = "../chat_switches.rs"]

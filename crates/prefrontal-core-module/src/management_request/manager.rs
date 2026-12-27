@@ -318,6 +318,9 @@ pub(crate) async fn serve(
         | AgentChatSwitches
         | AgentSleep
         | AgentPersonWrote
+        | CommandsDescribe
+        | CommandsPreview
+        | CommandsRun
         | SessionDescribe
         | WorkerControl
         | WorkerControlState

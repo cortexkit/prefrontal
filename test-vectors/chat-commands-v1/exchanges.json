@@ -1,0 +1,1117 @@
+{
+  "describe": {
+    "frame": "response",
+    "reply": {
+      "commands": [
+        {
+          "args": [],
+          "effects": [
+            "ends"
+          ],
+          "id": "stop_everything",
+          "run": {},
+          "subject": "session",
+          "summary": "Ends the reply and stops what this chat started: workers, sidekicks, reviews, campaigns and running commands.",
+          "title": "Stop everything"
+        },
+        {
+          "args": [
+            {
+              "default": "until_off",
+              "key": "until",
+              "kind": "choice",
+              "label": "How long",
+              "options": [
+                {
+                  "label": "One hour",
+                  "value": "one_hour"
+                },
+                {
+                  "label": "Until 8:00 in the morning",
+                  "value": "morning"
+                },
+                {
+                  "label": "Until you turn it off",
+                  "value": "until_off"
+                },
+                {
+                  "label": "Turn it off",
+                  "value": "off"
+                }
+              ]
+            }
+          ],
+          "effects": [
+            "reversible"
+          ],
+          "id": "do_not_disturb",
+          "run": {},
+          "subject": "session",
+          "summary": "Only you get through to this Fonso. What others send waits, also from its own workers.",
+          "title": "Do not disturb"
+        }
+      ],
+      "digest": "93c921891a5836d9fe1f0ae991ec75e76b1a7060de72f72362cd3a4e251b5dd5"
+    },
+    "request": {
+      "method": "commands.describe",
+      "params": {}
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "preview-dnd-already-off": {
+    "frame": "response",
+    "reply": {
+      "available": false,
+      "effect": "What waited for this Fonso arrives now.",
+      "reason": "already_off",
+      "version": "example-preview-version"
+    },
+    "request": {
+      "method": "commands.preview",
+      "params": {
+        "args": {
+          "until": "off"
+        },
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "do_not_disturb",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "preview-dnd-already-on": {
+    "frame": "response",
+    "reply": {
+      "available": false,
+      "effect": "Only you get through to this Fonso until you turn it off. What others send arrives then.",
+      "reason": "already_on",
+      "version": "example-preview-version"
+    },
+    "request": {
+      "method": "commands.preview",
+      "params": {
+        "args": {
+          "until": "until_off"
+        },
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "do_not_disturb",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "preview-dnd-default": {
+    "frame": "response",
+    "reply": {
+      "available": true,
+      "effect": "Only you get through to this Fonso until you turn it off. What others send arrives then.",
+      "version": "example-preview-version"
+    },
+    "request": {
+      "method": "commands.preview",
+      "params": {
+        "args": {},
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "do_not_disturb",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "preview-dnd-hour": {
+    "frame": "response",
+    "reply": {
+      "available": true,
+      "effect": "For one hour, only you get through to this Fonso. What others send arrives afterwards.",
+      "version": "example-preview-version"
+    },
+    "request": {
+      "method": "commands.preview",
+      "params": {
+        "args": {
+          "until": "one_hour"
+        },
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "do_not_disturb",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "preview-dnd-morning": {
+    "frame": "response",
+    "reply": {
+      "available": true,
+      "effect": "Until 8:00 in the morning, only you get through to this Fonso. What others send arrives then.",
+      "facts": [
+        {
+          "approx": true,
+          "label": "On now, ends in",
+          "unit": "duration",
+          "value": 3600000.0
+        }
+      ],
+      "version": "example-preview-version"
+    },
+    "request": {
+      "method": "commands.preview",
+      "params": {
+        "args": {
+          "until": "morning"
+        },
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "do_not_disturb",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "preview-dnd-off": {
+    "frame": "response",
+    "reply": {
+      "available": true,
+      "effect": "What waited for this Fonso arrives now.",
+      "version": "example-preview-version"
+    },
+    "request": {
+      "method": "commands.preview",
+      "params": {
+        "args": {
+          "until": "off"
+        },
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "do_not_disturb",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "preview-stop-idle": {
+    "frame": "response",
+    "reply": {
+      "available": false,
+      "effect": "Ends the reply and stops everything this chat started. What is already done stays done.",
+      "reason": "nothing_running",
+      "version": "example-preview-version"
+    },
+    "request": {
+      "method": "commands.preview",
+      "params": {
+        "args": {},
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "stop_everything",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "preview-stop-reply-paused": {
+    "frame": "response",
+    "reply": {
+      "available": true,
+      "effect": "Ends the reply and stops everything this chat started. What is already done stays done.",
+      "facts": [
+        {
+          "label": "The reply",
+          "state": "paused"
+        }
+      ],
+      "version": "example-preview-version"
+    },
+    "request": {
+      "method": "commands.preview",
+      "params": {
+        "args": {},
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "stop_everything",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "preview-stop-reply-unavailable": {
+    "frame": "response",
+    "reply": {
+      "available": true,
+      "effect": "Ends the reply and stops everything this chat started. What is already done stays done.",
+      "facts": [
+        {
+          "label": "The reply",
+          "state": "unavailable"
+        }
+      ],
+      "version": "example-preview-version"
+    },
+    "request": {
+      "method": "commands.preview",
+      "params": {
+        "args": {},
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "stop_everything",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "preview-stop-runner-unreachable": {
+    "frame": "response",
+    "reply": {
+      "available": false,
+      "effect": "Ends the reply and stops everything this chat started. What is already done stays done.",
+      "facts": [
+        {
+          "label": "Replies being written",
+          "value": 1.0
+        }
+      ],
+      "reason": "program_not_answering",
+      "version": "example-preview-version"
+    },
+    "request": {
+      "method": "commands.preview",
+      "params": {
+        "args": {},
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "stop_everything",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "preview-stop-running": {
+    "frame": "response",
+    "reply": {
+      "available": true,
+      "effect": "Ends the reply and stops everything this chat started. What is already done stays done.",
+      "facts": [
+        {
+          "label": "Replies being written",
+          "value": 1.0
+        }
+      ],
+      "version": "example-preview-version"
+    },
+    "request": {
+      "method": "commands.preview",
+      "params": {
+        "args": {},
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "stop_everything",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "preview-stop-unsupported": {
+    "frame": "response",
+    "reply": {
+      "available": false,
+      "effect": "Ends the reply and stops everything this chat started. What is already done stays done.",
+      "facts": [
+        {
+          "label": "Replies being written",
+          "value": 1.0
+        }
+      ],
+      "reason": "not_supported_here",
+      "version": "example-preview-version"
+    },
+    "request": {
+      "method": "commands.preview",
+      "params": {
+        "args": {},
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "stop_everything",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "refused-agent-route": {
+    "frame": "error",
+    "reply": {
+      "code": "caller_not_admitted",
+      "message": "Only Chat Views may call these commands."
+    },
+    "request": {
+      "method": "commands.run",
+      "params": {
+        "malformed": true
+      }
+    },
+    "route": {
+      "caller": "refused-agent-route"
+    }
+  },
+  "refused-direct-app": {
+    "frame": "error",
+    "reply": {
+      "code": "caller_not_admitted",
+      "detail": {
+        "causes": [
+          {
+            "code": "only_from_your_apps",
+            "group": "permission",
+            "started": "no"
+          }
+        ]
+      },
+      "message": "Only Chat Views may call these commands."
+    },
+    "request": {
+      "method": "commands.run",
+      "params": {
+        "malformed": true
+      }
+    },
+    "route": {
+      "caller": "refused-direct-app"
+    }
+  },
+  "refused-invalid-args": {
+    "frame": "error",
+    "reply": {
+      "code": "invalid_params",
+      "detail": {
+        "field": "args.until"
+      },
+      "message": "invalid command params"
+    },
+    "request": {
+      "method": "commands.preview",
+      "params": {
+        "args": {
+          "until": true
+        },
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "do_not_disturb",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "refused-other-module": {
+    "frame": "error",
+    "reply": {
+      "code": "caller_not_admitted",
+      "message": "Only Chat Views may call these commands."
+    },
+    "request": {
+      "method": "commands.run",
+      "params": {
+        "malformed": true
+      }
+    },
+    "route": {
+      "caller": "refused-other-module"
+    }
+  },
+  "refused-unknown-command": {
+    "frame": "error",
+    "reply": {
+      "code": "unknown_command",
+      "message": "There is no command with this id."
+    },
+    "request": {
+      "method": "commands.preview",
+      "params": {
+        "args": {},
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "not_a_command",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "refused-unknown-subject": {
+    "frame": "error",
+    "reply": {
+      "code": "unknown_subject",
+      "message": "This isn't the current chat of a Fonso on this computer."
+    },
+    "request": {
+      "method": "commands.preview",
+      "params": {
+        "args": {},
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "do_not_disturb",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_missing_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "run-conflict": {
+    "frame": "response",
+    "reply": {
+      "outcome": "request_conflict"
+    },
+    "request": {
+      "method": "commands.run",
+      "params": {
+        "args": {
+          "until": "one_hour"
+        },
+        "caller": {
+          "admission": "phone",
+          "app": "phone",
+          "device": "abcdef01"
+        },
+        "id": "do_not_disturb",
+        "preview_version": "example-preview-version",
+        "request_id": "run-dnd-hour",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "run-dnd-already-off": {
+    "frame": "response",
+    "reply": {
+      "outcome": "not_applied"
+    },
+    "request": {
+      "method": "commands.run",
+      "params": {
+        "args": {
+          "until": "off"
+        },
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "do_not_disturb",
+        "preview_version": "example-preview-version",
+        "request_id": "dnd-already-off",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "run-dnd-already-on": {
+    "frame": "response",
+    "reply": {
+      "outcome": "not_applied"
+    },
+    "request": {
+      "method": "commands.run",
+      "params": {
+        "args": {
+          "until": "until_off"
+        },
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "do_not_disturb",
+        "preview_version": "example-preview-version",
+        "request_id": "dnd-already-on",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "run-dnd-default": {
+    "frame": "response",
+    "reply": {
+      "outcome": "applied"
+    },
+    "request": {
+      "method": "commands.run",
+      "params": {
+        "args": {},
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "do_not_disturb",
+        "preview_version": "example-preview-version",
+        "request_id": "run-dnd-default",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "run-dnd-hour": {
+    "frame": "response",
+    "reply": {
+      "outcome": "applied"
+    },
+    "request": {
+      "method": "commands.run",
+      "params": {
+        "args": {
+          "until": "one_hour"
+        },
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "do_not_disturb",
+        "preview_version": "example-preview-version",
+        "request_id": "run-dnd-hour",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "run-dnd-morning": {
+    "frame": "response",
+    "reply": {
+      "outcome": "applied"
+    },
+    "request": {
+      "method": "commands.run",
+      "params": {
+        "args": {
+          "until": "morning"
+        },
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "do_not_disturb",
+        "preview_version": "example-preview-version",
+        "request_id": "run-dnd-morning",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "run-dnd-off": {
+    "frame": "response",
+    "reply": {
+      "outcome": "applied"
+    },
+    "request": {
+      "method": "commands.run",
+      "params": {
+        "args": {
+          "until": "off"
+        },
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "do_not_disturb",
+        "preview_version": "example-preview-version",
+        "request_id": "run-dnd-off",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "run-stale-preview": {
+    "frame": "response",
+    "reply": {
+      "outcome": "preview_stale"
+    },
+    "request": {
+      "method": "commands.run",
+      "params": {
+        "args": {},
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "do_not_disturb",
+        "preview_version": "example-preview-version",
+        "request_id": "dnd-stale",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "run-stop": {
+    "frame": "response",
+    "reply": {
+      "facts": [
+        {
+          "label": "Stopped",
+          "value": 1.0
+        },
+        {
+          "label": "Paused, can go on later",
+          "value": 1.0
+        },
+        {
+          "label": "May still be running",
+          "value": 1.0
+        }
+      ],
+      "outcome": "stop_incomplete"
+    },
+    "request": {
+      "method": "commands.run",
+      "params": {
+        "args": {},
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "stop_everything",
+        "preview_version": "example-preview-version",
+        "request_id": "stop-1",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "run-stop-lost-answer": {
+    "frame": "response",
+    "reply": {
+      "outcome": "outcome_unknown"
+    },
+    "request": {
+      "method": "commands.run",
+      "params": {
+        "args": {},
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "stop_everything",
+        "preview_version": "example-preview-version",
+        "request_id": "stop-loss",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "run-stop-recovered": {
+    "frame": "response",
+    "reply": {
+      "facts": [
+        {
+          "label": "Stopped",
+          "value": 1.0
+        },
+        {
+          "label": "Paused, can go on later",
+          "value": 1.0
+        },
+        {
+          "label": "May still be running",
+          "value": 1.0
+        }
+      ],
+      "outcome": "stop_incomplete"
+    },
+    "request": {
+      "method": "commands.run",
+      "params": {
+        "args": {},
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "stop_everything",
+        "preview_version": "example-preview-version",
+        "request_id": "stop-loss",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "run-stop-turn-not-ended": {
+    "frame": "response",
+    "reply": {
+      "outcome": "stop_all_turn_not_ended"
+    },
+    "request": {
+      "method": "commands.run",
+      "params": {
+        "args": {},
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "stop_everything",
+        "preview_version": "example-preview-version",
+        "request_id": "stop-turn-not-ended",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "run-stop-turn-not-ended-retry": {
+    "frame": "response",
+    "reply": {
+      "outcome": "applied"
+    },
+    "request": {
+      "method": "commands.run",
+      "params": {
+        "args": {},
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "stop_everything",
+        "preview_version": "example-preview-version",
+        "request_id": "stop-turn-not-ended",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "run-stop-unsupported": {
+    "frame": "response",
+    "reply": {
+      "outcome": "preview_stale"
+    },
+    "request": {
+      "method": "commands.run",
+      "params": {
+        "args": {},
+        "caller": {
+          "admission": "operator_app",
+          "app": "desktop"
+        },
+        "id": "stop_everything",
+        "preview_version": "example-preview-version",
+        "request_id": "stop-unsupported",
+        "subject": {
+          "kind": "session",
+          "session": {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "ses_chat_example"
+          }
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  }
+}

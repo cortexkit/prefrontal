@@ -21,7 +21,7 @@ The specifications under [specs/](specs/) describe each feature. Use [specs/TEMP
 
 Work plane: [work-graph](specs/work-graph.md), [worker-lifecycle](specs/worker-lifecycle.md), [sidekick](specs/sidekick.md)
 
-Coordination: [asks](specs/asks.md), [board](specs/board.md), [rooms](specs/rooms.md), [peer-messaging](specs/peer-messaging.md), [agent-registry](specs/agent-registry.md)
+Coordination: [asks](specs/asks.md), [board](specs/board.md), [rooms](specs/rooms.md), [peer-messaging](specs/peer-messaging.md), [agent-registry](specs/agent-registry.md), [chat commands](specs/chat-commands.md)
 
 Wakes and personas: [wakes](specs/wakes.md), [persona-catalog](specs/persona-catalog.md)
 

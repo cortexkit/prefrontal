@@ -66,7 +66,11 @@ pub(super) async fn serve(
     )
 }
 
-async fn describe(manager: &ManagerRuntime, runner: String, harness: String) -> Option<Value> {
+pub(in crate::app_operation) async fn describe(
+    manager: &ManagerRuntime,
+    runner: String,
+    harness: String,
+) -> Option<Value> {
     let consumer =
         shared_daemon_catalog_consumer(manager.connection_file(), &manager.catalog_consumer())
             .await

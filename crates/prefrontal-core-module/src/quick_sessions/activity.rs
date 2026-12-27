@@ -108,6 +108,10 @@ impl Service {
             .expect("quick session activity poisoned")
     }
 
+    pub(in crate::app_operation) fn reply_working(&self, id: &str) -> Option<bool> {
+        self.working().get(id).copied()
+    }
+
     pub(super) fn add_activity(&self, value: &mut Value, row: &ListedSession) {
         if let Some(working) = self.working().get(&row.id) {
             value["activity"] = json!(if *working { "working" } else { "idle" });

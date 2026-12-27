@@ -442,6 +442,9 @@ pub(crate) fn call(
         | AgentChatSwitches
         | AgentSleep
         | AgentPersonWrote
+        | CommandsDescribe
+        | CommandsPreview
+        | CommandsRun
         | SessionDescribe
         | AgentSwitchHarness
         | AgentSwitchHarnessCancel

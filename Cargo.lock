@@ -1234,6 +1234,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cortexkit-role-user-commands"
+version = "0.1.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "475719a7173fbcdc64473b07e73ec6f17a2a19f3216462e51e9e0bdfc442bc90"
+dependencies = [
+ "serde",
+ "serde_jcs",
+ "serde_json",
+ "sha2 0.10.9",
+ "subc-protocol",
+]
+
+[[package]]
 name = "cortexkit-session-description"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3575,6 +3588,7 @@ dependencies = [
  "cortexkit-role-tool-display",
  "cortexkit-role-tool-provider",
  "cortexkit-role-tool-provider-conformance",
+ "cortexkit-role-user-commands",
  "cortexkit-session-description",
  "cortexkit-store",
  "cortexkit-store-types",

@@ -148,6 +148,7 @@ pub mod persona_flow_binding;
 mod probe_agents;
 mod released_here;
 pub use peer_thread::PeerThreadMessage;
+pub mod chat_commands;
 mod replaced_executions;
 mod reply_receipt_retention;
 pub use replaced_executions::ReplacedExecution;

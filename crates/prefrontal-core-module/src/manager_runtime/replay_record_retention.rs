@@ -78,6 +78,10 @@ impl ManagerRuntime {
         }
         for (table, result) in [
             (
+                "chat_command_receipt",
+                self.store.prune_chat_command_receipts(now),
+            ),
+            (
                 "entorhinal_ephemeral_session",
                 self.store.prune_settled_ephemeral_sessions(now),
             ),
