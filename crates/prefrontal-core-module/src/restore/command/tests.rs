@@ -445,6 +445,18 @@ fn restore_refuses_overwriting_a_fonso_that_did_not_start_here() {
                 json!({"ids":["agent-a","agent-z"],"names":["Pine","Alder"]}),
                 "{case}"
             );
+            assert!(
+                answer
+                    .sentence
+                    .starts_with("Pine and Alder live on this computer now"),
+                "{case}: {}",
+                answer.sentence
+            );
+            assert_eq!(
+                json!(answer)["causes"][0]["values"]["fonsos"]["names"],
+                json!(["Pine", "Alder"]),
+                "{case}"
+            );
             assert!(answer.here_now.is_empty());
             assert_eq!(snapshot(rig.scratch.path()), before, "{case}");
         };

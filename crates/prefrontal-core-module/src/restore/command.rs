@@ -332,7 +332,7 @@ fn refusal(reason: Refusal) -> Answer {
                 "values".into(),
                 serde_json::json!(super::fonso_refusal_values(&fonsos)),
             );
-            causes::restore::fonso_not_made_here()
+            causes::restore::fonso_not_made_here(super::fonso_names(&fonsos)).0
         }
         _ => return answer,
     };

@@ -70,7 +70,7 @@ impl Names {
         Self { names, total }
     }
 
-    pub(super) fn value(&self) -> Value {
+    pub(in crate::causes) fn value(&self) -> Value {
         Value::names(&self.names, self.total as u64)
     }
 }

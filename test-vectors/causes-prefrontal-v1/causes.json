@@ -265,7 +265,14 @@
     {
       "code": "fonso_not_made_here",
       "group": "other",
-      "about": "Fonsos that moved to this computer would lose their newer data to the backup."
+      "about": "Fonsos that live on this computer would lose newer data to the backup.",
+      "values": [
+        {
+          "name": "fonsos",
+          "type": "names",
+          "optional": true
+        }
+      ]
     },
     {
       "code": "fonso_on_other_computer",

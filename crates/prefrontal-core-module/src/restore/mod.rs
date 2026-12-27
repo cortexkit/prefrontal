@@ -9,6 +9,7 @@ mod place;
 mod tests;
 
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashSet},
     path::{Path, PathBuf},
     sync::{
@@ -62,6 +63,10 @@ impl Refusal {
     }
 }
 
+pub fn fonso_names(fonsos: &[Fonso]) -> impl Iterator<Item = &str> {
+    fonsos.iter().map(|fonso| fonso.name.as_str())
+}
+
 pub fn fonso_refusal_values(fonsos: &[Fonso]) -> BTreeMap<String, Value> {
     BTreeMap::from([
         (
@@ -85,8 +90,8 @@ fn staged_error(error: CoreStoreError) -> Refusal {
 }
 
 /// English, for the terminal and the log. The apps word the code themselves.
-pub fn sentence_for(refusal: &Refusal) -> &'static str {
-    match refusal {
+pub fn sentence_for(refusal: &Refusal) -> Cow<'static, str> {
+    let sentence = match refusal {
         Refusal::InUse => "This part of CortexKit is still running, so nothing was changed.",
         Refusal::UpdateRequired => "The backup was made by a newer version of CortexKit. Update CortexKit on this computer, then try again. Nothing was changed.",
         Refusal::FolderUnreadable => "The backup is incomplete or damaged, so nothing was changed.",
@@ -95,8 +100,11 @@ pub fn sentence_for(refusal: &Refusal) -> &'static str {
         Refusal::PlanChanged => "Something on this computer has changed since you confirmed what would be deleted, so nothing was changed. Look at the plan again.",
         Refusal::CutOff => "The restore was cut off while it put the new data in place. Undo it, then start it again.",
         Refusal::RunUnknown => "This restore isn't under way, so nothing was changed.",
-        Refusal::FonsoNotMadeHere(_) => "Fonsos that moved to this computer live here, and this backup would replace or delete their newer data, so nothing was changed. Restore on another computer, or move these Fonsos to another computer first.",
-    }
+        Refusal::FonsoNotMadeHere(fonsos) => {
+            return causes::restore::fonso_not_made_here(fonso_names(fonsos)).1.into()
+        }
+    };
+    sentence.into()
 }
 
 pub struct Place<'a> {
