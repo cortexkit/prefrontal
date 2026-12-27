@@ -110,3 +110,48 @@ async fn paused_run_takes_precedence_over_waiting_send_until_the_run_ends() {
     assert_eq!(wait.paused_run_id(), None);
     assert_eq!(wait.waiting_send.as_deref(), Some("second"));
 }
+
+/// Model Runner takes the time of the next try off a wait that is due. Until the message has
+/// its turn, the Fonso's notices stay behind it all the same.
+#[tokio::test]
+async fn a_wait_that_is_due_holds_until_the_message_had_its_turn() {
+    macro_rules! recorded {
+        ($name:literal) => {
+            serde_json::from_slice::<Value>(include_bytes!(concat!(
+                "../../../../../test-vectors/broca-account-wait-v1/",
+                $name
+            )))
+            .unwrap()
+        };
+    }
+    let (scratch, store, binding) = fixture_on_runner("broca", "broca");
+    let rt = runtime(store.clone(), scratch.path());
+    let (port, _opened) = port();
+    let sub = chat_subscription(&rt, &binding, &port);
+    let reading = || store.runner_head_observation(&binding.agent_id).unwrap();
+    let mut head = recorded!("04-head-before.json");
+    *port.head_response.lock().unwrap() = Ok(head.clone());
+    let _stream = sub.open(None).await.unwrap();
+    let wait = reading().paused_run.unwrap();
+    assert_eq!(wait.waiting_send.as_deref(), Some("key-account_limit"));
+    assert_eq!(
+        (wait.reason.as_str(), wait.next_ms),
+        ("account_limit", Some(1_900_000_300_000))
+    );
+
+    head["waiting_send"]["awaits"] = recorded!("06-due-before-drain.json")["send_awaits"].take();
+    *port.head_response.lock().unwrap() = Ok(head);
+    sub.refresh_head().await;
+    let due = reading().paused_run.unwrap();
+    assert_eq!(due.waiting_send, wait.waiting_send);
+    assert_eq!((due.since_ms, due.next_ms), (wait.since_ms, None));
+
+    let after = recorded!("08-head-after.json");
+    let run = after["last_run_state"]["run_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    *port.head_response.lock().unwrap() = Ok(after);
+    sub.consume(finished(&run, 10)).await.unwrap();
+    assert!(reading().paused_run.is_none());
+}

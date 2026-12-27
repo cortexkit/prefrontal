@@ -176,3 +176,43 @@ fn a_run_that_ended_with_its_scope_reads_the_same_in_both_forms() {
         assert_eq!(result.error, None, "{name}");
     }
 }
+
+/// A message that waits for its account is neither delivered nor lost, whether its time is
+/// still to come or is due. Its turn is its one receipt, also after a restart.
+#[test]
+fn a_message_that_waits_for_its_account_is_pending_until_its_turn() {
+    macro_rules! recorded {
+        ($($name:literal),*) => {
+            [$(($name, &include_bytes!(concat!(
+                "../../../../test-vectors/broca-account-wait-v1/", $name))[..])),*]
+        };
+    }
+    let decode = |name: &str, bytes: &[u8]| {
+        let result: Value = serde_json::from_slice(bytes).unwrap();
+        let envelope = serde_json::to_vec(&serde_json::json!({ "result": result })).unwrap();
+        super::super::decode_send_reply_envelope("session.send_status", &envelope)
+            .unwrap_or_else(|error| panic!("{name}: {error}"))
+    };
+    for (name, bytes) in recorded!(
+        "01-pending.json",
+        "02-repeat.json",
+        "03-status-before.json",
+        "05-reopened.json",
+        "06-due-before-drain.json"
+    ) {
+        let reply = decode(name, bytes);
+        assert_eq!(reply.delivered, None, "{name}");
+        // Core never asks a runner to wait for an account, so it keeps no wait of its own here.
+        assert!(
+            matches!(&reply.response, LlmRunnerSendResponse::Pending { submission_id, send_awaits: None }
+                if submission_id.as_deref() == Some("sub-run-account_limit")),
+            "{name}: {:?}",
+            reply.response
+        );
+    }
+    for (name, bytes) in recorded!("07-finished.json", "09-finished-reopened.json") {
+        let reply = decode(name, bytes);
+        assert_eq!(reply.delivered, Some(LlmRunnerDeliveredAs::Turn), "{name}");
+        assert_eq!(reply.response.run_id(), Some("run-account_limit"), "{name}");
+    }
+}
