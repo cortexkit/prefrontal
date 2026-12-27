@@ -107,8 +107,11 @@ opt-level = "s"
 [profile.release.package.prefrontal-ground]
 opt-level = "s"
 
+# Every other crate waits for this one, and in one unit it takes most of the build. Four units
+# cost 4% in size; four units in all of our crates would cost 16% and save only a minute more.
 [profile.release.package.prefrontal-core-store]
 opt-level = "s"
+codegen-units = 4
 
 # Heap profiles need function names without increasing normal release artifacts.
 [profile.release-heapprof]
