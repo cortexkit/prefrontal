@@ -231,10 +231,11 @@ pub(crate) fn open_for_rename(parent: &File, name: &OsStr) -> io::Result<File> {
 }
 
 pub(crate) fn create_regular(parent: &File, name: &OsStr) -> io::Result<File> {
+    // Without the right to read attributes, Windows refuses even the file's metadata.
     open_at(
         parent,
         name,
-        FILE_GENERIC_WRITE | DELETE,
+        FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES | DELETE,
         FILE_CREATE,
         FILE_NON_DIRECTORY_FILE,
     )
