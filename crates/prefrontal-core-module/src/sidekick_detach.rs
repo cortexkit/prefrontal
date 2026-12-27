@@ -912,7 +912,8 @@ impl ManagerRuntime {
                 tracing::warn!(%error, request_id, "sidekick task details unavailable");
                 (json!([]), None)
             });
-        if cancelled && show {
+        let unfinished = cancelled || status == "running";
+        if unfinished && show {
             answer = kept_answer;
         }
         let mut result = json!({
@@ -938,7 +939,7 @@ impl ManagerRuntime {
                 result["task"]["researchPauses"] = json!(pauses);
             }
         }
-        if cancelled {
+        if unfinished {
             // Partial answers come from the stored result of each task, not a combined answer file.
             result["task"]["researchResultPath"] = Value::Null;
         } else if row.worker_owned {

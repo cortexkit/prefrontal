@@ -250,7 +250,7 @@ impl ManagerRuntime {
         now: i64,
         show: bool,
     ) -> Result<(Value, Option<String>), prefrontal_core_store::CoreStoreError> {
-        let (count, sessions) = if show && state == ItemState::Cancelled {
+        let (count, sessions) = if show && matches!(state, ItemState::Open | ItemState::Cancelled) {
             self.store
                 .sidekick_progress_sessions_with_answers(request)?
         } else {
@@ -774,6 +774,56 @@ mod tests {
             .sidekick_task_progress("sk_progress", ItemState::Open, 900_000)
             .unwrap();
         assert_eq!(failed[1]["state"], "failed");
+    }
+
+    #[test]
+    fn work_show_gives_the_answers_that_are_there_while_other_tasks_run() {
+        let runtime = fixture();
+        let read = |show: bool| {
+            let visible = runtime
+                .sidekick_result_status("sk_progress", "sk_progress", Some("caller"), show)
+                .unwrap();
+            let task = visible["task"].clone();
+            let text = crate::work_output_render::dispatch(
+                "work.render_wait",
+                &json!({"task_ids":["sk_progress"],"visible":[visible],"timeout_ms":0,
+                    "wait_started_at_ms":100,"now_ms":100}),
+            )
+            .unwrap()["rendered_text"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            (task, text)
+        };
+        let (task, text) = read(true);
+        assert_eq!(task["researchResult"], Value::Null);
+        assert!(!text.contains("Answered so far"), "{text}");
+
+        runtime
+            .store
+            .record_sidekick_lane_answer(
+                "sk_progress",
+                1,
+                r#"{"text":"result of task one","answered":true,"timed_out":false}"#,
+            )
+            .unwrap();
+        let (task, text) = read(true);
+        assert_eq!(task["status"], "running");
+        assert_eq!(task["researchResultPath"], Value::Null);
+        assert!(text.contains("SIDEKICK still running"), "{text}");
+        assert!(
+            text.ends_with("\n\nAnswered so far:\n## 1. map\n\nresult of task one"),
+            "{text}"
+        );
+        let (task, text) = read(false);
+        assert_eq!(task["researchResult"], Value::Null);
+        assert!(!text.contains("result of task one"), "{text}");
+        assert!(
+            text.ends_with(
+                "Read the answers that are already there with work(action=\"show\", id=\"sk_progress\")."
+            ),
+            "{text}"
+        );
     }
 
     #[test]

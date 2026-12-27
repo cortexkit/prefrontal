@@ -780,7 +780,7 @@ impl AlfonsoCoreStore {
         self.read_sidekick_progress_sessions(request, false)
     }
 
-    /// Cancelled requests can still show text from their completed siblings.
+    /// A running or cancelled request can show the text of the tasks that are done.
     pub fn sidekick_progress_sessions_with_answers(
         &self,
         request: &str,

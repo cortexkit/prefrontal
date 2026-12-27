@@ -8,11 +8,11 @@ use std::{future::Future, pin::Pin, sync::Mutex};
 use subc_client_rs::test_support::ModuleHarness;
 
 #[test]
-fn work_show_claims_page_accepts_zero_transcript_without_stealing_other_selectors() {
+fn work_show_claims_page_ignores_the_transcript_count_but_no_other_selector() {
     use prefrontal_base::delivery_review::is_claims_page_request;
 
     for id in ["wi_example", "bg_example"] {
-        for transcript in [None, Some(0)] {
+        for transcript in [None, Some(0), Some(1)] {
             let mut args = json!({"id":id,"delivery":"full","offset":175});
             if let Some(count) = transcript {
                 args["transcript"] = json!(count);
@@ -21,7 +21,6 @@ fn work_show_claims_page_accepts_zero_transcript_without_stealing_other_selector
         }
     }
     for selector in [
-        json!({"transcript":1}),
         json!({"transcript_filter":"error"}),
         json!({"transcript_message":0}),
         json!({"paths":["src/lib.rs"]}),
@@ -178,8 +177,20 @@ async fn work_show_follows_claims_hints_without_skipping_or_repeating_bytes() {
     let prefix = &full[start..end];
     assert_eq!(next["offset"], prefix.len());
     assert!(!prefix.is_empty());
+    let mut filled = next.clone();
     let suffix = show(next).await;
     assert_eq!(format!("{prefix}{suffix}"), expected);
+    // Models add the other members of the schema to the call that the hint names.
+    for extra in [
+        json!({"transcript":1}),
+        json!({"transcript":0,"paths":[],"range":"","transcript_filter":"","transcript_message":null}),
+    ] {
+        filled
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        assert_eq!(show(filled.clone()).await, suffix, "{filled}");
+    }
 
     let scoped = show(json!({"action":"show","id":item.id,"delivery":"full","paths":[file]})).await;
     assert!(

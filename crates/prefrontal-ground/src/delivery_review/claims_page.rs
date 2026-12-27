@@ -34,21 +34,19 @@ impl ClaimsSource<'_> {
         };
         // Without this a reader takes offset 0 for the page it has just read.
         format!(
-            "{notice} With `offset`, the same call shows the claims from their beginning instead of the diff: {}",
+            "{notice} With `offset`, the same call shows only the claims, from their beginning, and not the diff: {}",
             self.call(0)
         )
     }
 }
 
-/// A full read with an offset and no path selector pages the worker's claims.
+/// A full read with an offset and no path selector pages the worker's claims, also when it
+/// asks for `transcript` messages: the review has no other pages that an offset could mean.
 /// The public tool uses `paths`; the Git review request calls that field `files`.
 pub fn is_claims_page_request(input: &Value, path_field: &str) -> bool {
     input["delivery"] == "full"
         && input.get("offset").is_some()
         && input.get(path_field).is_none()
-        && input
-            .get("transcript")
-            .is_none_or(|value| value.as_u64() == Some(0))
         && ["transcript_filter", "transcript_message"]
             .iter()
             .all(|field| input.get(field).is_none())

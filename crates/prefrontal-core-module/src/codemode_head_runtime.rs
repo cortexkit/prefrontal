@@ -771,6 +771,21 @@ pub(super) fn gather_op(
     result.map_err(|error| ErrorBody::new(error.code, error.message))
 }
 
+/// Some models send every member of a tool's schema. An empty selector such as `paths: []`
+/// selects nothing, so it must not turn the call into another kind of read.
+fn filled_selectors(args: &Value) -> Value {
+    let mut args = args.clone();
+    if let Some(members) = args.as_object_mut() {
+        members.retain(|name, value| {
+            name == "id"
+                || !(value.is_null()
+                    || value.as_str().is_some_and(|text| text.trim().is_empty())
+                    || value.as_array().is_some_and(Vec::is_empty))
+        });
+    }
+    args
+}
+
 /// `work show` and `work list`, shared by programs and runner-hosted heads.
 pub(super) async fn work(
     state: &CoreState,
@@ -779,6 +794,7 @@ pub(super) async fn work(
     now: i64,
     program: bool,
 ) -> Result<ProgramReply, ErrorBody> {
+    let args = &filled_selectors(args);
     let action = args["action"].as_str().unwrap_or("");
     let id = nonblank(&args["id"]);
     if args["id"].is_array() {

@@ -690,7 +690,17 @@ fn format_background_task_block(
                     .unwrap_or("No research answer available.")
             )
         } else {
-            format!("{id}  SIDEKICK still running{context}{pause}{progress}")
+            let answers = if let Some(answers) = task["researchResult"].as_str() {
+                format!("\n\nAnswered so far:\n{answers}")
+            } else if task["researchTasks"]
+                .as_array()
+                .is_some_and(|tasks| tasks.iter().any(|task| task["state"] == "answered"))
+            {
+                format!("\nRead the answers that are already there with work(action=\"show\", id=\"{id}\").")
+            } else {
+                String::new()
+            };
+            format!("{id}  SIDEKICK still running{context}{pause}{progress}{answers}")
         };
     }
     let finalized = !task["finalizedAt"].is_null();
