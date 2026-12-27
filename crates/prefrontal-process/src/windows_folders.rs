@@ -457,7 +457,14 @@ mod tests {
                 seen.iter().any(|(_, program)| program == "ping.exe"),
                 "{programs}: {seen:?}"
             );
-            assert_eq!(programs_in(&moved), [], "{programs}");
+            // `taskkill` can return before the last program it ended is gone.
+            let give_up = Instant::now() + Duration::from_secs(20);
+            let mut left = programs_in(&moved);
+            while !left.is_empty() && Instant::now() < give_up {
+                std::thread::sleep(Duration::from_millis(50));
+                left = programs_in(&moved);
+            }
+            assert_eq!(left, [], "{programs}");
         }
     }
 }
