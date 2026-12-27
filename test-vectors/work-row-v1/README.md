@@ -18,11 +18,9 @@ sessions such as sidekick lanes and Athena attempts without a background task.
 `rawSession` is the runner's session id; it is not an execution id. Use the
 returned `runner`, `harness`, `session`, and `runIds` to find the window or run.
 
-A worker's executions are listed oldest first, so the last one is its newest attempt. An
-attempt that goes on in the same chat has the same `session` and `rawSession` as the one
-before it and another `executionId`: take the last entry with that `session`.
-`session` is the name that `work.session` and the chat list use; `rawSession` is only the
-runner's own.
+A worker's executions are listed oldest first, so the last one is its newest attempt. Each
+execution has a chat of its own: a `session` stands in at most one entry. `session` is the
+name that `work.session` and the chat list use; `rawSession` is only the runner's own.
 
 Sidekick executions include `task` when known: the 1-based position in the
 original task list. A retry of that task carries the same position. Other
@@ -42,7 +40,6 @@ present in the `agent.details` work list.
 | Sample | Coverage |
 | --- | --- |
 | `worker-by-item.json`, `worker-by-execution.json` | The same completed worker row, past the first `agent.details` page, from the direct desktop route. |
-| `worker-continued.json` | A worker with three attempts; the last two share one chat. |
 | `worker-failed.json`, `worker-failed-no-detail.json`, `worker-delivered.json` | A failed worker with `failure` and the known cause after its sentence, one with the sentence alone, and one that delivered and so has no `failure`. |
 | `spend-limit-with-card.json`, `spend-limit-no-card.json` | A live worker run paused by the runner at a spending limit, with `runState.state: "paused"`, `waitingOn: "spend_limit"`, and `spendLimit` from `budget/v1`, with and without a pending approval card. |
 | `campaign-slice-by-item.json` | A campaign slice whose launcher differs from its campaign owner; the row names the campaign's owner. |

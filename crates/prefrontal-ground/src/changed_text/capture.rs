@@ -212,13 +212,39 @@ fn scoped_diff(
     }
 }
 
+/// The length of the raw rows (`:<modes> <ids> <status>`, then one path, or two of a rename)
+/// that stand before the numstat rows in the output of `git diff --raw --numstat -z`.
+fn raw_length(both: &[u8]) -> usize {
+    let mut end = 0;
+    while both.get(end) == Some(&b':') {
+        let mut fields = both[end..].split_inclusive(|byte| *byte == 0);
+        let header = fields.next().unwrap_or_default();
+        let status = header.rsplit(|byte| *byte == b' ').next();
+        let paths = if status.is_some_and(|status| status.starts_with(b"R")) {
+            2
+        } else {
+            1
+        };
+        end += header.len() + fields.take(paths).map(<[u8]>::len).sum::<usize>();
+    }
+    end
+}
+
 fn changes(git: &Git<'_>, plan: &Plan, scope: Option<&[&str]>) -> Result<Vec<Change>, Refusal> {
-    let stats = crate::git_numstat::parse(&scoped_diff(git, plan, &["--numstat", "-z"], scope)?)
+    // One Git process gives both lists. With two, a `git add` in between put a new file
+    // into the second list that the first one didn't have.
+    let both = scoped_diff(
+        git,
+        plan,
+        &["--raw", "--no-abbrev", "--numstat", "-z"],
+        scope,
+    )?;
+    let (raw, numstat) = both.split_at(raw_length(&both));
+    let stats = crate::git_numstat::parse(numstat)
         .map_err(|e| Refusal::new("git_parse", e))?
         .into_iter()
         .map(|s| (s.path.clone(), s))
         .collect::<BTreeMap<_, _>>();
-    let raw = scoped_diff(git, plan, &["--raw", "--no-abbrev", "-z"], scope)?;
     let mut fields = raw.split(|b| *b == 0).filter(|f| !f.is_empty());
     let mut result = Vec::new();
     while let Some(header) = fields.next() {

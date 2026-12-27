@@ -428,3 +428,48 @@ fn untracked_review_does_not_hash_or_diff_binary_and_unsupported_files() {
         );
     });
 }
+
+#[test]
+fn the_raw_rows_end_where_the_counts_begin() {
+    let raw = b":100644 100644 1a 2b M\0:odd name\0:100644 100644 1a 1a R100\0old\0new\0:000000 100644 00 3c A\0added\0";
+    let counts = b"1\t1\t:odd name\0000\t0\t\0old\0new\0001\t0\tadded\0";
+    let both = [&raw[..], &counts[..]].concat();
+    assert_eq!(raw_length(&both), raw.len());
+    assert_eq!(raw_length(raw), raw.len());
+    assert_eq!(raw_length(b""), 0);
+    let paths = crate::git_numstat::parse(counts).unwrap();
+    assert_eq!(
+        paths
+            .iter()
+            .map(|row| row.path.as_str())
+            .collect::<Vec<_>>(),
+        [":odd name", "new", "added"]
+    );
+}
+
+#[test]
+fn a_rename_a_change_and_a_staged_new_file_keep_their_counts() {
+    let repo = Repo::new();
+    repo.write("src/changed.rs", "// Changed comment.\nfn f() {}\n");
+    repo.git(&["mv", "other/changed.rs", "other/moved.rs"]);
+    repo.write("src/new.rs", "// One.\n// Two.\n");
+    repo.git(&["add", "src/new.rs"]);
+    let captured = repo.capture(Subject::Uncommitted, &[]);
+    assert_eq!(
+        captured
+            .files
+            .iter()
+            .map(|file| (
+                file.path.as_str(),
+                file.status,
+                file.additions,
+                file.deletions
+            ))
+            .collect::<Vec<_>>(),
+        [
+            ("other/moved.rs", Status::R, 0, 0),
+            ("src/changed.rs", Status::M, 1, 1),
+            ("src/new.rs", Status::A, 2, 0),
+        ]
+    );
+}

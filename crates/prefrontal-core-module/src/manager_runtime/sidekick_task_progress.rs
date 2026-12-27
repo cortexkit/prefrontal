@@ -812,7 +812,9 @@ mod tests {
         assert_eq!(task["researchResultPath"], Value::Null);
         assert!(text.contains("SIDEKICK still running"), "{text}");
         assert!(
-            text.ends_with("\n\nAnswered so far:\n## 1. map\n\nresult of task one"),
+            text.ends_with(
+                "\n\nAnswered so far:\n## 1. map\n\nresult of task one\n\nremaining: sk_progress"
+            ),
             "{text}"
         );
         let (task, text) = read(false);
@@ -820,7 +822,7 @@ mod tests {
         assert!(!text.contains("result of task one"), "{text}");
         assert!(
             text.ends_with(
-                "Read the answers that are already there with work(action=\"show\", id=\"sk_progress\")."
+                "Read the answers that are already there with work(action=\"show\", id=\"sk_progress\").\n\nremaining: sk_progress"
             ),
             "{text}"
         );

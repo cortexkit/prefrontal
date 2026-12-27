@@ -842,18 +842,26 @@ pub(super) fn bound_runner_work_reply(root: &Path, outcome: HandlerOutcome) -> H
     let HandlerOutcome::Response(body) = outcome else {
         return outcome;
     };
-    let payload: Value = serde_json::from_slice(&body).unwrap_or_default();
-    let visible_fits = pages::fits_result(&payload, pages::MAX_MODEL_VISIBLE_BYTES);
-    if visible_fits && body.len() <= 64 * 1024 - 1024 {
-        return HandlerOutcome::Response(body);
-    }
-    // Text-only replies may contain JSON escapes that do not count toward the
-    // model budget. They do still have to fit the provider's transport limit.
-    if visible_fits
-        && body.len() < cortexkit_role_tool_provider::result::MAX_RESULT_BYTES
-        && payload["structuredContent"].is_null()
-    {
-        return HandlerOutcome::Response(body);
+    let mut payload: Value = serde_json::from_slice(&body).unwrap_or_default();
+    if pages::fits_result(&payload, pages::MAX_MODEL_VISIBLE_BYTES) {
+        if body.len() < cortexkit_role_tool_provider::result::MAX_RESULT_BYTES {
+            return HandlerOutcome::Response(body);
+        }
+        // A model never reads `structuredContent`, so its size alone must not
+        // shorten the text. Only the transport limit leaves it out.
+        let saved = saved_work_reply(Some(root), &body, ".json");
+        if let Some(result) = payload.as_object_mut() {
+            result.remove("structuredContent");
+        }
+        payload["content"]
+            .as_array_mut()
+            .into_iter()
+            .for_each(|content| {
+                content.push(json!({"type":"text","text":format!(
+                    "This reply's data for programs was over 3 MiB and is left out here.\n{saved}"
+                )}))
+            });
+        return HandlerOutcome::Response(payload.to_string().into_bytes());
     }
     let code = if payload["isError"] == false {
         None
@@ -867,12 +875,11 @@ pub(super) fn bound_runner_work_reply(root: &Path, outcome: HandlerOutcome) -> H
     };
     let preview = work_reply_preview(payload["content"][0]["text"].as_str().unwrap_or(""));
     let saved = saved_work_reply(Some(root), &body, ".json");
-    let text = if visible_fits {
-        format!("This reply was {} bytes, over the 64 KiB tool limit, so only its start is shown.\n{preview}{saved}", body.len())
-    } else {
-        format!("This reply is over the tool limit (51,200 bytes or 2,000 lines), so only its start is shown.\n{preview}{saved}")
-    };
-    tool_result(text, code, None)
+    tool_result(
+        format!("This reply is over the tool limit (51,200 bytes or 2,000 lines), so only its start is shown.\n{preview}{saved}"),
+        code,
+        None,
+    )
 }
 
 fn work_reply_preview(text: &str) -> String {

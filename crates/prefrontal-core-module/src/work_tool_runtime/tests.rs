@@ -115,14 +115,24 @@ fn oversized_runner_work_reply_saves_structured_content() {
         compact_body(HandlerOutcome::Response(small.to_vec())),
         small
     );
-    let large = "z".repeat(64 * 1024);
+    // The data for programs isn't read by a model, so it doesn't shorten the text.
+    let rows = |bytes| json!({"rows":["z".repeat(bytes)]});
+    let reply = tool_result("Some work rows".into(), None, Some(rows(200 * 1024)));
+    let HandlerOutcome::Response(expected) = &reply else {
+        unreachable!()
+    };
+    let expected = expected.clone();
+    assert_eq!(compact_body(reply), expected);
+
+    let large = "z".repeat(cortexkit_role_tool_provider::result::MAX_RESULT_BYTES);
     let reply = tool_result("Some work rows".into(), None, Some(json!({"rows":[large]})));
     let body = compact_body(reply);
     assert!(body.len() <= prefrontal_base::tool_result_pages::PAGE_BYTES);
     let compact: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(compact["isError"], false);
-    let text = compact["content"][0]["text"].as_str().unwrap();
-    assert!(text.contains("Some work rows"), "{text}");
+    assert_eq!(compact["content"][0]["text"], "Some work rows");
+    assert_eq!(compact["structuredContent"], Value::Null);
+    let text = compact["content"][1]["text"].as_str().unwrap();
     let path = std::fs::read_dir(root.join(prefrontal_base::task_output::OUTPUT_DIR))
         .unwrap()
         .map(|entry| entry.unwrap().path())

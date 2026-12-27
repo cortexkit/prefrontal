@@ -1887,37 +1887,6 @@ async fn work_row_vectors_match_real_handler() {
         assert_eq!(reply["result"]["spendLimit"], detail);
         vectors.insert(format!("{name}.json"), json!({"request":{"method":WORK_ROW_OP,"params":params},"route":{"principal":"direct","harness":"ckdesk"},"reply":reply}));
     }
-    // A worker that was continued: a new execution in the same chat, listed last.
-    state
-        .store
-        .with_board_write_for_test(|conn| {
-            conn.execute_batch(
-                "INSERT INTO manager_task(background_task_id,parent_session_id,session_id,description,
-                    substrate,task_state,status_snapshot,time_created,time_updated,started_at)
-                 VALUES('bg_broca_continued','head-a','session-bg_broca','Continued attempt','broca',
-                    'running','running',900,900,900);
-                 INSERT INTO work_item_executions(id,work_item_id,background_task_id,created_at,origin_directory)
-                 VALUES('x_bg_broca_continued','wi_bg_broca','bg_broca_continued',900,'/fixture');",
-            )?;
-            Ok(())
-        })
-        .unwrap();
-    let params = json!({"id":"wi_bg_broca"});
-    let reply = request_op(&mut module, desktop, WORK_ROW_OP, params.clone()).await;
-    let executions = reply["result"]["executions"].as_array().unwrap();
-    assert_eq!(
-        executions
-            .iter()
-            .map(|execution| execution["executionId"].as_str().unwrap())
-            .collect::<Vec<_>>(),
-        ["bg_broca_first", "bg_broca", "bg_broca_continued"]
-    );
-    assert_eq!(executions[1]["session"], executions[2]["session"]);
-    assert_eq!(
-        reply["result"]["session"]["session"],
-        executions[2]["session"]
-    );
-    vectors.insert("worker-continued.json".into(), json!({"request":{"method":WORK_ROW_OP,"params":params},"route":{"principal":"direct","harness":"ckdesk"},"reply":reply}));
     module.shutdown().await;
     pin_vectors(
         "work-row-v1",
