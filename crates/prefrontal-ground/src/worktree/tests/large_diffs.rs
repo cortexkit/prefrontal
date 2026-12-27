@@ -5,21 +5,20 @@ use super::*;
 
 const CAP: usize = 256 * 1024;
 
-/// The target makes the delivery's edit in one commit with `file`, and then changes the
-/// same line again, so that only the patch search can say anything about the delivery.
+/// The delivery edits the first line and the target the last one, in one commit with `file`.
+/// The two merge cleanly, so only the patch search can say that the delivery is missing.
 fn history(file: &str, contents: &[u8]) -> (PathBuf, String, String) {
     let repo = unique_tmp("wt-large-diff");
     std::fs::create_dir_all(&repo).unwrap();
     fixture_git(&repo, &["init", "-q", "-b", "main"]);
-    fixture_commit(&repo, "delivery.txt", "before\n");
+    let text = |first: &str, last: &str| format!("{first}\n{}{last}\n", "unchanged\n".repeat(12));
+    fixture_commit(&repo, "delivery.txt", &text("first", "last"));
     fixture_git(&repo, &["checkout", "-qb", "delivery"]);
-    let delivery = fixture_commit(&repo, "delivery.txt", "delivered\n");
+    let delivery = fixture_commit(&repo, "delivery.txt", &text("delivered", "last"));
     fixture_git(&repo, &["checkout", "-q", "main"]);
     std::fs::write(repo.join(file), contents).unwrap();
     fixture_git(&repo, &["add", file]);
-    fixture_commit(&repo, "delivery.txt", "delivered\n");
-    fixture_commit(&repo, "delivery.txt", "delivered and changed\n");
-    let target = fixture_git(&repo, &["rev-parse", "HEAD"]);
+    let target = fixture_commit(&repo, "delivery.txt", &text("first", "changed"));
     (repo, delivery, target)
 }
 
