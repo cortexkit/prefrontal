@@ -1013,7 +1013,8 @@ async fn step_b_pending_keeps_the_claim_and_known_identity() {
         assert_eq!(row.reply, Some(failed));
         assert_eq!(
             run(&f.store, &relay, &checks, head("racer")).await,
-            place_unfinished(Some("agent_00000002"))
+            // Its id is named only once this computer's list has the new Fonso.
+            place_unfinished((!known).then_some("agent_00000002"))
         );
         if known {
             relay.apply_snapshot();
