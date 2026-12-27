@@ -1165,6 +1165,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("dead_store_tables", 5),
             ("flow_packages", 10),
             ("flow_template_instance_optional_expiry", 1),
+            ("imported_chat_adoption", 1),
             ("flows", 20),
             ("head_catalog_hold", 1),
             ("import_run", 4),

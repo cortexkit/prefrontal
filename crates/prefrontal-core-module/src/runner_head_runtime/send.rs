@@ -607,16 +607,7 @@ impl ManagerRuntime {
         if !replay_first && (awaiting || hire_note) {
             if awaiting {
                 crate::message_marks::strip_creating_send(&mut request);
-                if self
-                    .store
-                    .is_fresh_probe_session(&binding)
-                    .map_err(|_| crate::scenario::refuse("scenario_store"))?
-                {
-                    crate::llm_runner_consumer::session_retention::apply_probe(
-                        &mut request,
-                        describe,
-                    );
-                }
+                project_first_send_retention(&self.store, &binding, &mut request, describe)?;
             }
             let mut record = request.clone();
             record["plan"] = binding.plan.clone();
@@ -861,6 +852,21 @@ impl ManagerRuntime {
         }
         reply
     }
+}
+
+pub(super) fn project_first_send_retention(
+    store: &prefrontal_core_store::AlfonsoCoreStore,
+    binding: &RunnerHeadBinding,
+    request: &mut Value,
+    describe: &Value,
+) -> Result<(), ErrorBody> {
+    if store
+        .is_fresh_probe_session(binding)
+        .map_err(|_| crate::scenario::refuse("scenario_store"))?
+    {
+        crate::llm_runner_consumer::session_retention::apply_probe(request, describe);
+    }
+    Ok(())
 }
 
 impl SubcRunnerHeadPort {

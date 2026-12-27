@@ -375,13 +375,21 @@ fn provider_catalog(generation: u64, spawn: Option<u64>) -> CatalogList {
 const CHAT_GATEWAY: &str = "fixture-gateway";
 
 #[derive(Clone, Default)]
-struct ChatPlanRunner(Arc<Mutex<Vec<Value>>>);
+struct ChatPlanRunner(Arc<Mutex<Vec<Value>>>, Arc<Mutex<Vec<Value>>>);
 
 #[async_trait]
 impl RunnerHeadPort for ChatPlanRunner {
     async fn call(&self, method: &str, params: Value) -> Result<Value, ErrorBody> {
         let mut sent = self.0.lock().unwrap();
         match method {
+            crate::runner_head::OP_ROLE_DESCRIBE => {
+                Ok(json!({"capabilities":[crate::runner_head::ADOPT_IMPORT_GROUP]}))
+            }
+            crate::runner_head::OP_SESSION_ADOPT => {
+                let digest = plan_identity(&params["plan"]).unwrap();
+                self.1.lock().unwrap().push(params);
+                Ok(json!({"applied_plan_digest":digest}))
+            }
             "session.baseline" => {
                 // Between calls the runner reaches a free point and applies the plan.
                 let generation = sent
@@ -410,6 +418,7 @@ struct ChatCatalogBackend {
     scope_ref: String,
     scoped_catalog: Mutex<Vec<Value>>,
     runner: ChatPlanRunner,
+    app_sender: Option<&'static str>,
 }
 
 #[async_trait]
@@ -439,6 +448,13 @@ impl RunnerHeadStartBackend for ChatCatalogBackend {
         } else {
             json!([{"provider":CHAT_GATEWAY,"tools":*tools}])
         };
+        if let Some(module) = self.app_sender {
+            plan.value["senders"] = json!([
+                cortexkit_role_llm_runner::delivery_order::PlanSender::new(module)
+                    .with_idle_start()
+                    .with_interrupt()
+            ]);
+        }
         refresh_composition_digest(&mut plan.value).unwrap();
         plan.identity = plan_identity(&plan.value).unwrap();
         plan.composition_digest = plan.value["composition_digest"].as_str().unwrap().into();
@@ -476,6 +492,7 @@ async fn runner_head_refresh_chat_recomposes_when_the_scoped_catalog_adds_and_re
             json!({"name":"chat_reply","capabilities":["chat.reply/v1"]}),
         ]),
         runner: ChatPlanRunner::default(),
+        app_sender: None,
     };
     manager
         .runner_head_refresh_chat_using(agent, &backend)
@@ -504,6 +521,83 @@ async fn runner_head_refresh_chat_recomposes_when_the_scoped_catalog_adds_and_re
     assert_eq!(
         composed_tool_names(&sent[1]["plan"], CHAT_GATEWAY).count(),
         0
+    );
+}
+
+#[tokio::test]
+async fn broca_adopt_import_then_ordinary_refresh_adds_the_app_sender() {
+    let (manager, fixture, heads, _dir) =
+        fixture_with_heads(1, ResidenceHarness::Broca, |_, plan| {
+            plan["system_text_items"] =
+                json!([{"provider":prefrontal_core::MODULE_ID, "params":{"options":{}}}]);
+            plan["model"] = json!({"provider":"test","model":"model"});
+            plan["compaction_item"] =
+                json!({"provider":"magic-context","preset":"head","params":{}});
+        });
+    let agent = &heads[0];
+    manager
+        .store
+        .with_board_write_for_test(|conn| {
+            Ok(conn.execute(
+                "UPDATE runner_head_binding SET adopted_at_ms=NULL WHERE agent_id=?1",
+                [agent],
+            )?)
+        })
+        .unwrap();
+    let binding = manager.store.runner_head_binding(agent).unwrap().unwrap();
+    assert!(manager
+        .store
+        .await_typed_runner_head_first_send(&binding, crate::clock::now_ms())
+        .unwrap());
+    let scope = manager
+        .store
+        .resolve_head_scope(&binding.native_session)
+        .unwrap();
+    let backend = ChatCatalogBackend {
+        fixture,
+        scope_ref: scope.scope_ref,
+        scoped_catalog: Mutex::new(vec![]),
+        runner: ChatPlanRunner::default(),
+        app_sender: Some("fixture-app-server"),
+    };
+    let (snapshots, updates) = watch::channel(None);
+    let dirty = reactive::Dirty::default();
+    let mut collect = pin!(reactive::collect(&dirty, updates.clone()));
+    assert!(manager
+        .heads_to_recompose_at_start(&mut HeadPlans::default())
+        .is_empty());
+    assert!(futures_util::poll!(&mut collect).is_pending());
+
+    super::super::imported_chat::adopt_import_with(
+        &manager.store,
+        &binding,
+        &backend.runner,
+        crate::runner_head::binding_model(&binding).unwrap(),
+        |_, _| async { panic!("the imported plan was current at adoption") },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        backend.runner.1.lock().unwrap()[0]["plan"]["senders"],
+        json!([])
+    );
+    assert!(futures_util::poll!(&mut collect).is_pending());
+    let batch = dirty.take();
+    assert_eq!(batch.heads, BTreeSet::from([agent.clone()]));
+    manager
+        .refresh_runner_heads(
+            batch,
+            &mut HeadPlans::default(),
+            &mut Compositions::new(updates),
+            &backend,
+        )
+        .await;
+    drop(snapshots);
+    let sent = backend.runner.0.lock().unwrap();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(
+        sent[0]["plan"]["senders"][0]["module"],
+        "fixture-app-server"
     );
 }
 

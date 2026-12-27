@@ -6,12 +6,20 @@ use prefrontal_core_store::import_run::{
     FrozenPick, FrozenProject, ImportAdvance, ImportCall, ImportChat, ImportRow, ImportRowState,
     ImportRunState, ImportStep, NewImportRun,
 };
+use prefrontal_core_store::runner_head_typed::ImportAdoptionFilter::{
+    All, Backstop, CompactionWait,
+};
 use prefrontal_core_store::{
     dev_descriptor, open_migrated_for_tests, AlfonsoCoreStore, ScratchDir,
 };
 use tokio::sync::Notify;
 
+use super::super::super::imported_chat::{
+    adopt_import_with, adopt_waiting_imports, replace_plan, sealed_import_model,
+};
 use super::*;
+use crate::fetch_plan::{admission::OP_SESSION_BASELINE, plan::FetchPlan};
+use crate::runner_head::{ADOPT_IMPORT_GROUP, OP_ROLE_DESCRIBE};
 
 const RUN: &str = "first-import";
 const AGENT: &str = "agent_import_test";
@@ -53,6 +61,24 @@ struct Script {
     change_persona_once: bool,
     lose_adopt_reply: bool,
     pause_register: bool,
+    import_group: bool,
+    import_ops: Vec<String>,
+    import_requests: Vec<Value>,
+    import_reply: ImportReply,
+    legacy_import: bool,
+    no_compaction: bool,
+}
+
+#[derive(Default)]
+enum ImportReply {
+    #[default]
+    Success,
+    Lost,
+    Stale,
+    Drift,
+    OwnerReserved,
+    Refused,
+    MoveModelMismatch,
 }
 
 impl Fixture {
@@ -60,7 +86,7 @@ impl Fixture {
         let scratch = ScratchDir::new("chat-import-adopt");
         let store = open(&scratch);
         let root = scratch.to_str().unwrap();
-        let pick = FrozenPick {
+        let mut pick = FrozenPick {
             row_id: "head".into(),
             chat: ImportChat {
                 harness: (if harness == "broca" {
@@ -79,6 +105,9 @@ impl Fixture {
             folder: root.into(),
             project_root: root.into(),
         };
+        if script.legacy_import {
+            pick.model["service_tier"] = json!("fast");
+        }
         store
             .start_import_run(&NewImportRun {
                 import_id: RUN.into(),
@@ -249,14 +278,32 @@ impl Owners for Owner {
 
 #[async_trait::async_trait]
 impl Effects for Owner {
-    async fn compose_plan(&self, _: &RunnerHeadBinding) -> Result<ImportPlan> {
+    async fn compose_plan(&self, binding: &RunnerHeadBinding) -> Result<ImportPlan> {
         let mut script = self.script.lock().unwrap();
         script.calls.push("compose".into());
         script.composed += 1;
         let n = script.composed;
+        let mut value = json!({"senders": [], "revision": n,
+            "compaction_item": {"provider": MAGIC_CONTEXT, "preset": "head", "params": {}}});
+        if binding.harness == BROCA {
+            if script.no_compaction {
+                value.as_object_mut().unwrap().remove("compaction_item");
+            }
+            if !script.legacy_import || n != 1 {
+                value["model"] = binding.model.clone();
+                value["model"]["service_tier"] = json!("fast");
+            }
+            value["senders"] =
+                json!([
+                    cortexkit_role_llm_runner::delivery_order::PlanSender::new("app-server")
+                        .with_idle_start()
+                        .with_interrupt()
+                ]);
+            value["system_text_items"] =
+                json!([{"provider":prefrontal_core::MODULE_ID, "params":{"options":{}}}]);
+        }
         Ok(ImportPlan {
-            value: json!({"senders": [], "revision": n,
-                "compaction_item": {"provider": MAGIC_CONTEXT, "preset": "head", "params": {}}}),
+            value,
             identity: format!("plan-{n}"),
             routes: Some(prefrontal_core_store::runner_head_typed::RouteProjection {
                 protected: true,
@@ -374,6 +421,114 @@ impl Effects for Owner {
         self.script.lock().unwrap().calls.push("register".into());
         Ok(())
     }
+
+    async fn adopt_imported_chat(
+        &self,
+        binding: &RunnerHeadBinding,
+    ) -> std::result::Result<(), ErrorBody> {
+        let previous = binding;
+        let sealed = sealed_import_model(&self.store, binding)?;
+        adopt_import_with(&self.store, binding, self, sealed, |_, model| async move {
+            let mut composed = self.compose_plan(previous).await.unwrap();
+            composed.value["model"] = model.selection();
+            let agent = self.store.get_agent_row(AGENT).unwrap().unwrap();
+            replace_plan(
+                &self.store,
+                previous,
+                agent.residence.as_ref().unwrap(),
+                FetchPlan {
+                    catalog_guard: composed.catalog_guard,
+                    head_route_projection: composed.routes,
+                    value: composed.value,
+                    identity: composed.identity,
+                    composition_digest: String::new(),
+                    tool_names: vec![],
+                    provider_observations: Default::default(),
+                    left_out_providers: None,
+                    retained_providers: Default::default(),
+                    unavailable_system_text: Default::default(),
+                    system_text_preset_required: None,
+                    provider_fingerprints: Default::default(),
+                    tool_definitions: Default::default(),
+                    app_server_state: Default::default(),
+                    module_hooks: Default::default(),
+                    tool_routes: Default::default(),
+                },
+                &model,
+            )
+        })
+        .await
+    }
+}
+
+#[async_trait::async_trait]
+impl RunnerHeadPort for Owner {
+    async fn call(&self, method: &str, params: Value) -> std::result::Result<Value, ErrorBody> {
+        let mut script = self.script.lock().unwrap();
+        script.import_ops.push(method.into());
+        match method {
+            OP_ROLE_DESCRIBE => Ok(json!({"capabilities": if script.import_group {
+                vec![ADOPT_IMPORT_GROUP, crate::llm_runner_consumer::session_retention::GROUP]
+            } else { vec![] }})),
+            OP_SESSION_BASELINE => {
+                Ok(json!({"state":"ready","baseline":{"composition_digest":"owners-plan"}}))
+            }
+            OP_SESSION_ADOPT => {
+                let binding = live(&self.store);
+                assert_eq!(params["plan"], binding.plan);
+                assert_eq!(params["plan"]["senders"][0]["module"], "app-server");
+                assert_eq!(
+                    params["plan"]["model"],
+                    json!({
+                        "provider":"provider","model":"model","variant":"large","service_tier":"fast"
+                    })
+                );
+                assert_eq!(params["plan"]["compaction_item"]["preset"], "head");
+                assert!(params.get("retention_policy").is_none());
+                if let Some(repeat) = script
+                    .import_requests
+                    .iter()
+                    .find(|r| r["send_id"] == params["send_id"])
+                {
+                    assert_eq!(repeat, &params);
+                }
+                script.import_requests.push(params);
+                match std::mem::take(&mut script.import_reply) {
+                    ImportReply::Success => (),
+                    ImportReply::Lost => {
+                        return Err(ErrorBody::new("runner_head_outcome_unknown", "lost reply"))
+                    }
+                    ImportReply::Stale => return Err(ErrorBody::new("plan_stale", "stale plan")),
+                    ImportReply::Drift => {
+                        return Err(ErrorBody::new("plan_drift", "owner has a different plan"))
+                    }
+                    ImportReply::Refused => {
+                        return Err(ErrorBody::new("retention_required", "missing policy"))
+                    }
+                    ImportReply::MoveModelMismatch => {
+                        return Err(ErrorBody::new(
+                            "move_model_mismatch",
+                            "sealing disagreement",
+                        ))
+                    }
+                    ImportReply::OwnerReserved => {
+                        let first =
+                            prefrontal_core_store::runner_head_typed::PreparedFirstSend::new(
+                                &binding.plan_identity,
+                                &json!({"send_id":"owner-first", "plan":binding.plan}),
+                            )
+                            .unwrap();
+                        assert!(self
+                            .store
+                            .record_typed_runner_head_first_send(&binding, &first)
+                            .unwrap());
+                    }
+                }
+                Ok(json!({"applied_plan_digest": binding.plan_identity}))
+            }
+            _ => panic!("import adoption called {method}"),
+        }
+    }
 }
 
 async fn run_until_interrupted(fixture: &Fixture) {
@@ -489,9 +644,324 @@ async fn broca_reopens_after_await_and_never_starts_a_host_or_a_turn() {
     );
     let script = f.script.lock().unwrap();
     assert!(script.runner_requests.is_empty());
+    assert_eq!(script.import_ops, [OP_ROLE_DESCRIBE]);
     assert_eq!(
         script.calls,
         ["compose", "approve", "sync", "await", "register"]
+    );
+}
+
+#[tokio::test]
+async fn broca_adopt_import_applies_app_senders_without_starting_a_turn() {
+    let f = Fixture::new(
+        "broca",
+        Script {
+            import_group: true,
+            ..Default::default()
+        },
+    );
+    f.driver().0.run(RUN).await.unwrap();
+    let binding = f.live();
+    assert_eq!(
+        f.store.import_run(RUN).unwrap().unwrap().state,
+        ImportRunState::Done
+    );
+    assert!(binding.adopted_at_ms.is_some());
+    assert_eq!(binding.host_started_at_ms, binding.adopted_at_ms);
+    assert!(f
+        .store
+        .typed_runner_head_first_send(&binding)
+        .unwrap()
+        .unwrap()
+        .awaited_identity
+        .is_none());
+    let script = f.script.lock().unwrap();
+    assert_eq!(script.import_ops, [OP_ROLE_DESCRIBE, OP_SESSION_ADOPT]);
+    assert_eq!(
+        script.import_requests[0]["plan"]["senders"][0]["module"],
+        "app-server"
+    );
+}
+
+#[tokio::test]
+async fn broca_adopt_import_backfills_and_replays_a_lost_reply_at_start() {
+    for lost in [false, true] {
+        let f = Fixture::new(
+            "broca",
+            Script {
+                import_group: lost,
+                legacy_import: !lost,
+                import_reply: if lost {
+                    ImportReply::Lost
+                } else {
+                    ImportReply::Success
+                },
+                ..Default::default()
+            },
+        );
+        assert!(f
+            .store
+            .imported_chats_awaiting_adoption(All)
+            .unwrap()
+            .is_empty());
+        f.driver().0.run(RUN).await.unwrap();
+        assert_eq!(
+            f.store.import_run(RUN).unwrap().unwrap().state,
+            ImportRunState::Done
+        );
+        assert_eq!(f.live().adopted_at_ms, None);
+        if !lost {
+            // Older imports keep the installed model in the import checkpoint
+            // even when the runner's describe did not put a model in the plan.
+            assert!(f.live().plan.get("model").is_none());
+        }
+
+        let f = f.reopen();
+        assert_eq!(
+            f.store.imported_chats_awaiting_adoption(All).unwrap(),
+            [AGENT]
+        );
+        f.script.lock().unwrap().import_group = true;
+        let (_, owner) = f.driver();
+        let owner = &owner;
+        adopt_waiting_imports(&f.store, All, |binding| async move {
+            owner.adopt_imported_chat(&binding).await
+        })
+        .await
+        .unwrap();
+        assert!(f.live().adopted_at_ms.is_some());
+        assert!(f
+            .store
+            .imported_chats_awaiting_adoption(All)
+            .unwrap()
+            .is_empty());
+        adopt_waiting_imports(&f.store, All, |_| async {
+            panic!("the candidate list is empty")
+        })
+        .await
+        .unwrap();
+        let script = f.script.lock().unwrap();
+        assert_eq!(script.import_requests.len(), if lost { 2 } else { 1 });
+        if lost {
+            assert_eq!(script.import_requests[0], script.import_requests[1]);
+        }
+    }
+}
+
+#[tokio::test]
+async fn broca_adopt_import_does_not_repeat_a_move_model_mismatch() {
+    let f = Fixture::new(
+        "broca",
+        Script {
+            import_group: true,
+            import_reply: ImportReply::MoveModelMismatch,
+            ..Default::default()
+        },
+    );
+    f.driver().0.run(RUN).await.unwrap();
+    assert_eq!(
+        f.store.import_run(RUN).unwrap().unwrap().state,
+        ImportRunState::Done
+    );
+
+    let f = f.reopen();
+    let binding = f.live();
+    assert_eq!(binding.adopted_at_ms, None);
+    assert!(f
+        .store
+        .typed_runner_head_first_send(&binding)
+        .unwrap()
+        .unwrap()
+        .is_awaiting(&binding));
+    adopt_waiting_imports(&f.store, All, |_| async {
+        panic!("a plan rejected for move_model_mismatch must not be sent again")
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        f.script.lock().unwrap().import_ops,
+        [OP_ROLE_DESCRIBE, OP_SESSION_ADOPT]
+    );
+}
+
+#[tokio::test]
+async fn broca_unadopted_import_refuses_set_model() {
+    let f = Fixture::new("broca", Script::default());
+    f.driver().0.run(RUN).await.unwrap();
+    let before = f.live();
+    let runtime = crate::manager_runtime::ManagerRuntime::new_for_tests(
+        Arc::clone(&f.store),
+        f.scratch.join("subc.json"),
+        f.scratch.join("store.db"),
+        f.scratch.to_path_buf(),
+    );
+    // The runner seals the import's model until its first adoption.
+    let error = runtime
+        .runner_head_set_model(
+            json!({
+                "agent_id":AGENT,"model":{"provider":"provider","model":"another-model"}
+            }),
+            true,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "runner_head_not_runner_head");
+    assert_eq!(before, f.live());
+}
+
+#[tokio::test]
+async fn broca_adopt_import_recomposes_a_stale_plan_once_with_a_new_id() {
+    let f = Fixture::new(
+        "broca",
+        Script {
+            import_group: true,
+            import_reply: ImportReply::Stale,
+            ..Default::default()
+        },
+    );
+    f.driver().0.run(RUN).await.unwrap();
+    assert_eq!(
+        f.store.import_run(RUN).unwrap().unwrap().state,
+        ImportRunState::Done
+    );
+    let binding = f.live();
+    assert_eq!(binding.plan_identity, "plan-2");
+    assert!(binding.adopted_at_ms.is_some());
+    let script = f.script.lock().unwrap();
+    assert_eq!(
+        script.import_ops,
+        [OP_ROLE_DESCRIBE, OP_SESSION_ADOPT, OP_SESSION_ADOPT]
+    );
+    assert_eq!(script.composed, 2);
+    assert_ne!(
+        script.import_requests[0]["send_id"],
+        script.import_requests[1]["send_id"]
+    );
+}
+
+#[tokio::test]
+async fn broca_adopt_import_leaves_a_different_applied_plan_to_owner_refresh() {
+    let f = Fixture::new(
+        "broca",
+        Script {
+            import_group: true,
+            import_reply: ImportReply::Drift,
+            ..Default::default()
+        },
+    );
+    f.driver().0.run(RUN).await.unwrap();
+    assert_eq!(
+        f.store.import_run(RUN).unwrap().unwrap().state,
+        ImportRunState::Done
+    );
+    assert_eq!(f.live().adopted_at_ms, None);
+    assert_eq!(f.live().plan_identity, "plan-1");
+    assert_eq!(
+        f.script.lock().unwrap().import_ops,
+        [OP_ROLE_DESCRIBE, OP_SESSION_ADOPT, OP_SESSION_BASELINE]
+    );
+}
+
+#[tokio::test]
+async fn broca_adopt_import_does_not_win_over_a_first_send_reservation() {
+    let f = Fixture::new(
+        "broca",
+        Script {
+            import_group: true,
+            import_reply: ImportReply::OwnerReserved,
+            ..Default::default()
+        },
+    );
+    f.driver().0.run(RUN).await.unwrap();
+    let binding = f.live();
+    assert_eq!(binding.adopted_at_ms, None);
+    let first = f
+        .store
+        .typed_runner_head_first_send(&binding)
+        .unwrap()
+        .unwrap();
+    assert!(first.is_awaiting(&binding));
+    assert_eq!(first.send_id.as_deref(), Some("owner-first"));
+    assert!(f
+        .store
+        .imported_chats_awaiting_adoption(All)
+        .unwrap()
+        .is_empty());
+    assert!(f
+        .store
+        .accept_typed_runner_head_first_send(&binding, "owner-first", NOW)
+        .unwrap());
+    assert_eq!(f.live().adopted_at_ms, Some(NOW));
+}
+
+#[tokio::test]
+async fn broca_adopt_import_refusal_leaves_the_import_done_and_waiting() {
+    let f = Fixture::new(
+        "broca",
+        Script {
+            import_group: true,
+            import_reply: ImportReply::Refused,
+            ..Default::default()
+        },
+    );
+    f.driver().0.run(RUN).await.unwrap();
+    assert_eq!(
+        f.store.import_run(RUN).unwrap().unwrap().state,
+        ImportRunState::Done
+    );
+    assert_eq!(f.live().adopted_at_ms, None);
+    assert_eq!(
+        f.store.imported_chats_awaiting_adoption(All).unwrap(),
+        [AGENT]
+    );
+    assert_eq!(
+        f.script.lock().unwrap().import_ops,
+        [OP_ROLE_DESCRIBE, OP_SESSION_ADOPT]
+    );
+}
+
+#[tokio::test]
+async fn broca_adopt_import_waits_for_the_sealed_compaction_preset_without_polling() {
+    let f = Fixture::new(
+        "broca",
+        Script {
+            import_group: true,
+            no_compaction: true,
+            ..Default::default()
+        },
+    );
+    f.driver().0.run(RUN).await.unwrap();
+    assert_eq!(
+        f.store.import_run(RUN).unwrap().unwrap().state,
+        ImportRunState::Done
+    );
+    assert_eq!(f.live().adopted_at_ms, None);
+    assert_eq!(f.script.lock().unwrap().import_ops, [OP_ROLE_DESCRIBE]);
+
+    let f = f.reopen();
+    assert_eq!(
+        f.store
+            .imported_chats_awaiting_adoption(CompactionWait)
+            .unwrap(),
+        [AGENT]
+    );
+    adopt_waiting_imports(&f.store, Backstop, |_| async {
+        panic!("a compaction wait retries on catalog changes, not the backstop")
+    })
+    .await
+    .unwrap();
+    f.script.lock().unwrap().no_compaction = false;
+    let (_, owner) = f.driver();
+    let owner = &owner;
+    adopt_waiting_imports(&f.store, CompactionWait, |binding| async move {
+        owner.adopt_imported_chat(&binding).await
+    })
+    .await
+    .unwrap();
+    assert!(f.live().adopted_at_ms.is_some());
+    assert_eq!(
+        f.script.lock().unwrap().import_ops,
+        [OP_ROLE_DESCRIBE, OP_ROLE_DESCRIBE, OP_SESSION_ADOPT]
     );
 }
 

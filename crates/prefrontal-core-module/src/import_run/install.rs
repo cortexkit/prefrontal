@@ -212,7 +212,7 @@ fn omp_import_params(
         "moves_from": 0,
         "move_list": {
             "reader": MAGIC_CONTEXT,
-            "preset": "head",
+            "preset": super::BROCA_MOVE_LIST_PRESET,
             "model": model,
         },
     })

@@ -342,6 +342,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
             ),
         }],
     ),
+    (
+        "imported_chat_adoption",
+        &[Migration {
+            version: 1,
+            statements: include_str!("../migrations/939_imported_chat_adoption.sql"),
+        }],
+    ),
 ];
 
 /// A namespace whose recorded version differs from what this build expects.

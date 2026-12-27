@@ -25,6 +25,7 @@ use self::wire::{Result, WireError};
 
 pub(super) const THALAMUS: &str = "thalamus-harness";
 pub(super) const BROCA: &str = "broca";
+pub(super) const BROCA_MOVE_LIST_PRESET: &str = "head";
 const MAGIC_CONTEXT: &str = "magic-context";
 
 impl ManagerRuntime {

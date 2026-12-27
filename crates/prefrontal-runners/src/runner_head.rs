@@ -92,6 +92,7 @@ pub const OP_SESSION_ADOPT: &str = "session.adopt";
 pub const OP_SESSION_SEND: &str = "session.send";
 /// The `role.describe` group naming a runner that serves `session.adopt`.
 pub const ADOPT_GROUP: &str = "adopt";
+pub const ADOPT_IMPORT_GROUP: &str = "adopt_import";
 
 pub fn handles(method: &str) -> bool {
     method == OP_ADOPT

@@ -125,13 +125,69 @@ async fn watch(manager: &ManagerRuntime) {
             watch_refresh(manager, manager, &dirty, updates.clone()),
             crate::module_permissions::watch(manager, updates.clone()),
             session_holds::watch(manager, updates.clone()),
-            reactive::collect(&dirty, updates),
-            reconcile::watch(manager)
+            reactive::collect(&dirty, updates.clone()),
+            reconcile::watch(manager),
+            watch_imported_chats(manager, updates)
         );
     };
     tokio::select! {
         () = refresh => {},
         () = follow => {},
+    }
+}
+
+async fn watch_imported_chats(
+    manager: &ManagerRuntime,
+    mut updates: watch::Receiver<Option<Arc<catalog::Snapshot>>>,
+) {
+    use prefrontal_core_store::runner_head_typed::ImportAdoptionFilter;
+
+    const BACKSTOP: Duration = Duration::from_secs(10 * 60);
+    let mut previous = None;
+    let mut previous_sequence = None;
+    let mut next = Instant::now() + BACKSTOP;
+    loop {
+        let snapshot = updates.borrow_and_update().clone();
+        let sequence = snapshot.as_ref().map(|snapshot| snapshot.sequence);
+        let changed = sequence != previous_sequence;
+        let current = snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.model_runner())
+            .cloned();
+        let due = Instant::now() >= next;
+        let filter = if !current.as_ref().is_some_and(|entry| entry.ready) {
+            None
+        } else if current != previous || (due && changed) {
+            Some(ImportAdoptionFilter::All)
+        } else if changed {
+            Some(ImportAdoptionFilter::CompactionWait)
+        } else if due {
+            Some(ImportAdoptionFilter::Backstop)
+        } else {
+            None
+        };
+        if let Some(filter) = filter {
+            if let Err(error) = super::imported_chat::adopt_waiting_imports(
+                &manager.store,
+                filter,
+                |binding| async move { manager.adopt_imported_chat(&binding).await },
+            )
+            .await
+            {
+                tracing::warn!(%error, "Could not read the imported chats awaiting plan adoption");
+            }
+            if !matches!(filter, ImportAdoptionFilter::CompactionWait) {
+                next = Instant::now() + BACKSTOP;
+            }
+        }
+        previous = current;
+        previous_sequence = sequence;
+        tokio::select! {
+            result = updates.changed() => {
+                if result.is_err() { return; }
+            }
+            _ = tokio::time::sleep_until(next), if previous.as_ref().is_some_and(|entry| entry.ready) => {}
+        }
     }
 }
 

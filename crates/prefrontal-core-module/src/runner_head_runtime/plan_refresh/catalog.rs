@@ -28,6 +28,15 @@ pub(super) struct Snapshot {
     pub(super) list: Arc<CatalogList>,
 }
 
+impl Snapshot {
+    pub(super) fn model_runner(&self) -> Option<&CatalogEntry> {
+        self.list
+            .modules
+            .iter()
+            .find(|entry| entry.module_id == crate::session_ref::BROCA_RUNNER)
+    }
+}
+
 pub(super) fn publish(
     snapshots: &watch::Sender<Option<Arc<Snapshot>>>,
     list: impl Into<Arc<CatalogList>>,

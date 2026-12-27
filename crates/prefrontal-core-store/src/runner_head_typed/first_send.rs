@@ -110,17 +110,105 @@ pub(super) fn put_awaited(conn: &Connection, agent: &str, identity: &str) -> rus
 fn broca_awaiting(
     conn: &Connection,
     binding: &RunnerHeadBinding,
-    send_id: &str,
+    send_id: Option<&str>,
     not_adopted: bool,
 ) -> rusqlite::Result<Option<FirstSend>> {
     let agent = &binding.agent_id;
     if !BoundHead::read(conn, agent)?.is_some_and(|b| {
-        b.matches_plan(binding) && b.harness == "broca" && (!not_adopted || !b.adopted)
+        b.matches_plan(binding)
+            && b.harness == "broca"
+            && (!not_adopted || !b.adopted)
+            && (send_id.is_some() || (!b.terminal && b.runner_module == "broca"))
     }) {
         return Ok(None);
     }
     Ok(read(conn, agent)?
-        .filter(|first| first.is_awaiting(binding) && first.send_id.as_deref() == Some(send_id)))
+        .filter(|first| first.is_awaiting(binding) && first.send_id.as_deref() == send_id))
+}
+
+const UNFINISHED_HIRE_SQL: &str = "SELECT EXISTS(SELECT 1 FROM hire_requests h WHERE agent_id=?1 AND state!='started'
+    AND NOT EXISTS (SELECT 1 FROM catalog_hire_deferred_start d WHERE d.request_key=h.request_key AND d.state='failed')
+    UNION ALL SELECT 1 FROM catalog_hire_deferred_start WHERE agent_id=?1 AND state='waiting'
+    UNION ALL SELECT 1 FROM hire_requests h WHERE claim_key='head:' || ?2
+      AND claim_released_at_ms IS NULL AND state NOT IN ('refused','abandoned') AND state!='started'
+      AND NOT EXISTS (SELECT 1 FROM catalog_hire_deferred_start d WHERE d.request_key=h.request_key AND d.state='failed')
+      AND (agent_id IS NULL OR agent_id=?1))";
+
+const AWAITING_IMPORTS_SQL: &str = concat!(
+    "SELECT f.agent_id, CASE WHEN a.role='workspace_head' THEN a.project_id END
+       FROM runner_head_first_send f
+       CROSS JOIN runner_head_binding b ON b.agent_id=f.agent_id
+       CROSS JOIN import_run_row r ON r.agent_id=f.agent_id
+       CROSS JOIN agent a ON a.agent_id=f.agent_id
+      WHERE f.send_id IS NULL AND f.awaited_identity IS NOT NULL
+        AND f.awaited_identity IS NOT f.import_rejected_identity
+        AND ((?1 AND f.awaited_identity IS NOT f.import_compaction_wait_identity)
+          OR (?2 AND f.awaited_identity IS f.import_compaction_wait_identity))
+        AND f.awaited_identity=b.plan_identity AND b.adopted_at_ms IS NULL
+        AND b.runner_module='broca' AND b.harness='broca'
+        AND r.state='done' AND r.recorded_plan_identity IS NOT NULL
+        AND b.harness=json_extract(r.binding_json,'$.harness')
+        AND b.native_session=json_extract(r.binding_json,'$.native_session')
+        AND a.terminal_reason IS NULL AND a.residence_state='live' AND a.residence_harness='broca'
+        AND a.role IN ",
+    crate::agent_registry::fonso_roles_sql!(),
+);
+
+#[derive(Clone, Copy)]
+pub enum ImportAdoptionFilter {
+    All,
+    Backstop,
+    CompactionWait,
+}
+
+#[cfg(test)]
+#[test]
+fn imported_chat_adoption_looks_up_candidates_without_full_table_scans() {
+    let scratch = crate::ScratchDir::new("imported-chat-adoption-query");
+    let store = crate::open_migrated_for_tests(&crate::dev_descriptor(
+        "imported-chat-adoption-query",
+        scratch.join("store.db").to_string_lossy(),
+    ))
+    .unwrap();
+    store
+        .with_read(|conn| {
+            let explain =
+                |sql: &str, values: &[&dyn rusqlite::ToSql]| -> rusqlite::Result<Vec<String>> {
+                    conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                        .query_map(values, |row| row.get::<_, String>(3))?
+                        .collect()
+                };
+            let candidates = explain(AWAITING_IMPORTS_SQL, &[&true, &true])?;
+            assert!(
+                candidates
+                    .iter()
+                    .any(|line| line.contains("runner_head_unreserved_first_send")),
+                "{candidates:?}"
+            );
+            assert!(
+                candidates.iter().all(|line| !line.starts_with("SCAN")
+                    || line.contains("runner_head_unreserved_first_send")),
+                "{candidates:?}"
+            );
+            let hire = explain(UNFINISHED_HIRE_SQL, &[&"agent", &"project"])?;
+            assert!(
+                hire.iter()
+                    .all(|line| !line.starts_with("SCAN") || line == "SCAN CONSTANT ROW"),
+                "{hire:?}"
+            );
+            Ok(())
+        })
+        .unwrap();
+}
+
+fn finish_first_send(conn: &Connection, agent: &str, now_ms: i64) -> rusqlite::Result<()> {
+    conn.execute("UPDATE runner_head_binding SET host_started_at_ms=?2,adopted_at_ms=?2,updated_at_ms=?2 WHERE agent_id=?1",params![agent,now_ms])?;
+    conn.execute(
+        "UPDATE runner_head_first_send SET awaited_identity=NULL WHERE agent_id=?1",
+        [agent],
+    )?;
+    crate::attribution::record_head(conn, agent, now_ms)?;
+    Ok(())
 }
 
 impl AlfonsoCoreStore {
@@ -137,9 +225,44 @@ impl AlfonsoCoreStore {
         routes: Option<super::RouteProjection>,
         absences: Option<std::collections::BTreeMap<String, super::ProviderAbsence>>,
     ) -> Result<bool, CoreStoreError> {
+        if !previous.is_pending_broca_start() {
+            return Ok(false);
+        }
+        self.replace_unadmitted_broca_plan(
+            previous, next, residence, app_server, now_ms, guard, routes, absences, false,
+        )
+    }
+
+    pub fn replace_typed_broca_import_plan<T: Serialize>(
+        &self,
+        previous: &RunnerHeadBinding,
+        next: &RunnerHeadBinding,
+        residence: &crate::agent_registry::AgentResidence,
+        app_server: &T,
+        now_ms: i64,
+        guard: Option<&crate::catalog_plan::Guard>,
+        routes: Option<super::RouteProjection>,
+        absences: Option<std::collections::BTreeMap<String, super::ProviderAbsence>>,
+    ) -> Result<bool, CoreStoreError> {
+        self.replace_unadmitted_broca_plan(
+            previous, next, residence, app_server, now_ms, guard, routes, absences, true,
+        )
+    }
+
+    fn replace_unadmitted_broca_plan<T: Serialize>(
+        &self,
+        previous: &RunnerHeadBinding,
+        next: &RunnerHeadBinding,
+        residence: &crate::agent_registry::AgentResidence,
+        app_server: &T,
+        now_ms: i64,
+        guard: Option<&crate::catalog_plan::Guard>,
+        routes: Option<super::RouteProjection>,
+        absences: Option<std::collections::BTreeMap<String, super::ProviderAbsence>>,
+        require_wait: bool,
+    ) -> Result<bool, CoreStoreError> {
         let agent = &previous.agent_id;
-        if !previous.is_pending_broca_start()
-            || previous.agent_id != next.agent_id
+        if previous.agent_id != next.agent_id
             || previous.harness != next.harness
             || previous.runner_module != next.runner_module
             || previous.native_session != next.native_session
@@ -157,7 +280,11 @@ impl AlfonsoCoreStore {
             if let Some(guard) = guard {
                 if !self.check_catalog_plan(&tx, agent, guard, *projection)? { return Ok(false); }
             }
-            if read(&tx, agent)?.is_some_and(|first| first.send_id.is_some()) {
+            if require_wait {
+                if broca_awaiting(&tx, previous, None, true)?.is_none() {
+                    return Ok(false);
+                }
+            } else if read(&tx, agent)?.is_some_and(|first| first.send_id.is_some()) {
                 return Ok(false);
             }
             let changed = tx.execute(
@@ -269,18 +396,127 @@ impl AlfonsoCoreStore {
         head_project: Option<&str>,
     ) -> Result<bool, CoreStoreError> {
         self.with_read(|conn| {
+            conn.query_row(UNFINISHED_HIRE_SQL, params![agent, head_project], |row| {
+                row.get(0)
+            })
+        })
+    }
+
+    pub fn imported_chats_awaiting_adoption(
+        &self,
+        filter: ImportAdoptionFilter,
+    ) -> Result<Vec<String>, CoreStoreError> {
+        self.with_read(|conn| {
+            let mut query = conn.prepare_cached(AWAITING_IMPORTS_SQL)?;
+            let candidates = query.query_map(
+                params![
+                    !matches!(filter, ImportAdoptionFilter::CompactionWait),
+                    !matches!(filter, ImportAdoptionFilter::Backstop),
+                ],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+            )?;
+            let mut unfinished = conn.prepare_cached(UNFINISHED_HIRE_SQL)?;
+            let mut agents = Vec::new();
+            for candidate in candidates {
+                let (agent, project) = candidate?;
+                if !unfinished.query_row(params![agent, project], |row| row.get::<_, bool>(0))? {
+                    agents.push(agent);
+                }
+            }
+            Ok(agents)
+        })
+    }
+
+    pub fn imported_chat_can_adopt(
+        &self,
+        binding: &RunnerHeadBinding,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_read(|conn| {
+            if broca_awaiting(conn, binding, None, true)?.is_none() {
+                return Ok(false);
+            }
             conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM hire_requests h WHERE agent_id=?1 AND state!='started'
-                      AND NOT EXISTS (SELECT 1 FROM catalog_hire_deferred_start d WHERE d.request_key=h.request_key AND d.state='failed')
-                   UNION ALL
-                    SELECT 1 FROM catalog_hire_deferred_start WHERE agent_id=?1 AND state='waiting'
-                    UNION ALL SELECT 1 FROM hire_requests h WHERE claim_key='head:' || ?2
-                      AND claim_released_at_ms IS NULL AND state NOT IN ('started','refused','abandoned')
-                      AND NOT EXISTS (SELECT 1 FROM catalog_hire_deferred_start d WHERE d.request_key=h.request_key AND d.state='failed')
-                      AND (agent_id IS NULL OR agent_id=?1))",
-                params![agent, head_project],
+                "SELECT awaited_identity IS NOT import_rejected_identity
+                 FROM runner_head_first_send WHERE agent_id=?1",
+                [&binding.agent_id],
                 |row| row.get(0),
             )
+        })
+    }
+
+    /// What Install sent in `move_list.model`, before any live plan was composed.
+    pub fn imported_chat_sealed_model(
+        &self,
+        binding: &RunnerHeadBinding,
+    ) -> Result<Option<Value>, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.query_row(
+                "SELECT json_extract(binding_json,'$.model') FROM import_run_row
+                 WHERE agent_id=?1 AND recorded_plan_identity IS NOT NULL
+                   AND json_extract(binding_json,'$.harness')=?2
+                   AND json_extract(binding_json,'$.native_session')=?3",
+                params![binding.agent_id, binding.harness, binding.native_session],
+                |row| super::optional_json(row, 0),
+            )
+            .optional()
+            .map(Option::flatten)
+        })
+    }
+
+    /// Suppress another adopt of the same rejected plan, without reserving or
+    /// clearing the wait for the owner to send a message.
+    pub fn refuse_imported_chat_adopt(
+        &self,
+        binding: &RunnerHeadBinding,
+    ) -> Result<bool, CoreStoreError> {
+        self.mark_imported_chat_adopt_wait(
+            binding,
+            "UPDATE runner_head_first_send SET import_rejected_identity=?2 WHERE agent_id=?1
+             AND import_rejected_identity IS NOT ?2",
+        )
+    }
+
+    pub fn defer_imported_chat_compaction(
+        &self,
+        binding: &RunnerHeadBinding,
+    ) -> Result<bool, CoreStoreError> {
+        self.mark_imported_chat_adopt_wait(
+            binding,
+            "UPDATE runner_head_first_send SET import_compaction_wait_identity=?2 WHERE agent_id=?1
+             AND import_compaction_wait_identity IS NOT ?2",
+        )
+    }
+
+    fn mark_imported_chat_adopt_wait(
+        &self,
+        binding: &RunnerHeadBinding,
+        statement: &str,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_conn(|conn| {
+            let tx = transaction(conn)?;
+            if broca_awaiting(&tx, binding, None, true)?.is_none() {
+                return Ok(false);
+            }
+            let changed =
+                tx.execute(statement, params![binding.agent_id, binding.plan_identity])?;
+            tx.commit()?;
+            Ok(changed != 0)
+        })
+    }
+
+    pub fn accept_imported_chat_adopt(
+        &self,
+        binding: &RunnerHeadBinding,
+        now_ms: i64,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_conn(|conn| {
+            let tx = transaction(conn)?;
+            if broca_awaiting(&tx, binding, None, true)?.is_none() {
+                return Ok(false);
+            }
+            finish_first_send(&tx, &binding.agent_id, now_ms)?;
+            tx.commit()?;
+            Ok(true)
         })
     }
 
@@ -351,7 +587,7 @@ impl AlfonsoCoreStore {
         self.with_conn(|conn| {
             let tx=transaction(conn)?;
             let agent=&binding.agent_id;
-            let Some(first)=broca_awaiting(&tx,binding,&replacement.send_id,true)? else {return Ok(false);};
+            let Some(first)=broca_awaiting(&tx,binding,Some(&replacement.send_id),true)? else {return Ok(false);};
             // The binding write must win before publishing any replacement content.
             let changed=tx.execute("UPDATE runner_head_binding SET plan_json=?2,plan_identity=?3,updated_at_ms=?4
                 WHERE agent_id=?1 AND NOT EXISTS(SELECT 1 FROM agent a WHERE a.agent_id=?1 AND a.terminal_reason IS NOT NULL)",
@@ -378,7 +614,7 @@ impl AlfonsoCoreStore {
         self.with_conn(|conn| {
             let tx=transaction(conn)?;
             let agent=&binding.agent_id;
-            let Some(first)=broca_awaiting(&tx,binding,send_id,true)? else {return Ok(false);};
+            let Some(first)=broca_awaiting(&tx,binding,Some(send_id),true)? else {return Ok(false);};
             tx.execute("UPDATE runner_head_first_send SET send_id=NULL,request_json=NULL,plan_key=NULL WHERE agent_id=?1",[agent])?;
             let mut candidates=Candidates::default();
             candidates.plan(first.plan_key);
@@ -395,15 +631,16 @@ impl AlfonsoCoreStore {
         now_ms: i64,
     ) -> Result<bool, CoreStoreError> {
         self.with_conn(|conn| {
-            let tx=transaction(conn)?;
-            let agent=&binding.agent_id;
-            if broca_awaiting(&tx,binding,send_id,false)?.is_none() { return Ok(false); }
-            tx.execute("UPDATE runner_head_binding SET host_started_at_ms=?2,adopted_at_ms=?2,updated_at_ms=?2 WHERE agent_id=?1",params![agent,now_ms])?;
-            tx.execute("UPDATE runner_head_first_send SET awaited_identity=NULL WHERE agent_id=?1",[agent])?;
-            crate::attribution::record_head(&tx, agent, now_ms)?;
+            let tx = transaction(conn)?;
+            let agent = &binding.agent_id;
+            if broca_awaiting(&tx, binding, Some(send_id), false)?.is_none() {
+                return Ok(false);
+            }
+            finish_first_send(&tx, agent, now_ms)?;
             tx.commit()?;
             Ok(true)
-        }).map_err(error)
+        })
+        .map_err(error)
     }
 
     pub fn typed_runner_head_app_server<T: DeserializeOwned>(

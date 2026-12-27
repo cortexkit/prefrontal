@@ -41,6 +41,10 @@ trait Effects: Send + Sync {
     ) -> Result<Value>;
     async fn await_first_send(&self, binding: &RunnerHeadBinding) -> Result<()>;
     async fn register(&self, binding: &RunnerHeadBinding) -> Result<()>;
+    async fn adopt_imported_chat(
+        &self,
+        binding: &RunnerHeadBinding,
+    ) -> std::result::Result<(), ErrorBody>;
 }
 
 struct ImportPlan {
@@ -79,7 +83,16 @@ async fn adopt(effects: &dyn Effects, req: &OwnerRequest<'_>) -> Result<Value> {
             return Ok(reply);
         }
         AwaitFirstSend => effects.await_first_send(&binding).await?,
-        RegisterSession => effects.register(&binding).await?,
+        RegisterSession => {
+            effects.register(&binding).await?;
+            if binding.runner_module == BROCA {
+                // AwaitFirstSend is already journaled. If adoption fails or
+                // its reply is lost, the completed import can be retried later.
+                if let Err(error) = effects.adopt_imported_chat(&binding).await {
+                    super::super::imported_chat::log_adopt_failure(&binding.agent_id, &error);
+                }
+            }
+        }
         _ => unreachable!("not an adopt effect"),
     }
     Ok(Value::Null)
@@ -273,6 +286,13 @@ impl Effects for Clients {
         )
         .await
         .map_err(runtime_error)
+    }
+
+    async fn adopt_imported_chat(
+        &self,
+        binding: &RunnerHeadBinding,
+    ) -> std::result::Result<(), ErrorBody> {
+        self.runtime.adopt_imported_chat(binding).await
     }
 }
 

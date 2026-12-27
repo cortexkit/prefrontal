@@ -11,7 +11,7 @@ mod state;
 mod tool_definitions;
 
 pub use content::{PreparedPlan, PreparedText, TextSnapshot};
-pub use first_send::{FirstSend, PreparedFirstSend};
+pub use first_send::{FirstSend, ImportAdoptionFilter, PreparedFirstSend};
 pub use journal::{
     Acknowledgement, HistoryEntry, HistoryPending, JournalEntry, JournalProjection, Outcome,
     Policy, RefreshAmendment, RefreshEffects, RefreshRequest, ReservedRefresh, INTERNAL_ONLY_CAUSE,
