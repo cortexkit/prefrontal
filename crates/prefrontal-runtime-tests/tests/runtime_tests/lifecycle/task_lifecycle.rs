@@ -30701,6 +30701,130 @@ async fn settle_records_an_edited_integration_rename_under_its_new_path() {
 }
 
 #[tokio::test]
+async fn settle_rename_comparison_accepts_the_paths_it_lists_or_its_id() {
+    for by_id in [false, true] {
+        retry_rename_comparison(false, by_id).await;
+    }
+}
+
+#[tokio::test]
+async fn restamp_rename_comparison_accepts_the_paths_it_lists_or_its_id() {
+    for by_id in [false, true] {
+        retry_rename_comparison(true, by_id).await;
+    }
+}
+
+async fn retry_rename_comparison(restamp: bool, by_id: bool) {
+    let rt = runtime();
+    let task = "bg_rename_comparison";
+    let (worktree, item) = record_settlement_reclaim_fixture(&rt, task);
+    let worker = Path::new(&worktree.path);
+    let repo = &worktree.repo_root;
+    assert!(worker.join("README.md").is_file());
+    std::fs::create_dir(worker.join("old")).unwrap();
+    let paths = [
+        "old/a.txt",
+        "old/b.txt",
+        "old/c.txt",
+        "README.md",
+        "in-place.txt",
+    ];
+    for path in paths {
+        std::fs::write(
+            worker.join(path),
+            format!("delivery for {path}\n").repeat(12),
+        )
+        .unwrap();
+    }
+    settle_git(&worktree.path, &["add", "--all"]);
+    settle_git(&worktree.path, &["commit", "-qm", "delivery"]);
+    let tip = settle_git(&worktree.path, &["rev-parse", "HEAD"]);
+    record_settle_delivery_declaration(&rt, task, &tip, &paths);
+
+    settle_git(repo, &["merge", "--squash", &tip]);
+    settle_git(repo, &["mv", "old", "new"]);
+    settle_git(repo, &["rm", "-f", "README.md"]);
+    let repo_path = Path::new(repo);
+    std::fs::write(
+        repo_path.join("new/c.txt"),
+        format!("{}owner's edit\n", "delivery for old/c.txt\n".repeat(12)),
+    )
+    .unwrap();
+    std::fs::write(repo_path.join("in-place.txt"), "owner's rewrite\n").unwrap();
+    settle_git(
+        repo,
+        &["commit", "-qam", "squash with renamed folder and edits"],
+    );
+    let merged = settle_git(repo, &["rev-parse", "HEAD"]);
+
+    let _blocker = rt
+        .checkouts
+        .slots()
+        .claim(task, "worktree preparation/readiness or removal")
+        .unwrap();
+    if restamp {
+        rt.work_settle_op(json!({"id":item,"idempotency_key":"before-rename-restamp",
+            "merged_ref":tip,"git_effect_policy":"accept_unintegrated","work_quality":82,
+            "notes":"delivery not yet integrated","callerSessionID":"ses_owner"}))
+            .await
+            .unwrap();
+    }
+    let mut request = json!({"id":item,"idempotency_key":"rename-review","merged_ref":merged,
+        "callerSessionID":"ses_owner"});
+    let refusal = if restamp {
+        request["notes"] = json!("reviewed the squash");
+        rt.work_restamp_op(request.clone()).await.unwrap_err()
+    } else {
+        request["work_quality"] = json!(80);
+        rt.work_settle_op(request.clone()).await.unwrap_err()
+    };
+    assert_eq!(refusal.code, "not_integrated", "{refusal:?}");
+    let message = &refusal.message;
+    assert!(
+        message.contains("2 paths matching, 2 paths differing, 1 paths missing."),
+        "{message}"
+    );
+    let (_, preview) = message
+        .split_once("Comparison still differs on: 3 files\n")
+        .unwrap();
+    let paths: Vec<_> = preview
+        .lines()
+        .map_while(|line| line.strip_prefix("- "))
+        .collect();
+    assert_eq!(
+        paths,
+        [
+            "README.md",
+            "in-place.txt",
+            "new/c.txt (renamed from old/c.txt)"
+        ]
+    );
+    request["notes"] = json!("reviewed the squash");
+    if by_id {
+        request["comparison"] = json!(comparison_id(message));
+    } else {
+        if !restamp {
+            request["git_effect_policy"] = json!("partial");
+        }
+        request["left_out"] = json!([paths[0]]);
+        request["merged_with_changes"] =
+            json!([paths[1], paths[2].split_once(" (renamed from ").unwrap().0]);
+    }
+    if restamp {
+        let corrected = rt.work_restamp_op(request).await.unwrap();
+        assert_eq!(corrected["resolvedMergedRef"], merged);
+    } else {
+        let settled = rt.work_settle_op(request).await.unwrap();
+        assert_eq!(settled["outcome"], "settled");
+        assert_eq!(settled["recordedMergedRef"]["sha"], merged);
+    }
+    let record = rt.store.latest_settlement(&item).unwrap().unwrap();
+    assert!(record.integrated);
+    assert_eq!(record.left_out, ["README.md"]);
+    assert_eq!(record.merged_with_changes, ["in-place.txt", "new/c.txt"]);
+}
+
+#[tokio::test]
 async fn settle_refuses_missing_or_reverted_paths_after_a_merge() {
     for (path, remove) in [("README.md", false), ("delivered.txt", true)] {
         let rt = runtime();

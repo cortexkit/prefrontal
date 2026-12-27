@@ -117,6 +117,15 @@ impl ComparedDelivery {
         self.lists.left_out.len() + self.lists.merged_with_changes.len()
     }
 
+    pub(in crate::worktree) fn remaining(&self) -> BTreeSet<String> {
+        self.lists
+            .left_out
+            .iter()
+            .chain(&self.lists.merged_with_changes)
+            .cloned()
+            .collect()
+    }
+
     pub(in crate::worktree) fn offers_id(&self) -> bool {
         self.offers_id
     }
@@ -363,14 +372,9 @@ pub fn accept_comparison(claim: &ComparisonClaim<'_>) -> Result<AcceptedComparis
     if claim.records_later_edits && tip != merged && is_ancestor(repo_path, &tip, &merged)? {
         remaining.extend(ancestral_delivery_edits(repo_path, &tip, &merged, &facts)?.1);
     }
-    let compared = ComparedDelivery::read(
-        repo_path,
-        &facts,
-        &tip,
-        &merged,
-        &facts.partial_paths(&remaining),
-        claim.restamp,
-    )?;
+    let remaining = facts.partial_paths(&remaining);
+    let compared =
+        ComparedDelivery::read(repo_path, &facts, &tip, &merged, &remaining, claim.restamp)?;
     if compared.offers_id && compared.id(claim.item_id) == claim.id {
         let (left_out, merged_with_changes) = compared.into_lists();
         return Ok(AcceptedComparison {
@@ -397,8 +401,8 @@ pub fn accept_comparison(claim: &ComparisonClaim<'_>) -> Result<AcceptedComparis
         &tip,
         &merged,
         &merged,
-        base,
-        declared,
+        &facts,
+        &remaining,
         Some(&compared.detail()),
     )?;
     Err(changed_comparison(

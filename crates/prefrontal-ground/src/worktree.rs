@@ -92,9 +92,9 @@ pub use partial_integration::{
     accept_comparison, ComparisonClaim, DerivedMergedChanges, PartialIntegrationPaths,
 };
 use partial_integration::{
-    refuse_ignored_cortexkit_delivery_paths, uncontained_delivery_paths,
-    verify_delivery_containment, verify_partial_containment, verify_partial_containment_with_paths,
-    DeliveryContainment, DeliveryPathFacts,
+    refuse_ignored_cortexkit_delivery_paths, verify_delivery_containment,
+    verify_partial_containment, verify_partial_containment_with_paths, DeliveryContainment,
+    DeliveryPathFacts,
 };
 
 pub mod carried_paths;
@@ -2576,7 +2576,7 @@ fn find_campaign_landing(
         closest.0
     );
     let message =
-        integration_comparison_message(repo_path, tip, merged, &closest.0, base, None, &reason)?;
+        integration_comparison_message(repo_path, tip, merged, &closest.0, base, &reason)?;
     Ok(CampaignLanding::NotFound(message))
 }
 
@@ -3334,18 +3334,11 @@ fn verify_git_effect(
                     None
                 }
                 Ok(DeliveryContainment::NotContained(remaining)) => {
-                    return Err(resolved.content_not_integrated(
-                        &input,
-                        &tip_sha,
-                        declared_delivery_paths,
-                        &facts,
-                        &remaining,
-                        guidance,
-                    )?);
+                    return Err(resolved
+                        .content_not_integrated(&input, &tip_sha, &facts, &remaining, guidance)?);
                 }
                 Err(refusal) => {
-                    let declared = declared_delivery_paths;
-                    return Err(resolved.explain_path_refusal(&input, &tip_sha, declared, refusal)?);
+                    return Err(resolved.explain_path_refusal(&input, &tip_sha, &facts, refusal)?);
                 }
             }
         };
@@ -3366,8 +3359,7 @@ fn verify_git_effect(
             ) {
                 Ok(changes) => derived_merged_with_changes = changes,
                 Err(refusal) => {
-                    let declared = declared_delivery_paths;
-                    return Err(resolved.explain_path_refusal(&input, &tip_sha, declared, refusal)?);
+                    return Err(resolved.explain_path_refusal(&input, &tip_sha, &facts, refusal)?);
                 }
             }
         }

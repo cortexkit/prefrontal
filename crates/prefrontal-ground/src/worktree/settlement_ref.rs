@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
 use super::integration_comparison::{
-    integration_comparison_report, integration_comparison_summary, not_merged_message,
-    ComparisonPreview,
+    comparison_path_preview, integration_comparison_report, integration_comparison_summary,
+    not_merged_message, ComparisonPreview,
 };
 use super::partial_integration::{AncestorPathChanges, LINE_SEARCH_CUT_OFF, NO_RESTAMP_LISTS};
 use super::{
@@ -23,7 +23,6 @@ impl MergedRefRead {
         &self,
         input: &VerifyAndApplyGitEffectInput<'_>,
         tip_sha: &str,
-        declared_delivery_paths: Option<&[String]>,
         facts: &DeliveryPathFacts,
         remaining: &BTreeSet<String>,
         guidance: GitEffectGuidance,
@@ -31,7 +30,8 @@ impl MergedRefRead {
         let repo_path = input.repo_path;
         let requested = input.merged_ref;
         let restamp = guidance != GitEffectGuidance::Settle;
-        let compared = facts.compared(repo_path, tip_sha, &self.commit, remaining, guidance);
+        let remaining = facts.partial_paths(remaining);
+        let compared = facts.compared(repo_path, tip_sha, &self.commit, &remaining, guidance);
         if !is_ancestor(repo_path, tip_sha, &self.commit)? {
             // A settle that finds nothing merged keeps asking for the merge.
             let compared = compared.filter(|compared| compared.offers_id());
@@ -45,8 +45,8 @@ impl MergedRefRead {
                 tip_sha,
                 &self.commit,
                 &self.commit,
-                input.delivery_base,
-                declared_delivery_paths,
+                facts,
+                &remaining,
                 detail.as_ref(),
             )?;
             let preview = if long {
@@ -83,8 +83,8 @@ impl MergedRefRead {
             tip_sha,
             &self.commit,
             &self.commit,
-            input.delivery_base,
-            declared_delivery_paths,
+            facts,
+            &remaining,
             Some(&detail),
         )?;
         let comparison =
@@ -111,7 +111,10 @@ impl MergedRefRead {
             if long && !paths.is_empty() {
                 message.push_str(&format!("\n{label}: {}", paths.len()));
             } else if !paths.is_empty() {
-                let preview = comparison_path_summary(paths.iter().map(String::as_str));
+                let preview = comparison_path_preview(paths.iter().map(|original| {
+                    let current = facts.merge_path(original);
+                    (current, (current != original).then_some(original.as_str()))
+                }));
                 message.push_str(&format!("\n{label}: {preview}"));
             }
         }
@@ -160,25 +163,37 @@ impl MergedRefRead {
         &self,
         input: &VerifyAndApplyGitEffectInput<'_>,
         tip_sha: &str,
-        declared_delivery_paths: Option<&[String]>,
+        facts: &DeliveryPathFacts,
         mut refusal: Refusal,
     ) -> Result<Refusal, Refusal> {
-        let save_report = |detail: Option<&serde_json::Value>| {
+        let save_report = |compared: Option<&super::ComparedDelivery>| {
+            let (remaining, detail) = match compared {
+                Some(compared) => (compared.remaining(), Some(compared.detail())),
+                None => (
+                    facts.remaining_at_merge(
+                        input.repo_path,
+                        tip_sha,
+                        &self.commit,
+                        input.delivery_base,
+                    )?,
+                    None,
+                ),
+            };
             integration_comparison_report(
                 input.repo_path,
                 tip_sha,
                 &self.commit,
                 &self.commit,
-                input.delivery_base,
-                declared_delivery_paths,
-                detail,
+                facts,
+                &remaining,
+                detail.as_ref(),
             )
             .map(|(_, path)| path)
         };
         if refusal.code == LINE_SEARCH_CUT_OFF {
             refusal.comparison = refusal.comparison.filter(|compared| compared.offers_id());
             if let Some(compared) = &refusal.comparison {
-                let path = save_report(Some(&compared.detail()))?;
+                let path = save_report(Some(compared))?;
                 refusal
                     .message
                     .push_str(&compared.after_comparison(Some(&path)));
@@ -199,7 +214,7 @@ impl MergedRefRead {
             }
             return Ok(refusal);
         };
-        let path = save_report(Some(&compared.detail()))?;
+        let path = save_report(Some(compared))?;
         let rest = if compared.lists_fit_inline() {
             format!(
                 "{}\n{read}\nFull per-path comparison: {}.",

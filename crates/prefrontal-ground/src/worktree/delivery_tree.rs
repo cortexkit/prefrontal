@@ -280,6 +280,8 @@ pub(super) struct IntegrationTreeEntry {
 #[derive(Debug, Serialize)]
 pub(super) struct IntegrationPathRecord {
     pub(super) path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) renamed_from: Option<String>,
     pub(super) delivery: Option<IntegrationTreeEntry>,
     pub(super) merged: Option<IntegrationTreeEntry>,
 }

@@ -49,7 +49,7 @@ impl DeliveryPathFacts {
             .is_some_and(|rename| rename.unchanged)
     }
 
-    fn merge_path<'a>(&'a self, path: &'a str) -> &'a str {
+    pub(super) fn merge_path<'a>(&'a self, path: &'a str) -> &'a str {
         self.renames.get(path).map_or(path, |rename| &rename.to)
     }
 
@@ -111,7 +111,7 @@ impl DeliveryPathFacts {
         }))
     }
 
-    fn partial_paths(&self, paths: &BTreeSet<String>) -> BTreeSet<String> {
+    pub(super) fn partial_paths(&self, paths: &BTreeSet<String>) -> BTreeSet<String> {
         paths
             .iter()
             .map(|path| {
@@ -122,6 +122,18 @@ impl DeliveryPathFacts {
                 }
             })
             .collect()
+    }
+
+    pub(super) fn remaining_at_merge(
+        &self,
+        repo_path: &str,
+        tip: &str,
+        merged: &str,
+        base: Option<&str>,
+    ) -> Result<BTreeSet<String>, Refusal> {
+        let comparison =
+            compare_delivery_tree_with_paths(repo_path, tip, merged, base, Some(self))?;
+        Ok(self.partial_paths(&self.remaining(&comparison)))
     }
 
     /// The comparison a refusal about these uncontained paths can offer to accept.
@@ -146,7 +158,7 @@ impl DeliveryPathFacts {
             self,
             tip,
             merged,
-            &self.partial_paths(remaining),
+            remaining,
             guidance != GitEffectGuidance::Settle,
         )
         .ok()
@@ -226,20 +238,6 @@ pub(super) fn refuse_ignored_cortexkit_delivery_paths(
 /// A trailing slash names a literal directory prefix, not a Git pathspec or glob.
 pub(super) fn partial_entry_matches(entry: &str, path: &str) -> bool {
     entry == path || (entry.ends_with('/') && path.starts_with(entry))
-}
-
-pub(super) fn uncontained_delivery_paths(
-    repo_path: &str,
-    tip: &str,
-    merged: &str,
-    delivery_base: Option<&str>,
-    delivered: &BTreeSet<String>,
-) -> Result<BTreeSet<String>, Refusal> {
-    let (_, remaining) = delivery_tree_remaining(repo_path, tip, merged, delivery_base)?;
-    Ok(remaining
-        .into_iter()
-        .filter(|path| delivered.contains(path))
-        .collect())
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -363,7 +361,7 @@ pub(super) fn verify_delivery_containment(
         if error.code != LINE_SEARCH_CUT_OFF {
             return error;
         }
-        error.comparison = facts.compared(repo_path, tip, merged, &remaining, guidance);
+        error.comparison = facts.compared(repo_path, tip, merged, &remaining_at_merge, guidance);
         if guidance == GitEffectGuidance::Settle {
             return with_cutoff_path_listing(error, &remaining_at_merge);
         }
@@ -518,14 +516,18 @@ impl AncestorPathChanges {
         let mut changes = Self::default();
         let paths = facts.differing_delivery_paths(repo_path, tip, merged)?;
         if !paths.is_empty() {
-            let entries = tree_entries_for_paths(repo_path, merged, &paths)?;
+            let current_paths: Vec<_> = paths
+                .iter()
+                .map(|path| facts.merge_path(path).to_owned())
+                .collect();
+            let entries = tree_entries_for_paths(repo_path, merged, &current_paths)?;
             let touched = differing_path_set(repo_path, &facts.base, merged)?;
             let landing = first_parent_landing(repo_path, tip, merged)?;
             let changed_at_landing = differing_path_set(repo_path, tip, &landing)?;
-            for path in paths {
-                if !entries.contains_key(&path) {
+            for (path, current) in paths.into_iter().zip(current_paths) {
+                if !entries.contains_key(&current) {
                     changes.missing_at_merged_ref.push(path);
-                } else if !touched.contains(path.as_bytes()) {
+                } else if !touched.contains(current.as_bytes()) {
                     changes.reverted_to_base.push(path);
                 } else if changed_at_landing.contains(path.as_bytes()) {
                     changes.changed_at_landing.push(path);
@@ -710,9 +712,7 @@ pub(super) fn verify_partial_containment_with_paths(
     guidance: GitEffectGuidance,
     auto_derive: bool,
 ) -> Result<DerivedMergedChanges, Refusal> {
-    let comparison =
-        compare_delivery_tree_with_paths(repo_path, tip, merged, delivery_base, Some(facts))?;
-    let mut remaining = facts.partial_paths(&facts.remaining(&comparison));
+    let mut remaining = facts.remaining_at_merge(repo_path, tip, merged, delivery_base)?;
     // Paths a retry must account for. Later edits that settle records on its own are
     // added to `remaining` below, but never need the caller's acceptance.
     let mut to_accept = remaining.clone();

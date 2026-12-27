@@ -17,11 +17,21 @@ pub(super) fn bounded_comparison_path(path: &str) -> String {
 }
 
 pub fn comparison_path_summary<'a>(paths: impl IntoIterator<Item = &'a str>) -> String {
-    let paths: BTreeSet<_> = paths.into_iter().collect();
+    comparison_path_preview(paths.into_iter().map(|path| (path, None)))
+}
+
+pub(super) fn comparison_path_preview<'a>(
+    paths: impl IntoIterator<Item = (&'a str, Option<&'a str>)>,
+) -> String {
+    let paths: BTreeMap<_, _> = paths.into_iter().collect();
     let noun = if paths.len() == 1 { "file" } else { "files" };
     let mut summary = format!("{} {noun}", paths.len());
-    for path in paths.iter().take(COMPARISON_PATH_PREVIEW_LIMIT) {
-        summary.push_str(&format!("\n- {}", bounded_comparison_path(path)));
+    for (path, renamed_from) in paths.iter().take(COMPARISON_PATH_PREVIEW_LIMIT) {
+        let label = match renamed_from {
+            Some(from) => bounded_comparison_path(&format!("{path} (renamed from {from})")),
+            None => bounded_comparison_path(path),
+        };
+        summary.push_str(&format!("\n- {label}"));
     }
     if paths.len() > COMPARISON_PATH_PREVIEW_LIMIT {
         summary.push_str(&format!(
@@ -37,27 +47,17 @@ pub(super) fn integration_comparison_report(
     delivery_tip: &str,
     merged_ref: &str,
     compared_at: &str,
-    delivery_base: Option<&str>,
-    declared_delivery_paths: Option<&[String]>,
+    facts: &DeliveryPathFacts,
+    remaining: &BTreeSet<String>,
     detail: Option<&serde_json::Value>,
 ) -> Result<(IntegrationComparisonReport, PathBuf), Refusal> {
-    let (_, delivery_paths) = settlement_delivery_path_set(
-        repo_path,
-        delivery_tip,
-        compared_at,
-        delivery_base,
-        declared_delivery_paths,
-    )?;
-    let remaining = uncontained_delivery_paths(
-        repo_path,
-        delivery_tip,
-        compared_at,
-        delivery_base,
-        &delivery_paths.delivery,
-    )?;
-    let paths: Vec<_> = delivery_paths.delivery.into_iter().collect();
+    let paths: Vec<_> = facts.paths.delivery.iter().cloned().collect();
+    let merged_paths: Vec<_> = paths
+        .iter()
+        .map(|path| facts.merge_path(path).to_owned())
+        .collect();
     let delivery_entries = tree_entries_for_paths(repo_path, delivery_tip, &paths)?;
-    let merged_entries = tree_entries_for_paths(repo_path, compared_at, &paths)?;
+    let merged_entries = tree_entries_for_paths(repo_path, compared_at, &merged_paths)?;
     let mut report = IntegrationComparisonReport {
         delivery_tip: delivery_tip.to_string(),
         merged_ref: merged_ref.to_string(),
@@ -67,11 +67,14 @@ pub(super) fn integration_comparison_report(
         missing_paths: Vec::new(),
         detail: detail.cloned(),
     };
-    for path in paths {
-        let delivery = delivery_entries.get(&path);
+    for (original, path) in paths.into_iter().zip(merged_paths) {
+        let delivery = delivery_entries.get(&original);
         let merged = merged_entries.get(&path);
+        let renamed_from = (path != original).then_some(original);
+        let uncontained = remaining.contains(&path);
         let record = IntegrationPathRecord {
             path,
+            renamed_from,
             delivery: delivery.map(|entry| IntegrationTreeEntry {
                 mode: entry.mode.clone(),
                 kind: entry.kind.clone(),
@@ -87,7 +90,7 @@ pub(super) fn integration_comparison_report(
         // Classify by whether applying the delivery would still alter integration's
         // tree, as verify_partial_containment does. Keep the actual tree entries
         // as evidence, not as the verdict.
-        if !remaining.contains(&record.path) {
+        if !uncontained {
             report.matching_paths.push(record);
         } else if delivery.is_some() && merged.is_none() {
             report.missing_paths.push(record);
@@ -136,16 +139,18 @@ pub(super) fn integration_comparison_message(
     merged_ref: &str,
     compared_at: &str,
     delivery_base: Option<&str>,
-    declared_delivery_paths: Option<&[String]>,
     reason: &str,
 ) -> Result<String, Refusal> {
+    let facts = DeliveryPathFacts::read(repo_path, delivery_tip, compared_at, delivery_base, None)?;
+    let remaining =
+        facts.remaining_at_merge(repo_path, delivery_tip, compared_at, delivery_base)?;
     let (report, report_path) = integration_comparison_report(
         repo_path,
         delivery_tip,
         merged_ref,
         compared_at,
-        delivery_base,
-        declared_delivery_paths,
+        &facts,
+        &remaining,
         None,
     )?;
     let comparison =
@@ -177,10 +182,10 @@ pub(super) fn integration_comparison_summary(
                 .differing_paths
                 .iter()
                 .chain(&report.missing_paths)
-                .map(|record| record.path.as_str());
+                .map(|record| (record.path.as_str(), record.renamed_from.as_deref()));
             format!(
                 " Comparison still differs on: {}",
-                comparison_path_summary(paths)
+                comparison_path_preview(paths)
             )
         }
     };
