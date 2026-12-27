@@ -2,6 +2,15 @@
   "provider_frames": [],
   "reply": {
     "code": "session_unknown",
+    "detail": {
+      "causes": [
+        {
+          "code": "session_gone",
+          "group": "not_found",
+          "started": "no"
+        }
+      ]
+    },
     "message": "core knows no session opencode:ses-never-seen"
   },
   "request": {

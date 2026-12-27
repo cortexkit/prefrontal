@@ -5338,7 +5338,8 @@ async fn rooms_operator_invite_into_a_meeting_requires_operator_membership() {
     );
     assert_eq!(
         sample["error"],
-        json!({"code":"forbidden","message":"You can add members only to a meeting you're in."}),
+        json!({"code":"forbidden","message":"You can add members only to a meeting you're in.",
+            "detail":{"causes":[{"code":"room_members_only_here","group":"permission","started":"no"}]}}),
         "{sample}"
     );
     let after = state.store.get_room(outside).unwrap().unwrap();
@@ -5750,7 +5751,9 @@ async fn rooms_operator_remove_takes_an_agent_out_of_a_channel_as_a_marked_leave
     );
     assert_eq!(
         sample["error"],
-        json!({"code":"unknown_member","message":format!("{scout} is not a member of {id}")}),
+        json!({"code":"unknown_member","message":format!("{scout} is not a member of {id}"),
+            "detail":{"fonso":{"id":scout},"causes":[{"code":"room_fonso_not_in","group":"other",
+                "started":"no","values":{"fonso":{"id":scout}}}]}}),
         "{sample}"
     );
 }
@@ -6026,7 +6029,8 @@ async fn rooms_operator_remove_has_the_reach_of_invite() {
     );
     assert_eq!(
         sample["error"],
-        json!({"code":"forbidden","message":"You can remove members only from a meeting you're in."}),
+        json!({"code":"forbidden","message":"You can remove members only from a meeting you're in.",
+            "detail":{"causes":[{"code":"room_members_only_here","group":"permission","started":"no"}]}}),
         "{sample}"
     );
     // In a meeting the operator belongs to, an agent it added can be removed.

@@ -1,6 +1,15 @@
 {
   "reply": {
     "code": "attachment_incomplete",
+    "detail": {
+      "causes": [
+        {
+          "code": "upload_damaged",
+          "group": "connection",
+          "started": "no"
+        }
+      ]
+    },
     "message": "attachment <incomplete> is not committed"
   },
   "request": {

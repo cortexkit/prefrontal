@@ -31,6 +31,15 @@
   "catalog-approve-pick-invalid": {
     "reply": {
       "code": "hire_catalog_pick_invalid",
+      "detail": {
+        "causes": [
+          {
+            "code": "hire_choices_open",
+            "group": "input",
+            "started": "no"
+          }
+        ]
+      },
       "message": "hire_catalog_pick_invalid: Those choices don't match the options on this hire card."
     },
     "request": {
@@ -54,6 +63,15 @@
   "catalog-approve-picks-required": {
     "reply": {
       "code": "hire_catalog_pick_required",
+      "detail": {
+        "causes": [
+          {
+            "code": "hire_choices_open",
+            "group": "input",
+            "started": "no"
+          }
+        ]
+      },
       "message": "hire_catalog_pick_required: Choose the required install options before you approve this hire."
     },
     "request": {
@@ -473,6 +491,13 @@
   "compose-message-tool": {
     "reply": {
       "result": {
+        "causes": [
+          {
+            "code": "persona_option_fixed",
+            "group": "settings",
+            "started": "no"
+          }
+        ],
         "code": "persona_message_tool_option",
         "detail": "A new option in a private persona can't set the message tool.",
         "state": "refused"
@@ -528,6 +553,13 @@
   "compose-name-ambiguous": {
     "reply": {
       "result": {
+        "causes": [
+          {
+            "code": "persona_not_installed",
+            "group": "not_found",
+            "started": "no"
+          }
+        ],
         "code": "hire_local_persona_ambiguous",
         "detail": "Two or more private personas on this computer have that name. Choose one by its digest.",
         "digests": [
@@ -1665,6 +1697,13 @@
   "private-digest-wrong-name": {
     "reply": {
       "result": {
+        "causes": [
+          {
+            "code": "persona_not_installed",
+            "group": "not_found",
+            "started": "no"
+          }
+        ],
         "code": "private_persona_missing",
         "detail": "That private persona isn't on this computer. Create it here, or copy it from the other computer, before hiring with it.",
         "digest": "34248a26574eb22cc78d67a6d2416e31481ad227ab463c226f89121e2795c988",
@@ -1728,6 +1767,13 @@
   "private-name-ambiguous": {
     "reply": {
       "result": {
+        "causes": [
+          {
+            "code": "persona_not_installed",
+            "group": "not_found",
+            "started": "no"
+          }
+        ],
         "code": "hire_local_persona_ambiguous",
         "detail": "Two or more private personas on this computer have that name. Choose one by its digest.",
         "digests": [
@@ -1762,6 +1808,13 @@
   "private-name-changed": {
     "reply": {
       "result": {
+        "causes": [
+          {
+            "code": "hire_persona_changed",
+            "group": "input",
+            "started": "no"
+          }
+        ],
         "code": "hire_persona_changed",
         "detail": "The persona changed after the hire card was filed, so the hire stopped. Propose it again.",
         "state": "refused"
@@ -1822,6 +1875,13 @@
   "private-name-missing": {
     "reply": {
       "result": {
+        "causes": [
+          {
+            "code": "persona_not_installed",
+            "group": "not_found",
+            "started": "no"
+          }
+        ],
         "code": "private_persona_missing",
         "detail": "That private persona isn't on this computer. Create it here, or copy it from the other computer, before hiring with it.",
         "package": "local:persona-desk-notes",

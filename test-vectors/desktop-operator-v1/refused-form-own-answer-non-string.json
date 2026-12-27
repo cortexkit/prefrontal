@@ -2,6 +2,13 @@
   "frame": "response",
   "reply": {
     "result": {
+      "causes": [
+        {
+          "code": "form_incomplete",
+          "group": "input",
+          "started": "no"
+        }
+      ],
       "code": "invalid_answers",
       "errors": [
         {

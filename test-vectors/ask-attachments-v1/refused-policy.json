@@ -1,6 +1,15 @@
 {
   "reply": {
     "code": "attachments_not_supported_for_ask",
+    "detail": {
+      "causes": [
+        {
+          "code": "answer_without_pictures",
+          "group": "input",
+          "started": "no"
+        }
+      ]
+    },
     "message": "Permission answers can't carry photos."
   },
   "request": {

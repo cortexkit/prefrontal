@@ -2223,7 +2223,7 @@ macro_rules! session_notice_manager_tests {
                 *rt.work.dispatch_outcome_override.lock().unwrap() = Some(DispatchOutcome::Result { result_json: "{}".into() });
                 let head = head_stamp("11111111111111111111111111111111", "head-agent");
                 let prompt = "deny: skip that file, use X instead";
-                let reply = rt.answer_tool_permission(Some(&head), json!({
+                let reply = rt.prompt_request_op(json!({
                     "backgroundTaskId": "bg_permission", "prompt": prompt,
                     "steerOnly": true, "callerSession": "ses_head", "idempotencyKey": "permission-pending-steer"
                 })).await.unwrap();

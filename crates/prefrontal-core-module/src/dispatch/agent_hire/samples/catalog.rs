@@ -1399,7 +1399,8 @@ async fn catalog_hire_fails_when_its_persona_was_removed_reinstalled_or_moved_be
         assert_eq!(
             reply,
             json!({"state":"failed","step":"d","code":"persona_retracted",
-                "detail":PERSONA_RETRACTED,"agent_id":agent})
+                "detail":PERSONA_RETRACTED,"agent_id":agent,
+                "causes":[{"code":"hire_chat_not_started","group":"other","values":{"again":"no"}}]})
         );
         assert!(f.store().runner_head_binding(agent).unwrap().is_none());
         assert!(!f.store().agent_hire_in_progress(agent).unwrap());

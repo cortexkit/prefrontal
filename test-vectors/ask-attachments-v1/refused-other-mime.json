@@ -1,6 +1,15 @@
 {
   "reply": {
     "code": "attachment_not_image",
+    "detail": {
+      "causes": [
+        {
+          "code": "file_not_picture",
+          "group": "input",
+          "started": "no"
+        }
+      ]
+    },
     "message": "Only photos (PNG, JPEG, GIF or WebP) can be attached to a question."
   },
   "request": {

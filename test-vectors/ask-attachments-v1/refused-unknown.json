@@ -1,6 +1,15 @@
 {
   "reply": {
     "code": "attachment_unknown",
+    "detail": {
+      "causes": [
+        {
+          "code": "upload_gone",
+          "group": "not_found",
+          "started": "no"
+        }
+      ]
+    },
     "message": "unknown attachment id att_ffffffffffffffff"
   },
   "request": {

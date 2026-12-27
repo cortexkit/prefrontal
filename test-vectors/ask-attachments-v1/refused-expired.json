@@ -1,6 +1,15 @@
 {
   "reply": {
     "code": "attachment_expired",
+    "detail": {
+      "causes": [
+        {
+          "code": "upload_gone",
+          "group": "not_found",
+          "started": "no"
+        }
+      ]
+    },
     "message": "attachment <expired> has expired"
   },
   "request": {

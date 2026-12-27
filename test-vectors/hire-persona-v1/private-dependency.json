@@ -1,12 +1,23 @@
 {
   "reply": {
     "result": {
+      "causes": [
+        {
+          "code": "persona_part_missing",
+          "group": "not_found",
+          "started": "no",
+          "values": {
+            "part": "@example/flow-inherited"
+          }
+        }
+      ],
       "code": "persona_dependency_missing",
       "dependency": {
         "package": "@example/flow-inherited",
         "version": "1.2.3"
       },
       "detail": "The persona needs `@example/flow-inherited` at `1.2.3`, which isn't installed on this computer.",
+      "part": "@example/flow-inherited",
       "state": "refused"
     }
   },

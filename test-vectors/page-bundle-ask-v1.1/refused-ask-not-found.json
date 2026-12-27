@@ -2,7 +2,14 @@
   "reply": {
     "code": "ask_not_found",
     "detail": {
-      "ask": "ask-never-filed"
+      "ask": "ask-never-filed",
+      "causes": [
+        {
+          "code": "question_gone",
+          "group": "not_found",
+          "started": "no"
+        }
+      ]
     },
     "message": "page.bundle: core has no such ask"
   },

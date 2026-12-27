@@ -13,7 +13,14 @@
   "reply": {
     "code": "session_unknown",
     "detail": {
-      "ask": "ses-unknown"
+      "ask": "ses-unknown",
+      "causes": [
+        {
+          "code": "session_gone",
+          "group": "not_found",
+          "started": "no"
+        }
+      ]
     },
     "message": "page.bundle: no live session ses-unknown for the asker"
   },
