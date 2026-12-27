@@ -14,7 +14,7 @@
           "module": "prefrontal",
           "removal_note": "From now on, your Fonsos see your messages and results without it.",
           "scope": "module_hooks",
-          "scope_label": "Can read your messages and change them before the model sees them. Can see what tools return and change it before the model or a program sees it.",
+          "scope_label": "Can read your messages and change them before the model sees them. Can read what tools return and change it before the model or a program sees it.",
           "source": "person",
           "subject_label": "Your chats"
         },

@@ -30,7 +30,7 @@
         "label": "Don’t allow"
       }
     ],
-    "prompt": "Can read your messages and change them before the model sees them.\nIt counts for all your Fonsos on example-mac and for the work they hand out, until you remove it on the Permissions page.\nIf it isn’t running, your messages can’t be sent.",
+    "prompt": "Can read your messages and change them before the model sees them.\nThis permission is for all your Fonsos on example-mac and for the work they hand out, until you revoke it on the Permissions page.\nIf it isn’t running, your messages can’t be sent.",
     "require_presence": true,
     "scope": {
       "hooks": [

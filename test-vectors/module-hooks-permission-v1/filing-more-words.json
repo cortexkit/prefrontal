@@ -25,15 +25,15 @@
         "value": "bash, edit, fetch, list, read, write"
       },
       {
-        "label": "Tools whose results it can see",
+        "label": "Tools whose results it can read",
         "value": "bash, edit, fetch, list, read, write"
       },
       {
-        "label": "Tools to whose results it can add text",
+        "label": "Tools whose results it can read and add text to",
         "value": "bash, edit, fetch, list, read, write"
       },
       {
-        "label": "Tools whose results it can change",
+        "label": "Tools whose results it can read and change",
         "value": "bash, edit, fetch, list, read, write"
       }
     ],
@@ -54,7 +54,7 @@
         "label": "Don’t allow"
       }
     ],
-    "prompt": "Can read your messages.\nNew: Can read your messages and add text to them.\nCan read your messages and change them before the model sees them.\nNew: Can change a tool call before it runs. Only for bash and edit.\nNew: Can change a tool call before it runs. Only for 6 tools.\nNew: Can stop a tool call before it runs. Only for 6 tools.\nNew: Can ask you before a tool call runs. Only for 6 tools.\nNew: Can see what tools return. Only for 6 tools.\nNew: Can see what tools return and add text to it. Only for 6 tools.\nNew: Can see what tools return and change it before the model or a program sees it. Only for 6 tools.\nNew: Can read the model’s answers.\nNew: Can read the model’s answers and add text to them.\nIt counts for all your Fonsos on example-mac and for the work they hand out, until you remove it on the Permissions page.\nIf it isn’t running, your messages can’t be sent.\nNew: If it isn’t running, these tool calls don’t run.\nNew: If it isn’t running, the model doesn’t get what these tools return.",
+    "prompt": "Can read your messages.\nNew: Can read your messages and add text to them.\nCan read your messages and change them before the model sees them.\nNew: Can change a tool call before it runs. Only for bash and edit.\nNew: Can change a tool call before it runs. Only for 6 tools.\nNew: Can stop a tool call before it runs. Only for 6 tools.\nNew: Can ask you before a tool call runs. Only for 6 tools.\nNew: Can read what tools return. Only for 6 tools.\nNew: Can read what tools return and add text to it. Only for 6 tools.\nNew: Can read what tools return and change it before the model or a program sees it. Only for 6 tools.\nNew: Can read the model’s answers.\nNew: Can read the model’s answers and add text to them.\nThis permission is for all your Fonsos on example-mac and for the work they hand out, until you revoke it on the Permissions page.\nIf it isn’t running, your messages can’t be sent.\nNew: If it isn’t running, these tool calls don’t run.\nNew: If it isn’t running, the model doesn’t get what these tools return.",
     "require_presence": true,
     "scope": {
       "hooks": [

@@ -477,12 +477,12 @@ fn settle_later_move_and_edits_suggest_an_accepted_partial_retry() {
     let detail = refusal.detail.as_ref().unwrap();
     assert_eq!(
         detail["missing_at_merged_ref"],
-        serde_json::json!(["before/detected.txt", "before/rewritten.txt"])
+        serde_json::json!(["before/rewritten.txt"])
     );
     assert_eq!(detail["changed_at_landing"], serde_json::json!([]));
     assert_eq!(
         detail["changed_later"],
-        serde_json::json!(["contained.txt", "later.txt"])
+        serde_json::json!(["before/detected.txt", "contained.txt", "later.txt"])
     );
     assert_eq!(
         detail["reverted_to_base"],
@@ -490,8 +490,8 @@ fn settle_later_move_and_edits_suggest_an_accepted_partial_retry() {
     );
     assert_eq!(detail["retry"], retry);
     for group in [
-        "Missing at the original path: 2 files\n- before/detected.txt\n- before/rewritten.txt",
-        "Edited after the merge: 2 files\n- contained.txt\n- later.txt",
+        "Missing at the original path: 1 file\n- before/rewritten.txt",
+        "Edited after the merge: 3 files\n- after/detected.txt (renamed from before/detected.txt)\n- contained.txt\n- later.txt",
         "Reverted to the starting version: 1 file\n- reverted.txt",
     ] {
         assert!(refusal.message.contains(group), "{refusal}");

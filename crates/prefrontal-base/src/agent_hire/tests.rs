@@ -883,9 +883,13 @@ async fn step_a_refusals_never_claim_and_a_legacy_intent_is_not_replayed() {
     ));
 }
 
-fn placement_taken(detail: &str) -> HireReply {
-    serde_json::from_value(json!({"state":"refused","code":"placement_taken","detail":detail}))
-        .unwrap()
+fn place_unfinished(agent_id: Option<&str>) -> HireReply {
+    serde_json::from_value(json!({
+        "state":"refused", "code":"placement_taken",
+        "detail":"The project already has a Fonso, Ada, whose hire didn't finish. Try that hire again, or retire Ada first.",
+        "placement_holder":{"agent_id":agent_id, "name":"Ada", "unfinished":true},
+    }))
+    .unwrap()
 }
 
 #[tokio::test]
@@ -898,12 +902,17 @@ async fn a_taken_place_names_its_fonso_and_the_way_on() {
         other["name"] = json!("Other");
         run(&f.store, &relay, &checks, other).await
     };
-    let unfinished = placement_taken("The project already has a Fonso, Ada, whose hire didn't finish. Try that hire again, or retire Ada first.");
-    let running = placement_taken("The project already has its first Fonso, Ada. Hire this one as a Fonso that reports to Ada.");
     let HireReply::Started { agent_id } = run(&f.store, &relay, &checks, head("first")).await
     else {
         panic!("the first hire didn't start");
     };
+    let unfinished = place_unfinished(Some(&agent_id));
+    let running: HireReply = serde_json::from_value(json!({
+        "state":"refused", "code":"placement_taken",
+        "detail":"The project already has its first Fonso, Ada. Hire this one as a Fonso that reports to Ada.",
+        "placement_holder":{"agent_id":agent_id, "name":"Ada", "unfinished":false},
+    }))
+    .unwrap();
     assert_eq!(refused("while-it-runs").await, running);
 
     // The hire already answered `started`, but its chat waits for its persona.
@@ -938,10 +947,7 @@ async fn competing_project_head_claim_loses_while_the_winner_is_in_step_b() {
         refused
     };
     let (winner, loser) = tokio::join!(winner, loser);
-    assert_eq!(
-        loser,
-        placement_taken("The project already has a Fonso, Ada, whose hire didn't finish. Try that hire again, or retire Ada first.")
-    );
+    assert_eq!(loser, place_unfinished(None));
     assert!(matches!(winner, HireReply::Started { .. }), "{winner:?}");
     assert_eq!(relay.calls.lock().unwrap().len(), 1);
 }
@@ -1007,7 +1013,7 @@ async fn step_b_pending_keeps_the_claim_and_known_identity() {
         assert_eq!(row.reply, Some(failed));
         assert_eq!(
             run(&f.store, &relay, &checks, head("racer")).await,
-            placement_taken("The project already has a Fonso, Ada, whose hire didn't finish. Try that hire again, or retire Ada first.")
+            place_unfinished(Some("agent_00000002"))
         );
         if known {
             relay.apply_snapshot();
@@ -1039,7 +1045,7 @@ async fn step_b_freeze_store_error_is_resumable_and_upstream_refusal_is_terminal
     );
     assert_eq!(
         run(&f.store, &relay, &checks, head("contender")).await,
-        placement_taken("The project already has a Fonso, Ada, whose hire didn't finish. Try that hire again, or retire Ada first.")
+        place_unfinished(None)
     );
     assert!(relay.calls.lock().unwrap().is_empty());
     sql.execute_batch("DROP TRIGGER reject_hire_intent;")
@@ -1347,7 +1353,7 @@ async fn a_day_old_hire_that_never_asked_for_its_fonso_gives_its_place_back() {
         );
         sql.execute_batch("DROP TRIGGER IF EXISTS cut_before_create;")
             .unwrap();
-        let taken = placement_taken("The project already has a Fonso, Ada, whose hire didn't finish. Try that hire again, or retire Ada first.");
+        let taken = place_unfinished(asked.then_some("agent_00000002"));
         assert_eq!(
             run(&f.store, &relay, &checks, head("same-day")).await,
             taken

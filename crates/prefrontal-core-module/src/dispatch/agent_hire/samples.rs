@@ -660,7 +660,14 @@ async fn hire_app_samples_match_real_handlers() {
     for (name, data) in [("samples.json", bytes), ("SHA256SUMS", checksum)] {
         let path = directory.join(name);
         if update {
-            std::fs::write(&path, data).unwrap();
+            // The folder holds a second sample, which another test records.
+            let others: String = std::fs::read_to_string(&path)
+                .unwrap_or_default()
+                .lines()
+                .filter(|line| name == "SHA256SUMS" && !line.ends_with("  samples.json"))
+                .map(|line| format!("{line}\n"))
+                .collect();
+            std::fs::write(&path, data + &others).unwrap();
         } else {
             let checked = std::fs::read_to_string(&path).unwrap();
             if name == "SHA256SUMS" {

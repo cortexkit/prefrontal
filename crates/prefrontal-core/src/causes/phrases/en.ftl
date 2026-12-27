@@ -591,7 +591,12 @@ room_still_damaged_more = { $computer ->
     }
 
 # Why the repair of a room's copy failed.
-room_why = { $why -> [incomplete] The other computers no longer have all the messages that are needed for it. [gap] The shared history has a gap, or two computers have different versions of the same room. [unreadable] A message in the shared history couldn’t be opened or saved. *[not_received] The shared history arrived incomplete or unreadable. }
+room_why = { $why ->
+        [incomplete] The other computers no longer have all the messages that are needed for it.
+        [gap] The shared history has a gap, or two computers have different versions of the same room.
+        [unreadable] A message in the shared history couldn’t be opened or saved.
+       *[not_received] The shared history arrived incomplete or unreadable.
+    }
 
 # This computer has no permission for the rooms that the computers share.
 rooms_not_allowed = { $computer ->

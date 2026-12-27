@@ -544,7 +544,7 @@
         "module": "key-guard",
         "reason": "answer_unusable"
       },
-      "message": "This session didn't start. The module key-guard is allowed in chats, but its description of what it does there is faulty. Install another version of the module, or turn it off or remove it on the Permissions page."
+      "message": "This session didn't start. The module key-guard is allowed in chats, but its description of what it does there is faulty. Install another version of the module, or turn it off or revoke its permission on the Permissions page."
     },
     "request": {
       "method": "session.open",
@@ -597,7 +597,7 @@
         "module": "key-guard",
         "reason": "runner_lacks_group"
       },
-      "message": "This session didn't start. The module key-guard is allowed in chats, but it needs something that the program running this session can't do. Update that program or the module, or turn the module off or remove it on the Permissions page."
+      "message": "This session didn't start. The module key-guard is allowed in chats, but it needs something that the program running this session can't do. Update that program or the module, or turn the module off or revoke its permission on the Permissions page."
     },
     "request": {
       "method": "session.open",

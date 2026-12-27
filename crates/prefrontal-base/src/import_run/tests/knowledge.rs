@@ -77,7 +77,7 @@ async fn resumes_and_retries_the_only_knowledge_row_after_reopening_the_store() 
 async fn knowledge_only_notices_count_projects_when_several_are_selected() {
     for (number_failed, expected_state, notice) in [
         (0, ImportRunState::Done, "The memories and notes of your projects are here. Every Fonso of these projects can use these memories and notes."),
-        (1, ImportRunState::Stopped, "The memories and notes of 1 of 2 projects came over. See in the import what stopped the others, and try them again."),
+        (1, ImportRunState::Stopped, "The memories and notes of 1 of 2 projects came over. See in the import why."),
     ] {
         let fixture = Fixture::new(
             move |req| {
