@@ -328,7 +328,7 @@ pub const AFTER: &[(&str, &[Migration])] = &[
             },
             Migration {
                 version: 2,
-                statements: include_str!("../migrations/938_bus_reader_rewind.sql"),
+                statements: include_str!("../migrations/941_bus_reader_rewind.sql"),
             },
         ],
     ),
