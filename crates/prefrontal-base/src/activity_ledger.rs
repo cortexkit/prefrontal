@@ -327,7 +327,7 @@ impl Activity {
         }
         Self::new(
             prefrontal_core::module_name!(".flow_installed"),
-            format!("Flow installed: {name} {version}"),
+            format!("Automation installed: {name} {version}"),
             "flow",
             name,
             details,
@@ -362,7 +362,7 @@ impl Activity {
                 "flow_disabled" => prefrontal_core::module_name!(".flow_disabled"),
                 _ => prefrontal_core::module_name!(".flow_removed"),
             },
-            format!("Flow {state}: {name}"),
+            format!("Automation {state}: {name}"),
             "flow",
             name,
             details,
@@ -1048,19 +1048,19 @@ mod tests {
             ),
             (
                 Activity::flow_installed("triage", "1.2.0", "policy", None, Some("trusted")),
-                r#"{"op":"activity.record","kind":"prefrontal-core.flow_installed","summary":"Flow installed: triage 1.2.0","subject":{"type":"flow","id":"triage"},"details":{"approval_kind":"policy","rule":"trusted","version":"1.2.0"}}"#,
+                r#"{"op":"activity.record","kind":"prefrontal-core.flow_installed","summary":"Automation installed: triage 1.2.0","subject":{"type":"flow","id":"triage"},"details":{"approval_kind":"policy","rule":"trusted","version":"1.2.0"}}"#,
             ),
             (
                 Activity::flow_enabled("triage", Some("1.2.0")),
-                r#"{"op":"activity.record","kind":"prefrontal-core.flow_enabled","summary":"Flow enabled: triage","subject":{"type":"flow","id":"triage"},"details":{"state":"enabled","version":"1.2.0"}}"#,
+                r#"{"op":"activity.record","kind":"prefrontal-core.flow_enabled","summary":"Automation enabled: triage","subject":{"type":"flow","id":"triage"},"details":{"state":"enabled","version":"1.2.0"}}"#,
             ),
             (
                 Activity::flow_disabled("triage", Some("1.2.0")),
-                r#"{"op":"activity.record","kind":"prefrontal-core.flow_disabled","summary":"Flow disabled: triage","subject":{"type":"flow","id":"triage"},"details":{"state":"disabled","version":"1.2.0"}}"#,
+                r#"{"op":"activity.record","kind":"prefrontal-core.flow_disabled","summary":"Automation disabled: triage","subject":{"type":"flow","id":"triage"},"details":{"state":"disabled","version":"1.2.0"}}"#,
             ),
             (
                 Activity::flow_removed("triage", Some("1.2.0")),
-                r#"{"op":"activity.record","kind":"prefrontal-core.flow_removed","summary":"Flow removed: triage","subject":{"type":"flow","id":"triage"},"details":{"state":"removed","version":"1.2.0"}}"#,
+                r#"{"op":"activity.record","kind":"prefrontal-core.flow_removed","summary":"Automation removed: triage","subject":{"type":"flow","id":"triage"},"details":{"state":"removed","version":"1.2.0"}}"#,
             ),
             (
                 Activity::package_published("triage", 1),
