@@ -301,7 +301,7 @@ impl Fixture {
 
     /// Take the two notices about a switch that was given up before anything moved.
     async fn given_up_notices(&mut self) {
-        let Call::PersonNotice(key, ack) = self.call().await else {
+        let Call::PersonNotice(key, _, ack) = self.call().await else {
             panic!("expected the person's notice")
         };
         assert_eq!(key, "switch:given_up:person");
@@ -666,7 +666,7 @@ async fn one_driver_resumes_a_refusal_chain_after_abort_unconfirmed() {
     assert!(first.send(Ok(Answer::Refused(committed()))).is_ok());
     tokio::task::yield_now().await;
     advance(3_600_001).await;
-    let Call::PersonNotice(key, reply) = f.call().await else {
+    let Call::PersonNotice(key, _, reply) = f.call().await else {
         panic!("expected stuck notice")
     };
     assert_eq!(key, "switch:stuck:1");

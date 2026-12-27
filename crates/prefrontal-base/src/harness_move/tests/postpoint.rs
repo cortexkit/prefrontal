@@ -162,7 +162,7 @@ impl Fixture {
     }
 
     async fn person(&mut self, episode: i64) -> Ack {
-        let Call::PersonNotice(key, reply) = self.call().await else {
+        let Call::PersonNotice(key, _, reply) = self.call().await else {
             panic!("expected person notice {episode}")
         };
         assert_eq!(key, format!("switch:stuck:{episode}"));

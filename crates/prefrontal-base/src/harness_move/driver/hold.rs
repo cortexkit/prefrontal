@@ -298,7 +298,7 @@ impl Driver<'_> {
         if let Some(reason) = runner_reason {
             detail["runner_reason"] = json!(reason);
         }
-        let (person, _) = self.stall_texts(&row, stall, runner_reason)?;
+        let person = self.hold_stop_message(&row, stall, runner_reason)?;
         self.store().begin_app_runner_head_switch_hold_abort(
             self.id,
             progress(&row).step,

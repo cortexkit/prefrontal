@@ -163,7 +163,7 @@ async fn owner_refusals_during_abort_and_after_cutover_hold_and_notify() {
         panic!("abort")
     };
     refuse(abort);
-    let Call::PersonNotice(_, ack) = f.call().await else {
+    let Call::PersonNotice(_, _, ack) = f.call().await else {
         panic!("stuck notice")
     };
     assert!(ack.send(Ok(())).is_ok());
@@ -189,7 +189,7 @@ async fn owner_refusals_during_abort_and_after_cutover_hold_and_notify() {
         panic!("move.run")
     };
     refuse(run);
-    let Call::PersonNotice(_, ack) = f.call().await else {
+    let Call::PersonNotice(_, _, ack) = f.call().await else {
         panic!("stuck notice")
     };
     assert!(ack.send(Ok(())).is_ok());

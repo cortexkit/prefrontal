@@ -38,7 +38,9 @@ async fn a_copy_gives_up_a_turn_that_runs_longer_than_fifteen_minutes() {
     f.confirm_abort().await;
     for (key, who) in [("person", 0), ("alfonso", 1)] {
         let (sent, ack) = match (f.call().await, who) {
-            (Call::PersonNotice(sent, ack), 0) | (Call::AlfonsoNotice(sent, ack), 1) => (sent, ack),
+            (Call::PersonNotice(sent, _, ack), 0) | (Call::AlfonsoNotice(sent, ack), 1) => {
+                (sent, ack)
+            }
             _ => panic!("expected the notice for the {key}"),
         };
         assert_eq!(sent, format!("switch:turn_too_long:{key}"));

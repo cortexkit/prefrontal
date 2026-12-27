@@ -38,7 +38,7 @@ async fn check_stops_at_one_hour_even_after_driver_restart_and_releases_hold() {
     assert!(pending.is_closed());
     assert_eq!(f.now(), started + HOUR as i64);
 
-    let Call::PersonNotice(key, ack) = f.call().await else {
+    let Call::PersonNotice(key, content, ack) = f.call().await else {
         panic!("expected a stalled-check person notice");
     };
     assert_eq!(key, "switch:check_stalled:person");
@@ -56,18 +56,17 @@ async fn check_stops_at_one_hour_even_after_driver_restart_and_releases_hold() {
         vec![ID.to_owned()]
     );
     f.store
-        .send_app_runner_head_switch_stalled_notice(
-            ID,
-            AppSwitchStall::Check,
-            "test notice",
-            || f.now(),
-        )
+        .send_app_runner_head_switch_stalled_notice(ID, AppSwitchStall::Check, content, || f.now())
         .unwrap();
-    assert!(f
+    let notice = f
         .store
         .get_user_notice_by_key("system", "system", &key)
         .unwrap()
-        .is_some());
+        .unwrap();
+    assert_eq!(
+        notice.person_words().unwrap()["body"]["code"],
+        "change_stalled"
+    );
     assert!(ack.send(Ok(())).is_ok());
     let Call::AlfonsoNotice(key, ack) = f.call().await else {
         panic!("expected a stalled-check Alfonso notice");

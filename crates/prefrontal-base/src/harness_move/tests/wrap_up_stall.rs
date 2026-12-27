@@ -112,17 +112,14 @@ impl Fixture {
     }
 
     async fn stalled_notices(&mut self) {
-        let Call::PersonNotice(key, ack) = self.call().await else {
+        let Call::PersonNotice(key, content, ack) = self.call().await else {
             panic!("expected a person notice");
         };
         assert_eq!(key, PERSON_KEY);
         self.store
-            .send_app_runner_head_switch_stalled_notice(
-                ID,
-                AppSwitchStall::WrapUp,
-                "test notice",
-                || self.now(),
-            )
+            .send_app_runner_head_switch_stalled_notice(ID, AppSwitchStall::WrapUp, content, || {
+                self.now()
+            })
             .unwrap();
         assert!(ack.send(Ok(())).is_ok());
         let Call::AlfonsoNotice(key, ack) = self.call().await else {

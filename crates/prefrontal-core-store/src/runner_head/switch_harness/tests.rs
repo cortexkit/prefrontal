@@ -1,6 +1,9 @@
 use super::app::*;
 use super::*;
 use crate::runner_head_typed::PreparedText;
+use crate::user_notice::own::{
+    ChangeGivenUp, ChangeStop, ChangeStuck, ChangeWhy, OwnNotice, Thing,
+};
 use crate::{agent_move::PrepareSource, dev_descriptor, open_migrated_for_tests, ScratchDir};
 use serde_json::json;
 
@@ -537,7 +540,13 @@ fn only_a_switch_that_this_version_gave_up_owes_a_notice() {
             .send_app_runner_head_switch_stalled_notice(
                 "app",
                 AppSwitchStall::GivenUp,
-                "text",
+                ChangeGivenUp {
+                    fonso: Thing::new(AGENT, "Mara"),
+                    from: Thing::new("opencode2", "OpenCode 2"),
+                    to: Thing::new("claude-code", "Claude Code"),
+                    reason: ChangeStop::NotPossible(ChangeWhy::Other),
+                }
+                .content(),
                 || 14,
             )
             .unwrap();
@@ -940,13 +949,12 @@ fn a_stuck_app_switch_notice_resolves_on_resume_and_stays_closed_after_finish() 
         .mark_app_runner_head_switch_stuck(id, SwitchStopCode::TimedOut, "timed out", 20)
         .unwrap());
     let key = "app:stuck:1";
+    let stuck = ChangeStuck {
+        fonso: Thing::new(AGENT, "Mara"),
+        to: Thing::new("broca", "CortexKit"),
+    };
     store
-        .send_app_runner_head_switch_stuck_notice(
-            id,
-            1,
-            "Moving this Fonso to another harness stopped before it finished. Open its details page to see why and try again.",
-            || 21,
-        )
+        .send_app_runner_head_switch_stuck_notice(id, 1, stuck.content(), || 21)
         .unwrap();
     assert!(store
         .mark_app_runner_head_switch_stuck_notice_sent(id, 1, 21)
@@ -966,7 +974,9 @@ fn a_stuck_app_switch_notice_resolves_on_resume_and_stays_closed_after_finish() 
     );
     // A notice send that read the stuck state before the resume must not raise it again.
     store
-        .send_app_runner_head_switch_stuck_notice(id, 1, "stale", || panic!("sent after resume"))
+        .send_app_runner_head_switch_stuck_notice(id, 1, stuck.content(), || {
+            panic!("sent after resume")
+        })
         .unwrap();
     assert!(store.confirm_runner_head_switch_adopted(id, 31).unwrap());
     assert!(store.finish_runner_head_switch(id, 32).unwrap());

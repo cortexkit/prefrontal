@@ -523,7 +523,7 @@ async fn the_person_and_the_fonso_hear_of_a_switch_that_a_module_ended() {
             ),
             (
                 "switch:given_up:person".to_owned(),
-                format!("{name} stays on OpenCode 2. Third-Party Harnesses refused a step of the move, so nothing moved."),
+                format!("{name} stays on OpenCode 2. Third-Party Harnesses refused a step of the change to Claude Code, so nothing moved."),
             ),
         ];
         assert_eq!(rig.world.state().notices, BTreeMap::from(told), "{stop:?}");

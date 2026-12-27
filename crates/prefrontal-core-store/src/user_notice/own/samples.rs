@@ -38,6 +38,24 @@ pub fn limit(period: LimitPeriod, covers: LimitCovers) -> SpendLimitFacts {
     }
 }
 
+pub(super) fn change_given_up(reason: ChangeStop) -> UserNoticeContent {
+    ChangeGivenUp {
+        fonso: fonso(),
+        from: Thing::new("opencode2", "OpenCode 2"),
+        to: new_program(),
+        reason,
+    }
+    .content()
+}
+
+fn new_program() -> Thing {
+    Thing::new("claude-code", "Claude Code")
+}
+
+pub(super) fn other_computer() -> Thing {
+    Thing::new("computer-b", "Laptop")
+}
+
 pub fn notice_cases() -> Vec<(&'static str, UserNoticeContent)> {
     let refusal = Some("The runner is shutting down.");
     let stopped = ModuleGoneHow::Stopped;
@@ -270,6 +288,83 @@ pub fn notice_cases() -> Vec<(&'static str, UserNoticeContent)> {
             WorkWaitsForRoom {
                 model: Thing::new("example/model", "Example Model"),
                 wait: wait(2),
+            }
+            .content(),
+        ),
+        (
+            "change-stuck",
+            ChangeStuck {
+                fonso: fonso(),
+                to: new_program(),
+            }
+            .content(),
+        ),
+        (
+            "change-waits",
+            ChangeWaits {
+                fonso: fonso(),
+                to: new_program(),
+            }
+            .content(),
+        ),
+        (
+            "change-stalled",
+            change_given_up(ChangeStop::Stalled(ChangeStep::Saving)),
+        ),
+        (
+            "change-turn-paused",
+            change_given_up(ChangeStop::TurnPaused(ChangePause::Spending)),
+        ),
+        (
+            "change-turn-too-long",
+            change_given_up(ChangeStop::TurnTooLong),
+        ),
+        (
+            "change-part-failed",
+            change_given_up(ChangeStop::PartFailed {
+                module: module(),
+                how: PartFailure::Silent,
+            }),
+        ),
+        (
+            "change-not-possible",
+            change_given_up(ChangeStop::NotPossible(ChangeWhy::OlderMessagesDiffer)),
+        ),
+        (
+            "message-not-delivered-offline",
+            MessageNotDelivered {
+                fonso: fonso(),
+                to: Some(other_computer()),
+                reason: MessageFailure::Offline {
+                    waited: crate::fed_handoff::RETENTION_MS as u64,
+                    preview: "Please look at the new plan.",
+                },
+            }
+            .content(),
+        ),
+        (
+            "message-not-delivered-file",
+            MessageNotDelivered {
+                fonso: fonso(),
+                to: None,
+                reason: MessageFailure::File,
+            }
+            .content(),
+        ),
+        (
+            "message-not-delivered-long",
+            MessageNotDelivered {
+                fonso: fonso(),
+                to: Some(other_computer()),
+                reason: MessageFailure::TooLong,
+            }
+            .content(),
+        ),
+        (
+            "message-delivered-late",
+            MessageDeliveredLate {
+                fonso: fonso(),
+                to: None,
             }
             .content(),
         ),

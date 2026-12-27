@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use prefrontal_core_store::runner_head::RunnerHeadBinding;
+use prefrontal_core_store::user_notice::UserNoticeContent;
 use tokio::sync::{mpsc, oneshot};
 
 use super::*;
@@ -40,7 +41,7 @@ pub(super) enum Call {
     Register(RunnerHeadBinding, oneshot::Sender<CallResult<()>>),
     EndBinding(RunnerHeadBinding, oneshot::Sender<CallResult<()>>),
     ReleaseSource(oneshot::Sender<CallResult<Answer<Release, Refused>>>),
-    PersonNotice(String, oneshot::Sender<CallResult<()>>),
+    PersonNotice(String, UserNoticeContent, oneshot::Sender<CallResult<()>>),
     AlfonsoNotice(String, oneshot::Sender<CallResult<()>>),
 }
 
@@ -310,14 +311,21 @@ impl Start for Fake {
 
 #[async_trait]
 impl Notices for Fake {
-    async fn person_stuck(&self, switch_id: &str, episode: i64, text: &str) -> CallResult<()> {
-        assert_eq!(text, "Moving this Fonso to another harness stopped before it finished. Open its details page to see why and try again.");
-        self.call(|reply| Call::PersonNotice(format!("{switch_id}:stuck:{episode}"), reply))
-            .await
+    async fn person_stuck(
+        &self,
+        switch_id: &str,
+        episode: i64,
+        content: UserNoticeContent,
+    ) -> CallResult<()> {
+        assert!(content.title.ends_with(" stopped halfway."));
+        self.call(|reply| {
+            Call::PersonNotice(format!("{switch_id}:stuck:{episode}"), content, reply)
+        })
+        .await
     }
 
-    async fn person_waiting(&self, switch_id: &str, _text: &str) -> CallResult<()> {
-        self.call(|reply| Call::PersonNotice(format!("{switch_id}:waiting"), reply))
+    async fn person_waiting(&self, switch_id: &str, content: UserNoticeContent) -> CallResult<()> {
+        self.call(|reply| Call::PersonNotice(format!("{switch_id}:waiting"), content, reply))
             .await
     }
 
@@ -331,10 +339,14 @@ impl Notices for Fake {
         &self,
         switch_id: &str,
         stall: AppSwitchStall,
-        _text: &str,
+        content: UserNoticeContent,
     ) -> CallResult<()> {
         self.call(|reply| {
-            Call::PersonNotice(format!("{switch_id}:{}:person", stall.as_str()), reply)
+            Call::PersonNotice(
+                format!("{switch_id}:{}:person", stall.as_str()),
+                content,
+                reply,
+            )
         })
         .await
     }

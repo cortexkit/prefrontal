@@ -184,7 +184,13 @@ impl Driver<'_> {
                 return Ok(());
             }
             MoveCheck::LegacyRefused | MoveCheck::OwnerRefused(_) => {
-                return self.begin_abort(SwitchStep::Check, SwitchStopCode::CheckFailed);
+                self.store().begin_app_runner_head_switch_check_abort(
+                    self.id,
+                    STOP_MESSAGE,
+                    &json!({"module": "magic-context"}),
+                    self.now(),
+                )?;
+                return Ok(());
             }
             _ => {}
         }

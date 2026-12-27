@@ -25,7 +25,7 @@ mod say;
 mod send;
 #[cfg(test)]
 pub(crate) use send::send_system_attention_notice_with_subject_conn;
-pub(crate) use send::{send_own_notice_conn, send_system_attention_notice_conn};
+pub(crate) use send::{send_own_notice_conn, send_system_notice_content_conn};
 pub(crate) mod system;
 pub use app::{UserNoticeAppError, UserNoticeListRow, UserNoticeMute, UserNoticePage};
 pub use push::UserNoticePush;

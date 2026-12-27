@@ -8,6 +8,7 @@ use prefrontal_core_store::runner_head::{
     switch_harness::app::{AppSwitchStall, FreezeBlocker, FreezeReceipt},
     RunnerHeadBinding,
 };
+use prefrontal_core_store::user_notice::UserNoticeContent;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -530,10 +531,15 @@ pub trait Start: Send + Sync {
 /// Insert through the existing notice producers. A duplicate key is success.
 #[async_trait]
 pub trait Notices: Send + Sync {
-    async fn person_stuck(&self, switch_id: &str, episode: i64, text: &str) -> CallResult<()>;
+    async fn person_stuck(
+        &self,
+        switch_id: &str,
+        episode: i64,
+        content: UserNoticeContent,
+    ) -> CallResult<()>;
 
     /// The switch goes on by itself, but its last step waits for the new harness.
-    async fn person_waiting(&self, switch_id: &str, text: &str) -> CallResult<()>;
+    async fn person_waiting(&self, switch_id: &str, content: UserNoticeContent) -> CallResult<()>;
 
     async fn alfonso_done(&self, agent_id: &str, key: &str, text: &str) -> CallResult<()>;
 
@@ -541,7 +547,7 @@ pub trait Notices: Send + Sync {
         &self,
         switch_id: &str,
         stall: AppSwitchStall,
-        text: &str,
+        content: UserNoticeContent,
     ) -> CallResult<()>;
 
     async fn alfonso_stalled(

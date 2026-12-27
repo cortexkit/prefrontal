@@ -1,6 +1,10 @@
 use super::*;
 use crate::harness_move::{ports::CallResult, start::harness_title};
 use prefrontal_core::causes::{switch, Cause};
+use prefrontal_core_store::user_notice::{own::*, UserNoticeContent};
+
+mod reason;
+use reason::given_up_reason;
 
 macro_rules! done_text {
     () => {
@@ -12,12 +16,8 @@ const DONE_WITHOUT_UNDO_TEXT: &str = concat!(
     done_text!(),
     " Your undo history didn't come along, so you can't undo file changes from before the move."
 );
-const STUCK_TEXT: &str = "Moving this Fonso to another harness stopped before it finished. Open its details page to see why and try again.";
-const PERSON_WRAP_UP_STALLED_TEXT: &str = "Moving this Fonso to another harness stopped: Magic Context's summary of its history made no progress for an hour. Nothing moved, and the Fonso gets its messages again. Try the move again later.";
 const ALFONSO_WRAP_UP_STALLED_TEXT: &str = "The person's move of you to another harness stopped before anything moved, because summarizing your history stalled. You stay where you are, so carry on.";
-const PERSON_CHECK_STALLED_TEXT: &str = "Moving this Fonso to another harness stopped: Magic Context didn't finish checking the memory move within an hour. Nothing moved, and the Fonso gets its messages again. Try the move again later.";
 const ALFONSO_CHECK_STALLED_TEXT: &str = "The person's move of you to another harness stopped before anything moved, because Magic Context's memory check didn't finish in an hour. You stay where you are, so carry on.";
-const PERSON_SEAL_STALLED_TEXT: &str = "Moving this Fonso to another harness stopped: saving its older messages made no progress for an hour. Nothing moved, and the Fonso kept working where it is. Try the move again later.";
 const ALFONSO_SEAL_STALLED_TEXT: &str = "The person's move of you to another harness stopped before anything moved, because saving your older messages stalled. You stay where you are, so carry on.";
 
 #[derive(Clone, Copy)]
@@ -47,7 +47,7 @@ pub(super) fn next_notice(row: &HarnessSwitch) -> Option<Notice> {
     }
 }
 
-/// How a paused turn that ended a switch is explained.
+/// Existing descriptions in switch status and the Fonso's inbox.
 struct PauseTexts {
     /// What the turn does, for the person and for the Fonso itself.
     person: String,
@@ -287,7 +287,12 @@ impl Driver<'_> {
             Notice::Stuck(episode) => {
                 // Retry a lost insert reply only while this episode still holds.
                 if row.state == SwitchState::Stuck && progress(row).stuck_episode == episode {
-                    self.await_notice(port.person_stuck(self.id, episode, STUCK_TEXT))
+                    let content = ChangeStuck {
+                        fonso: self.fonso(row)?,
+                        to: program(&row.target_harness),
+                    }
+                    .content();
+                    self.await_notice(port.person_stuck(self.id, episode, content))
                         .await?;
                 }
                 self.store().mark_app_runner_head_switch_stuck_notice_sent(
@@ -308,8 +313,9 @@ impl Driver<'_> {
                     .stopped
                     .as_ref()
                     .and_then(|stopped| stopped.detail.as_ref()?["runner_reason"].as_str());
-                let (person, alfonso) = self.stall_texts(row, stall, runner_reason)?;
-                self.await_notice(port.person_stalled(self.id, stall, &person))
+                let person = self.stalled_notice(row, stall, runner_reason)?;
+                let alfonso = alfonso_stall_text(row, stall, runner_reason);
+                self.await_notice(port.person_stalled(self.id, stall, person))
                     .await?;
                 let key = format!("{}:{}:alfonso", self.id, stall.as_str());
                 self.await_notice(port.alfonso_stalled(agent, stall, &key, &alfonso))
@@ -327,64 +333,64 @@ impl Driver<'_> {
         let Some(row) = self.row()? else {
             return Ok(());
         };
-        let new = harness_title(&row.target_harness);
-        let name = self.fonso_name(&row)?;
-        let text = format!("{new} isn't ready for {name} yet. The chat is saved, and the switch goes on by itself as soon as {new} answers. You don't have to do anything.");
-        self.await_notice(self.shared.notices.person_waiting(self.id, &text))
+        let content = ChangeWaits {
+            fonso: self.fonso(&row)?,
+            to: program(&row.target_harness),
+        }
+        .content();
+        self.await_notice(self.shared.notices.person_waiting(self.id, content))
             .await
     }
 
-    /// What the person and the Fonso read about a switch that was given up.
-    pub(super) fn stall_texts(
+    fn stalled_notice(
         &self,
         row: &HarnessSwitch,
         stall: AppSwitchStall,
         runner_reason: Option<&str>,
-    ) -> Result<(String, String), CoreStoreError> {
-        let old = harness_title(&row.source.harness);
-        let new = harness_title(&row.target_harness);
-        let (person, alfonso) = match stall {
-            AppSwitchStall::WrapUp => (PERSON_WRAP_UP_STALLED_TEXT, ALFONSO_WRAP_UP_STALLED_TEXT),
-            AppSwitchStall::Seal => (PERSON_SEAL_STALLED_TEXT, ALFONSO_SEAL_STALLED_TEXT),
-            AppSwitchStall::Check => (PERSON_CHECK_STALLED_TEXT, ALFONSO_CHECK_STALLED_TEXT),
-            AppSwitchStall::TurnPaused => {
-                let name = self.fonso_name(row)?;
-                let PauseTexts {
-                    person,
-                    alfonso,
-                    action,
-                } = pause_texts(runner_reason.unwrap_or_default());
-                return Ok((
-                    format!("{name} stays on {old}. Its turn {person}, and a switch can only start when that turn has ended. {action}"),
-                    format!("The switch to {new} was given up, because your turn {alfonso}. You're still on {old}, and nothing else has changed."),
-                ));
-            }
-            AppSwitchStall::TurnTooLong => {
-                let name = self.fonso_name(row)?;
-                return Ok((
-                    format!("{name} stays on {old}. Its turn was still running after 15 minutes, so the switch was given up, and {name} works on as before. Switch again when the turn has ended."),
-                    format!("The switch to {new} was given up, because your turn was still running after 15 minutes. You're still on {old}, and nothing else has changed."),
-                ));
-            }
+    ) -> Result<UserNoticeContent, CoreStoreError> {
+        let reason = match stall {
+            AppSwitchStall::WrapUp => ChangeStop::Stalled(ChangeStep::Summary),
+            AppSwitchStall::Seal => ChangeStop::Stalled(ChangeStep::Saving),
+            AppSwitchStall::Check => ChangeStop::Stalled(ChangeStep::Check),
+            AppSwitchStall::TurnPaused => ChangeStop::TurnPaused(paused_why(runner_reason)),
+            AppSwitchStall::TurnTooLong => ChangeStop::TurnTooLong,
             AppSwitchStall::GivenUp => {
-                let name = self.fonso_name(row)?;
                 let stopped = progress(row)
                     .stopped
                     .as_ref()
                     .ok_or_else(|| inconsistent("stop reason"))?;
-                // "stays on" already says what the message's last sentence says.
-                let reason = stopped
-                    .message
-                    .strip_suffix(GOES_ON)
-                    .unwrap_or(&stopped.message)
-                    .trim_end();
-                return Ok((
-                    format!("{name} stays on {old}. {reason}"),
-                    format!("The person's switch of you to {new} was given up before anything moved. You're still on {old}, so carry on."),
-                ));
+                given_up_reason(stopped)
             }
         };
-        Ok((person.into(), alfonso.into()))
+        Ok(ChangeGivenUp {
+            fonso: self.fonso(row)?,
+            from: program(&row.source.harness),
+            to: program(&row.target_harness),
+            reason,
+        }
+        .content())
+    }
+
+    pub(super) fn hold_stop_message(
+        &self,
+        row: &HarnessSwitch,
+        stall: AppSwitchStall,
+        runner_reason: Option<&str>,
+    ) -> Result<String, CoreStoreError> {
+        let name = self.fonso_name(row)?;
+        let old = harness_title(&row.source.harness);
+        match stall {
+            AppSwitchStall::TurnPaused => {
+                let PauseTexts { person, action, .. } = pause_texts(runner_reason.unwrap_or_default());
+                Ok(format!("{name} stays on {old}. Its turn {person}, and a switch can only start when that turn has ended. {action}"))
+            }
+            AppSwitchStall::TurnTooLong => Ok(format!("{name} stays on {old}. Its turn was still running after 15 minutes, so the switch was given up, and {name} works on as before. Switch again when the turn has ended.")),
+            _ => Err(inconsistent("hold stop")),
+        }
+    }
+
+    fn fonso(&self, row: &HarnessSwitch) -> Result<Thing, CoreStoreError> {
+        Ok(Thing::new(&row.source.agent_id, &self.fonso_name(row)?))
     }
 
     fn fonso_name(&self, row: &HarnessSwitch) -> Result<String, CoreStoreError> {
@@ -410,5 +416,38 @@ impl Driver<'_> {
                 }
             }
         }
+    }
+}
+
+fn program(harness: &str) -> Thing {
+    Thing::new(harness, harness_title(harness))
+}
+
+fn paused_why(runner_reason: Option<&str>) -> ChangePause {
+    match runner_reason {
+        Some("account_limit") => ChangePause::Limit,
+        Some("spend_limit") => ChangePause::Spending,
+        Some("auth_required" | "account_changed") => ChangePause::SignIn,
+        _ => ChangePause::Other,
+    }
+}
+
+fn alfonso_stall_text(
+    row: &HarnessSwitch,
+    stall: AppSwitchStall,
+    runner_reason: Option<&str>,
+) -> String {
+    let old = harness_title(&row.source.harness);
+    let new = harness_title(&row.target_harness);
+    match stall {
+        AppSwitchStall::WrapUp => ALFONSO_WRAP_UP_STALLED_TEXT.into(),
+        AppSwitchStall::Seal => ALFONSO_SEAL_STALLED_TEXT.into(),
+        AppSwitchStall::Check => ALFONSO_CHECK_STALLED_TEXT.into(),
+        AppSwitchStall::TurnPaused => {
+            let alfonso = pause_texts(runner_reason.unwrap_or_default()).alfonso;
+            format!("The switch to {new} was given up, because your turn {alfonso}. You're still on {old}, and nothing else has changed.")
+        }
+        AppSwitchStall::TurnTooLong => format!("The switch to {new} was given up, because your turn was still running after 15 minutes. You're still on {old}, and nothing else has changed."),
+        AppSwitchStall::GivenUp => format!("The person's switch of you to {new} was given up before anything moved. You're still on {old}, so carry on."),
     }
 }

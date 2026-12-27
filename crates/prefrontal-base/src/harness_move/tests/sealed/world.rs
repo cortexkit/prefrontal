@@ -17,6 +17,7 @@ use prefrontal_core_store::{
         switch_harness::{app::AppSwitchStall, PlanPin, SwitchHistory},
         RunnerHeadBinding,
     },
+    user_notice::UserNoticeContent,
     AlfonsoCoreStore,
 };
 use prefrontal_test_support::ScratchDir;
@@ -888,27 +889,39 @@ impl Start for World {
 
 #[async_trait]
 impl Notices for World {
-    async fn person_stuck(&self, id: &str, episode: i64, text: &str) -> CallResult<()> {
+    async fn person_stuck(
+        &self,
+        id: &str,
+        episode: i64,
+        content: UserNoticeContent,
+    ) -> CallResult<()> {
         assert!(
             self.state().may_get_stuck,
             "{id} got stuck, episode {episode}"
         );
-        self.notice(&format!("{id}:stuck:{episode}"), text).await
+        self.person_notice(&format!("{id}:stuck:{episode}"), &content)
+            .await
     }
 
-    async fn person_waiting(&self, id: &str, text: &str) -> CallResult<()> {
+    async fn person_waiting(&self, id: &str, content: UserNoticeContent) -> CallResult<()> {
+        let text = Self::notice_text(&content);
         self.store
-            .send_app_runner_head_switch_waiting_notice(id, text, crate::clock::now_ms)
+            .send_app_runner_head_switch_waiting_notice(id, content, crate::clock::now_ms)
             .unwrap();
-        self.notice(&format!("{id}:waiting"), text).await
+        self.notice(&format!("{id}:waiting"), &text).await
     }
 
     async fn alfonso_done(&self, _: &str, key: &str, text: &str) -> CallResult<()> {
         self.notice(key, text).await
     }
 
-    async fn person_stalled(&self, id: &str, stall: AppSwitchStall, text: &str) -> CallResult<()> {
-        self.notice(&format!("{id}:{}:person", stall.as_str()), text)
+    async fn person_stalled(
+        &self,
+        id: &str,
+        stall: AppSwitchStall,
+        content: UserNoticeContent,
+    ) -> CallResult<()> {
+        self.person_notice(&format!("{id}:{}:person", stall.as_str()), &content)
             .await
     }
 
@@ -924,6 +937,14 @@ impl Notices for World {
 }
 
 impl World {
+    fn notice_text(content: &UserNoticeContent) -> String {
+        format!("{} {}", content.title, content.body.as_deref().unwrap())
+    }
+
+    async fn person_notice(&self, key: &str, content: &UserNoticeContent) -> CallResult<()> {
+        self.notice(key, &Self::notice_text(content)).await
+    }
+
     async fn notice(&self, key: &str, text: &str) -> CallResult<()> {
         self.call("notice", |state| {
             state.once(key, &text, |_| ());

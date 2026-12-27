@@ -121,6 +121,74 @@ fn cases() -> Vec<UserNoticeContent> {
         .into_iter()
         .map(|(_, notice)| notice)
         .collect::<Vec<_>>();
+    cases.extend(
+        [ChangeStep::Summary, ChangeStep::Check, ChangeStep::Saving]
+            .map(|step| change_given_up(ChangeStop::Stalled(step))),
+    );
+    cases.extend(
+        [
+            ChangePause::Limit,
+            ChangePause::Spending,
+            ChangePause::SignIn,
+            ChangePause::Other,
+        ]
+        .map(|why| change_given_up(ChangeStop::TurnPaused(why))),
+    );
+    cases.extend(
+        [
+            PartFailure::Refused,
+            PartFailure::Silent,
+            PartFailure::NotUnderstood,
+        ]
+        .map(|how| {
+            change_given_up(ChangeStop::PartFailed {
+                module: module(),
+                how,
+            })
+        }),
+    );
+    cases.extend(
+        [
+            ChangeWhy::UnknownChat,
+            ChangeWhy::MemoryMoving,
+            ChangeWhy::MemoryMoved,
+            ChangeWhy::Busy,
+            ChangeWhy::NeedsAnAnswer,
+            ChangeWhy::MemoryBehind,
+            ChangeWhy::SummariesOff,
+            ChangeWhy::OtherChangeOpen,
+            ChangeWhy::NoCut,
+            ChangeWhy::NoHistory,
+            ChangeWhy::MemoryNotReady,
+            ChangeWhy::MemoryRefused,
+            ChangeWhy::OlderMessagesDiffer,
+            ChangeWhy::OlderMessagesNotSaved,
+            ChangeWhy::OlderMessagesNotRead,
+            ChangeWhy::MemoryLeftBehind,
+            ChangeWhy::Other,
+        ]
+        .map(|why| change_given_up(ChangeStop::NotPossible(why))),
+    );
+    for to in [None, Some(other_computer())] {
+        for reason in [
+            MessageFailure::Offline {
+                waited: crate::fed_handoff::RETENTION_MS as u64,
+                preview: "Please look at the new plan.",
+            },
+            MessageFailure::File,
+            MessageFailure::TooLong,
+        ] {
+            cases.push(
+                MessageNotDelivered {
+                    fonso: fonso(),
+                    to: to.clone(),
+                    reason,
+                }
+                .content(),
+            );
+        }
+        cases.push(MessageDeliveredLate { fonso: fonso(), to }.content());
+    }
     let allow = ModuleGoneHow::Stopped;
     let remove = ModuleGoneHow::Removed;
     cases.extend([

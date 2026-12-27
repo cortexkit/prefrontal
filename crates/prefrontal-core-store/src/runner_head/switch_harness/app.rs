@@ -20,7 +20,7 @@
 //! mark_app_runner_head_switch_stuck(id, code, message, now) -> bool
 //! mark_app_runner_head_switch_done_notice_sent(id, now) -> bool
 //! mark_app_runner_head_switch_stuck_notice_sent(id, episode, now) -> bool
-//! send_app_runner_head_switch_waiting_notice(id, text, now)
+//! send_app_runner_head_switch_waiting_notice(id, content, now)
 //! ```
 //!
 //! `sealed` holds the entry points only a switch with sealed history uses.
@@ -29,6 +29,7 @@
 //! `finish_runner_head_switch`, and `abort_runner_head_switch`.
 
 use super::{read_switch, source_epoch, HarnessSwitch, SwitchPhase};
+use crate::user_notice::{send_system_notice_content_conn, UserNoticeContent};
 use crate::{agent_move::json_error, board_generations, AlfonsoCoreStore, CoreStoreError};
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -1243,7 +1244,7 @@ impl AlfonsoCoreStore {
         &self,
         id: &str,
         stall: AppSwitchStall,
-        text: &str,
+        content: UserNoticeContent,
         now: impl FnOnce() -> i64,
     ) -> Result<(), CoreStoreError> {
         let (stop_sql, code) = match stall {
@@ -1269,11 +1270,11 @@ impl AlfonsoCoreStore {
                 )
                 .optional()?;
             if let Some(agent) = agent {
-                crate::user_notice::send_system_attention_notice_conn(
+                send_system_notice_content_conn(
                     &tx,
-                    &agent,
+                    Some(&agent),
                     &format!("{id}:{}:person", stall.as_str()),
-                    text,
+                    || content,
                     now,
                 )?;
                 tx.commit()?;
@@ -1286,7 +1287,7 @@ impl AlfonsoCoreStore {
         &self,
         id: &str,
         episode: i64,
-        text: &str,
+        content: UserNoticeContent,
         now: impl FnOnce() -> i64,
     ) -> Result<(), CoreStoreError> {
         self.with_conn(|c| {
@@ -1303,11 +1304,11 @@ impl AlfonsoCoreStore {
                 )
                 .optional()?;
             if let Some(agent) = agent {
-                crate::user_notice::send_system_attention_notice_conn(
+                send_system_notice_content_conn(
                     &tx,
-                    &agent,
+                    Some(&agent),
                     &format!("{id}:stuck:{episode}"),
-                    text,
+                    || content,
                     now,
                 )?;
                 tx.commit()?;
@@ -1321,7 +1322,7 @@ impl AlfonsoCoreStore {
     pub fn send_app_runner_head_switch_waiting_notice(
         &self,
         id: &str,
-        text: &str,
+        content: UserNoticeContent,
         now: impl FnOnce() -> i64,
     ) -> Result<(), CoreStoreError> {
         self.with_conn(|c| {
@@ -1336,11 +1337,11 @@ impl AlfonsoCoreStore {
                 )
                 .optional()?;
             if let Some((agent, episode)) = waiting {
-                crate::user_notice::send_system_attention_notice_conn(
+                send_system_notice_content_conn(
                     &tx,
-                    &agent,
+                    Some(&agent),
                     &format!("{id}:waiting:{episode}"),
-                    text,
+                    || content,
                     now,
                 )?;
                 tx.commit()?;

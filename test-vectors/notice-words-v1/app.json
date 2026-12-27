@@ -5,7 +5,7 @@
       "attachments": null,
       "body": "Existing English",
       "createdAt": 1798365599999,
-      "id": 32,
+      "id": 43,
       "key": "fixture:old",
       "muted": false,
       "rateLimited": "none",
@@ -1355,6 +1355,526 @@
             "model": {
               "id": "example/model",
               "name": "Example Model"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "change-stuck",
+    "row": {
+      "attachments": null,
+      "body": "Its messages wait until the change is finished. Open Mara’s page to see why it stopped, and try again there.",
+      "createdAt": 1798365600031,
+      "id": 32,
+      "key": "fixture:change-stuck",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Mara’s change to Claude Code stopped halfway.",
+      "updatedAt": 1798365600031,
+      "words": {
+        "body": {
+          "code": "change_stuck_more",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        },
+        "title": {
+          "code": "change_stuck",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            },
+            "to": {
+              "id": "claude-code",
+              "name": "Claude Code"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "change-waits",
+    "row": {
+      "attachments": null,
+      "body": "The chat is saved, and the change goes on by itself as soon as Claude Code answers. You don’t have to do anything.",
+      "createdAt": 1798365600032,
+      "id": 33,
+      "key": "fixture:change-waits",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Claude Code isn’t ready for Mara yet.",
+      "updatedAt": 1798365600032,
+      "words": {
+        "body": {
+          "code": "change_waits_more",
+          "values": {
+            "to": {
+              "id": "claude-code",
+              "name": "Claude Code"
+            }
+          }
+        },
+        "title": {
+          "code": "change_waits",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            },
+            "to": {
+              "id": "claude-code",
+              "name": "Claude Code"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "change-stalled",
+    "row": {
+      "attachments": null,
+      "body": "Saving its older messages made no progress for an hour, so the change to Claude Code was given up. Try again later.",
+      "createdAt": 1798365600033,
+      "id": 34,
+      "key": "fixture:change-stalled",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Mara stays on OpenCode 2.",
+      "updatedAt": 1798365600033,
+      "words": {
+        "body": {
+          "code": "change_stalled",
+          "values": {
+            "step": "saving",
+            "to": {
+              "id": "claude-code",
+              "name": "Claude Code"
+            }
+          }
+        },
+        "title": {
+          "code": "change_given_up",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            },
+            "from": {
+              "id": "opencode2",
+              "name": "OpenCode 2"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "change-turn-paused",
+    "row": {
+      "attachments": null,
+      "body": "Its answer waits for your decision about a spending limit, and a change can only begin after an answer. Decide or stop the answer, then try again.",
+      "createdAt": 1798365600034,
+      "id": 35,
+      "key": "fixture:change-turn-paused",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Mara stays on OpenCode 2.",
+      "updatedAt": 1798365600034,
+      "words": {
+        "body": {
+          "code": "change_turn_paused",
+          "values": {
+            "why": "spending"
+          }
+        },
+        "title": {
+          "code": "change_given_up",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            },
+            "from": {
+              "id": "opencode2",
+              "name": "OpenCode 2"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "change-turn-too-long",
+    "row": {
+      "attachments": null,
+      "body": "It was still answering after 15 minutes, so the change to Claude Code was given up. Try again when it has answered.",
+      "createdAt": 1798365600035,
+      "id": 36,
+      "key": "fixture:change-turn-too-long",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Mara stays on OpenCode 2.",
+      "updatedAt": 1798365600035,
+      "words": {
+        "body": {
+          "code": "change_turn_too_long",
+          "values": {
+            "to": {
+              "id": "claude-code",
+              "name": "Claude Code"
+            }
+          }
+        },
+        "title": {
+          "code": "change_given_up",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            },
+            "from": {
+              "id": "opencode2",
+              "name": "OpenCode 2"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "change-part-failed",
+    "row": {
+      "attachments": null,
+      "body": "Key Guard gave no answer for ten minutes, so the change to Claude Code was given up and nothing moved.",
+      "createdAt": 1798365600036,
+      "id": 37,
+      "key": "fixture:change-part-failed",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Mara stays on OpenCode 2.",
+      "updatedAt": 1798365600036,
+      "words": {
+        "body": {
+          "code": "change_part_failed",
+          "values": {
+            "how": "silent",
+            "module": {
+              "id": "key-guard",
+              "name": "Key Guard"
+            },
+            "to": {
+              "id": "claude-code",
+              "name": "Claude Code"
+            }
+          }
+        },
+        "title": {
+          "code": "change_given_up",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            },
+            "from": {
+              "id": "opencode2",
+              "name": "OpenCode 2"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "change-not-possible",
+    "row": {
+      "attachments": null,
+      "body": "The change from OpenCode 2 to Claude Code was given up. The list of the Fonso’s older messages doesn’t match the one from its last change. Trying again won’t help before an update.",
+      "createdAt": 1798365600037,
+      "id": 38,
+      "key": "fixture:change-not-possible",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Mara stays on OpenCode 2.",
+      "updatedAt": 1798365600037,
+      "words": {
+        "body": {
+          "code": "change_not_possible",
+          "values": {
+            "from": {
+              "id": "opencode2",
+              "name": "OpenCode 2"
+            },
+            "to": {
+              "id": "claude-code",
+              "name": "Claude Code"
+            },
+            "why": "older_messages_differ"
+          }
+        },
+        "title": {
+          "code": "change_given_up",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            },
+            "from": {
+              "id": "opencode2",
+              "name": "OpenCode 2"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "message-not-delivered-offline",
+    "row": {
+      "attachments": null,
+      "body": "Mara lives on Laptop, and that computer hasn’t been reachable for 7 days. Send your message again once Laptop is on.\n\nPlease look at the new plan.",
+      "createdAt": 1798365600038,
+      "id": 39,
+      "key": "fixture:message-not-delivered-offline",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Your message didn’t reach Mara.",
+      "updatedAt": 1798365600038,
+      "words": {
+        "body": {
+          "join": "paragraphs",
+          "of": [
+            {
+              "code": "message_not_delivered_offline",
+              "values": {
+                "fonso": {
+                  "id": "head-a",
+                  "name": "Mara"
+                },
+                "to": {
+                  "id": "computer-b",
+                  "name": "Laptop"
+                },
+                "waited": 604800000
+              }
+            },
+            {
+              "written": "Please look at the new plan."
+            }
+          ]
+        },
+        "title": {
+          "code": "message_not_delivered",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "message-not-delivered-file",
+    "row": {
+      "attachments": null,
+      "body": "Mara lives on another computer, and a message with a file can’t be passed on there yet. Send it in Mara’s chat in Alfonso instead.",
+      "createdAt": 1798365600039,
+      "id": 40,
+      "key": "fixture:message-not-delivered-file",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Your message didn’t reach Mara.",
+      "updatedAt": 1798365600039,
+      "words": {
+        "body": {
+          "code": "message_not_delivered_file",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        },
+        "title": {
+          "code": "message_not_delivered",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "message-not-delivered-long",
+    "row": {
+      "attachments": null,
+      "body": "Mara lives on Laptop, and your message is too long to be passed on there. Split it, or send it in Mara’s chat in Alfonso instead.",
+      "createdAt": 1798365600040,
+      "id": 41,
+      "key": "fixture:message-not-delivered-long",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Your message didn’t reach Mara.",
+      "updatedAt": 1798365600040,
+      "words": {
+        "body": {
+          "code": "message_not_delivered_long",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            },
+            "to": {
+              "id": "computer-b",
+              "name": "Laptop"
+            }
+          }
+        },
+        "title": {
+          "code": "message_not_delivered",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "message-delivered-late",
+    "row": {
+      "attachments": null,
+      "body": "The other computer accepted it in time, and this computer only heard of it now. Don’t send it again.",
+      "createdAt": 1798365600041,
+      "id": 42,
+      "key": "fixture:message-delivered-late",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Your message to Mara did arrive after all.",
+      "updatedAt": 1798365600041,
+      "words": {
+        "body": {
+          "code": "message_delivered_late_more"
+        },
+        "title": {
+          "code": "message_delivered_late",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
             }
           }
         }

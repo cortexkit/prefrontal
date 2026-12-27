@@ -408,11 +408,19 @@ async fn handoff_expiry_waits_for_publication_and_reconnect_and_accepts_a_late_r
             .get_user_notice_by_key("system", "system", &key)
             .unwrap()
     };
-    assert!(failure()
-        .unwrap()
-        .body
-        .unwrap()
-        .contains(&format!("Your message: “{}”.", "📝".repeat(120))));
+    let notice = failure().unwrap();
+    let body = notice.body.as_deref().unwrap();
+    assert!(body.contains("that computer hasn’t been reachable for 7 days."));
+    assert!(body.ends_with(&format!("\n\n{}", "📝".repeat(120))));
+    assert!(!body.contains(B));
+    let words = notice.person_words().unwrap();
+    assert_eq!(words["title"]["code"], "message_not_delivered");
+    assert_eq!(
+        words["body"]["of"][0]["code"],
+        "message_not_delivered_offline"
+    );
+    assert_eq!(words["body"]["of"][0]["values"]["waited"], RETENTION_MS);
+    assert!(words["body"]["of"][0]["values"].get("to").is_none());
     assert_eq!(consume_at(&a, &receipt, expired + 1).await, Settled::Ack);
     assert_eq!(a.item(item).state.as_str(), "delivered_remote");
     assert!(failure().is_none());
@@ -484,7 +492,7 @@ fn a_chat_file_is_noticed_once_and_its_portability_is_rechecked_after_start() {
     assert!(notice
         .body
         .unwrap()
-        .contains("a message with a file can't be passed on there yet"));
+        .contains("a message with a file can’t be passed on there yet"));
     assert!(a.store.fed_candidates(0, NOW + 1).unwrap().is_empty());
 
     a.store.fed_retry_held_on_start().unwrap();

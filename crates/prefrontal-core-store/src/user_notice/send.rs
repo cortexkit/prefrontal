@@ -299,6 +299,16 @@ pub(crate) fn send_own_notice_conn(
     notice: &dyn super::own::OwnNotice,
     clock: impl FnOnce() -> i64,
 ) -> rusqlite::Result<()> {
+    send_system_notice_content_conn(conn, subject_agent_id, key, || notice.content(), clock)
+}
+
+pub(crate) fn send_system_notice_content_conn(
+    conn: &Connection,
+    subject_agent_id: Option<&str>,
+    key: &str,
+    content: impl FnOnce() -> UserNoticeContent,
+    clock: impl FnOnce() -> i64,
+) -> rusqlite::Result<()> {
     send_conn(
         conn,
         &UserNoticeSender {
@@ -308,7 +318,7 @@ pub(crate) fn send_own_notice_conn(
         },
         Some(key),
         || {
-            let mut content = notice.content();
+            let mut content = content();
             content.key = Some(key.into());
             Ok(content)
         },

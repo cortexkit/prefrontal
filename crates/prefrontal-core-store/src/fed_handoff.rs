@@ -814,7 +814,7 @@ fn accept_expired(
             tx,
             &sent.item_id,
             &name,
-            &computer,
+            computer.as_deref().unwrap_or(origin),
             retired_at,
             now,
         )?;

@@ -2,25 +2,31 @@ use async_trait::async_trait;
 use cortexkit_role_agent_inbox::post::Attention;
 use prefrontal_core_store::inbox::{CoreNotice, CoreNoticeOutcome, InboxTarget};
 use prefrontal_core_store::runner_head::switch_harness::app::AppSwitchStall;
+use prefrontal_core_store::user_notice::UserNoticeContent;
 
 use super::*;
 
 #[async_trait]
 impl Notices for ManagerRuntime {
-    async fn person_stuck(&self, switch_id: &str, episode: i64, text: &str) -> CallResult<()> {
+    async fn person_stuck(
+        &self,
+        switch_id: &str,
+        episode: i64,
+        content: UserNoticeContent,
+    ) -> CallResult<()> {
         self.store
             .send_app_runner_head_switch_stuck_notice(
                 switch_id,
                 episode,
-                text,
+                content,
                 crate::clock::now_ms,
             )
             .map_err(|error| CallFailure::transport("notice_store", format!("{error:?}"), true))
     }
 
-    async fn person_waiting(&self, switch_id: &str, text: &str) -> CallResult<()> {
+    async fn person_waiting(&self, switch_id: &str, content: UserNoticeContent) -> CallResult<()> {
         self.store
-            .send_app_runner_head_switch_waiting_notice(switch_id, text, crate::clock::now_ms)
+            .send_app_runner_head_switch_waiting_notice(switch_id, content, crate::clock::now_ms)
             .map_err(|error| CallFailure::transport("notice_store", format!("{error:?}"), true))
     }
 
@@ -32,13 +38,13 @@ impl Notices for ManagerRuntime {
         &self,
         switch_id: &str,
         stall: AppSwitchStall,
-        text: &str,
+        content: UserNoticeContent,
     ) -> CallResult<()> {
         self.store
             .send_app_runner_head_switch_stalled_notice(
                 switch_id,
                 stall,
-                text,
+                content,
                 crate::clock::now_ms,
             )
             .map_err(|error| CallFailure::transport("notice_store", format!("{error:?}"), true))

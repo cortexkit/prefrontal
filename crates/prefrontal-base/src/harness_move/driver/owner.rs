@@ -10,15 +10,19 @@ const UNREACHABLE_AFTER: Duration = Duration::from_secs(600);
 
 /// Why the switch stopped, for the person. The owner's own words are in the
 /// stop's detail, because they are often technical.
-fn owner_stop_message(module: &str, code: SwitchStopCode, path: Path) -> String {
-    let title = match module {
+pub(super) fn module_title(module: &str) -> &str {
+    match module {
         "broca" => "Model Runner",
         "thalamus-harness" => "Third-Party Harnesses",
         "magic-context" => "Magic Context",
         AFT_MODULE => "Agent Foundational Toolkit",
         "prefrontal" => "Agent Coordination",
         module => module,
-    };
+    }
+}
+
+fn owner_stop_message(module: &str, code: SwitchStopCode, path: Path) -> String {
+    let title = module_title(module);
     let happened = match code {
         SwitchStopCode::OwnerUnreachable => format!("{title} didn't answer for ten minutes"),
         SwitchStopCode::OwnerReplyUnreadable => {

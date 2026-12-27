@@ -49,14 +49,20 @@ impl Rig {
         self.store.get_agent_row(HEAD).unwrap().unwrap().name
     }
 
-    fn assert_given_up(&self, detail: serde_json::Value, person: &str, alfonso: &str) {
+    fn assert_given_up(
+        &self,
+        detail: serde_json::Value,
+        stored: &str,
+        person: &str,
+        alfonso: &str,
+    ) {
         let row = self.store.runner_head_switch(ID).unwrap().unwrap();
         assert_eq!(row.state, SwitchState::Aborted);
         // The old chat runs on, thawed, and its inbox is open again.
         self.assert_running_only(FIRST);
         let stopped = row.app.unwrap().stopped.unwrap();
         assert_eq!(stopped.code, SwitchStopCode::FreezeRefused);
-        assert_eq!(stopped.message, person);
+        assert_eq!(stopped.message, stored);
         let reason = detail["reason"].as_str().unwrap();
         let state = self.world.state();
         assert_eq!(state.notices[&format!("{ID}:{reason}:person")], person);
@@ -73,14 +79,16 @@ async fn a_turn_that_waits_for_the_person_gives_the_switch_up_at_once() {
         "waits until you sign in to its model account again",
         "Sign in or stop the turn, then switch again.",
         "waits until the person signs in to your model account again",
+        "Its answer waits until you sign in to its model’s account again, and a change can only begin after an answer. Sign in or stop the answer, then try again.",
     );
-    for (reason, (person, action, alfonso)) in [
+    for (reason, (person, action, alfonso, notice)) in [
         (
             "spend_limit",
             (
                 "waits for your answer about a spend limit",
                 "Answer it or stop the turn, then switch again.",
                 "waits for the person's answer about a spend limit",
+                "Its answer waits for your decision about a spending limit, and a change can only begin after an answer. Decide or stop the answer, then try again.",
             ),
         ),
         ("auth_required", sign_in),
@@ -91,6 +99,7 @@ async fn a_turn_that_waits_for_the_person_gives_the_switch_up_at_once() {
                 "is paused (tool held)",
                 "Stop that turn, then switch again.",
                 "is paused (tool held)",
+                "Its answer is paused, and a change can only begin after an answer. Stop that answer, then try again.",
             ),
         ),
     ] {
@@ -108,6 +117,7 @@ async fn a_turn_that_waits_for_the_person_gives_the_switch_up_at_once() {
         rig.assert_given_up(
             json!({"reason": "turn_paused", "runner_reason": reason}),
             &format!("{} stays on OpenCode 2. Its turn {person}, and a switch can only start when that turn has ended. {action}", rig.fonso()),
+            &format!("{} stays on OpenCode 2. {notice}", rig.fonso()),
             &format!("The switch to Claude Code was given up, because your turn {alfonso}. You're still on OpenCode 2, and nothing else has changed."),
         );
     }
@@ -137,6 +147,7 @@ async fn a_cancel_that_never_works_keeps_the_account_pause_stop_text() {
     rig.assert_given_up(
         json!({"reason":"turn_paused", "runner_reason":"account_limit"}),
         &format!("{} stays on OpenCode 2. Its turn waits until its model account has quota again, and a switch can only start when that turn has ended. Stop that turn, then switch again.", rig.fonso()),
+        &format!("{} stays on OpenCode 2. Its answer waits until the limit of its model’s account resets, and a change can only begin after an answer. Stop that answer, then try again.", rig.fonso()),
         "The switch to Claude Code was given up, because your turn waits until your model account has quota again. You're still on OpenCode 2, and nothing else has changed.",
     );
 }
@@ -245,6 +256,7 @@ async fn a_turn_that_never_ends_gives_the_switch_up_after_fifteen_minutes() {
     rig.assert_given_up(
         json!({"reason": "turn_too_long"}),
         &format!("{name} stays on OpenCode 2. Its turn was still running after 15 minutes, so the switch was given up, and {name} works on as before. Switch again when the turn has ended."),
+        &format!("{name} stays on OpenCode 2. It was still answering after 15 minutes, so the change to Claude Code was given up. Try again when it has answered."),
         "The switch to Claude Code was given up, because your turn was still running after 15 minutes. You're still on OpenCode 2, and nothing else has changed.",
     );
 }
