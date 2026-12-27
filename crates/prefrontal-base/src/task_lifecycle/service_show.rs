@@ -1,6 +1,7 @@
 use crate::clock::now_ms;
 use crate::delivery::path_history::DeliveryPathHistory;
 use crate::delivery_review::{FullReviewPlan, MutationEvidenceSummary, TOOL_REVIEW_FALLBACK_FIELD};
+use crate::llm_runner_consumer::{spending_wait_pause_label, SpendingWait};
 use crate::op_error::ManagerOpError;
 use crate::project_root_guard::root_paths_equal;
 use crate::task_lifecycle::broca_provider_retry::broca_provider_retry_wait;
@@ -317,11 +318,9 @@ impl WorkService {
                     let spend_limit_was_shown = execution.remove("spendLimit").is_some()
                         || crate::task_lifecycle::runner_wait::spend_limit_for_task(&task)
                             .is_some();
-                    if snapshot.is_spend_check_pause() {
-                        execution.insert(
-                            "runnerWait".into(),
-                            json!(crate::llm_runner_consumer::SPEND_CHECK_PAUSE_LABEL),
-                        );
+                    if let Some(wait) = snapshot.spending_wait_pause() {
+                        execution
+                            .insert("runnerWait".into(), json!(spending_wait_pause_label(wait)));
                         execution.remove("idleStatus");
                         execution.remove("ownedStall");
                         execution.remove("stallWatch");
@@ -342,8 +341,13 @@ impl WorkService {
                         }
                     } else if account_limit_was_shown
                         || spend_limit_was_shown
-                        || execution.get("runnerWait").and_then(Value::as_str)
-                            == Some(crate::llm_runner_consumer::SPEND_CHECK_PAUSE_LABEL)
+                        || execution
+                            .get("runnerWait")
+                            .and_then(Value::as_str)
+                            .is_some_and(|label| {
+                                SpendingWait::all()
+                                    .any(|wait| spending_wait_pause_label(wait) == label)
+                            })
                     {
                         execution.remove("runnerWait");
                         if execution.get("pausedStatus").and_then(Value::as_str)
@@ -1611,19 +1615,17 @@ impl WorkService {
                         crate::llm_runner_consumer::refused_send::first_send_outage_retry(task)
                     {
                         let at = crate::clock::iso(at);
-                        execution["firstSendNotice"] = json!(if code
-                            == crate::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE
-                        {
-                            format!("spending limits can't be checked right now, so the worker hasn't started yet; Prefrontal sends the brief again at {at}")
-                        } else {
-                            format!("the Credential Vault didn't answer in time, so the worker hasn't started yet; Prefrontal sends the brief again at {at}")
+                        execution["firstSendNotice"] = json!(match SpendingWait::from_code(&code) {
+                            Some(SpendingWait::CheckUnavailable) => format!("spending limits can't be checked right now, so the worker hasn't started yet; Prefrontal sends the brief again at {at}"),
+                            Some(SpendingWait::Unsettled) => format!("earlier spending is still being added up, so the worker hasn't started yet; Prefrontal sends the brief again at {at}"),
+                            None => format!("the Credential Vault didn't answer in time, so the worker hasn't started yet; Prefrontal sends the brief again at {at}"),
                         });
                     } else if let Some(wait) = parse_llm_runner_run_state(task)
                         .first_send_runner_wait()
                         .and_then(|state| state.wait.as_ref())
                         .filter(|wait| !wait.is_sleep())
                     {
-                        execution["firstSendNotice"] = json!(if wait.is_spend_check()
+                        execution["firstSendNotice"] = json!(if wait.is_spending_wait()
                             || now_ms() < wait.expires_at_ms()
                         {
                             wait.progress()

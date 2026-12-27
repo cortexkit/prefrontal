@@ -3,7 +3,7 @@
 pub use crate::catalog_follower::supervisor::{
     broca_resume_provider_health, broca_supervisor_modules,
 };
-use crate::llm_runner_consumer::{LlmRunnerLineageRunState, LlmRunnerStatusSnapshot};
+use crate::llm_runner_consumer::{LlmRunnerLineageRunState, LlmRunnerStatusSnapshot, SpendingWait};
 use prefrontal_core::manager::canonical::{CanonicalMessage, CanonicalPart, TranscriptOrder};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -19,8 +19,6 @@ pub const BROCA_FLEET_INTERRUPTION_KEY: &str = "brocaFleetInterruption";
 pub const BROCA_FLEET_INTERRUPTION_KIND: &str = "fleet_interruption";
 pub const BROCA_PREVIOUS_PROCESS_ENDED_KIND: &str = "previous_process_ended_unsealed";
 pub const BROCA_ADMISSION_REFUSAL_KIND: &str = "account_selection_refused";
-pub const SPEND_CHECK_RESUME_KIND: &str =
-    crate::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE;
 pub const BROCA_FLEET_INTERRUPTION_EVIDENCE: &str =
     "fleet-wide interruption without a reported reason";
 pub const BROCA_REPEAT_WINDOW_MS: i64 = 30 * 60_000;
@@ -110,13 +108,13 @@ impl BrocaInterruptResume {
             .retain(|at| now.saturating_sub(*at) < BROCA_OUTAGE_WINDOW_MS);
     }
 
-    pub fn spend_check_retry_at(&self, now: i64) -> i64 {
+    pub fn spending_wait_retry_at(&self, now: i64) -> i64 {
         let recent = self
             .resumes
             .iter()
             .rev()
             .take_while(|record| {
-                record.cause.kind == SPEND_CHECK_RESUME_KIND
+                SpendingWait::from_code(&record.cause.kind).is_some()
                     && now.saturating_sub(record.at) < BROCA_OUTAGE_WINDOW_MS
             })
             .count();
@@ -171,8 +169,8 @@ impl BrocaInterruptResume {
                 | BROCA_FLEET_INTERRUPTION_KIND
                 | BROCA_PREVIOUS_PROCESS_ENDED_KIND
                 | BROCA_ADMISSION_REFUSAL_KIND
-                | SPEND_CHECK_RESUME_KIND
-        ) {
+        ) || SpendingWait::from_code(&last.cause.kind).is_some()
+        {
             return None;
         }
         if last.counted && self.count == BROCA_INTERRUPT_RESUME_MAX {
@@ -188,8 +186,8 @@ impl BrocaInterruptResume {
                         | BROCA_FLEET_INTERRUPTION_KIND
                         | BROCA_PREVIOUS_PROCESS_ENDED_KIND
                         | BROCA_ADMISSION_REFUSAL_KIND
-                        | SPEND_CHECK_RESUME_KIND
-                ) && record.at <= now
+                ) && SpendingWait::from_code(&record.cause.kind).is_none()
+                    && record.at <= now
                     && now - record.at < BROCA_REPEAT_WINDOW_MS
             })
             .count();

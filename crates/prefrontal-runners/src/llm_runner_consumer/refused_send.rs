@@ -3,6 +3,10 @@
 use super::*;
 use prefrontal_core::manager::store::{ManagerTaskStore, TaskCasOutcome};
 
+fn deferred_admission(code: &str) -> bool {
+    code == refusal_rule::CREDENTIAL_VAULT_UNAVAILABLE || SpendingWait::from_code(code).is_some()
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RefusedSend {
     pub effect_id: String,
@@ -129,7 +133,7 @@ impl AdmissionError {
 
     pub fn can_hold(&self) -> bool {
         !self.started
-            || (!refusal_rule::spend_check_run_error(&self.error)
+            || (SpendingWait::from_run_error(&self.error).is_none()
                 && self.error["provider_code"]
                     .as_str()
                     .or_else(|| self.error["code"].as_str())
@@ -213,7 +217,10 @@ pub fn first_send_outage_retry(task: &ManagerTaskRecord) -> Option<(i64, String)
         .find(|send| {
             (send.effect_id == initial || send.effect_id == replan)
                 && (send.refusal["code"] == refusal_rule::CREDENTIAL_VAULT_UNAVAILABLE
-                    || send.refusal["code"] == refusal_rule::SPEND_CHECK_UNAVAILABLE)
+                    || send.refusal["code"]
+                        .as_str()
+                        .and_then(SpendingWait::from_code)
+                        .is_some())
                 && send.recorded.request["plan"].is_object()
         })
         .and_then(|send| Some((send.retry_at, send.refusal["code"].as_str()?.to_owned())))
@@ -223,7 +230,10 @@ pub fn vault_replacement_kept_for_run(task: &ManagerTaskRecord, run: &str) -> bo
     read_slot_prompt(task).is_some_and(|queue| {
         queue.refused_sends.iter().any(|send| {
             (send.refusal["code"] == refusal_rule::CREDENTIAL_VAULT_UNAVAILABLE
-                || send.refusal["code"] == refusal_rule::SPEND_CHECK_UNAVAILABLE)
+                || send.refusal["code"]
+                    .as_str()
+                    .and_then(SpendingWait::from_code)
+                    .is_some())
                 && send.recorded.send_id == refused_continuation::send_id(&send.effect_id, run)
         })
     })
@@ -272,10 +282,7 @@ pub(super) fn retain_refused_send(
             .iter()
             .position(|send| send.effect_id == effect_id)
             .map(|index| queue.refused_sends.remove(index));
-        if matches!(
-            body.code.as_str(),
-            refusal_rule::CREDENTIAL_VAULT_UNAVAILABLE | refusal_rule::SPEND_CHECK_UNAVAILABLE
-        ) {
+        if deferred_admission(&body.code) {
             if let Some(previous) = previous.as_ref().filter(|send| {
                 send.recorded.send_id == recorded.send_id && send.refusal["code"] == body.code
             }) {
@@ -397,7 +404,10 @@ impl BeforeSend {
 impl super::LlmRunnerRunState {
     pub fn record_admission_retry(&mut self, retry: &RefusedSend, now: i64) {
         if retry.refusal["code"] == refusal_rule::CREDENTIAL_VAULT_UNAVAILABLE
-            || retry.refusal["code"] == refusal_rule::SPEND_CHECK_UNAVAILABLE
+            || retry.refusal["code"]
+                .as_str()
+                .and_then(SpendingWait::from_code)
+                .is_some()
             || retry.catalog.is_some()
         {
             self.resume_first_send_vault_retry(&retry.recorded.send_id, now);
@@ -616,11 +626,11 @@ impl super::LlmRunnerEffectExecutor {
     ) -> Result<Option<i64>, crate::effect_dispatch::DispatchError> {
         let (code, run) = if let Some(run) = reply.vault_expired_run() {
             (refusal_rule::CREDENTIAL_VAULT_UNAVAILABLE, run)
-        } else if reply.spend_check_not_delivered() {
+        } else if let Some(wait) = reply.spending_wait_not_delivered() {
             // The replacement's id is derived from the run that never started. A runner
             // that allocated no run leaves only the refused send's own id to derive from.
             (
-                refusal_rule::SPEND_CHECK_UNAVAILABLE,
+                wait.code(),
                 reply
                     .unreceipted_run_id
                     .as_deref()
@@ -740,11 +750,9 @@ impl super::LlmRunnerEffectExecutor {
         let Some(body) = super::refusal_rule::admission_run_refusal(error) else {
             return Ok(None);
         };
-        if matches!(
-            body.code.as_str(),
-            refusal_rule::CREDENTIAL_VAULT_UNAVAILABLE | refusal_rule::SPEND_CHECK_UNAVAILABLE
-        ) && (state.active_run_id.as_deref() == Some(failed_run)
-            || state.run_sends.contains_key(failed_run))
+        if deferred_admission(&body.code)
+            && (state.active_run_id.as_deref() == Some(failed_run)
+                || state.run_sends.contains_key(failed_run))
         {
             return Ok(None);
         }
@@ -807,10 +815,7 @@ impl super::LlmRunnerEffectExecutor {
         else {
             return Ok(None);
         };
-        if matches!(
-            body.code.as_str(),
-            refusal_rule::CREDENTIAL_VAULT_UNAVAILABLE | refusal_rule::SPEND_CHECK_UNAVAILABLE
-        ) {
+        if deferred_admission(&body.code) {
             state.pause_first_send_for_vault_retry(&recorded.send_id, now);
         }
         state.forget_queued_send(&recorded.send_id);

@@ -537,7 +537,9 @@ impl RunnerHeadObservation {
             }
         }
         if let Some(previous) = self.paused_run.take().filter(|pause| {
-            pause.waiting_send.is_some() || pause.is_account_limit() || pause.is_spend_check()
+            pause.waiting_send.is_some()
+                || pause.is_account_limit()
+                || pause.spending_wait().is_some()
         }) {
             crate::head_availability::close_account_pause(
                 &mut self.account_pause_spans,
@@ -650,8 +652,8 @@ impl RunnerHeadPause {
         self.reason == "account_limit"
     }
 
-    pub fn is_spend_check(&self) -> bool {
-        self.reason == "spend_check"
+    pub fn spending_wait(&self) -> Option<prefrontal_core::spending_wait::SpendingWait> {
+        prefrontal_core::spending_wait::SpendingWait::from_reason(&self.reason)
     }
 }
 

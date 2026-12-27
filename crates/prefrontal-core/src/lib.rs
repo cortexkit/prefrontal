@@ -32,6 +32,7 @@ pub mod held_memory;
 pub mod manager;
 pub mod peer_messages;
 pub mod rfc8785;
+pub mod spending_wait;
 pub mod stored_path;
 pub use directory_key::directory_key;
 pub mod wake_plan;

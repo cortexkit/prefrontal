@@ -106,8 +106,10 @@ async fn stale_paused_head_rechecks_on_its_stream_and_opens_the_ordinary_lane() 
 }
 
 #[tokio::test]
-async fn spend_check_holds_the_fonso_lane_and_does_not_count_as_available_time() {
-    paused_head_opens_ordinary_lane("spend_check").await;
+async fn spending_wait_holds_the_fonso_lane_and_does_not_count_as_available_time() {
+    for reason in ["spend_check", "spending_unsettled"] {
+        paused_head_opens_ordinary_lane(reason).await;
+    }
 }
 
 async fn paused_head_opens_ordinary_lane(reason: &str) {
@@ -121,9 +123,12 @@ async fn paused_head_opens_ordinary_lane(reason: &str) {
         "history_version":0,"incarnation":"runner-one",
         "last_run_state":{"run_id":RUN,"state":"paused","reason":reason},
     });
-    let spend_check = reason == "spend_check";
-    if spend_check {
+    let spending_wait = matches!(reason, "spend_check" | "spending_unsettled");
+    if spending_wait {
         head["last_run_state"]["awaits"] = json!({"party":"runner","reason":reason,"since_ms":now});
+        if reason == "spending_unsettled" {
+            head["last_run_state"]["awaits"]["deadline_ms"] = json!(now + 30_000);
+        }
     } else {
         head["last_run_state"]["resume_not_before_ms"] = json!(now + 30_000);
     }
@@ -142,9 +147,9 @@ async fn paused_head_opens_ordinary_lane(reason: &str) {
     let pause = reading().paused_run.unwrap();
     assert_eq!(
         (pause.reason.as_str(), pause.next_ms),
-        (reason, (!spend_check).then_some(now + 30_000))
+        (reason, (!spending_wait).then_some(now + 30_000))
     );
-    if spend_check {
+    if spending_wait {
         assert_eq!(pause.since_ms, now);
         store.record_head_awake_clock(Some(now - 10), now + 10, &[]);
         assert_eq!(
@@ -218,7 +223,7 @@ async fn paused_head_opens_ordinary_lane(reason: &str) {
     .unwrap();
     assert_eq!(head_reads(), 3);
     assert_eq!(reading().current_run.as_deref(), Some(RUN));
-    if spend_check {
+    if spending_wait {
         assert_eq!(reading().account_pause_spans[0].0, now);
     }
     rt.subscription_hub()

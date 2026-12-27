@@ -1,6 +1,7 @@
 //! Runner outages the daemon reports, and the pauses at a spend limit that a task records.
 
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
+use prefrontal_core::spending_wait::SpendingWait;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
@@ -141,16 +142,19 @@ impl OutageTracker {
 }
 
 pub const SPEND_LIMIT_PAUSE: &str = "spend_limit_pause";
-pub const SPEND_CHECK_PAUSE: &str = "spend_check_pause";
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct SpendCheckPause {
+pub struct SpendingWaitPause {
     pub session_id: String,
     pub run_id: String,
     pub since_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline_ms: Option<u64>,
 }
 
-pub fn spend_check_for_task(task: &ManagerTaskRecord) -> Option<SpendCheckPause> {
+pub fn spending_wait_for_task(
+    task: &ManagerTaskRecord,
+) -> Option<(SpendingWait, SpendingWaitPause)> {
     if task.finalized_at.is_some()
         || task
             .task_state
@@ -160,9 +164,11 @@ pub fn spend_check_for_task(task: &ManagerTaskRecord) -> Option<SpendCheckPause>
         return None;
     }
     let progress: serde_json::Value = serde_json::from_str(task.progress_json.as_deref()?).ok()?;
-    let pause: SpendCheckPause =
-        serde_json::from_value(progress[SPEND_CHECK_PAUSE].clone()).ok()?;
-    (task.session_id.as_deref() == Some(pause.session_id.as_str())).then_some(pause)
+    SpendingWait::all().find_map(|wait| {
+        let pause: SpendingWaitPause =
+            serde_json::from_value(progress.get(wait.progress_key())?.clone()).ok()?;
+        (task.session_id.as_deref() == Some(pause.session_id.as_str())).then_some((wait, pause))
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -586,24 +586,57 @@ async fn observe_spend_status_polls<T>(
 }
 
 #[tokio::test(start_paused = true)]
-async fn spend_check_sidekick_remains_paused_without_a_spend_limit_notice() {
-    let status = json!({"state":"paused", "run_id":SPEND_PAUSE_RUN, "pause_reason":"spend_check",
-        "awaits":{"party":"runner", "reason":"spend_check", "since_ms":1234}});
-    let mut probe = spend_pause_probe(status, vec![]).await;
-    let turn = probe.session.send("probe".into());
-    tokio::pin!(turn);
-    observe_spend_status_polls(turn.as_mut(), &probe.frames, 2).await;
-    assert!(spend_pause_notices(&probe.shared).is_empty());
-    let pauses = probe
-        .shared
-        .manager
-        .store
-        .sidekick_pauses("sk_poll_probe")
-        .unwrap();
-    assert_eq!(pauses.len(), 1);
-    assert_eq!(pauses[0]["reason"], "spend_check");
-    assert_eq!(pauses[0]["awaits"]["since_ms"], 1234);
-    assert!(pauses[0]["awaits"].get("deadline_ms").is_none());
+async fn spending_wait_sidekick_remains_paused_without_a_spend_limit_notice() {
+    for (reason, deadline) in [("spend_check", None), ("spending_unsettled", Some(31_234))] {
+        let status = json!({"state":"paused", "run_id":SPEND_PAUSE_RUN, "pause_reason":reason,
+        "awaits":{"party":"runner", "reason":reason, "since_ms":1234, "deadline_ms":deadline}});
+        let mut probe = spend_pause_probe(status, vec![]).await;
+        let turn = probe.session.send("probe".into());
+        tokio::pin!(turn);
+        observe_spend_status_polls(turn.as_mut(), &probe.frames, 2).await;
+        assert!(spend_pause_notices(&probe.shared).is_empty());
+        let pauses = probe
+            .shared
+            .manager
+            .store
+            .sidekick_pauses("sk_poll_probe")
+            .unwrap();
+        assert_eq!(pauses.len(), 1);
+        assert_eq!(pauses[0]["reason"], reason);
+        assert_eq!(pauses[0]["awaits"]["since_ms"], 1234);
+        assert_eq!(pauses[0]["awaits"]["deadline_ms"], json!(deadline));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn spending_wait_after_a_sidekick_model_step_does_not_reroute_or_post_a_limit_notice() {
+    for code in ["spend_check_unavailable", "spending_unsettled"] {
+        let probe = spend_pause_probe(
+            json!({
+                "state":"error", "run_id":SPEND_PAUSE_RUN, "usage":{"steps":1},
+                "error":{"provider_code":code, "message":code},
+            }),
+            vec![],
+        )
+        .await;
+        let backend = TurnRetryBackend::new(probe.session);
+        let (reply, report) = run_probe_turn(&backend, &probe.shared).await;
+        assert_eq!(reply.unwrap_err().code, code);
+        assert_eq!(report.sessions_opened, 1);
+        assert_eq!(backend.selections.lock().unwrap().len(), 1);
+        assert!(backend.replacements.lock().unwrap().is_empty());
+        assert!(spend_pause_notices(&probe.shared).is_empty());
+        assert_eq!(
+            probe
+                .frames
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|frame| frame["method"] == "session.send")
+                .count(),
+            1
+        );
+    }
 }
 
 #[tokio::test(start_paused = true)]

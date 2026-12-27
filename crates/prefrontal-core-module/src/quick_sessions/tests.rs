@@ -1407,7 +1407,9 @@ async fn quick_sessions_vectors_match_serving_handlers() {
         turn_failures::sample(&state, &mut module, paired, &paired_label).await,
     );
 
-    *fixture.first_send_error.lock().unwrap() = Some(FirstSendError::SpendCheckUnavailable);
+    *fixture.first_send_error.lock().unwrap() = Some(FirstSendError::SpendingWaitRefused(
+        SpendingWait::CheckUnavailable,
+    ));
     let request = without_project("refusal-spend_check_unavailable");
     let refused = exchange(&mut module, paired, &paired_label, OPEN, request).await;
     assert_eq!(
@@ -1421,7 +1423,10 @@ async fn quick_sessions_vectors_match_serving_handlers() {
         "state":"pending", "send_awaits":{"party":"runner", "reason":"spend_check",
             "since_ms":1_797_940_800_000_i64, "deadline_ms":1_797_940_860_000_i64}}))
     .unwrap();
-    *fixture.first_send_error.lock().unwrap() = Some(FirstSendError::SpendCheckPending(waits));
+    *fixture.first_send_error.lock().unwrap() = Some(FirstSendError::SpendingWaitPending(
+        SpendingWait::CheckUnavailable,
+        waits,
+    ));
     let request = without_project("refusal-session_open_waits_for_spending_check");
     let waiting = exchange(&mut module, paired, &paired_label, OPEN, request).await;
     assert_eq!(waiting["reply"]["code"], OPEN_UNCONFIRMED, "{waiting}");
@@ -2297,35 +2302,40 @@ async fn quick_sessions_optional_tools_may_be_absent_but_keep_is_required() {
 }
 
 #[tokio::test]
-async fn spend_check_refusal_allows_the_app_to_retry_the_same_quick_session_open() {
-    let (handler, root) = initialized_handler_at();
-    let state = handler.state().unwrap();
-    let catalog = install_session_catalog(&state, &root).await;
-    let fixture = Fixture {
-        first_send_error: Mutex::new(Some(FirstSendError::SpendCheckUnavailable)),
-        ..Default::default()
-    };
-    let service = service(&state);
-    let mut request = open(SESSION_CHAT);
-    request["request_key"] = json!("open-spend-check");
-    let error = service
-        .open(request.clone(), &fixture, Some(&catalog))
-        .await
-        .unwrap_err();
-    assert_eq!(error.code, "spend_check_unavailable");
-    assert_eq!(error.detail.unwrap()["retryable"], true);
-    assert_eq!(
-        service.list(json!({}), &fixture).unwrap(),
-        json!({"sessions":[]})
-    );
-    let result = service
-        .open(request, &fixture, Some(&catalog))
-        .await
-        .unwrap();
-    assert_eq!(result["session"]["id"], "qs_spend_check_1");
-    let sent = fixture.sent.lock().unwrap();
-    assert_eq!(sent.len(), 2);
-    assert_eq!(sent[0]["prompt"], sent[1]["prompt"]);
+async fn spending_wait_refusal_allows_the_app_to_retry_the_same_quick_session_open() {
+    for (kind, code) in [
+        (SpendingWait::CheckUnavailable, "spend_check_unavailable"),
+        (SpendingWait::Unsettled, "spending_unsettled"),
+    ] {
+        let (handler, root) = initialized_handler_at();
+        let state = handler.state().unwrap();
+        let catalog = install_session_catalog(&state, &root).await;
+        let fixture = Fixture {
+            first_send_error: Mutex::new(Some(FirstSendError::SpendingWaitRefused(kind))),
+            ..Default::default()
+        };
+        let service = service(&state);
+        let mut request = open(SESSION_CHAT);
+        request["request_key"] = json!("open-spend-check");
+        let error = service
+            .open(request.clone(), &fixture, Some(&catalog))
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, code);
+        assert_eq!(error.detail.unwrap()["retryable"], true);
+        assert_eq!(
+            service.list(json!({}), &fixture).unwrap(),
+            json!({"sessions":[]})
+        );
+        let result = service
+            .open(request, &fixture, Some(&catalog))
+            .await
+            .unwrap();
+        assert_eq!(result["session"]["id"], "qs_spend_check_1");
+        let sent = fixture.sent.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0]["prompt"], sent[1]["prompt"]);
+    }
 }
 
 #[tokio::test]

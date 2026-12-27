@@ -766,13 +766,17 @@ impl ManagerRuntime {
                     }
                 }
             }
-            if hire_note && reply.as_ref().is_ok_and(|value| {
-                value["delivered"].is_null()
-                    && (crate::llm_runner_consumer::RunnerSendWait::from_pending(value)
-                        .is_some_and(|wait| wait.is_spend_check())
-                        || (value["state"] == "not_delivered"
-                            && value["reason"] == crate::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE))
-            }) {
+            if hire_note
+                && reply.as_ref().is_ok_and(|value| {
+                    value["delivered"].is_null()
+                        && (crate::llm_runner_consumer::RunnerSendWait::from_pending(value)
+                            .is_some_and(|wait| wait.is_spending_wait())
+                            || crate::llm_runner_consumer::SpendingWait::from_undelivered_send(
+                                value,
+                            )
+                            .is_some())
+                })
+            {
                 // The hire owns this receipt and will retry from the saved note.
                 return reply;
             }

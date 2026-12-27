@@ -237,6 +237,7 @@ pub const LIST: StaticCauseList = StaticCauseList::new(
         health::SHARED_ROOMS_UNREACHABLE,
         refusals::personas::SKILL_UNREADABLE,
         refusals::programs::SPENDING_NOT_CHECKED,
+        refusals::programs::SPENDING_UNSETTLED,
         health::STARTS_FAILED,
         switch::SWITCH_CHECK_STALLED,
         switch::SWITCH_PART_NOT_UNDERSTOOD,

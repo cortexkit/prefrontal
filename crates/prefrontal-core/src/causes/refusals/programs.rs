@@ -98,6 +98,12 @@ pub const SPENDING_NOT_CHECKED: StaticCauseDefinition = StaticCauseDefinition::n
     "CortexKit can't check the person's spending limits right now, so nothing was started.",
 );
 
+pub const SPENDING_UNSETTLED: StaticCauseDefinition = StaticCauseDefinition::new(
+    "spending_unsettled",
+    "connection",
+    "What was spent so far isn't added up yet, so CortexKit couldn't check the person's spending limits. Nothing was started, and no limit was reached.",
+);
+
 pub const PROGRAM_NOT_READY: StaticCauseDefinition = StaticCauseDefinition::new(
     "program_not_ready",
     "connection",

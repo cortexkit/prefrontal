@@ -1182,15 +1182,11 @@ impl CampaignService {
                 ..Default::default()
             });
         }
-        if matches!(&response, prefrontal_base::llm_runner_consumer::LlmRunnerSendResponse::NotDelivered { reason }
-            if reason == prefrontal_base::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE)
-        {
+        if let Some(wait) = response.spending_wait_not_delivered() {
             return Ok(LlmRunnerStatusSnapshot {
                 state: Some(LlmRunnerLineageRunState::Error),
-                error: Some(
-                    json!({"code":prefrontal_base::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE,
-                    "send_outcome":"not_delivered"}),
-                ),
+                error: Some(json!({"code":wait.code(),
+                    "send_outcome":"not_delivered"})),
                 ..Default::default()
             });
         }
@@ -1772,16 +1768,20 @@ impl CampaignService {
         now: i64,
     ) {
         use prefrontal_base::llm_runner_consumer::refusal_rule::{
-            spending_placement_consumer_error, SPENDING_PLACEMENT_CHANGED, SPEND_CHECK_UNAVAILABLE,
+            spending_placement_consumer_error, SPENDING_PLACEMENT_CHANGED,
         };
         use prefrontal_base::llm_runner_consumer::{
             refusal_rule::session_release_deadline, session_retention::SESSION_RELEASED,
-            LlmRunnerConsumerError, OP_SESSION_SEND,
+            LlmRunnerConsumerError, SpendingWait, OP_SESSION_SEND,
         };
-        if matches!(&error, LlmRunnerConsumerError::Module { method, code, .. }
-            if method == OP_SESSION_SEND && code == SPEND_CHECK_UNAVAILABLE)
-        {
-            self.settle_consult_spend_check(ports.as_ref(), attempt_for_send, now);
+        let wait = match &error {
+            LlmRunnerConsumerError::Module { method, code, .. } if method == OP_SESSION_SEND => {
+                SpendingWait::from_code(code)
+            }
+            _ => None,
+        };
+        if let Some(wait) = wait {
+            self.settle_consult_spending_wait(ports.as_ref(), attempt_for_send, wait, now);
             return;
         }
         if spending_placement_consumer_error(&error) {
@@ -2895,11 +2895,13 @@ impl CampaignService {
                     }
                 }
                 let status = status.ok();
-                if status.as_ref().and_then(|status| status.error.as_ref()).is_some_and(|error| {
-                    error["send_outcome"] == "not_delivered"
-                        && prefrontal_base::llm_runner_consumer::refusal_rule::spend_check_run_error(error)
-                }) {
-                    self.settle_consult_spend_check(ports.as_ref(), attempt, now);
+                if let Some(wait) = status
+                    .as_ref()
+                    .and_then(|status| status.error.as_ref())
+                    .filter(|error| error["send_outcome"] == "not_delivered")
+                    .and_then(prefrontal_base::llm_runner_consumer::SpendingWait::from_run_error)
+                {
+                    self.settle_consult_spending_wait(ports.as_ref(), attempt, wait, now);
                     return;
                 }
                 if status.as_ref().is_some_and(|status| {

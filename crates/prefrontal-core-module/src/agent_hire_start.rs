@@ -654,7 +654,7 @@ impl ManagerRuntime {
         F: FnOnce(RunnerHeadBinding, Value) -> Fut,
         Fut: Future<Output = Result<Value, ErrorBody>>,
     {
-        use crate::llm_runner_consumer::{refusal_rule::SPEND_CHECK_UNAVAILABLE, RunnerSendWait};
+        use crate::llm_runner_consumer::{RunnerSendWait, SpendingWait};
         let initial_id = format!("hire-note:{}", request.request_key);
         let launch = self.effective_hire_launch(request, agent, launch, "note_failed")?;
         let launch = launch.as_ref();
@@ -697,18 +697,23 @@ impl ManagerRuntime {
             json!({"send_id": send_id, "prompt": prompt, "model": launch.model}),
         )
         .await;
-        let unavailable = || {
+        let unavailable = |wait| {
             HireFailure {
             code: "note_failed".into(),
-            detail: Some("Spending limits can't be checked right now, so the new Fonso's first message waits. It goes out by itself.".into()),
+            detail: Some(match wait {
+                SpendingWait::CheckUnavailable => "Spending limits can't be checked right now, so the new Fonso's first message waits. It goes out by itself.",
+                SpendingWait::Unsettled => "Earlier spending is still being added up, so the new Fonso's first message waits. It goes out by itself.",
+            }.into()),
         }
         };
         if let Ok(value) = &reply {
             if value["delivered"].is_null() {
-                if RunnerSendWait::from_pending(value).is_some_and(|wait| wait.is_spend_check()) {
-                    return Err(unavailable());
+                if let Some(wait) =
+                    RunnerSendWait::from_pending(value).and_then(|wait| wait.spending_wait())
+                {
+                    return Err(unavailable(wait));
                 }
-                if value["state"] == "not_delivered" && value["reason"] == SPEND_CHECK_UNAVAILABLE {
+                if let Some(wait) = SpendingWait::from_undelivered_send(value) {
                     let next = format!(
                         "{initial_id}:spend-check:{}",
                         blake3::hash(send_id.as_bytes()).to_hex()
@@ -721,14 +726,15 @@ impl ManagerRuntime {
                     ) {
                         tracing::warn!(%error, "could not renew the undelivered hire note");
                     }
-                    return Err(unavailable());
+                    return Err(unavailable(wait));
                 }
             }
-        } else if reply
+        } else if let Some(wait) = reply
             .as_ref()
-            .is_err_and(|error| error.code == SPEND_CHECK_UNAVAILABLE)
+            .err()
+            .and_then(|error| SpendingWait::from_code(&error.code))
         {
-            return Err(unavailable());
+            return Err(unavailable(wait));
         }
         match verdict(&reply) {
             Verdict::Landed => Ok(()),

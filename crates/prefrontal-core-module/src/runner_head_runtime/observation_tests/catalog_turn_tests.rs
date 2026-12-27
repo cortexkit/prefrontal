@@ -1013,10 +1013,19 @@ async fn a_continuation_refused_for_now_keeps_its_stopped_turn() {
     for answer in [
         Err(ErrorBody::new("module_warming", "try again later")),
         Err(ErrorBody::new("account_limit_exhausted", "try again later")),
-        Err(ErrorBody::new("spend_check_unavailable", "try again later")),
-        Ok(json!({"state":"not_delivered", "reason":"spend_check_unavailable"})),
         Ok(json!({"state":"not_delivered", "reason":"run_ended"})),
-    ] {
+    ]
+    .into_iter()
+    .chain(
+        ["spend_check_unavailable", "spending_unsettled"]
+            .into_iter()
+            .flat_map(|code| {
+                [
+                    Err(ErrorBody::new(code, "try again later")),
+                    Ok(json!({"state":"not_delivered", "reason":code})),
+                ]
+            }),
+    ) {
         let (_scratch, store, hold, waiting, continuation, sent_at) =
             answer_continuation(Arc::new(Verified), answer.clone()).await;
         let hold = hold.unwrap_or_else(|| panic!("{answer:?} ended the stopped turn"));

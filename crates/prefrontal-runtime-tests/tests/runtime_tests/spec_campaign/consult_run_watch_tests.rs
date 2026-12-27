@@ -73,9 +73,12 @@ impl WatchFixture {
                             status_calls.fetch_add(1, Ordering::SeqCst);
                             if completed.load(Ordering::SeqCst) {
                                 Ok(json!({"state":"completed"}))
-                            } else if pause == Some("spend_check") {
-                                Ok(json!({"state":"paused", "reason":"spend_check",
-                                    "awaits":{"party":"runner", "reason":"spend_check", "since_ms":123}}))
+                            } else if let Some(reason @ ("spend_check" | "spending_unsettled")) =
+                                pause
+                            {
+                                let deadline = (reason == "spending_unsettled").then_some(30_123);
+                                Ok(json!({"state":"paused", "reason":reason,
+                                    "awaits":{"party":"runner", "reason":reason, "since_ms":123, "deadline_ms":deadline}}))
                             } else if let Some(pause) = pause {
                                 Ok(json!({"state":"paused", "pause_reason":pause}))
                             } else {
@@ -168,8 +171,10 @@ async fn consult_run_watch_wakes_a_runner_wait_on_end_before_the_backstop() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn spend_check_keeps_the_consult_seat_on_its_paused_run_until_it_resumes() {
-    consult_run_watch_spending_pause("ct-watch-spend-check", "spend_check").await;
+async fn spending_wait_keeps_the_consult_seat_on_its_paused_run_until_it_resumes() {
+    for reason in ["spend_check", "spending_unsettled"] {
+        consult_run_watch_spending_pause("ct-watch-spend-check", reason).await;
+    }
 }
 
 async fn consult_run_watch_spending_pause(id: &str, reason: &'static str) {

@@ -1520,6 +1520,11 @@
       "about": "CortexKit can't check the person's spending limits right now, so nothing was started."
     },
     {
+      "code": "spending_unsettled",
+      "group": "connection",
+      "about": "What was spent so far isn't added up yet, so CortexKit couldn't check the person's spending limits. Nothing was started, and no limit was reached."
+    },
+    {
       "code": "starts_failed",
       "group": "defect",
       "about": "Several starts in a row failed, so it only reads. A newer version is needed; a restart alone doesn't help."

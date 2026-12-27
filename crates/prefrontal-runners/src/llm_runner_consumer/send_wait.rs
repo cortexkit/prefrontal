@@ -25,8 +25,14 @@ impl RunnerSendWait {
         self.party == "person" && self.reason == AGENT_ASLEEP
     }
 
-    pub fn is_spend_check(&self) -> bool {
-        self.party == "runner" && self.reason == super::pause::SPEND_CHECK
+    pub fn spending_wait(&self) -> Option<SpendingWait> {
+        (self.party == "runner")
+            .then(|| SpendingWait::from_reason(&self.reason))
+            .flatten()
+    }
+
+    pub fn is_spending_wait(&self) -> bool {
+        self.spending_wait().is_some()
     }
 
     pub fn expires_at_ms(&self) -> i64 {
@@ -47,11 +53,14 @@ impl RunnerSendWait {
         let Some(deadline) = self.deadline_ms.map(crate::clock::iso) else {
             return self.reason.clone();
         };
+        if let Some(wait) = self.spending_wait() {
+            return match wait {
+                SpendingWait::CheckUnavailable => format!("spending limits can't be checked right now, so the message can't start yet; waiting until {deadline}"),
+                SpendingWait::Unsettled => format!("earlier spending is still being added up, so the message can't start yet; waiting until {deadline}"),
+            };
+        }
         match self.reason.as_str() {
             "runner_restart" => format!("the model runner is restarting; waiting until {deadline}"),
-            super::pause::SPEND_CHECK => format!(
-                "spending limits can't be checked right now, so the message can't start yet; waiting until {deadline}"
-            ),
             super::refusal_rule::CREDENTIAL_VAULT_UNAVAILABLE => format!(
                 "the Credential Vault is restarting, so the message can't start yet; waiting until {deadline}"
             ),
@@ -183,6 +192,13 @@ impl LlmRunnerConsumer {
 }
 
 impl LlmRunnerSendResponse {
+    pub fn spending_wait_not_delivered(&self) -> Option<SpendingWait> {
+        match self {
+            Self::NotDelivered { reason } => SpendingWait::from_code(reason),
+            _ => None,
+        }
+    }
+
     pub fn runner_wait(&self) -> Option<&RunnerSendWait> {
         match self {
             Self::Pending { send_awaits, .. } => send_awaits.as_ref(),

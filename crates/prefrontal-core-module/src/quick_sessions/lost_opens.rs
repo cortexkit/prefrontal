@@ -27,7 +27,7 @@ pub(super) fn read_fate(answer: Result<Value, CallError>) -> SendFate {
         {
             SendFate::Taken
         }
-        Ok(answer) if spend_check_pending(&answer["result"]).is_some() => SendFate::Unknown,
+        Ok(answer) if spending_wait_pending(&answer["result"]).is_some() => SendFate::Unknown,
         Ok(answer) => match answer["result"]["state"].as_str() {
             Some(
                 states::ACTIVE | states::FINISHED | states::PENDING | states::PAUSED | "error",
@@ -44,33 +44,40 @@ pub(super) fn read_fate(answer: Result<Value, CallError>) -> SendFate {
     }
 }
 
-pub(super) fn spend_check_pending(
+pub(super) fn spending_wait_pending(
     result: &Value,
-) -> Option<prefrontal_base::llm_runner_consumer::RunnerSendWait> {
-    prefrontal_base::llm_runner_consumer::RunnerSendWait::from_pending(result).filter(|wait| {
-        wait.is_spend_check()
-            && !matches!(result["delivered"]["as"].as_str(), Some("turn" | "step"))
-    })
+) -> Option<(
+    SpendingWait,
+    prefrontal_base::llm_runner_consumer::RunnerSendWait,
+)> {
+    if matches!(result["delivered"]["as"].as_str(), Some("turn" | "step")) {
+        return None;
+    }
+    let wait = prefrontal_base::llm_runner_consumer::RunnerSendWait::from_pending(result)?;
+    Some((wait.spending_wait()?, wait))
 }
 
 #[test]
-fn spend_check_pending_is_not_proof_the_quick_session_opened() {
+fn spending_wait_pending_is_not_proof_the_quick_session_opened() {
     let answer = |result| Ok(json!({"result":result}));
-    let wait = json!({"state":"pending", "send_awaits":{
-        "party":"runner", "reason":"spend_check", "since_ms":123, "deadline_ms":60_123}});
-    assert_eq!(read_fate(answer(wait)), SendFate::Unknown);
-    assert_eq!(
-        read_fate(answer(
-            json!({"state":"not_delivered", "reason":"spend_check_unavailable"})
-        )),
-        SendFate::NotTaken
-    );
-    assert_eq!(
-        read_fate(answer(
-            json!({"state":"error", "delivered":{"as":"turn","ref":"run"}})
-        )),
-        SendFate::Taken
-    );
+    for (reason, code, deadline_ms) in [
+        ("spend_check", "spend_check_unavailable", 60_123),
+        ("spending_unsettled", "spending_unsettled", 30_123),
+    ] {
+        let wait = json!({"state":"pending", "send_awaits":{
+        "party":"runner", "reason":reason, "since_ms":123, "deadline_ms":deadline_ms}});
+        assert_eq!(read_fate(answer(wait)), SendFate::Unknown);
+        assert_eq!(
+            read_fate(answer(json!({"state":"not_delivered", "reason":code}))),
+            SendFate::NotTaken
+        );
+        assert_eq!(
+            read_fate(answer(
+                json!({"state":"error", "delivered":{"as":"turn","ref":"run"}})
+            )),
+            SendFate::Taken
+        );
+    }
 }
 
 impl Service {

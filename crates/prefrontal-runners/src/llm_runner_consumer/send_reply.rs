@@ -1,7 +1,7 @@
 use super::{
     follow_receipts_within_deadline, mapped_module_error, mode3_capability_advertised, msg,
     parse_envelope, CallError, LlmRunnerConsumer, LlmRunnerConsumerError, LlmRunnerDeliveredAs,
-    LlmRunnerSendReply, LlmRunnerSendResponse, OP_SESSION_SEND,
+    LlmRunnerSendReply, LlmRunnerSendResponse, SpendingWait, OP_SESSION_SEND,
 };
 use cortexkit_role_llm_runner::{capabilities::RUN_OPS, ops::SESSION_SEND_STATUS};
 use serde::Deserialize;
@@ -65,10 +65,11 @@ pub(super) fn receipted_run(value: &Value) -> LlmRunnerSendResponse {
 }
 
 impl LlmRunnerSendReply {
-    pub(super) fn spend_check_not_delivered(&self) -> bool {
-        self.correlation.explicit_not_delivered
-            && matches!(&self.response, LlmRunnerSendResponse::NotDelivered { reason }
-                if reason == super::refusal_rule::SPEND_CHECK_UNAVAILABLE)
+    pub(super) fn spending_wait_not_delivered(&self) -> Option<SpendingWait> {
+        self.correlation
+            .explicit_not_delivered
+            .then(|| self.response.spending_wait_not_delivered())
+            .flatten()
     }
 
     pub(super) fn vault_expired_run(&self) -> Option<&str> {
@@ -180,7 +181,10 @@ impl<'de> Deserialize<'de> for LlmRunnerSendReply {
                 send_awaits: super::RunnerSendWait::from_pending(&value),
             },
             Some("not_delivered")
-                if value["reason"] == super::refusal_rule::SPEND_CHECK_UNAVAILABLE
+                if value["reason"]
+                    .as_str()
+                    .and_then(SpendingWait::from_code)
+                    .is_some()
                     && !value["delivered"].is_null() =>
             {
                 if delivered.is_some() {

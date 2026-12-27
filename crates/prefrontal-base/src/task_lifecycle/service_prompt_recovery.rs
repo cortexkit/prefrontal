@@ -1907,8 +1907,8 @@ impl WorkService {
                     None | Some(LlmRunnerLineageRunState::Unknown) => HostStatusProbe::Unconfirmed,
                     _ => HostStatusProbe::Idle,
                 };
-                let activity = if snapshot.is_spend_check_pause() {
-                    crate::llm_runner_consumer::SPEND_CHECK_PAUSE_LABEL.to_owned()
+                let activity = if let Some(wait) = snapshot.spending_wait_pause() {
+                    crate::llm_runner_consumer::spending_wait_pause_label(wait).to_owned()
                 } else if let Some(label) = snapshot.limit_pause_label() {
                     label
                 } else if snapshot.state == Some(LlmRunnerLineageRunState::TransformUnavailable) {

@@ -9,6 +9,7 @@
 //! Activity and per-send receipts bound how much core sends ahead.
 
 use prefrontal_core::held_memory::HeldBytes;
+use prefrontal_core::spending_wait::SpendingWait;
 use std::sync::Arc;
 
 use base64::Engine;
@@ -475,7 +476,7 @@ pub fn refusal_return_cause(reply: &Result<Value, ErrorBody>, now: i64) -> Retur
 }
 
 fn refusal_error_return_cause(body: &ErrorBody, now: i64) -> ReturnCause {
-    if body.code == crate::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE {
+    if SpendingWait::from_code(&body.code).is_some() {
         return ReturnCause::Backoff;
     }
     if let Some(delay) = restoring_retry_ms(body) {
@@ -1485,7 +1486,7 @@ impl RunnerHeadAdapter {
         if let Some(wait) = self
             .queue_state
             .send_wait(id)
-            .filter(|wait| !wait.is_spend_check() && now >= wait.expires_at_ms())
+            .filter(|wait| !wait.is_spending_wait() && now >= wait.expires_at_ms())
         {
             self.store.inbox_record_attempt_refusal(
                 id,
@@ -1505,7 +1506,7 @@ impl RunnerHeadAdapter {
         wait: &crate::llm_runner_consumer::RunnerSendWait,
         now: i64,
     ) -> Result<(), prefrontal_core_store::CoreStoreError> {
-        if wait.is_spend_check() {
+        if wait.is_spending_wait() {
             // Until the runner answers, the deadline does not prove non-delivery.
             return Ok(());
         }
@@ -1602,7 +1603,11 @@ impl RunnerHeadAdapter {
     /// cause that the same send could meet again: then a plain backoff is right.
     async fn unstarted_run_refusal(&self, head: &str, send: &Value) -> Option<ErrorBody> {
         // The send's own final receipt settles this code, even when it allocated no run.
-        if send["reason"] == crate::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE {
+        if send["reason"]
+            .as_str()
+            .and_then(SpendingWait::from_code)
+            .is_some()
+        {
             return None;
         }
         let run_id = send["run_id"].as_str()?;
@@ -2822,23 +2827,24 @@ pub mod delivery_tests;
 
 #[cfg(test)]
 #[test]
-fn spend_check_inbox_retries_only_an_unwritten_send_with_growing_backoff() {
-    let code = "spend_check_unavailable";
-    let refusal = Err(ErrorBody::new(code, "unavailable"));
-    assert!(final_refusal(&refusal).is_none());
-    assert!(matches!(
-        refusal_return_cause(&refusal, 123),
-        ReturnCause::Backoff
-    ));
+fn spending_wait_inbox_retries_only_an_unwritten_send_with_growing_backoff() {
+    for code in ["spend_check_unavailable", "spending_unsettled"] {
+        let refusal = Err(ErrorBody::new(code, "unavailable"));
+        assert!(final_refusal(&refusal).is_none());
+        assert!(matches!(
+            refusal_return_cause(&refusal, 123),
+            ReturnCause::Backoff
+        ));
 
-    let error = json!({"state":"error", "error":{"provider_code":code}, "usage":{"steps":0}});
-    assert!(run_status_prewrite_refusal(&error).is_none());
+        let error = json!({"state":"error", "error":{"provider_code":code}, "usage":{"steps":0}});
+        assert!(run_status_prewrite_refusal(&error).is_none());
 
-    let received = json!({"state":"finished", "reason":"error", "run_id":"run",
+        let received = json!({"state":"finished", "reason":"error", "run_id":"run",
         "delivered":{"as":"turn","ref":"run"}, "error":{"provider_code":code}});
-    assert!(!unreceipted_failed_run(&received));
-    assert!(matches!(
-        delivery_receipt(&received),
-        Some(ReceiptOutcome::Landed)
-    ));
+        assert!(!unreceipted_failed_run(&received));
+        assert!(matches!(
+            delivery_receipt(&received),
+            Some(ReceiptOutcome::Landed)
+        ));
+    }
 }

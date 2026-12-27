@@ -1,15 +1,15 @@
 use super::*;
-use crate::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE;
 use crate::llm_runner_consumer::LlmRunnerConsumerError;
 use crate::sidekick::lanes::Transient;
 
-pub(super) fn spend_check_outage(undelivered: bool) -> StageError {
+pub(super) fn spending_wait_error(kind: SpendingWait, undelivered: bool) -> StageError {
     StageError {
-        code: SPEND_CHECK_UNAVAILABLE.into(),
-        message: if undelivered {
-            "No model could start, because spending limits can't be checked right now. Ask again in a few minutes."
-        } else {
-            "The lookup stopped, because spending limits couldn't be checked. Ask again in a few minutes."
+        code: kind.code().into(),
+        message: match (kind, undelivered) {
+            (SpendingWait::CheckUnavailable, true) => "No model could start, because spending limits can't be checked right now. Ask again in a few minutes.",
+            (SpendingWait::CheckUnavailable, false) => "The lookup stopped, because spending limits couldn't be checked. Ask again in a few minutes.",
+            (SpendingWait::Unsettled, true) => "No model could start, because earlier spending is still being added up. Ask again in a minute.",
+            (SpendingWait::Unsettled, false) => "The lookup stopped, because earlier spending is still being added up. Ask again in a minute.",
         }
         .into(),
         detail: Some(json!({"retryable": true})),
@@ -70,8 +70,8 @@ pub(super) fn direct_admission_refusal(error: &LlmRunnerConsumerError) -> Option
             message,
             detail,
         } if method == cortexkit_role_llm_runner::ops::SESSION_SEND => {
-            if code == SPEND_CHECK_UNAVAILABLE {
-                return Some(spend_check_outage(true));
+            if let Some(kind) = SpendingWait::from_code(code) {
+                return Some(spending_wait_error(kind, true));
             }
             let detail = detail.as_ref().unwrap_or(&Value::Null);
             if code == crate::routing_wait::CONCURRENCY_FULL {

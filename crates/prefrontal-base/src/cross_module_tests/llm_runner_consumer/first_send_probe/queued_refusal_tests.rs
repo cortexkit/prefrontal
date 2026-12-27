@@ -6,15 +6,20 @@ use serde_json::json;
 
 #[tokio::test]
 async fn vault_wait_first_prompt_keeps_the_plan_and_pauses_both_retry_cycles() {
-    first_prompt_keeps_its_plan(false).await;
+    first_prompt_keeps_its_plan(None).await;
 }
 
 #[tokio::test]
-async fn spend_check_first_prompt_keeps_the_plan_and_retries_with_a_new_send() {
-    first_prompt_keeps_its_plan(true).await;
+async fn spending_wait_first_prompt_keeps_the_plan_and_retries_with_a_new_send() {
+    for (reason, code, duration) in [
+        ("spend_check", "spend_check_unavailable", 60_000),
+        ("spending_unsettled", "spending_unsettled", 30_000),
+    ] {
+        first_prompt_keeps_its_plan(Some((reason, code, duration))).await;
+    }
 }
 
-async fn first_prompt_keeps_its_plan(spend_check: bool) {
+async fn first_prompt_keeps_its_plan(spending_wait: Option<(&str, &str, i64)>) {
     use crate::llm_runner_consumer::send_terminal_0853_tests::vault_wait_v1_tests as vault;
     use prefrontal_core::effects::RecordIntentInput;
     use test_broca::{Answer, FirstSendBroca};
@@ -23,11 +28,14 @@ async fn first_prompt_keeps_its_plan(spend_check: bool) {
     let store = crate::test_support::runner::store_with_broca_task(&scratch, "worker");
     let id = "bg_scope_refusal";
     let effect = "initial-prompt-bg_scope_refusal";
+    let wait_ms = spending_wait.map_or(300_000, |(_, _, duration)| duration);
     let mut task = store.get_task(id).unwrap().unwrap();
     task.agent = Some("mason".into());
     let wait = |mut answer: serde_json::Value| {
-        if spend_check {
-            answer["send_awaits"]["reason"] = json!("spend_check");
+        if let Some((reason, _, duration)) = spending_wait {
+            let since_ms = answer["send_awaits"]["since_ms"].as_i64().unwrap();
+            answer["send_awaits"]["reason"] = json!(reason);
+            answer["send_awaits"]["deadline_ms"] = json!(since_ms + duration);
         }
         answer
     };
@@ -55,8 +63,8 @@ async fn first_prompt_keeps_its_plan(spend_check: bool) {
         )
         .unwrap();
     let [_, mut terminal] = vault::not_delivered();
-    if spend_check {
-        terminal["reason"] = json!("spend_check_unavailable");
+    if let Some((_, code, _)) = spending_wait {
+        terminal["reason"] = json!(code);
     }
     let broca = FirstSendBroca::new(
         [],
@@ -158,8 +166,8 @@ async fn first_prompt_keeps_its_plan(spend_check: bool) {
     let mut state: LlmRunnerRunState =
         serde_json::from_str(task.substrate_run_json.as_ref().unwrap()).unwrap();
     let mut run = vault::run_error();
-    if spend_check {
-        run["error"] = json!({"provider_code":"spend_check_unavailable"});
+    if let Some((_, code, _)) = spending_wait {
+        run["error"] = json!({"provider_code":code});
     }
     assert_eq!(
         executor
@@ -178,11 +186,14 @@ async fn first_prompt_keeps_its_plan(spend_check: bool) {
     );
     state.record_admission_retry(&kept, kept.retry_at);
     assert_eq!(state.plan.as_ref().unwrap().send_id, kept.recorded.send_id);
-    assert_eq!(state.first_send_runner_wait().unwrap().paused_ms, 301_000);
+    assert_eq!(
+        state.first_send_runner_wait().unwrap().paused_ms,
+        wait_ms + 1_000
+    );
 
     let mut pending = wait(vault::pending()[0].clone());
     pending["send_awaits"]["since_ms"] = json!(kept.retry_at);
-    pending["send_awaits"]["deadline_ms"] = json!(kept.retry_at + 300_000);
+    pending["send_awaits"]["deadline_ms"] = json!(kept.retry_at + wait_ms);
     let wait = RunnerSendWait::from_pending(&pending).unwrap();
     state.observe_first_send_wait(&kept.recorded.send_id, Some(&wait), kept.retry_at);
     let mut terminal = terminal;
@@ -212,7 +223,10 @@ async fn first_prompt_keeps_its_plan(spend_check: bool) {
     );
     assert_eq!(retry_at, wait.deadline_ms.unwrap() + 2_000);
     state.record_admission_retry(&second, retry_at);
-    assert_eq!(state.first_send_runner_wait().unwrap().paused_ms, 603_000);
+    assert_eq!(
+        state.first_send_runner_wait().unwrap().paused_ms,
+        2 * wait_ms + 3_000
+    );
     task.progress_json = None;
     task.substrate_run_json = Some(serde_json::to_string(&state).unwrap());
     assert!(

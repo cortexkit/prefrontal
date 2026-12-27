@@ -87,7 +87,7 @@ impl RunnerWait {
         }
         // A spending limit has its own notice to the person and to the agent it stops.
         let silent = status.is_spend_limit_pause()
-            || status.is_spend_check_pause()
+            || status.is_spending_wait_pause()
             || status.runner_wait_end_known_at(now);
         let beside_calls = status.held_calls.is_empty() || status.non_tool_runner_wait_at(now);
         if !for_owner_stall || (beside_calls && silent) {

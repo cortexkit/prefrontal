@@ -15,12 +15,13 @@ pub(super) const RESEAT_ATTEMPT: &str = "preStartSeatReseatAttempt";
 const REFUSAL: &str = "preStartSeatRefusal";
 const NOT_SENT: &str = "pinAdmissionRefused";
 
-fn spend_check_outage(attempt: &LlmAttemptRecord) -> bool {
+fn spending_wait_ended(attempt: &LlmAttemptRecord) -> bool {
     attempt
         .error_json
         .as_deref()
         .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-        .is_some_and(|error| error["code"] == runner::refusal_rule::SPEND_CHECK_UNAVAILABLE)
+        .and_then(|error| runner::SpendingWait::from_run_error(&error))
+        .is_some()
 }
 
 #[derive(Clone, Copy)]
@@ -208,7 +209,7 @@ pub(crate) fn ask_again_at<'a>(
         .take_while(|attempt| asks_again(attempt))
         .count();
     let index = failures.checked_sub(1)?;
-    let wait = if spend_check_outage(failed) {
+    let wait = if spending_wait_ended(failed) {
         ASK_AGAIN_WAITS_MS[index.min(ASK_AGAIN_WAITS_MS.len() - 1)]
     } else {
         *ASK_AGAIN_WAITS_MS.get(index)?
@@ -363,8 +364,8 @@ impl CampaignService {
     ) -> Result<bool, ManagerOpError> {
         let snapshot = preparation.snapshot;
         if let Some(at) = ask_again_at(attempts.iter().copied(), refused) {
-            if spend_check_outage(refused) {
-                self.repeat_spend_check_attempt(ports.as_ref(), &snapshot.consult, refused, at)?;
+            if spending_wait_ended(refused) {
+                self.repeat_spending_wait_attempt(ports.as_ref(), &snapshot.consult, refused, at)?;
             } else {
                 self.prepare_same_model_review_reseat(ports.as_ref(), refused, Some(at))?;
             }
@@ -438,7 +439,7 @@ impl CampaignService {
         Ok(true)
     }
 
-    fn repeat_spend_check_attempt(
+    fn repeat_spending_wait_attempt(
         &self,
         ports: &dyn CampaignPorts,
         consult: &prefrontal_core::consult::ConsultRecord,

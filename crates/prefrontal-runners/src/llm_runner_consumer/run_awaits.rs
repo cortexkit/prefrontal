@@ -169,7 +169,7 @@ impl LlmRunnerStatusSnapshot {
             return true;
         }
         // A deadline or reset is not proof of resumption: only the runner can clear these pauses.
-        if self.is_spend_limit_pause() || self.is_spend_check_pause() {
+        if self.is_spend_limit_pause() || self.is_spending_wait_pause() {
             return true;
         }
         let deadline = self.runner_wait_deadline();
@@ -247,7 +247,7 @@ impl LlmRunnerStatusSnapshot {
             Some(now.saturating_add(1_000))
         } else if !self.held_calls.is_empty()
             || self.is_spend_limit_pause()
-            || self.is_spend_check_pause()
+            || self.is_spending_wait_pause()
         {
             Some(now.saturating_add(30_000))
         } else {

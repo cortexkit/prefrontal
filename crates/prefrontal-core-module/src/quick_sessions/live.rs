@@ -436,7 +436,6 @@ impl SessionPort for QuickRuntime<'_> {
     }
 
     async fn send(&self, row: &StoredSession, params: Value) -> Result<Value, FirstSendError> {
-        use prefrontal_base::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE;
         personas::check_archive(row, self.0.persona.catalog_consumer())
             .map_err(FirstSendError::Refused)?;
         let result = self
@@ -457,16 +456,12 @@ impl SessionPort for QuickRuntime<'_> {
             {
                 Ok(answer)
             }
-            Ok(answer)
-                if answer["result"]["state"] == "not_delivered"
-                    && answer["result"]["reason"] == SPEND_CHECK_UNAVAILABLE
-                    && answer["result"]["delivered"].is_null() =>
-            {
-                Err(FirstSendError::SpendCheckUnavailable)
-            }
             Ok(answer) if answer.get("result").is_some() => {
-                if let Some(wait) = lost_opens::spend_check_pending(&answer["result"]) {
-                    return Err(FirstSendError::SpendCheckPending(wait));
+                if let Some(kind) = SpendingWait::from_undelivered_send(&answer["result"]) {
+                    return Err(FirstSendError::SpendingWaitRefused(kind));
+                }
+                if let Some((kind, wait)) = lost_opens::spending_wait_pending(&answer["result"]) {
+                    return Err(FirstSendError::SpendingWaitPending(kind, wait));
                 }
                 match verdict(&Ok(answer["result"].clone())) {
                     Verdict::Landed => Ok(answer),
@@ -487,8 +482,8 @@ impl SessionPort for QuickRuntime<'_> {
                 }
             }
             Err(CallError::Module(error)) => {
-                if error.code == SPEND_CHECK_UNAVAILABLE {
-                    return Err(FirstSendError::SpendCheckUnavailable);
+                if let Some(kind) = SpendingWait::from_code(&error.code) {
+                    return Err(FirstSendError::SpendingWaitRefused(kind));
                 }
                 if error.code == session_retention::BACKUP_UNSUPPORTED {
                     return Err(FirstSendError::BackupUnsupported);

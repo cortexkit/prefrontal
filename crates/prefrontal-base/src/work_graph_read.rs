@@ -217,7 +217,11 @@ pub fn build_from(
             {
                 node.run_state = activity.map(|mut state| {
                     // This graph's waitingOn vocabulary predates runner spending checks.
-                    if state.waiting_on.as_deref() == Some(crate::llm_runner_consumer::SPEND_CHECK)
+                    if state
+                        .waiting_on
+                        .as_deref()
+                        .and_then(crate::llm_runner_consumer::SpendingWait::from_reason)
+                        .is_some()
                     {
                         state.waiting_on = None;
                     }
@@ -2093,7 +2097,7 @@ mod tests {
     }
 
     #[test]
-    fn spend_check_moves_the_graph_token_without_adding_a_waiting_on_value() {
+    fn spending_wait_moves_the_graph_token_without_adding_a_waiting_on_value() {
         let (dir, store) = store();
         fx::seed_campaign(&store).unwrap();
         prefrontal_core_store::agent_details_fixtures::seed_run_state(
@@ -2105,19 +2109,24 @@ mod tests {
         .unwrap();
         let token = store.work_graph_input(fx::CAMPAIGN).unwrap().token;
         let conn = rusqlite::Connection::open(dir.path().join("store.db")).unwrap();
-        let pause = json!({"spend_check_pause": {"session_id":"session-bg_wg_s2b",
-            "run_id":"activity-live", "since_ms":fx::T + 30_000}});
-        conn.execute(
-            "UPDATE manager_task SET progress_json=?1 WHERE background_task_id='bg_wg_s2b'",
-            [pause.to_string()],
-        )
-        .unwrap();
-        let fresh = build_at(&store, json!({"id":fx::CAMPAIGN}), fx::T + 100_000).unwrap();
-        assert_eq!(
-            node(&fresh, "execution:x_wg_s2b")["runState"],
-            json!({"state":"paused", "sinceMs":fx::T + 30_000})
-        );
-        assert_ne!(store.work_graph_input(fx::CAMPAIGN).unwrap().token, token);
+        for (key, deadline_ms) in [
+            ("spend_check_pause", None),
+            ("spending_unsettled_pause", Some(fx::T + 60_000)),
+        ] {
+            let pause = json!({(key): {"session_id":"session-bg_wg_s2b",
+            "run_id":"activity-live", "since_ms":fx::T + 30_000, "deadline_ms":deadline_ms}});
+            conn.execute(
+                "UPDATE manager_task SET progress_json=?1 WHERE background_task_id='bg_wg_s2b'",
+                [pause.to_string()],
+            )
+            .unwrap();
+            let fresh = build_at(&store, json!({"id":fx::CAMPAIGN}), fx::T + 100_000).unwrap();
+            assert_eq!(
+                node(&fresh, "execution:x_wg_s2b")["runState"],
+                json!({"state":"paused", "sinceMs":fx::T + 30_000})
+            );
+            assert_ne!(store.work_graph_input(fx::CAMPAIGN).unwrap().token, token);
+        }
     }
 
     #[test]

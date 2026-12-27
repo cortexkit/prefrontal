@@ -36,7 +36,8 @@ pub const ROW_SCOPED_INPUTS: &[&str] = &[
 ];
 
 /// Everything the graph's per-node state reads for each execution's task, one
-/// row per id in the JSON array `?1`; an id without a task has no row. After the
+/// row per id in the JSON array `?1`; an id without a task has no row. The array
+/// `?2` names the progress entries for spending waits. After the
 /// id come placement and lifecycle columns, the progress entries the
 /// waiting and paused states read, the run document's revision (it changes with every write to the
 /// run), the heartbeat's active run and observation keys, the pause row and
@@ -50,7 +51,9 @@ const TASK_SQL: &str = "SELECT t.background_task_id, t.session_id, t.parent_sess
     CASE WHEN json_valid(t.progress_json) THEN t.progress_json -> '$.slot_prompt' END,
     CASE WHEN json_valid(t.progress_json) THEN t.progress_json -> '$.masonAccountLaunchWait' END,
     CASE WHEN json_valid(t.progress_json) THEN t.progress_json -> '$.spend_limit_pause' END,
-    CASE WHEN json_valid(t.progress_json) THEN t.progress_json -> '$.spend_check_pause' END,
+    CASE WHEN json_valid(t.progress_json) THEN (
+        SELECT json_group_array(t.progress_json -> value) FROM json_each(?2)
+    ) END,
     t.substrate_run_archive_sha256, s.revision, h.active_run_id, h.active_at,
     h.run_observation_json IS NULL,
     CASE WHEN json_valid(h.run_observation_json) THEN h.run_observation_json -> '$.active_run_id' END,
@@ -108,12 +111,11 @@ pub struct GraphInput {
 fn rows_by_key(
     conn: &Connection,
     sql: &str,
-    keys: &[&str],
+    params: impl rusqlite::Params,
 ) -> rusqlite::Result<HashMap<String, Vec<SqlValue>>> {
-    let keys = serde_json::to_string(keys).expect("ids serialize");
     let mut statement = conn.prepare_cached(sql)?;
     let columns = statement.column_count();
-    let rows = statement.query_map([keys], |row| {
+    let rows = statement.query_map(params, |row| {
         let values = (1..columns)
             .map(|index| row.get(index))
             .collect::<rusqlite::Result<_>>()?;
@@ -139,7 +141,17 @@ fn read_input(conn: &Connection, id: &str) -> rusqlite::Result<GraphInput> {
         .collect();
     tasks.sort_unstable();
     tasks.dedup();
-    let mut values = rows_by_key(conn, TASK_SQL, &tasks)?;
+    let spending_wait_keys = prefrontal_core::spending_wait::SpendingWait::all()
+        .map(|wait| wait.progress_key())
+        .collect::<Vec<_>>();
+    let mut values = rows_by_key(
+        conn,
+        TASK_SQL,
+        [
+            serde_json::to_string(&tasks).expect("ids serialize"),
+            serde_json::to_string(&spending_wait_keys).expect("progress keys serialize"),
+        ],
+    )?;
     let mut clock_dependent = false;
     for task in tasks {
         let mut values = values.remove(task).unwrap_or_default();
@@ -156,7 +168,11 @@ fn read_input(conn: &Connection, id: &str) -> rusqlite::Result<GraphInput> {
             .collect();
         sessions.sort_unstable();
         sessions.dedup();
-        let mut values = rows_by_key(conn, SESSION_SQL, &sessions)?;
+        let mut values = rows_by_key(
+            conn,
+            SESSION_SQL,
+            [serde_json::to_string(&sessions).expect("ids serialize")],
+        )?;
         for session in sessions {
             let values = values.remove(session).unwrap_or_default();
             hasher.update(format!("{session:?}{values:?}").as_bytes());

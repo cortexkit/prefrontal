@@ -601,38 +601,36 @@ async fn sends_that_always_lose_their_run_end_the_task_after_its_budget() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn spend_check_retries_an_undelivered_sidekick_send_but_never_reroutes() {
-    let outage = |undelivered: bool| StageError {
-        code: "spend_check_unavailable".into(),
-        message: "fixture outage".into(),
-        detail: None,
-        transient: undelivered.then_some(Transient {
-            same_route: true,
-            admission_refused: true,
-            ..Default::default()
-        }),
-    };
-    let scripts = RouteScripts::new(vec![
-        (
-            "a",
-            vec![Err(outage(true)), Err(outage(true)), Err(outage(false))],
-        ),
-        ("b", vec![submitted("must not reroute")]),
-    ]);
-    let result = explore(&Handle(scripts.clone())).await;
-    assert!(!result.answered);
-    assert!(
-        result.text.contains("spend_check_unavailable"),
-        "{}",
-        result.text
-    );
-    assert_eq!(scripts.opened(), ["a"]);
-    assert_eq!(scripts.selections.lock().unwrap().len(), 1);
-    assert_eq!(
-        *scripts.settled.lock().unwrap(),
-        [("a".into(), "not_reached")]
-    );
-    assert!(result.report.failures.is_empty());
+async fn spending_wait_retries_an_undelivered_sidekick_send_but_never_reroutes() {
+    for code in ["spend_check_unavailable", "spending_unsettled"] {
+        let outage = |undelivered: bool| StageError {
+            code: code.into(),
+            message: "fixture outage".into(),
+            detail: None,
+            transient: undelivered.then_some(Transient {
+                same_route: true,
+                admission_refused: true,
+                ..Default::default()
+            }),
+        };
+        let scripts = RouteScripts::new(vec![
+            (
+                "a",
+                vec![Err(outage(true)), Err(outage(true)), Err(outage(false))],
+            ),
+            ("b", vec![submitted("must not reroute")]),
+        ]);
+        let result = explore(&Handle(scripts.clone())).await;
+        assert!(!result.answered);
+        assert!(result.text.contains(code), "{}", result.text);
+        assert_eq!(scripts.opened(), ["a"]);
+        assert_eq!(scripts.selections.lock().unwrap().len(), 1);
+        assert_eq!(
+            *scripts.settled.lock().unwrap(),
+            [("a".into(), "not_reached")]
+        );
+        assert!(result.report.failures.is_empty());
+    }
 }
 
 #[tokio::test(start_paused = true)]

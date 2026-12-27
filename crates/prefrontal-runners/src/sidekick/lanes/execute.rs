@@ -1,6 +1,7 @@
 //! Session-level execution shared by the lane runners.
 
 use crate::changed_text::{self, Capture, CaptureState, Subject};
+use crate::llm_runner_consumer::SpendingWait;
 
 use super::explore as explore_lane;
 use super::map as map_lane;
@@ -126,7 +127,7 @@ async fn admitted_send<B: LaneBackend + ?Sized>(
             }
             pass => drop(pass),
         }
-        if error.code != crate::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE
+        if SpendingWait::from_code(&error.code).is_none()
             && plan.admission_switch(backend, route, &error).await
         {
             return Err(error);
@@ -325,7 +326,7 @@ fn review_reply_opening(text: &str) -> String {
 
 /// Record one failed attempt in the task's report.
 fn record_failure(report: &mut TaskReport, slot: Slot, route: String, error: &super::StageError) {
-    if error.code == crate::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE {
+    if SpendingWait::from_code(&error.code).is_some() {
         return;
     }
     if report.catalog_refusal.is_none() {
@@ -1590,7 +1591,7 @@ async fn model_failed<B: LaneBackend + ?Sized>(
     session: &mut dyn super::LaneSession,
     error: super::StageError,
 ) -> Result<(), super::StageError> {
-    if error.code == crate::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE {
+    if SpendingWait::from_code(&error.code).is_some() {
         in_flight.settle(RouteSettlement::NotReached(error.clone()));
         return Err(error);
     }

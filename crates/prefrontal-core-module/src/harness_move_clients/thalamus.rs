@@ -85,6 +85,7 @@ impl Thalamus for Clients {
 }
 
 pub(super) fn decode_freeze(reply: WireReply) -> CallResult<Freeze> {
+    use crate::llm_runner_consumer::{spending_wait_pause_label, SpendingWait};
     let result = reply.result()?;
     if result["frozen"].as_bool() != Some(true) {
         return Err(CallFailure::UnreadableReply);
@@ -95,25 +96,25 @@ pub(super) fn decode_freeze(reply: WireReply) -> CallResult<Freeze> {
         Some(true) => {
             let paused = &result["paused"];
             let reason = paused.as_str().or_else(|| paused["reason"].as_str());
-            let blocker = match reason {
-                Some("account_limit" | crate::llm_runner_consumer::SPEND_CHECK) => {
-                    let code = reason.unwrap();
-                    let text = if code == "account_limit" {
-                        "waits until its model account has quota again"
-                    } else {
-                        crate::llm_runner_consumer::SPEND_CHECK_PAUSE_LABEL
-                    };
-                    Some(
-                        prefrontal_core_store::runner_head::switch_harness::app::FreezeBlocker {
-                            code: code.into(),
-                            text: text.into(),
-                            run_id: None,
-                            tool: None,
-                            call_id: None,
-                            since_ms: None,
-                        },
-                    )
-                }
+            let pause = reason.and_then(|code| {
+                let text = if code == "account_limit" {
+                    "waits until its model account has quota again"
+                } else {
+                    spending_wait_pause_label(SpendingWait::from_reason(code)?)
+                };
+                Some((code, text))
+            });
+            let blocker = match pause {
+                Some((code, text)) => Some(
+                    prefrontal_core_store::runner_head::switch_harness::app::FreezeBlocker {
+                        code: code.into(),
+                        text: text.into(),
+                        run_id: None,
+                        tool: None,
+                        call_id: None,
+                        since_ms: None,
+                    },
+                ),
                 _ => result
                     .get("blocker")
                     .and_then(|blocker| serde_json::from_value(blocker.clone()).ok()),

@@ -1,8 +1,7 @@
 use super::*;
 use crate::llm_runner_consumer::{
-    refusal_rule::{spend_check_run_error, vault_admission_error},
-    refused_send::read_slot_prompt,
-    LlmRunnerLineageRunState, LlmRunnerStatusSnapshot, LlmRunnerSubscriptionEvent,
+    refusal_rule::vault_admission_error, refused_send::read_slot_prompt, LlmRunnerLineageRunState,
+    LlmRunnerStatusSnapshot, LlmRunnerSubscriptionEvent, SpendingWait,
 };
 
 impl WorkService {
@@ -15,7 +14,7 @@ impl WorkService {
             || status.step.is_some()
             || !status.error.as_ref().is_some_and(|error| {
                 vault_admission_error(error, status.usage.as_ref())
-                    || (spend_check_run_error(error)
+                    || (SpendingWait::from_run_error(error).is_some()
                         && status
                             .usage
                             .as_ref()
@@ -113,7 +112,7 @@ impl WorkService {
             return true;
         };
         if (vault_admission_error(error, result.usage.as_ref())
-            || (spend_check_run_error(error)
+            || (SpendingWait::from_run_error(error).is_some()
                 && result
                     .usage
                     .as_ref()

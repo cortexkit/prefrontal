@@ -230,10 +230,11 @@ async fn review_seat_refusal_between_two_gaps_counts_and_starts_the_waits_again(
 }
 
 #[tokio::test]
-async fn spend_check_review_seat_restarts_in_a_fresh_chat_without_using_a_try() {
+async fn spending_wait_review_seat_restarts_in_a_fresh_chat_without_using_a_try() {
+    for code in ["spend_check_unavailable", "spending_unsettled"] {
     let (rt, recorder, first) = pre_start_seat_fixture("ct-review-spend-check", true);
     let at = now_ms() + 600_000;
-    end_run_in_error(&rt, &first, json!({"provider_code":"spend_check_unavailable"}), 1, at).await;
+    end_run_in_error(&rt, &first, json!({"provider_code":code}), 1, at).await;
     let next = pre_start_fresh_seat(&rt, &first).await;
     assert_ne!(next.session_id, first.session_id);
     assert_ne!(next.send_id, first.send_id);
@@ -244,6 +245,7 @@ async fn spend_check_review_seat_restarts_in_a_fresh_chat_without_using_a_try() 
     assert_eq!(payload["model"]["provider"], "test-provider");
     assert_eq!(payload["model"]["model"], "one");
     assert!(recorder.pin_select_calls.lock().unwrap().is_empty());
+    }
 }
 
 #[tokio::test]

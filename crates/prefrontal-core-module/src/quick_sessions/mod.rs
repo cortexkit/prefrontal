@@ -21,6 +21,7 @@ mod activity;
 pub(super) mod live;
 mod lost_changes;
 mod lost_opens;
+use prefrontal_base::llm_runner_consumer::SpendingWait;
 mod model;
 pub(crate) mod own_folder;
 mod personas;
@@ -342,10 +343,7 @@ impl Service {
                 let may_have_arrived =
                     sent_before || key.is_some_and(|key| self.first_sends().contains_key(&key));
                 return Err(
-                    if may_have_arrived
-                        && error.code
-                            != prefrontal_base::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE
-                    {
+                    if may_have_arrived && SpendingWait::from_code(&error.code).is_none() {
                         unconfirmed(error)
                     } else {
                         error
@@ -508,20 +506,26 @@ impl Service {
                 selection_facts(refusal("host_unavailable"), &row.harness, &row.model_id),
             ),
             Err(FirstSendError::Uncertain) => Err(refusal(OPEN_UNCONFIRMED)),
-            Err(FirstSendError::SpendCheckPending(wait)) => {
+            Err(FirstSendError::SpendingWaitPending(kind, wait)) => {
                 Err(ErrorBody::new(
                     OPEN_UNCONFIRMED,
-                    "Spending limits can't be checked right now, so the first message waits. Look at the list in a minute before you send it again.",
+                    match kind {
+                        SpendingWait::CheckUnavailable => "Spending limits can't be checked right now, so the first message waits. Look at the list in a minute before you send it again.",
+                        SpendingWait::Unsettled => "Earlier spending is still being added up, so the first message waits. Look at the list in a minute before you send it again.",
+                    },
                 )
                 .with_detail(json!({"send_awaits":wait})))
             }
-            Err(FirstSendError::SpendCheckUnavailable) => {
+            Err(FirstSendError::SpendingWaitRefused(kind)) => {
                 // A proven unsent first message can be retried by the app. Do not
                 // cache a terminal reply or replay the expired send in this chat.
                 self.drop_open(&key, &row)?;
                 Err(ErrorBody::new(
-                    prefrontal_base::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE,
-                    "Spending limits can't be checked right now, so the chat didn't start. Try again in a few minutes.",
+                    kind.code(),
+                    match kind {
+                        SpendingWait::CheckUnavailable => "Spending limits can't be checked right now, so the chat didn't start. Try again in a few minutes.",
+                        SpendingWait::Unsettled => "Earlier spending is still being added up, so the chat didn't start. Try again in a minute.",
+                    },
                 )
                 .with_detail(json!({"retryable": true})))
             }
@@ -665,8 +669,11 @@ struct Message {
 }
 
 enum FirstSendError {
-    SpendCheckPending(prefrontal_base::llm_runner_consumer::RunnerSendWait),
-    SpendCheckUnavailable,
+    SpendingWaitPending(
+        SpendingWait,
+        prefrontal_base::llm_runner_consumer::RunnerSendWait,
+    ),
+    SpendingWaitRefused(SpendingWait),
     Refused(ErrorBody),
     Uncertain,
     BackupUnsupported,

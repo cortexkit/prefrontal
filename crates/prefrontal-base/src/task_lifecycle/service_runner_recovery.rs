@@ -7,6 +7,7 @@ use crate::llm_runner_consumer::service_items::selected_model_json;
 use crate::llm_runner_consumer::service_items::task_route_completion;
 use crate::llm_runner_consumer::LlmRunnerLineageRunState;
 use crate::llm_runner_consumer::LlmRunnerStatusSnapshot;
+use crate::llm_runner_consumer::SpendingWait;
 use crate::system_reminder::system_reminder;
 use crate::task_lifecycle::broca_provider_retry::broca_provider_retry;
 use crate::task_lifecycle::broca_provider_retry::broca_provider_retry_wait;
@@ -37,7 +38,6 @@ use crate::task_lifecycle::broca_resume::BROCA_INTERRUPT_RESUME_KEY;
 use crate::task_lifecycle::broca_resume::BROCA_INTERRUPT_RESUME_MAX;
 use crate::task_lifecycle::broca_resume::BROCA_OUTAGE_RESUME_MAX;
 use crate::task_lifecycle::broca_resume::BROCA_PREVIOUS_PROCESS_ENDED_KIND;
-use crate::task_lifecycle::broca_resume::SPEND_CHECK_RESUME_KIND;
 use crate::task_lifecycle::work_delivery_items::build_worker_prompt_payload;
 use crate::task_lifecycle::work_delivery_items::finish_broca_fresh_session_first_send;
 use crate::task_lifecycle::work_delivery_items::initial_prompt_payload;
@@ -533,16 +533,17 @@ impl WorkService {
             }
         }
         let admission_refusal = broca_admission_refusal(snapshot);
-        let spend_check = snapshot.state == Some(LlmRunnerLineageRunState::Error)
-            && snapshot
-                .error
-                .as_ref()
-                .is_some_and(crate::llm_runner_consumer::refusal_rule::spend_check_run_error);
+        let spending_wait = snapshot
+            .error
+            .as_ref()
+            .and_then(SpendingWait::from_run_error)
+            .filter(|_| snapshot.state == Some(LlmRunnerLineageRunState::Error));
+        let spending_wait_ended = spending_wait.is_some();
         let resume_refused = snapshot
             .error
             .as_ref()
             .is_some_and(crate::llm_runner_consumer::provider_message::is_runner_resume_refusal);
-        if (admission_refusal.is_some() || resume_refused || spend_check)
+        if (admission_refusal.is_some() || resume_refused || spending_wait_ended)
             && snapshot
                 .run_id
                 .as_deref()
@@ -554,7 +555,10 @@ impl WorkService {
             .error
             .as_ref()
             .filter(|error| {
-                !error.is_null() && admission_refusal.is_none() && !resume_refused && !spend_check
+                !error.is_null()
+                    && admission_refusal.is_none()
+                    && !resume_refused
+                    && !spending_wait_ended
             })
             .and_then(|error| crate::llm_runner_consumer::broca_quota_exhaustion(error, now))
             .map(|quota| quota.with_auth_selection(snapshot.auth_selection.as_deref()))
@@ -574,7 +578,7 @@ impl WorkService {
                 .as_deref()
                 .is_some_and(|reason| reason.eq_ignore_ascii_case("interrupted"))
             || admission_refusal.is_some()
-            || spend_check
+            || spending_wait_ended
             || resume_refused;
         if let Some(error) = snapshot
             .error
@@ -655,14 +659,14 @@ impl WorkService {
         if interrupted {
             if let Some((at, evidence)) = self
                 .worker_host_crash_evidence(task, now)
-                .filter(|_| admission_refusal.is_none() && !resume_refused && !spend_check)
+                .filter(|_| admission_refusal.is_none() && !resume_refused && !spending_wait_ended)
             {
                 heap_future(|| self.park_host_crash_worker(task, &run, at, &evidence, now)).await;
                 return true;
             }
             let process_ended_cause = broca_previous_process_ended_cause(snapshot.error.as_ref());
             let process_ended = process_ended_cause.is_some();
-            let fleet_cause = if admission_refusal.is_none() && !spend_check {
+            let fleet_cause = if admission_refusal.is_none() && !spending_wait_ended {
                 heap_future(|| self.worker_fleet_interruption_cause(ports, task, snapshot, now))
                     .await
             } else {
@@ -673,7 +677,7 @@ impl WorkService {
             let mut resume = broca_interrupt_resume_state(task.progress_json.as_deref());
             if resume.resumed_run_ids.iter().any(|id| id == &run) {
                 // The resume for this run was delivered; Broca has not reported the new run yet.
-                if !spend_check
+                if !spending_wait_ended
                     && now.saturating_sub(resume.last_resume_at.unwrap_or(now))
                         >= BROCA_INTERRUPT_RESUME_STALL_MS
                 {
@@ -687,7 +691,7 @@ impl WorkService {
                 }
                 return true;
             }
-            if admission_refusal.is_some() || spend_check {
+            if admission_refusal.is_some() || spending_wait_ended {
                 // Persist the first observation's deadline so repeated polls and core restarts
                 // cannot push it out indefinitely. Only this run's continuation may bypass it.
                 if !resume
@@ -698,8 +702,8 @@ impl WorkService {
                     resume.prune_outages(now);
                     resume.admission_retry = Some(BrocaAdmissionRetry {
                         run_id: run.clone(),
-                        retry_at: if spend_check {
-                            resume.spend_check_retry_at(now)
+                        retry_at: if spending_wait_ended {
+                            resume.spending_wait_retry_at(now)
                         } else {
                             now.saturating_add(broca_admission_retry_delay_ms(
                                 snapshot.error.as_ref().unwrap(),
@@ -746,7 +750,7 @@ impl WorkService {
                     && !process_ended
                     && admission_refusal.is_none()
                     && !resume_refused
-                    && !spend_check
+                    && !spending_wait_ended
             }) {
                 let progress_messages: Vec<_> = messages
                     .iter()
@@ -772,7 +776,7 @@ impl WorkService {
             }
             resume.observe_progress(&messages, now);
             resume.prune_outages(now);
-            let health = if admission_refusal.is_none() && !spend_check {
+            let health = if admission_refusal.is_none() && !spending_wait_ended {
                 broca_resume_provider_health(&self.ctx.connection_file).await
             } else {
                 None
@@ -819,11 +823,11 @@ impl WorkService {
                 .task_active_run_progress(&task.background_task_id)
                 .ok()
                 .flatten();
-            let cause = spend_check
-                .then(|| BrocaResumeCause {
-                    kind: SPEND_CHECK_RESUME_KIND.into(),
+            let cause = spending_wait
+                .map(|wait| BrocaResumeCause {
+                    kind: wait.code().into(),
                     provider: None,
-                    evidence: SPEND_CHECK_RESUME_KIND.into(),
+                    evidence: wait.code().into(),
                     interruption_reason: None,
                     provider_health: None,
                 })
@@ -865,7 +869,7 @@ impl WorkService {
                     )
                 });
             if !cause.counted()
-                && !spend_check
+                && !spending_wait_ended
                 && cause.kind != BROCA_ADMISSION_REFUSAL_KIND
                 && resume.outage_resume_at.len() >= BROCA_OUTAGE_RESUME_MAX
             {
@@ -993,10 +997,10 @@ impl WorkService {
                 }
                 _ => (Vec::new(), calls.clone()),
             };
-            let mut prompt = if spend_check {
-                "Your last turn ended because CortexKit couldn't check the person's spending limits for a while. Nothing is wrong with your work, and everything that you finished is still there. Go on from where you stopped.".to_owned()
-            } else {
-                broca_interrupt_resume_prompt(&run, other_calls.as_deref(), &core_lines)
+            let mut prompt = match spending_wait {
+                Some(SpendingWait::CheckUnavailable) => "Your last turn ended because CortexKit couldn't check the person's spending limits for a while. Nothing is wrong with your work, and everything that you finished is still there. Go on from where you stopped.".to_owned(),
+                Some(SpendingWait::Unsettled) => "TEXT_NEEDED: Tell the worker its last turn ended because earlier spending is still being added up, its finished work is still there, and it should continue from where it stopped.".to_owned(),
+                None => broca_interrupt_resume_prompt(&run, other_calls.as_deref(), &core_lines),
             };
             if let Some(block) = super::checkout_state::mason_checkout_state(task).await {
                 prompt.push_str("\n\n");
@@ -1086,7 +1090,7 @@ impl WorkService {
                     Some(resume.to_value()),
                     now,
                 );
-                if spend_check {
+                if spending_wait_ended {
                     return true;
                 }
                 let observation = BrocaStallObservation::interrupted(

@@ -5,7 +5,7 @@ use super::{
     super::ports::{CallFailure, Freeze},
     *,
 };
-pub(super) use crate::llm_runner_consumer::SPEND_CHECK;
+use crate::llm_runner_consumer::SpendingWait;
 
 /// The blocker a runner names while only a waiting send keeps it busy.
 const SEND_QUEUED: &str = "send_queued";
@@ -190,7 +190,7 @@ impl Driver<'_> {
         row: &HarnessSwitch,
         reason: Option<&str>,
     ) -> Result<bool, CoreStoreError> {
-        if reason == Some(SPEND_CHECK) {
+        if reason.and_then(SpendingWait::from_reason).is_some() {
             return Ok(false);
         }
         Ok(reason == Some(ACCOUNT_LIMIT)
@@ -277,18 +277,19 @@ impl Driver<'_> {
             .map(|deadline| remaining(deadline, self.now()))
             .ok_or_else(|| inconsistent("hold deadline"))?;
         if left.is_zero() {
-            let runner_reason = if runner_reason.is_none()
-                && self
+            let runner_reason = match runner_reason {
+                Some(reason) => Some(reason),
+                None => self
                     .store()
                     .runner_head_observation(&row.source.agent_id)?
                     .paused_run
-                    .is_some_and(|pause| pause.paused_run_id().is_some() && pause.is_spend_check())
-            {
-                Some(SPEND_CHECK)
-            } else {
-                runner_reason
+                    .filter(|pause| pause.paused_run_id().is_some())
+                    .and_then(|pause| pause.spending_wait())
+                    .map(SpendingWait::reason),
             };
-            let stall = if matches!(runner_reason, Some(ACCOUNT_LIMIT | SPEND_CHECK)) {
+            let stall = if runner_reason == Some(ACCOUNT_LIMIT)
+                || runner_reason.and_then(SpendingWait::from_reason).is_some()
+            {
                 AppSwitchStall::TurnPaused
             } else {
                 AppSwitchStall::TurnTooLong

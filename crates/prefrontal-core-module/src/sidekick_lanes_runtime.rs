@@ -2,6 +2,7 @@
 //! Sessions retain transcripts across turns. The stop guard revokes tools
 //! and cancels active turns when the caller cancels.
 
+use crate::llm_runner_consumer::SpendingWait;
 use prefrontal_base::task_lifecycle::runner_wait::RunnerRecovery;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use std::collections::{HashMap, HashSet};
@@ -3014,7 +3015,7 @@ impl BrocaSession {
             .as_ref()
             // The sidekick's own deadline still applies. The runner's wait
             // deadline is not proof the message was never delivered.
-            .filter(|wait| !wait.is_spend_check())
+            .filter(|wait| !wait.is_spending_wait())
             .and_then(|wait| wait.monotonic_deadline());
         if runner_wait.is_some() {
             super::sidekick_task_progress::record_send_wait(
@@ -3031,11 +3032,9 @@ impl BrocaSession {
                 self.record_runner_wait(index, &response)?;
                 match response {
                     LlmRunnerSendResponse::NotDelivered { reason } => {
-                        if reason
-                            == crate::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE
-                        {
+                        if let Some(kind) = SpendingWait::from_code(&reason) {
                             abandon.disarm();
-                            return Err(session_send::spend_check_outage(true));
+                            return Err(session_send::spending_wait_error(kind, true));
                         }
                         if !self.note_catalog_refusal(&reason) {
                             abandon.disarm();
@@ -3310,7 +3309,7 @@ impl BrocaSession {
                         let next_ms = next_wait.map(|wait| wait.deadline_ms);
                         if runner_wait.as_ref().map(|wait| wait.deadline_ms) != next_ms {
                             restart_deadline = next_wait
-                                .filter(|wait| !wait.is_spend_check())
+                                .filter(|wait| !wait.is_spending_wait())
                                 .and_then(|wait| wait.monotonic_deadline());
                         }
                         runner_wait = next_wait.cloned();
@@ -3351,11 +3350,9 @@ impl BrocaSession {
                         );
                     }
                     Ok(Ok(LlmRunnerSendResponse::NotDelivered { reason })) => {
-                        if reason
-                            == crate::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE
-                        {
+                        if let Some(kind) = SpendingWait::from_code(&reason) {
                             abandon.disarm();
-                            return Err(session_send::spend_check_outage(true));
+                            return Err(session_send::spending_wait_error(kind, true));
                         }
                         if self.note_catalog_refusal(&reason) {
                             check_now = true;
@@ -3587,12 +3584,14 @@ impl BrocaSession {
             if status.error.is_some() {
                 run_error = status.error.clone();
             }
+            let spending_wait = run_error.as_ref().and_then(SpendingWait::from_run_error);
             let admission_refusal = (finished_run.is_some() || active_run.is_some())
                 .then(|| session_send::ordered_admission_refusal(&status))
                 .flatten();
             let reroute = if finished_run.is_none()
                 && admission_refusal.is_none()
-                && !status.is_spend_check_pause()
+                && spending_wait.is_none()
+                && !status.is_spending_wait_pause()
             {
                 self.try_provider_retry(&status, active_run.as_deref(), &mut checked_provider_retry)
                     .await
@@ -3634,10 +3633,12 @@ impl BrocaSession {
                 self.journal.turns[index].provider_retry_route = Some(replacement);
                 return Err(provider_retry::rerouted());
             }
-            if let Some(run) = active_run
-                .as_deref()
-                .filter(|_| self.silent_reroute_allowed && finished_run.is_none())
-            {
+            if let Some(run) = active_run.as_deref().filter(|_| {
+                self.silent_reroute_allowed
+                    && finished_run.is_none()
+                    && spending_wait.is_none()
+                    && !status.is_spending_wait_pause()
+            }) {
                 if let Some(quiet) = silence.observe(&status, &read.messages) {
                     if let Some(replacement) = self.try_silent_reroute(run, quiet).await {
                         abandon.disarm();
@@ -3732,9 +3733,6 @@ impl BrocaSession {
             let resume_refused = run_error.as_ref().is_some_and(
                 crate::llm_runner_consumer::provider_message::is_runner_resume_refusal,
             );
-            let spend_check = run_error
-                .as_ref()
-                .is_some_and(crate::llm_runner_consumer::refusal_rule::spend_check_run_error);
             let terminal_interruption =
                 status.state == Some(LlmRunnerLineageRunState::Interrupted) || resume_refused;
             let runner_interrupted = terminal_interruption
@@ -3748,7 +3746,8 @@ impl BrocaSession {
                         &consumer.advertised_groups().await,
                     )
                     .is_some());
-            let cut = (!spend_check)
+            let cut = spending_wait
+                .is_none()
                 .then(|| cut_turn(&status, run_error.as_ref(), &read.messages))
                 .flatten();
             // A terminal status can arrive after the page that still lacks its
@@ -3797,7 +3796,7 @@ impl BrocaSession {
                     .or_else(|| super::lineage_usage(&read));
                 let provider_error = run_error
                     .as_ref()
-                    .filter(|_| !resume_refused && !spend_check);
+                    .filter(|_| !resume_refused && spending_wait.is_none());
                 let quota = provider_error.and_then(|error| {
                     crate::llm_runner_consumer::broca_quota_exhaustion(error, now_ms())
                 });
@@ -3815,7 +3814,7 @@ impl BrocaSession {
                     RouteOutcome::ContractError
                 } else if settled.is_ok() || text_reply.as_ref().is_some_and(Result::is_ok) {
                     RouteOutcome::Completed
-                } else if runner_interrupted || spend_check {
+                } else if runner_interrupted || spending_wait.is_some() {
                     RouteOutcome::Interrupted
                 } else {
                     quota
@@ -3901,8 +3900,8 @@ impl BrocaSession {
             if let Some(reply) = text_reply {
                 return reply;
             }
-            if spend_check && settled.is_err() {
-                return Err(session_send::spend_check_outage(false));
+            if let Some(kind) = spending_wait.filter(|_| settled.is_err()) {
+                return Err(session_send::spending_wait_error(kind, false));
             }
             if settled.is_err() && !resume_refused {
                 self.remember_quota_wall(run_error.as_ref(), run_auth_selection.as_deref());
