@@ -72,7 +72,7 @@ fn work_line(entry: &HookEntry) -> String {
 
 fn wait_line(hook: Hook) -> Option<&'static str> {
     match hook {
-        Hook::PreUser => Some("If it isn't running, your messages wait."),
+        Hook::PreUser => Some("If it isn't running, your messages can't be sent."),
         Hook::PreTool => Some("If it isn't running, these tool calls don't run."),
         Hook::PostTool => {
             Some("If it isn't running, the model doesn't get what these tools return.")

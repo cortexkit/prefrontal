@@ -85,7 +85,7 @@ fn the_card_names_what_waits_once_for_each_hook() {
         lines[lines.len() - 4..],
         [
             COUNTS,
-            "If it isn't running, your messages wait.",
+            "If it isn't running, your messages can't be sent.",
             "If it isn't running, these tool calls don't run.",
             "If it isn't running, the model doesn't get what these tools return.",
         ]
@@ -118,7 +118,7 @@ fn a_card_for_more_marks_only_what_the_yes_does_not_cover() {
             "New: Can read your messages and change them before the model sees them",
             "Can read the model's answers",
             COUNTS,
-            "New: If it isn't running, your messages wait.",
+            "New: If it isn't running, your messages can't be sent.",
         ]
     );
 }

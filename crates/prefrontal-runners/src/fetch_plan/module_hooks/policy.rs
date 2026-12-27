@@ -340,8 +340,8 @@ impl HookPolicy {
         }
     }
 
-    /// The allowed modules that chats wait for: the yes says "If it isn't
-    /// running, your messages wait."
+    /// The allowed modules that chats can't do without: the yes says "If it isn't
+    /// running, your messages can't be sent."
     pub fn waited_for(&self) -> impl Iterator<Item = &str> {
         self.foreign.iter().filter_map(|(module, foreign)| {
             match self.verdict(module) {
