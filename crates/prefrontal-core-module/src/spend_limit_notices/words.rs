@@ -136,10 +136,10 @@ mod tests {
         let person = person_notice(&limit(3_899_999_999), None, 0).content();
         assert_eq!(
             person.title,
-            "The next step can cost more than your spend limit of $5.00 a day has left."
+            "Your spending limit of $5.00 a day may not be enough for the next step."
         );
         assert!(person.body.unwrap().starts_with(
-            "It counts all paid work. $1.11 is left, and $3.89 is used or held for running work. It goes on by itself when other work has finished, when you raise the limit, or at "
+            "It counts all paid work. $1.11 is left, and $3.89 is used or held for running work. It goes on by itself when other work has finished, when you raise the limit, or when the limit resets ("
         ));
         for text in [&some.refused, &some.pending] {
             assert!(!text.contains("used up"), "{text}");
@@ -148,7 +148,10 @@ mod tests {
         for spent in [4_990_000_001, 5_000_000_000, 6_000_000_000] {
             let none = words(&limit(spent), None, "midnight");
             let person = person_notice(&limit(spent), None, 0).content();
-            assert_eq!(person.title, "Your spend limit of $5.00 a day is used up.");
+            assert_eq!(
+                person.title,
+                "Your spending limit of $5.00 a day is used up."
+            );
             for text in [&none.refused, &none.pending] {
                 assert!(text.contains("is used up"), "{text}");
             }

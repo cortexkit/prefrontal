@@ -4,55 +4,15 @@ use p::Value;
 use prefrontal_core::causes::{list, CauseList};
 use samples::*;
 
-// The reviewed source keeps each message on one line. Fluent needs each
-// select variant and each select's closing brace to start on its own line.
-fn fluent_layout(source: &str) -> String {
-    fn line_break(out: &mut String, depth: usize) {
-        while out.ends_with(' ') {
-            out.pop();
-        }
-        out.push('\n');
-        out.extend(std::iter::repeat_n(' ', depth * 4));
-    }
-    let mut out = String::new();
-    for line in source.lines() {
-        if line.starts_with('#') {
-            out.push_str(line);
-        } else {
-            let mut placeables = Vec::new();
-            let mut chars = line.chars().peekable();
-            while let Some(c) = chars.next() {
-                match (c, chars.peek()) {
-                    ('{', _) => placeables.push(false),
-                    ('-', Some('>')) if !placeables.is_empty() => {
-                        *placeables.last_mut().unwrap() = true;
-                    }
-                    ('*', Some('[')) | ('[', _) if placeables.last() == Some(&true) => {
-                        line_break(&mut out, placeables.len());
-                        if c == '*' {
-                            out.push(c);
-                            out.push(chars.next().unwrap());
-                            continue;
-                        }
-                    }
-                    ('}', _) if placeables.pop() == Some(true) => {
-                        line_break(&mut out, placeables.len() + 1);
-                    }
-                    _ => {}
-                }
-                out.push(c);
-            }
-        }
-        out.push('\n');
-    }
-    out.push_str("\n-agent-coordination = Agent Coordination\n-context-and-memory-manager = Context and Memory Manager\n");
-    out
-}
-
 fn bundle() -> FluentBundle<FluentResource> {
     let ftl = include_str!("../../../../prefrontal-core/src/causes/phrases/en.ftl");
-    let resource =
-        FluentResource::try_new(fluent_layout(ftl)).expect("the English resource parses");
+    // The names of CortexKit's parts come from the reader's own list. A list of names chooses
+    // by how many it has, which this reader is told beside the names.
+    let ftl = format!(
+        "{}\n-agent-coordination = Agent Coordination\n-context-and-memory-manager = Context and Memory Manager\n-cortexkit = CortexKit\n",
+        ftl.replace("{ $fonsos ->", "{ $fonsos-form ->")
+    );
+    let resource = FluentResource::try_new(ftl).expect("the English resource parses");
     let mut bundle = FluentBundle::new(vec!["en-US".parse().unwrap()]);
     bundle.set_use_isolating(false);
     bundle.add_resource(resource).unwrap();
@@ -88,13 +48,20 @@ fn english(
             for spec in &definition.values {
                 let name = spec.name.as_str();
                 let value = match phrase.values.get(name) {
-                    None if spec.optional => "missing".into(),
+                    None if spec.optional => {
+                        args.set(format!("{name}-form"), "missing");
+                        "missing".into()
+                    }
                     Some(Value::String(value)) => value.as_str().into(),
                     Some(Value::Thing {
                         name: Some(name), ..
                     }) => name.as_str().into(),
                     Some(Value::Names { names, total }) => {
                         let fonsos = Names::new(names, *total as usize);
+                        args.set(
+                            format!("{name}-form"),
+                            if *total == 1 { "one" } else { "other" },
+                        );
                         forms::names(&fonsos).into()
                     }
                     Some(Value::Money { nanos, .. }) => forms::money(Money {
@@ -166,6 +133,12 @@ fn cases() -> Vec<UserNoticeContent> {
             module: module(),
             how: allow,
             fonsos: None,
+        }
+        .content(),
+        ChatModuleGoneNeeded {
+            module: module(),
+            how: allow,
+            fonsos: Some(Names::new(["Ada"], 1)),
         }
         .content(),
         FonsoChatNotStarted {

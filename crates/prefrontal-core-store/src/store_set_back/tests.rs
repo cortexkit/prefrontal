@@ -144,7 +144,10 @@ fn the_person_hears_once_that_the_records_were_set_back() {
         })
         .unwrap();
     assert_eq!(notices.len(), 1);
-    assert_eq!(notices[0].0, "CortexKit’s records were set back.");
+    assert_eq!(
+        notices[0].0,
+        "CortexKit’s records are from an earlier time."
+    );
     assert_eq!(notices[0].1, format!(
         "What happened between {} and {} is missing: messages may be lost or arrive twice, finished work may look open, and questions that you answered are open again.\n\nAda, Ben, Cleo and 2 more can’t answer, because they joined after that time. Retire them and hire them again.",
         crate::local_time::dated_time(FROM, TO),

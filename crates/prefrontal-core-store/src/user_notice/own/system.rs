@@ -43,6 +43,10 @@ impl OwnNotice for ChatModuleGoneNeeded {
             None => {
                 "A Fonso needs it, and can’t use the tools that it checks until it’s back.".into()
             }
+            Some(fonsos) if fonsos.total == 1 => format!(
+                "{} needs it, and can’t use the tools that it checks until it’s back.",
+                forms::names(fonsos)
+            ),
             Some(fonsos) => format!(
                 "These Fonsos need it, and can’t use the tools that it checks until it’s back: {}.",
                 forms::names(fonsos)
@@ -89,7 +93,10 @@ impl OwnNotice for RecordsSetBack {
         }
         content(
             "attention",
-            Line::new("CortexKit’s records were set back.", p::records_set_back()),
+            Line::new(
+                "CortexKit’s records are from an earlier time.",
+                p::records_set_back(),
+            ),
             Some(Line::paragraphs(lines)),
         )
     }
@@ -138,15 +145,15 @@ pub struct WorkStuck {
 impl OwnNotice for WorkStuck {
     fn content(&self) -> UserNoticeContent {
         let (kind, what) = match self.kind {
-            WorkKind::Worker => ("worker", "A worker"),
-            WorkKind::Research => ("research", "A research task"),
-            WorkKind::Review => ("review", "An Athena review"),
-            WorkKind::Other => ("other", "Some work"),
+            WorkKind::Worker => ("worker", "A worker of"),
+            WorkKind::Research => ("research", "A research task of"),
+            WorkKind::Review => ("review", "A review by several models for"),
+            WorkKind::Other => ("other", "Some work of"),
         };
         let name = self.fonso.name();
         let ms = whole_minutes(self.stuck);
         let stuck = forms::span(ms);
-        content("attention", Line::new(format!("{what} of {name} is stuck."), p::work_stuck(&self.fonso, kind)),
+        content("attention", Line::new(format!("{what} {name} is stuck."), p::work_stuck(&self.fonso, kind)),
             Some(Line::new(format!("It made no progress for {stuck}, and {name} didn’t fix it after two alerts. Ask {name} about it."), p::work_stuck_more(&self.fonso, ms))))
     }
 }
@@ -280,8 +287,8 @@ impl OwnNotice for SpendLimitUsedUp {
             forms::money(f.used),
             moment(f.resets, f.now),
         );
-        content("attention", Line::new(format!("Your spend limit of {limit} {how_often} is used up."), p::spend_limit_used_up(f.limit, period)),
-            Some(Line::new(format!("{scope} {used} is used or held for running work. Paid work is refused until {resets}, or until you raise the limit."), p::spend_limit_used_up_more(f.used, f.resets, covers, name.as_deref()))))
+        content("attention", Line::new(format!("Your spending limit of {limit} {how_often} is used up."), p::spend_limit_used_up(f.limit, period)),
+            Some(Line::new(format!("{scope} {used} is used or held for running work. Paid work is refused until you raise the limit or it resets ({resets})."), p::spend_limit_used_up_more(f.used, f.resets, covers, name.as_deref()))))
     }
 }
 
@@ -299,7 +306,7 @@ impl OwnNotice for SpendLimitTooLittleLeft {
             forms::money(f.used),
             moment(f.resets, f.now),
         );
-        content("attention", Line::new(format!("The next step can cost more than your spend limit of {limit} {how_often} has left."), p::spend_limit_too_little_left(f.limit, period)),
-            Some(Line::new(format!("{scope} {} is left, and {used} is used or held for running work. It goes on by itself when other work has finished, when you raise the limit, or at {resets}.", forms::money(left)), p::spend_limit_too_little_left_more(left, f.used, f.resets, covers, name.as_deref()))))
+        content("attention", Line::new(format!("Your spending limit of {limit} {how_often} may not be enough for the next step."), p::spend_limit_too_little_left(f.limit, period)),
+            Some(Line::new(format!("{scope} {} is left, and {used} is used or held for running work. It goes on by itself when other work has finished, when you raise the limit, or when the limit resets ({resets}).", forms::money(left)), p::spend_limit_too_little_left_more(left, f.used, f.resets, covers, name.as_deref()))))
     }
 }

@@ -621,12 +621,12 @@ async fn the_person_hears_once_that_chats_go_on_without_a_module() {
 fn the_notice_names_the_fonsos_that_dont_go_on_without_the_module() {
     use prefrontal_core_store::user_notice::own::{ChatModuleGoneNeeded, Names, OwnNotice};
     for (names, expected) in [
-        (&["Ada"][..], "Ada"),
-        (&["Ada", "Nora"][..], "Ada and Nora"),
-        (&["Ada", "Nora", "Olga"][..], "Ada, Nora and Olga"),
+        (&["Ada"][..], "Ada needs it, and can’t use the tools that it checks until it’s back."),
+        (&["Ada", "Nora"][..], "These Fonsos need it, and can’t use the tools that it checks until it’s back: Ada and Nora."),
+        (&["Ada", "Nora", "Olga"][..], "These Fonsos need it, and can’t use the tools that it checks until it’s back: Ada, Nora and Olga."),
         (
             &["Ada", "Nora", "Olga", "Sami", "Tilda"][..],
-            "Ada, Nora, Olga and 2 more",
+            "These Fonsos need it, and can’t use the tools that it checks until it’s back: Ada, Nora, Olga and 2 more.",
         ),
     ] {
         let notice = ChatModuleGoneNeeded {
@@ -635,7 +635,7 @@ fn the_notice_names_the_fonsos_that_dont_go_on_without_the_module() {
             fonsos: Some(Names::new(names.iter().take(3), names.len())),
         }
         .content();
-        assert_eq!(notice.body.unwrap(), format!("These Fonsos need it, and can’t use the tools that it checks until it’s back: {expected}. Your other chats go on without it."));
+        assert_eq!(notice.body.unwrap(), format!("{expected} Your other chats go on without it."));
     }
 }
 
