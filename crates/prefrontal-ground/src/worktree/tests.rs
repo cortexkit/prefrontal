@@ -11973,7 +11973,7 @@ fn hydrate_resume_many_legacy_copies_keeps_authored_files_visible() {
         )
         .unwrap()
         .len(),
-        60_002
+        manifest.files.len() + authored.len()
     );
     assert!(remove_task_worktree(&wt, true).removed);
     let _ = std::fs::remove_dir_all(root);
