@@ -274,7 +274,12 @@ async fn quick_sessions_delete_workspace_only_after_releasing_the_scope() {
     assert!(state.store.quick_session(id).unwrap().is_none());
     assert_eq!(
         fixture.cleanup.lock().unwrap().as_slice(),
-        ["session.release", "chat.erase", "scope.release"]
+        [
+            "chats.forget",
+            "session.release",
+            "chat.erase",
+            "scope.release"
+        ]
     );
 }
 

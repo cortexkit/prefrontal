@@ -624,6 +624,8 @@ trait SessionPort: Send + Sync {
     async fn send(&self, row: &StoredSession, params: Value) -> Result<Value, FirstSendError>;
     /// What became of the first send `send_id`. Asking never starts anything.
     async fn first_send_fate(&self, row: &StoredSession, send_id: &str) -> SendFate;
+    /// Have Chat Views delete what it keeps of the chat.
+    async fn forget_views(&self, row: &StoredSession) -> Result<(), ErrorBody>;
     async fn release_runner(&self, row: &StoredSession) -> Result<(), ErrorBody>;
     async fn erase_context(&self, row: &StoredSession) -> Result<(), ErrorBody>;
     async fn release_scope(&self) -> Result<(), ErrorBody>;

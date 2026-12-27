@@ -541,6 +541,13 @@ impl SessionPort for QuickRuntime<'_> {
         lost_changes::read_model(self.call(row, &row.runner, ask, true, false).await)
     }
 
+    async fn forget_views(&self, row: &StoredSession) -> Result<(), ErrorBody> {
+        read_forgotten(
+            self.call(row, "occipital", forget_request(row), false, false)
+                .await,
+        )
+    }
+
     async fn release_runner(&self, row: &StoredSession) -> Result<(), ErrorBody> {
         read_release(
             self.call(
@@ -629,6 +636,28 @@ pub(super) fn read_change(
         _ => "host_unavailable",
     };
     Err(ChangeError::Refused(refusal(code)))
+}
+
+pub(super) fn forget_request(row: &StoredSession) -> Value {
+    json!({"method":"chats.forget","params":{"chats":[
+        {"runner":row.runner,"harness":row.harness,"session":row.session}
+    ]}})
+}
+
+/// Whether Chat Views keeps nothing of the chat any more. A version without the operation
+/// can't delete it, and asking again wouldn't change that.
+pub(super) fn read_forgotten(answer: Result<Value, CallError>) -> Result<(), ErrorBody> {
+    let answer = match answer {
+        Ok(answer) => answer,
+        Err(CallError::Module(error)) if error.code == "unknown_method" => return Ok(()),
+        Err(CallError::Module(error)) => return Err(error),
+        Err(_) => return Err(refusal("host_unavailable")),
+    };
+    let gone = |chat: &Value| matches!(chat["outcome"].as_str(), Some("deleted" | "already_gone"));
+    match answer["result"]["forgotten"].as_array().map(Vec::as_slice) {
+        Some([chat]) if gone(chat) => Ok(()),
+        _ => Err(refusal("host_unavailable")),
+    }
 }
 
 pub(super) fn erase_request(row: &StoredSession) -> Value {

@@ -51,6 +51,10 @@ struct Fixture {
     runner_cannot_compact: bool,
     /// The one module that isn't CortexKit's own on this computer.
     hook_module: Mutex<Option<HookModule>>,
+    /// What Chat Views answers to the next requests to forget the chat. After them it does.
+    views_answers: Mutex<std::collections::VecDeque<Result<Value, subc_client_rs::CallError>>>,
+    /// The last of those requests.
+    forgotten: Mutex<Value>,
     hold_erase: Option<tokio::sync::Notify>,
     scope_release_file: Option<PathBuf>,
 }
@@ -584,6 +588,13 @@ impl SessionPort for Fixture {
             .unwrap()
             .pop_front()
             .unwrap_or(SendFate::Unknown)
+    }
+
+    async fn forget_views(&self, row: &StoredSession) -> Result<(), ErrorBody> {
+        self.cleanup.lock().unwrap().push("chats.forget");
+        *self.forgotten.lock().unwrap() = live::forget_request(row);
+        let answer = self.views_answers.lock().unwrap().pop_front();
+        live::read_forgotten(answer.unwrap_or_else(|| Ok(forgotten_answer("02-deleted"))))
     }
 
     async fn release_runner(&self, _: &StoredSession) -> Result<(), ErrorBody> {
@@ -1814,15 +1825,26 @@ async fn quick_sessions_delete_replays_magic_context_erase_samples() {
     for (sample, steps) in [
         (
             ERASED,
-            &["session.release", "chat.erase", "scope.release"][..],
+            &[
+                "chats.forget",
+                "session.release",
+                "chat.erase",
+                "scope.release",
+            ][..],
         ),
         (
             ABSENT,
-            &["session.release", "chat.erase", "scope.release"][..],
+            &[
+                "chats.forget",
+                "session.release",
+                "chat.erase",
+                "scope.release",
+            ][..],
         ),
         (
             CHAT_LIVE,
             &[
+                "chats.forget",
                 "session.release",
                 "chat.erase",
                 "chat.erase",
@@ -1854,7 +1876,7 @@ async fn quick_sessions_delete_replays_magic_context_erase_samples() {
         );
         assert_eq!(
             fixture.cleanup.lock().unwrap().as_slice(),
-            ["session.release"]
+            ["chats.forget", "session.release"]
         );
         assert_eq!(
             state.store.quick_session_delete_step("qs_chat").unwrap(),
@@ -1864,6 +1886,62 @@ async fn quick_sessions_delete_replays_magic_context_erase_samples() {
         assert!(state.store.quick_session("qs_chat").unwrap().is_none());
         assert_eq!(state.store.quick_session_version().unwrap(), 2);
         assert_eq!(fixture.cleanup.lock().unwrap().as_slice(), steps);
+    }
+}
+
+/// One of Chat Views' recordings of `chats.forget`.
+fn forgotten_answer(name: &str) -> Value {
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-vectors/occipital-chats-forget-v1")
+        .join(format!("{name}.json"));
+    serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+}
+
+/// Only the chat's messages say which tool calls are its own, so Chat Views has to be done
+/// before the runner deletes them.
+#[tokio::test(start_paused = true)]
+async fn chat_views_forgets_a_quick_session_before_the_runner_deletes_it() {
+    let refused = |code: &str| {
+        Err(subc_client_rs::CallError::Module(ErrorBody::new(
+            code,
+            "synthetic",
+        )))
+    };
+    let reading = forgotten_answer("01-still-reading");
+    let lost = || {
+        Err(subc_client_rs::CallError::OutcomeUnknown(
+            "synthetic".into(),
+        ))
+    };
+    for (answers, asked) in [
+        (vec![refused(reading["code"].as_str().unwrap()), lost()], 3),
+        (vec![Ok(forgotten_answer("03-asked-again"))], 1),
+        // A version of Chat Views without the operation.
+        (vec![refused("unknown_method")], 1),
+        // Chat Views doesn't run. Five minutes hold 16 attempts.
+        ((0..1_000).map(|_| lost()).collect(), 16),
+    ] {
+        let (handler, root) = initialized_handler_at();
+        let state = handler.state().unwrap();
+        let catalog = install_session_catalog(&state, &root).await;
+        let fixture = Fixture::default();
+        fixture.views_answers.lock().unwrap().extend(answers);
+        let service = service(&state);
+        service
+            .open(open(SESSION_CHAT), &fixture, Some(&catalog))
+            .await
+            .unwrap();
+        let request = json!({"request_key":"delete-chat","id":"qs_chat"});
+        let reply = service.delete(request, &fixture).await.unwrap();
+        assert_eq!(reply, json!({"deleted":true}));
+        let mut steps = vec!["chats.forget"; asked];
+        steps.push("session.release");
+        assert_eq!(*fixture.cleanup.lock().unwrap(), steps);
+
+        let row = state.store.quick_session("qs_chat").unwrap().unwrap();
+        let mut request = forgotten_answer("02-deleted.request");
+        request["params"]["chats"][0]["session"] = json!(row.session);
+        assert_eq!(*fixture.forgotten.lock().unwrap(), request);
     }
 }
 

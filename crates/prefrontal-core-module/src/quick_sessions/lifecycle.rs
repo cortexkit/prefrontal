@@ -106,6 +106,12 @@ impl Service {
         if step != Some(DeleteStep::ReleaseRunner) {
             return self.save(key, deleted);
         }
+        // Chat Views keeps the output of the chat's tool calls, and only the messages say which
+        // calls are its own. So it deletes them before the runner deletes the messages.
+        let forgotten = retry_delete(id, DeleteStep::ReleaseRunner, || port.forget_views(&row));
+        if tokio::time::timeout(VIEWS_LIMIT, forgotten).await.is_err() {
+            tracing::warn!(session_id = %id, "Chat Views gave no answer; the quick session is deleted, and what Chat Views keeps of it stays");
+        }
         retry_delete(id, DeleteStep::ReleaseRunner, || port.release_runner(&row)).await;
         self.changed(id, true, || {
             self.store
@@ -209,6 +215,10 @@ impl Service {
 /// The saved times of the first refusals, by session.
 const REFUSED_ERASURES: &str = "quick_session_refused_erasures/v1";
 const REFUSED_ERASURE_LIMIT_MS: i64 = 7 * 24 * 60 * 60_000;
+
+/// How long a deletion waits for Chat Views, which can be off or missing. The person must not
+/// wait longer, and the messages matter most.
+const VIEWS_LIMIT: Duration = Duration::from_secs(5 * 60);
 
 /// Perform one step of a deletion, again and again while it fails. False when the
 /// owner of the memory refused to erase the chat, which it can repeat for good.
