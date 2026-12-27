@@ -26,6 +26,7 @@ struct Fixture {
     cleanup: Mutex<Vec<&'static str>>,
     erase_samples: Mutex<std::collections::VecDeque<EraseSample>>,
     lose_first_reply: std::sync::atomic::AtomicBool,
+    refuse_first_spend_check: std::sync::atomic::AtomicBool,
     /// What the runner says became of the first send, one for each time it's asked.
     fates: Mutex<std::collections::VecDeque<SendFate>>,
     /// Every `session.refresh` that reached the runner.
@@ -305,9 +306,18 @@ impl SessionPort for Fixture {
             .strip_prefix("@cortexkit/persona-session-")
             .unwrap_or("fixture")
             .replace('-', "_");
-        // The folder case needs its own row so the earlier list pages keep
-        // their recorded bytes. It uses the code persona with a distinct id.
-        let (id, session, scope) = if key == "open-folder" {
+        let (id, session, scope) = if key == "open-spend-check" {
+            // Each reservation gets fresh identifiers: the store won't let
+            // a later chat reuse a retired session name.
+            let n = self.sent.lock().unwrap().len();
+            (
+                format!("qs_spend_check_{n}"),
+                format!("quick-session-spend-check-{n}"),
+                format!("{n:032x}"),
+            )
+        } else if key == "open-folder" {
+            // The folder case needs its own row so the earlier list pages keep
+            // their recorded bytes. It uses the code persona with a distinct id.
             (
                 "qs_folder".to_string(),
                 "quick-session-folder".to_string(),
@@ -566,6 +576,12 @@ impl SessionPort for Fixture {
         assert_eq!(params["session_class"] == "head", row.runner == "broca");
         let backup = params["retention_policy"]["backup"] == true;
         self.sent.lock().unwrap().push(params);
+        if self
+            .refuse_first_spend_check
+            .swap(false, std::sync::atomic::Ordering::Relaxed)
+        {
+            return Err(FirstSendError::SpendCheckUnavailable);
+        }
         if self.reject_backup && backup {
             return Err(FirstSendError::BackupUnsupported);
         }
@@ -2256,6 +2272,38 @@ async fn quick_sessions_optional_tools_may_be_absent_but_keep_is_required() {
         .open(open(SESSION_WEB), &fixture, Some(&catalog))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn spend_check_refusal_allows_the_app_to_retry_the_same_quick_session_open() {
+    let (handler, root) = initialized_handler_at();
+    let state = handler.state().unwrap();
+    let catalog = install_session_catalog(&state, &root).await;
+    let fixture = Fixture {
+        refuse_first_spend_check: true.into(),
+        ..Default::default()
+    };
+    let service = service(&state);
+    let mut request = open(SESSION_CHAT);
+    request["request_key"] = json!("open-spend-check");
+    let error = service
+        .open(request.clone(), &fixture, Some(&catalog))
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "spend_check_unavailable");
+    assert_eq!(error.detail.unwrap()["retryable"], true);
+    assert_eq!(
+        service.list(json!({}), &fixture).unwrap(),
+        json!({"sessions":[]})
+    );
+    let result = service
+        .open(request, &fixture, Some(&catalog))
+        .await
+        .unwrap();
+    assert_eq!(result["session"]["id"], "qs_spend_check_1");
+    let sent = fixture.sent.lock().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0]["prompt"], sent[1]["prompt"]);
 }
 
 #[tokio::test]

@@ -102,17 +102,32 @@ async fn runner_head_pause_survives_restart_and_a_new_head_read_closes_it() {
 
 #[tokio::test]
 async fn stale_paused_head_rechecks_on_its_stream_and_opens_the_ordinary_lane() {
+    paused_head_opens_ordinary_lane("concurrency_full").await;
+}
+
+#[tokio::test]
+async fn spend_check_holds_the_fonso_lane_and_does_not_count_as_available_time() {
+    paused_head_opens_ordinary_lane("spend_check").await;
+}
+
+async fn paused_head_opens_ordinary_lane(reason: &str) {
     use crate::inbox::runner_head::RunnerHeadAdapter;
 
     let (scratch, store, binding) = fixture();
     let rt = runtime(store.clone(), scratch.path());
     let (port, mut opened) = port();
     let now = crate::clock::now_ms();
-    *port.head_response.lock().unwrap() = Ok(json!({
+    let mut head = json!({
         "history_version":0,"incarnation":"runner-one",
-        "last_run_state":{"run_id":RUN,"state":"paused","reason":"concurrency_full",
-            "resume_not_before_ms":now+30_000},
-    }));
+        "last_run_state":{"run_id":RUN,"state":"paused","reason":reason},
+    });
+    let spend_check = reason == "spend_check";
+    if spend_check {
+        head["last_run_state"]["awaits"] = json!({"party":"runner","reason":reason,"since_ms":now});
+    } else {
+        head["last_run_state"]["resume_not_before_ms"] = json!(now + 30_000);
+    }
+    *port.head_response.lock().unwrap() = Ok(head);
     rt.ensure_runner_head_subscription(binding.clone(), port.clone())
         .unwrap();
     let (_from, _sender) = next_open(&mut opened).await;
@@ -127,8 +142,19 @@ async fn stale_paused_head_rechecks_on_its_stream_and_opens_the_ordinary_lane() 
     let pause = reading().paused_run.unwrap();
     assert_eq!(
         (pause.reason.as_str(), pause.next_ms),
-        ("concurrency_full", Some(now + 30_000))
+        (reason, (!spend_check).then_some(now + 30_000))
     );
+    if spend_check {
+        assert_eq!(pause.since_ms, now);
+        store.record_head_awake_clock(Some(now - 10), now + 10, &[]);
+        assert_eq!(
+            store
+                .head_available_between(&binding.agent_id, now - 10, now + 10)
+                .unwrap(),
+            10
+        );
+        assert!(store.quota_wait_inputs(|_| false).unwrap().heads.is_empty());
+    }
     let target = InboxTarget::Head(binding.agent_id.clone());
     let epoch = store
         .inbox_target_residence(&target)
@@ -192,6 +218,9 @@ async fn stale_paused_head_rechecks_on_its_stream_and_opens_the_ordinary_lane() 
     .unwrap();
     assert_eq!(head_reads(), 3);
     assert_eq!(reading().current_run.as_deref(), Some(RUN));
+    if spend_check {
+        assert_eq!(reading().account_pause_spans[0].0, now);
+    }
     rt.subscription_hub()
         .stop_subscription_and_wait(&subscription_key(&binding))
         .await;

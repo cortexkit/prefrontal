@@ -19,6 +19,15 @@ pub(super) enum SendFate {
 
 pub(super) fn read_fate(answer: Result<Value, CallError>) -> SendFate {
     match answer {
+        Ok(answer)
+            if matches!(
+                answer["result"]["delivered"]["as"].as_str(),
+                Some("turn" | "step")
+            ) =>
+        {
+            SendFate::Taken
+        }
+        Ok(answer) if spend_check_pending(&answer["result"]).is_some() => SendFate::Unknown,
         Ok(answer) => match answer["result"]["state"].as_str() {
             Some(
                 states::ACTIVE | states::FINISHED | states::PENDING | states::PAUSED | "error",
@@ -33,6 +42,35 @@ pub(super) fn read_fate(answer: Result<Value, CallError>) -> SendFate {
         }
         Err(_) => SendFate::Unknown,
     }
+}
+
+pub(super) fn spend_check_pending(
+    result: &Value,
+) -> Option<prefrontal_base::llm_runner_consumer::RunnerSendWait> {
+    prefrontal_base::llm_runner_consumer::RunnerSendWait::from_pending(result).filter(|wait| {
+        wait.is_spend_check()
+            && !matches!(result["delivered"]["as"].as_str(), Some("turn" | "step"))
+    })
+}
+
+#[test]
+fn spend_check_pending_is_not_proof_the_quick_session_opened() {
+    let answer = |result| Ok(json!({"result":result}));
+    let wait = json!({"state":"pending", "send_awaits":{
+        "party":"runner", "reason":"spend_check", "since_ms":123, "deadline_ms":60_123}});
+    assert_eq!(read_fate(answer(wait)), SendFate::Unknown);
+    assert_eq!(
+        read_fate(answer(
+            json!({"state":"not_delivered", "reason":"spend_check_unavailable"})
+        )),
+        SendFate::NotTaken
+    );
+    assert_eq!(
+        read_fate(answer(
+            json!({"state":"error", "delivered":{"as":"turn","ref":"run"}})
+        )),
+        SendFate::Taken
+    );
 }
 
 impl Service {
@@ -124,7 +162,7 @@ impl Service {
 
     /// Leave nothing of an open that started no chat. The request keeps no
     /// answer, so the app can still repeat it and start the session.
-    fn drop_open(&self, key: &str, row: &StoredSession) -> Result<(), ErrorBody> {
+    pub(super) fn drop_open(&self, key: &str, row: &StoredSession) -> Result<(), ErrorBody> {
         own_folder::remove_empty(&self.store, row)?;
         self.forget_open(key, row, None)
     }

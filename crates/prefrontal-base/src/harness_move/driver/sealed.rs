@@ -240,6 +240,12 @@ impl Driver<'_> {
                         SealedFreeze::Frozen { .. } => {
                             return self.destination_reads(row, SwitchStep::Hold, &answer).await;
                         }
+                        SealedFreeze::Paused(reason) if reason == hold::SPEND_CHECK => {
+                            let Some(left) = self.time_left_for_the_turn(Some(reason))? else {
+                                return Ok(false);
+                            };
+                            pace.next().min(left)
+                        }
                         SealedFreeze::Paused(reason) if reason != hold::ACCOUNT_LIMIT => {
                             self.give_up_hold(AppSwitchStall::TurnPaused, Some(reason))?;
                             return Ok(false);

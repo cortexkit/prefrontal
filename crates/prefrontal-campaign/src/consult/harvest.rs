@@ -1039,6 +1039,12 @@ impl CampaignService {
                 return Handled;
             }
             if attempt.state == LlmAttemptState::Sent {
+                if matches!(&response, Ok(prefrontal_base::llm_runner_consumer::LlmRunnerSendResponse::NotDelivered { reason })
+                    if reason == prefrontal_base::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE)
+                {
+                    self.settle_consult_spend_check(ports.as_ref(), attempt, now);
+                    return Handled;
+                }
                 let held = match &response {
                     Ok(response) => {
                         self.names_catalog_refusal(response)
@@ -1513,12 +1519,18 @@ impl CampaignService {
             .as_ref()
             .filter(|error| !error.is_null() && resume_refusal.is_none());
         use prefrontal_base::llm_runner_consumer::refusal_rule::{
-            spending_placement_run_error, SPENDING_PLACEMENT_CHANGED,
+            spend_check_run_error, spending_placement_run_error, SPENDING_PLACEMENT_CHANGED,
         };
         let spending_changed = recorded_provider_error.is_some_and(spending_placement_run_error);
         // An accepted submit is complete even if the closing step failed. Keep
         // recording the provider outcome, but recover only runs without a submit.
         let run_errored = run_state == Some(LlmRunnerLineageRunState::Error);
+        let spend_check = run_errored && recorded_provider_error.is_some_and(spend_check_run_error);
+        if spend_check && !has_submitted_reply && attempt.state == LlmAttemptState::Sent {
+            record_interrupted_end();
+            self.settle_consult_spend_check(ports.as_ref(), attempt, now);
+            return Handled;
+        }
         // A withdrawn model catalog says nothing about the account or the model.
         let catalog_withdrawn = self.observes_catalog_code(
             provider_error
@@ -1551,7 +1563,7 @@ impl CampaignService {
                 catalog_hold::CatalogStop::Other => {}
             }
         }
-        let cooldown_signal = if catalog_withdrawn || spending_changed {
+        let cooldown_signal = if catalog_withdrawn || spending_changed || spend_check {
             None
         } else {
             self.capture_consult_cooldown_sources(

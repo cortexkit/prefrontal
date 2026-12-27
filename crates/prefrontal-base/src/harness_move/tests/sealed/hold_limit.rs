@@ -124,6 +124,27 @@ async fn a_turn_that_waits_for_the_person_gives_the_switch_up_at_once() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn spend_check_waits_through_the_move_hold_without_cancelling_the_turn() {
+    let rig = Rig::new();
+    rig.begin_hold(|_| Some(SealedFreeze::Paused("spend_check".into())));
+    let started = rig.registry.now();
+    rig.drive(ID, |_| {}).await;
+    assert!(rig.registry.now() - started >= 15 * 60_000);
+    assert!(!rig
+        .world
+        .state()
+        .calls
+        .iter()
+        .any(|call| call == "end_account_wait"));
+    rig.assert_given_up(
+        json!({"reason":"turn_paused", "runner_reason":"spend_check"}),
+        &format!("{} stays on OpenCode 2. Its turn waits because spending limits can't be checked right now, and a switch can only start when that turn has ended. It goes on by itself. Switch again when it has ended.", rig.fonso()),
+        &format!("{} stays on OpenCode 2. Its answer is paused, and a change can only begin after an answer. Stop that answer, then try again.", rig.fonso()),
+        "The switch to Claude Code was given up, because your turn waits because spending limits can't be checked right now. You're still on OpenCode 2, and nothing else has changed.",
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_cancel_that_never_works_keeps_the_account_pause_stop_text() {
     let rig = Rig::new();
     rig.begin_hold(|_| None);

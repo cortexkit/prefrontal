@@ -15,6 +15,14 @@ pub(super) const RESEAT_ATTEMPT: &str = "preStartSeatReseatAttempt";
 const REFUSAL: &str = "preStartSeatRefusal";
 const NOT_SENT: &str = "pinAdmissionRefused";
 
+fn spend_check_outage(attempt: &LlmAttemptRecord) -> bool {
+    attempt
+        .error_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        .is_some_and(|error| error["code"] == runner::refusal_rule::SPEND_CHECK_UNAVAILABLE)
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum PreStartSeatRefusal {
     /// A service was away for a moment. The same model is asked again after a wait.
@@ -199,12 +207,17 @@ pub(crate) fn ask_again_at<'a>(
         })
         .take_while(|attempt| asks_again(attempt))
         .count();
-    let wait = ASK_AGAIN_WAITS_MS.get(failures.checked_sub(1)?)?;
+    let index = failures.checked_sub(1)?;
+    let wait = if spend_check_outage(failed) {
+        ASK_AGAIN_WAITS_MS[index.min(ASK_AGAIN_WAITS_MS.len() - 1)]
+    } else {
+        *ASK_AGAIN_WAITS_MS.get(index)?
+    };
     Some(
         failed
             .settled_at
             .unwrap_or(failed.next_action_at)
-            .saturating_add(*wait),
+            .saturating_add(wait),
     )
 }
 
@@ -350,7 +363,11 @@ impl CampaignService {
     ) -> Result<bool, ManagerOpError> {
         let snapshot = preparation.snapshot;
         if let Some(at) = ask_again_at(attempts.iter().copied(), refused) {
-            self.prepare_same_model_review_reseat(ports.as_ref(), refused, Some(at))?;
+            if spend_check_outage(refused) {
+                self.repeat_spend_check_attempt(ports.as_ref(), &snapshot.consult, refused, at)?;
+            } else {
+                self.prepare_same_model_review_reseat(ports.as_ref(), refused, Some(at))?;
+            }
             return Ok(true);
         }
         // Count re-seats from the stored attempts. If routing refused the same
@@ -419,6 +436,32 @@ impl CampaignService {
         )
         .await?;
         Ok(true)
+    }
+
+    fn repeat_spend_check_attempt(
+        &self,
+        ports: &dyn CampaignPorts,
+        consult: &prefrontal_core::consult::ConsultRecord,
+        failed: &LlmAttemptRecord,
+        at: i64,
+    ) -> Result<(), ManagerOpError> {
+        let mut predecessor = failed.clone();
+        let mut context = repository_session::context(failed);
+        forget_send(&mut context);
+        context[ASK_AGAIN] =
+            json!({"attemptId": next_replacement_attempt_id(&failed.attempt_id), "dueAt": at});
+        predecessor.registry_context_json = Some(context.to_string());
+        self.create_same_strike_replacement(
+            ports,
+            consult,
+            &predecessor,
+            "{}",
+            now_ms(),
+            Some(at),
+        )?;
+        ports.rearm_recovery(RecoveryRearmSite::ConsultRoutingWait);
+        self.kick_consult(ports, failed.consult_id.clone());
+        Ok(())
     }
 
     /// `ask_again_at` is set when the refused send is only repeated after a wait.

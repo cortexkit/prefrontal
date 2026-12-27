@@ -148,6 +148,11 @@ async fn a_wait_whose_end_is_known_never_reaches_the_owner() {
             "pause_reason":"spend_limit","awaits":{"party":"runner","reason":"spend_limit",
             "since_ms":at(0)}}),
         ),
+        (
+            "spend_check, which the runner resumes without a notice",
+            json!({"state":"paused", "reason":"spend_check",
+                "awaits":{"party":"runner", "reason":"spend_check", "since_ms":at(0)}}),
+        ),
     ] {
         let rt = owned_runner_stall_fixture("bg_known_end");
         let mut body = body;
@@ -160,6 +165,110 @@ async fn a_wait_whose_end_is_known_never_reaches_the_owner() {
 
 /// Without a held call the hour counts from the first pass that saw the wait:
 /// the owner scan reads a quiet worker's status after 15 minutes.
+#[tokio::test]
+async fn spend_check_is_a_worker_pause_until_the_same_run_resumes() {
+    use prefrontal_core::manager::ManagerTaskStore;
+    let id = "bg_spend_check_run_state";
+    let rt = owned_runner_stall_fixture(id);
+    let task = rt.store.get_task(id).unwrap().unwrap();
+    let paused = status(
+        json!({"state":"paused", "run_id":RUN, "pause_reason":"spend_check",
+        "awaits":{"party":"runner", "reason":"spend_check", "since_ms":at(1)}}),
+        true,
+    );
+    rt.remember_broca_status(&task, &paused, at(2));
+    let read = || {
+        prefrontal_base::work_run_state::for_task_id(&rt.store, id, None, at(3))
+            .unwrap()
+            .unwrap()
+            .0
+            .unwrap()
+    };
+    let pause = read();
+    assert_eq!(pause.state, "paused");
+    assert_eq!(pause.waiting_on.as_deref(), Some("spend_check"));
+    assert_eq!(pause.since_ms, at(1));
+    let task = rt.store.get_task(id).unwrap().unwrap();
+    rt.remember_broca_status(
+        &task,
+        &status(json!({"state":"active", "run_id":RUN}), true),
+        at(3),
+    );
+    assert_eq!(read().state, "running");
+    assert!(read().waiting_on.is_none());
+}
+
+#[tokio::test]
+async fn spend_check_recovery_of_a_delivered_worker_run_schedules_a_neutral_continuation() {
+    use prefrontal_base::task_lifecycle::broca_resume::{
+        broca_interrupt_resume_state, BrocaResumeCause,
+    };
+    use prefrontal_core::manager::{ManagerTaskStore, TaskStateUpdate};
+    let id = "bg_spend_check_ended";
+    let rt = owned_runner_stall_fixture(id);
+    let task = rt.store.get_task(id).unwrap().unwrap();
+    let session = task.session_id.as_deref().unwrap();
+    let mut resume = broca_interrupt_resume_state(task.progress_json.as_deref());
+    resume.record_resume(
+        "earlier-run".into(),
+        BrocaResumeCause {
+            kind: "spend_check_unavailable".into(),
+            evidence: "spend_check_unavailable".into(),
+            provider: None,
+            provider_health: None,
+            interruption_reason: None,
+        },
+        at(0),
+    );
+    let mut progress = task
+        .progress_json
+        .as_deref()
+        .map(serde_json::from_str::<Value>)
+        .transpose()
+        .unwrap()
+        .unwrap_or_else(|| json!({}));
+    progress["brocaInterruptResume"] = resume.to_value();
+    rt.store
+        .update_task_state(
+            id,
+            &TaskStateUpdate {
+                progress_json: Some(progress.to_string()),
+                ..Default::default()
+            },
+            task.row_version,
+            at(0),
+        )
+        .unwrap();
+    let terminal = status(
+        json!({"state":"error", "run_id":RUN,
+        "error":{"provider_code":"spend_check_unavailable"}, "usage":{"steps":1}}),
+        true,
+    );
+    let now = at(1);
+    for when in [now, now + 1_000] {
+        let task = rt.store.get_task(id).unwrap().unwrap();
+        assert!(
+            rt.work
+                .handle_broca_terminal_status_inner(
+                    rt.work_context().ports,
+                    &task,
+                    session,
+                    "broca",
+                    &terminal,
+                    when
+                )
+                .await
+        );
+    }
+    let task = rt.store.get_task(id).unwrap().unwrap();
+    assert_eq!(task.task_state.as_deref(), Some("running"));
+    let state = broca_interrupt_resume_state(task.progress_json.as_deref());
+    assert_eq!(state.count, 0);
+    let retry = state.admission_retry.unwrap();
+    assert_eq!(retry.run_id, RUN);
+    assert_eq!(retry.retry_at, now + 2_000);
+}
+
 #[tokio::test]
 async fn a_wait_without_a_call_or_an_end_is_told_an_hour_after_it_was_seen() {
     let rt = owned_runner_stall_fixture("bg_open_wait_restart");

@@ -230,6 +230,23 @@ async fn review_seat_refusal_between_two_gaps_counts_and_starts_the_waits_again(
 }
 
 #[tokio::test]
+async fn spend_check_review_seat_restarts_in_a_fresh_chat_without_using_a_try() {
+    let (rt, recorder, first) = pre_start_seat_fixture("ct-review-spend-check", true);
+    let at = now_ms() + 600_000;
+    end_run_in_error(&rt, &first, json!({"provider_code":"spend_check_unavailable"}), 1, at).await;
+    let next = pre_start_fresh_seat(&rt, &first).await;
+    assert_ne!(next.session_id, first.session_id);
+    assert_ne!(next.send_id, first.send_id);
+    assert_eq!(next.attempt_n, first.attempt_n);
+    assert_eq!(next.subject_key, first.subject_key);
+    assert_eq!(next.next_action_at, at + ASK_AGAIN_WAITS[0]);
+    let payload: Value = serde_json::from_str(&rt.store.get_llm_attempt_payload(&next.attempt_id).unwrap().unwrap()).unwrap();
+    assert_eq!(payload["model"]["provider"], "test-provider");
+    assert_eq!(payload["model"]["model"], "one");
+    assert!(recorder.pin_select_calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn review_seat_run_that_worked_is_not_asked_again() {
     let (rt, _, first) = pre_start_seat_fixture("ct-review-gap-after-step", true);
     end_run_in_error(&rt, &first, routing_gap(), 1, now_ms()).await;

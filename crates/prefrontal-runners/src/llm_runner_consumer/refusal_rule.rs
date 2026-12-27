@@ -20,6 +20,14 @@ use serde_json::Value;
 use subc_protocol::ErrorBody;
 
 pub const SPENDING_PLACEMENT_CHANGED: &str = "spending_placement_changed";
+pub const SPEND_CHECK_UNAVAILABLE: &str = "spend_check_unavailable";
+
+pub fn spend_check_run_error(error: &Value) -> bool {
+    error["provider_code"]
+        .as_str()
+        .or_else(|| error["code"].as_str())
+        == Some(SPEND_CHECK_UNAVAILABLE)
+}
 
 pub fn spending_placement_send_refusal(code: &str, detail: Option<&Value>) -> bool {
     code == "account_selection_final"
@@ -183,6 +191,7 @@ pub(crate) fn usage_has_run_steps(usage: Option<&Value>) -> bool {
 const TRANSITIONAL_RETRYABLE: &[&str] = &[
     // Account routing gave Broca no decision in time, so nothing was written.
     "routing_unavailable",
+    SPEND_CHECK_UNAVAILABLE,
 ];
 
 /// Whether the runner's refusal `code` means waiting for a provider account: the same send
@@ -306,6 +315,7 @@ mod tests {
             "account_limit_exhausted",
             "concurrency_full",
             "routing_unavailable",
+            SPEND_CHECK_UNAVAILABLE,
         ] {
             assert!(retryable_refusal_code(code), "{code}");
         }
@@ -324,5 +334,6 @@ mod tests {
         ] {
             assert!(!retryable_refusal_code(code), "{code}");
         }
+        assert!(!wait_refusal_code(SPEND_CHECK_UNAVAILABLE));
     }
 }

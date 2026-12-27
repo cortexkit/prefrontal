@@ -30,6 +30,7 @@ fn task_line(facts: &Value) -> Option<String> {
         prefrontal_core_store::sidekick_progress::describe_sidekick_sessions(&facts["sessions"]);
     let reroutes = facts["provider_retry_reroutes"].as_array();
     let runner_send_wait = facts["runner_send_wait"].as_str();
+    let spend_check_wait = facts["spend_check_wait"].as_str();
     let model_slot_wait = model_slot_wait(&facts["model_slot_wait"]);
     if running
         && steps.is_none()
@@ -38,6 +39,7 @@ fn task_line(facts: &Value) -> Option<String> {
         && sessions.is_empty()
         && reroutes.is_none_or(Vec::is_empty)
         && runner_send_wait.is_none()
+        && spend_check_wait.is_none()
         && model_slot_wait.is_none()
     {
         return None;
@@ -60,6 +62,9 @@ fn task_line(facts: &Value) -> Option<String> {
         parts.push(format!("no output for {}", duration(silent)));
     }
     if let Some(wait) = runner_send_wait {
+        parts.push(wait.to_owned());
+    }
+    if let Some(wait) = spend_check_wait {
         parts.push(wait.to_owned());
     }
     if let Some(wait) = model_slot_wait {

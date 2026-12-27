@@ -709,24 +709,10 @@ pub enum LlmRunnerCancelOrigin {
 mod pause;
 use cortexkit_role_budget::SpendLimitReached;
 use pause::decode_spend_limit;
-pub use pause::{wire_pause_reason, LlmRunnerPauseReason, SPEND_LIMIT_PAUSE_LABEL};
-
-/// How one Broca run ended (or why it is paused), with the details the bare lineage state
-/// cannot carry. Renderers use this to name the tool calls a person has to check after an
-/// interrupted run, and to tell "we stopped it" from "another caller stopped it".
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LlmRunnerRunOutcome {
-    pub run_id: Option<String>,
-    pub state: LlmRunnerLineageRunState,
-    /// Set for a cancelled run, and for an interrupted run while this process was cancelling it.
-    pub cancel_origin: Option<LlmRunnerCancelOrigin>,
-    /// Broca's `indeterminate_tool_calls`, verbatim: the tool calls whose side effects may
-    /// have happened without a durable result. `None` when Broca sent none; an empty list is
-    /// Broca's proof that no call was in doubt.
-    pub indeterminate_tool_calls: Option<Vec<String>>,
-    pub pause_reason: Option<LlmRunnerPauseReason>,
-    pub spend_limit: Option<SpendLimitReached>,
-}
+pub use pause::{
+    wire_pause_reason, LlmRunnerPauseReason, LlmRunnerRunOutcome, SPEND_CHECK,
+    SPEND_CHECK_PAUSE_LABEL, SPEND_LIMIT_PAUSE_LABEL,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LlmRunnerStreamCursor {

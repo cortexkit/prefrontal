@@ -55,6 +55,7 @@ pub fn counts_as_failure(state: &str, error: Option<&Value>) -> bool {
         // an interruption, while a head read still names the error.
         "error" => !error.is_some_and(|error| {
             crate::llm_runner_consumer::refusal_rule::spending_placement_run_error(error)
+                || crate::llm_runner_consumer::refusal_rule::spend_check_run_error(error)
                 || crate::llm_runner_consumer::provider_message::is_scope_end(error)
                 || error["provider_code"]
                     .as_str()
@@ -62,6 +63,14 @@ pub fn counts_as_failure(state: &str, error: Option<&Value>) -> bool {
         }),
         _ => false,
     }
+}
+
+#[test]
+fn spend_check_does_not_count_as_a_failed_fonso_turn() {
+    let outage = serde_json::json!({"provider_code":"spend_check_unavailable"});
+    let unknown = serde_json::json!({"provider_code":"some_other_error"});
+    assert!(!counts_as_failure("error", Some(&outage)));
+    assert!(counts_as_failure("error", Some(&unknown)));
 }
 
 pub fn turn_failure_details<'a>(

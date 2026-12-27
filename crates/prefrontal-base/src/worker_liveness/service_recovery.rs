@@ -2019,7 +2019,7 @@ impl WorkService {
         matches!(task.task_state.as_deref(), Some("running" | "starting"))
             && state.plan.is_some()
             && runner_wait.is_none_or(|wait| wait.wait.is_none())
-            && crate::llm_runner_consumer::refused_send::first_send_vault_retry_at(task).is_none()
+            && crate::llm_runner_consumer::refused_send::first_send_outage_retry(task).is_none()
             && crate::llm_runner_consumer::refused_send::waiting_account(task, None).is_none()
             && crate::llm_runner_consumer::mason_plan_wake_refusal(task, None).is_some()
             // A launch may wait minutes for its checkout and its place before it sends.

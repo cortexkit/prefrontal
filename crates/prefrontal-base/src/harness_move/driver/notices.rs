@@ -68,6 +68,11 @@ fn pause_texts(code: &str) -> PauseTexts {
             "waits for the person's answer about a spend limit",
             "Answer it or stop the turn, then switch again.",
         ),
+        super::hold::SPEND_CHECK => (
+            "waits because spending limits can't be checked right now",
+            "waits because spending limits can't be checked right now",
+            "It goes on by itself. Switch again when it has ended.",
+        ),
         "auth_required" | "account_changed" => (
             "waits until you sign in to its model account again",
             "waits until the person signs in to your model account again",

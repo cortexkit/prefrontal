@@ -72,6 +72,18 @@ pub fn for_task(
         .as_deref()
         .and_then(|raw| serde_json::from_str(raw).ok())
         .unwrap_or_default();
+    if let Some(pause) = crate::runner_outage::spend_check_for_task(task)
+        .filter(|pause| state.active_run_id.as_deref() == Some(pause.run_id.as_str()))
+    {
+        return Ok((
+            Some(RunState {
+                state: "paused",
+                since_ms: pause.since_ms,
+                waiting_on: Some(crate::llm_runner_consumer::SPEND_CHECK.into()),
+            }),
+            total,
+        ));
+    }
     let (waiting_on, resumed_at) = store
         .task_work_wait(&task.background_task_id)
         .map_err(error)?;

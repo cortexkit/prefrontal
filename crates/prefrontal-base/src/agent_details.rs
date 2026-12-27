@@ -374,6 +374,10 @@ fn work_entry(
         }
         None => (None, None),
     };
+    let spend_check = run_state
+        .as_ref()
+        .and_then(|state| state.waiting_on.as_deref())
+        == Some(crate::llm_runner_consumer::SPEND_CHECK);
     let prompt = row.prompt.filter(|prompt| !prompt.trim().is_empty());
     // The stored model id can itself contain slashes, so the variant stays a
     // separate field instead of a third path segment.
@@ -409,6 +413,9 @@ fn work_entry(
                 spend_limit
                     .as_ref()
                     .map(|_| crate::llm_runner_consumer::SPEND_LIMIT_PAUSE_LABEL.to_owned())
+            })
+            .or_else(|| {
+                spend_check.then(|| crate::llm_runner_consumer::SPEND_CHECK_PAUSE_LABEL.to_owned())
             }),
         spend_limit: spend_limit.and_then(|pause| pause.detail),
         score: row.score,

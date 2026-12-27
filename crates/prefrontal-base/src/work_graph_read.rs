@@ -215,7 +215,14 @@ pub fn build_from(
             if let Some((activity, total)) =
                 crate::work_run_state::for_task_id(store, id, node.paused_at_ms, now)?
             {
-                node.run_state = activity;
+                node.run_state = activity.map(|mut state| {
+                    // This graph's waitingOn vocabulary predates runner spending checks.
+                    if state.waiting_on.as_deref() == Some(crate::llm_runner_consumer::SPEND_CHECK)
+                    {
+                        state.waiting_on = None;
+                    }
+                    state
+                });
                 node.paused_total_ms = Some(total);
             }
         }
@@ -2083,6 +2090,34 @@ mod tests {
         let (_, resumed_version, resumed_token) = look(json!({"tick": 4}));
         assert_eq!(resumed_version, version);
         assert_eq!(resumed_token, token);
+    }
+
+    #[test]
+    fn spend_check_moves_the_graph_token_without_adding_a_waiting_on_value() {
+        let (dir, store) = store();
+        fx::seed_campaign(&store).unwrap();
+        prefrontal_core_store::agent_details_fixtures::seed_run_state(
+            &store,
+            "bg_wg_s2b",
+            "running",
+            fx::T + 20_000,
+        )
+        .unwrap();
+        let token = store.work_graph_input(fx::CAMPAIGN).unwrap().token;
+        let conn = rusqlite::Connection::open(dir.path().join("store.db")).unwrap();
+        let pause = json!({"spend_check_pause": {"session_id":"session-bg_wg_s2b",
+            "run_id":"activity-live", "since_ms":fx::T + 30_000}});
+        conn.execute(
+            "UPDATE manager_task SET progress_json=?1 WHERE background_task_id='bg_wg_s2b'",
+            [pause.to_string()],
+        )
+        .unwrap();
+        let fresh = build_at(&store, json!({"id":fx::CAMPAIGN}), fx::T + 100_000).unwrap();
+        assert_eq!(
+            node(&fresh, "execution:x_wg_s2b")["runState"],
+            json!({"state":"paused", "sinceMs":fx::T + 30_000})
+        );
+        assert_ne!(store.work_graph_input(fx::CAMPAIGN).unwrap().token, token);
     }
 
     #[test]

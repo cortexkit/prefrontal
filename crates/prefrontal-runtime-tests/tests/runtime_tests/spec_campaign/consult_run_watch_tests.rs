@@ -28,10 +28,10 @@ struct WatchFixture {
 
 impl WatchFixture {
     fn new(id: &str) -> Self {
-        Self::with_spend_pause(id, false)
+        Self::with_spend_pause(id, None)
     }
 
-    fn with_spend_pause(id: &str, spend_paused: bool) -> Self {
+    fn with_spend_pause(id: &str, pause: Option<&'static str>) -> Self {
         let rt = runtime();
         // Drive only attempts that the store reports due, at the injected clock,
         // rather than running the background kick loop on the real wall clock.
@@ -73,8 +73,11 @@ impl WatchFixture {
                             status_calls.fetch_add(1, Ordering::SeqCst);
                             if completed.load(Ordering::SeqCst) {
                                 Ok(json!({"state":"completed"}))
-                            } else if spend_paused {
-                                Ok(json!({"state":"paused", "pause_reason":"spend_limit"}))
+                            } else if pause == Some("spend_check") {
+                                Ok(json!({"state":"paused", "reason":"spend_check",
+                                    "awaits":{"party":"runner", "reason":"spend_check", "since_ms":123}}))
+                            } else if let Some(pause) = pause {
+                                Ok(json!({"state":"paused", "pause_reason":pause}))
                             } else {
                                 Ok(json!({"state":"active"}))
                             }
@@ -161,7 +164,16 @@ async fn tick(secs: u64) {
 
 #[tokio::test(start_paused = true)]
 async fn consult_run_watch_wakes_a_runner_wait_on_end_before_the_backstop() {
-    let f = WatchFixture::with_spend_pause("ct-watch-spend-pause", true);
+    consult_run_watch_spending_pause("ct-watch-spend-pause", "spend_limit").await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn spend_check_keeps_the_consult_seat_on_its_paused_run_until_it_resumes() {
+    consult_run_watch_spending_pause("ct-watch-spend-check", "spend_check").await;
+}
+
+async fn consult_run_watch_spending_pause(id: &str, reason: &'static str) {
+    let f = WatchFixture::with_spend_pause(id, Some(reason));
     f.drive_due().await;
     assert_eq!(f.status_calls(), 1);
     assert_eq!(f.row().state, LlmAttemptState::Sent);

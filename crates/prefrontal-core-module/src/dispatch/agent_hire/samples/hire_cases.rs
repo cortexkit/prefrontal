@@ -140,6 +140,54 @@ fn assert_reply(value: &Value, state: &str, code: &str, step: &str) {
     }
 }
 
+#[tokio::test]
+async fn spend_check_hire_keeps_the_pending_note_then_renews_only_its_expired_send_id() {
+    let f = Fixture::new();
+    let route = paired_desktop();
+    let mut params = params("hire-spend-check", json!({"project_id":PROJECT}));
+    params["start_folder"] = json!(f.root.join("project"));
+    let attempt = |runner| {
+        let f = &f;
+        let route = &route;
+        let params = params.clone();
+        async move { capture(f, &mut Samples::new(), "spend-check", route, params, runner).await }
+    };
+    let pending = attempt(RunnerReply::NoteWaitsForSpendCheck).await;
+    assert_reply(&pending, "failed", "note_failed", "e");
+    let head = pending["agent_id"].as_str().unwrap();
+    let binding = f.store().runner_head_binding(head).unwrap().unwrap();
+    let initial = "hire-note:hire-spend-check";
+    let saved = f
+        .store()
+        .replay_typed_runner_head_first_send(&binding, initial)
+        .unwrap()
+        .unwrap();
+
+    let expired = attempt(RunnerReply::NoteSpendCheckExpired).await;
+    assert_reply(&expired, "failed", "note_failed", "e");
+    let renewed = f
+        .store()
+        .typed_runner_head_first_send(&binding)
+        .unwrap()
+        .unwrap()
+        .send_id
+        .unwrap();
+    assert_ne!(renewed, initial);
+    let mut expected = saved;
+    expected["send_id"] = json!(renewed);
+    assert_eq!(
+        f.store()
+            .replay_typed_runner_head_first_send(&binding, &renewed)
+            .unwrap()
+            .unwrap(),
+        expected
+    );
+
+    let finished = attempt(RunnerReply::Accept).await;
+    assert_eq!(finished["agent_id"], head);
+    assert_eq!(finished["state"], "started");
+}
+
 pub(super) struct Hired {
     pub head: String,
     pub hiree: String,

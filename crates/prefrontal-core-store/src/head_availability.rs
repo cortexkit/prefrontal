@@ -158,7 +158,7 @@ fn account_spans(
          UNION ALL
          SELECT json_extract(observation_json,'$.paused_run.since_ms'),?2
          FROM runner_head_observation WHERE agent_id=?1
-            AND (json_extract(observation_json,'$.paused_run.reason')='account_limit'
+             AND (json_extract(observation_json,'$.paused_run.reason') IN ('account_limit','spend_check')
                  OR json_type(observation_json,'$.paused_run.waiting_send')='text')
          UNION ALL
          SELECT json_extract(span.value,'$[0]'), json_extract(span.value,'$[1]')

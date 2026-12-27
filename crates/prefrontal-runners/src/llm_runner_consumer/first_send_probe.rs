@@ -331,7 +331,7 @@ impl LlmRunnerEffectExecutor {
         {
             return Ok(true);
         }
-        if reply.vault_expired_run().is_none() {
+        if reply.vault_expired_run().is_none() && !reply.spend_check_not_delivered() {
             return Ok(false);
         }
         let initial = format!("initial-prompt-{}", task.background_task_id);
@@ -814,7 +814,7 @@ impl LlmRunnerEffectExecutor {
 }
 
 fn describe_runner_wait(wait: &RunnerSendWait, now: i64) -> String {
-    if now >= wait.expires_at_ms() {
+    if !wait.is_spend_check() && now >= wait.expires_at_ms() {
         wait.not_started()
     } else {
         wait.progress()
@@ -823,7 +823,7 @@ fn describe_runner_wait(wait: &RunnerSendWait, now: i64) -> String {
 
 fn waiting_on_runner(state: &LlmRunnerRunState, now: i64) -> Option<FirstSendProbeOutcome> {
     let wait = state.first_send_runner_wait()?.wait.as_ref()?;
-    Some(if now >= wait.expires_at_ms() {
+    Some(if !wait.is_spend_check() && now >= wait.expires_at_ms() {
         FirstSendProbeOutcome::RunnerUnavailable
     } else {
         FirstSendProbeOutcome::Waiting

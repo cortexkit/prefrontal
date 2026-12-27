@@ -1,7 +1,8 @@
 use super::*;
 use crate::llm_runner_consumer::{
-    refusal_rule::vault_admission_error, refused_send::read_slot_prompt, LlmRunnerLineageRunState,
-    LlmRunnerStatusSnapshot, LlmRunnerSubscriptionEvent,
+    refusal_rule::{spend_check_run_error, vault_admission_error},
+    refused_send::read_slot_prompt,
+    LlmRunnerLineageRunState, LlmRunnerStatusSnapshot, LlmRunnerSubscriptionEvent,
 };
 
 impl WorkService {
@@ -12,10 +13,15 @@ impl WorkService {
     ) -> bool {
         if status.state != Some(LlmRunnerLineageRunState::Error)
             || status.step.is_some()
-            || !status
-                .error
-                .as_ref()
-                .is_some_and(|error| vault_admission_error(error, status.usage.as_ref()))
+            || !status.error.as_ref().is_some_and(|error| {
+                vault_admission_error(error, status.usage.as_ref())
+                    || (spend_check_run_error(error)
+                        && status
+                            .usage
+                            .as_ref()
+                            .and_then(|usage| usage["steps"].as_u64())
+                            == Some(0))
+            })
         {
             return false;
         }
@@ -106,7 +112,15 @@ impl WorkService {
         let Some(error) = result.error.as_ref().filter(|error| error.is_object()) else {
             return true;
         };
-        if vault_admission_error(error, result.usage.as_ref()) && result.finish_member.is_none() {
+        if (vault_admission_error(error, result.usage.as_ref())
+            || (spend_check_run_error(error)
+                && result
+                    .usage
+                    .as_ref()
+                    .and_then(|usage| usage["steps"].as_u64())
+                    == Some(0)))
+            && result.finish_member.is_none()
+        {
             self.follow_after_vault_error(session).await;
             return true;
         }

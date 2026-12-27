@@ -317,7 +317,15 @@ impl WorkService {
                     let spend_limit_was_shown = execution.remove("spendLimit").is_some()
                         || crate::task_lifecycle::runner_wait::spend_limit_for_task(&task)
                             .is_some();
-                    if let Some(label) = snapshot.limit_pause_label() {
+                    if snapshot.is_spend_check_pause() {
+                        execution.insert(
+                            "runnerWait".into(),
+                            json!(crate::llm_runner_consumer::SPEND_CHECK_PAUSE_LABEL),
+                        );
+                        execution.remove("idleStatus");
+                        execution.remove("ownedStall");
+                        execution.remove("stallWatch");
+                    } else if let Some(label) = snapshot.limit_pause_label() {
                         execution.insert("runnerWait".into(), json!(label));
                         if snapshot.is_spend_limit_pause() {
                             if let Some(detail) = snapshot.spend_limit.as_ref() {
@@ -332,7 +340,11 @@ impl WorkService {
                                 json!(snapshot.resume_not_before_ms),
                             );
                         }
-                    } else if account_limit_was_shown || spend_limit_was_shown {
+                    } else if account_limit_was_shown
+                        || spend_limit_was_shown
+                        || execution.get("runnerWait").and_then(Value::as_str)
+                            == Some(crate::llm_runner_consumer::SPEND_CHECK_PAUSE_LABEL)
+                    {
                         execution.remove("runnerWait");
                         if execution.get("pausedStatus").and_then(Value::as_str)
                             == Some(crate::llm_runner_consumer::SPEND_LIMIT_PAUSE_LABEL)
@@ -1595,17 +1607,25 @@ impl WorkService {
             if let Some(task) = task.as_ref() {
                 if crate::llm_runner_consumer::first_send_probe::first_send_unconfirmed(task) {
                     execution["firstSendPending"] = json!(true);
-                    if let Some(at) =
-                        crate::llm_runner_consumer::refused_send::first_send_vault_retry_at(task)
+                    if let Some((at, code)) =
+                        crate::llm_runner_consumer::refused_send::first_send_outage_retry(task)
                     {
                         let at = crate::clock::iso(at);
-                        execution["firstSendNotice"] = json!(format!("the Credential Vault didn't answer in time, so the worker hasn't started yet; Prefrontal sends the brief again at {at}"));
+                        execution["firstSendNotice"] = json!(if code
+                            == crate::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE
+                        {
+                            format!("spending limits can't be checked right now, so the worker hasn't started yet; Prefrontal sends the brief again at {at}")
+                        } else {
+                            format!("the Credential Vault didn't answer in time, so the worker hasn't started yet; Prefrontal sends the brief again at {at}")
+                        });
                     } else if let Some(wait) = parse_llm_runner_run_state(task)
                         .first_send_runner_wait()
                         .and_then(|state| state.wait.as_ref())
                         .filter(|wait| !wait.is_sleep())
                     {
-                        execution["firstSendNotice"] = json!(if now_ms() < wait.expires_at_ms() {
+                        execution["firstSendNotice"] = json!(if wait.is_spend_check()
+                            || now_ms() < wait.expires_at_ms()
+                        {
                             wait.progress()
                         } else {
                             wait.not_started()

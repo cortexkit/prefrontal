@@ -1505,6 +1505,11 @@
       "about": "The place that the skill comes from can't be read right now."
     },
     {
+      "code": "spending_not_checked",
+      "group": "connection",
+      "about": "CortexKit can't check the person's spending limits right now, so nothing was started."
+    },
+    {
       "code": "starts_failed",
       "group": "defect",
       "about": "Several starts in a row failed, so it only reads. A newer version is needed; a restart alone doesn't help."

@@ -126,7 +126,9 @@ async fn admitted_send<B: LaneBackend + ?Sized>(
             }
             pass => drop(pass),
         }
-        if plan.admission_switch(backend, route, &error).await {
+        if error.code != crate::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE
+            && plan.admission_switch(backend, route, &error).await
+        {
             return Err(error);
         }
         let pause = plan.admission_pause(&transient);
@@ -323,6 +325,9 @@ fn review_reply_opening(text: &str) -> String {
 
 /// Record one failed attempt in the task's report.
 fn record_failure(report: &mut TaskReport, slot: Slot, route: String, error: &super::StageError) {
+    if error.code == crate::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE {
+        return;
+    }
     if report.catalog_refusal.is_none() {
         report.catalog_refusal = error.catalog_role_refusal();
     }
@@ -1585,6 +1590,10 @@ async fn model_failed<B: LaneBackend + ?Sized>(
     session: &mut dyn super::LaneSession,
     error: super::StageError,
 ) -> Result<(), super::StageError> {
+    if error.code == crate::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE {
+        in_flight.settle(RouteSettlement::NotReached(error.clone()));
+        return Err(error);
+    }
     if let Some(replacement) = session.take_silent_run_route() {
         plan.record_attempt_failure(&error);
         in_flight.settle(RouteSettlement::ModelFailed(error));

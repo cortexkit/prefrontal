@@ -19,6 +19,8 @@ pub const BROCA_FLEET_INTERRUPTION_KEY: &str = "brocaFleetInterruption";
 pub const BROCA_FLEET_INTERRUPTION_KIND: &str = "fleet_interruption";
 pub const BROCA_PREVIOUS_PROCESS_ENDED_KIND: &str = "previous_process_ended_unsealed";
 pub const BROCA_ADMISSION_REFUSAL_KIND: &str = "account_selection_refused";
+pub const SPEND_CHECK_RESUME_KIND: &str =
+    crate::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE;
 pub const BROCA_FLEET_INTERRUPTION_EVIDENCE: &str =
     "fleet-wide interruption without a reported reason";
 pub const BROCA_REPEAT_WINDOW_MS: i64 = 30 * 60_000;
@@ -108,6 +110,29 @@ impl BrocaInterruptResume {
             .retain(|at| now.saturating_sub(*at) < BROCA_OUTAGE_WINDOW_MS);
     }
 
+    pub fn spend_check_retry_at(&self, now: i64) -> i64 {
+        let recent = self
+            .resumes
+            .iter()
+            .rev()
+            .take_while(|record| {
+                record.cause.kind == SPEND_CHECK_RESUME_KIND
+                    && now.saturating_sub(record.at) < BROCA_OUTAGE_WINDOW_MS
+            })
+            .count();
+        let delay = 1_000_i64 << recent.min(8);
+        let slot = if self.outage_resume_at.len() >= BROCA_OUTAGE_RESUME_MAX {
+            self.outage_resume_at
+                .first()
+                .copied()
+                .unwrap_or(now)
+                .saturating_add(BROCA_OUTAGE_WINDOW_MS)
+        } else {
+            now
+        };
+        now.saturating_add(delay).max(slot)
+    }
+
     pub fn record_resume(&mut self, run: String, cause: BrocaResumeCause, now: i64) {
         self.pending_resume = None;
         self.admission_retry = None;
@@ -146,6 +171,7 @@ impl BrocaInterruptResume {
                 | BROCA_FLEET_INTERRUPTION_KIND
                 | BROCA_PREVIOUS_PROCESS_ENDED_KIND
                 | BROCA_ADMISSION_REFUSAL_KIND
+                | SPEND_CHECK_RESUME_KIND
         ) {
             return None;
         }
@@ -162,6 +188,7 @@ impl BrocaInterruptResume {
                         | BROCA_FLEET_INTERRUPTION_KIND
                         | BROCA_PREVIOUS_PROCESS_ENDED_KIND
                         | BROCA_ADMISSION_REFUSAL_KIND
+                        | SPEND_CHECK_RESUME_KIND
                 ) && record.at <= now
                     && now - record.at < BROCA_REPEAT_WINDOW_MS
             })

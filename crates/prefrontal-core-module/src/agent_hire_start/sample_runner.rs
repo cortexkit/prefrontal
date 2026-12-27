@@ -20,6 +20,8 @@ pub enum RunnerReply {
     RefuseSend,
     /// A module doesn't answer the runner when the first message goes out.
     NoteWaitsForModule,
+    NoteWaitsForSpendCheck,
+    NoteSpendCheckExpired,
     Busy,
     /// A module that the persona needs doesn't say what it checks.
     CapabilityUnserved,
@@ -388,6 +390,13 @@ impl RunnerHeadPort for Port {
                 );
                 late.detail = Some(json!({"provider": "team-rules"}));
                 Err(late)
+            }
+            OP_SESSION_SEND if self.reply == RunnerReply::NoteWaitsForSpendCheck => {
+                Ok(json!({"state":"pending", "send_awaits":{
+                    "party":"runner", "reason":"spend_check", "since_ms":123, "deadline_ms":60_123}}))
+            }
+            OP_SESSION_SEND if self.reply == RunnerReply::NoteSpendCheckExpired => {
+                Ok(json!({"state":"not_delivered", "reason":"spend_check_unavailable"}))
             }
             OP_SESSION_SEND => Ok(json!({"state":"active", "run_id":"run-hire-note"})),
             _ => panic!("unexpected runner operation {method}"),

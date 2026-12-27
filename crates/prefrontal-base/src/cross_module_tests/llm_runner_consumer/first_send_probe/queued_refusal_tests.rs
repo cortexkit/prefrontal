@@ -6,6 +6,15 @@ use serde_json::json;
 
 #[tokio::test]
 async fn vault_wait_first_prompt_keeps_the_plan_and_pauses_both_retry_cycles() {
+    first_prompt_keeps_its_plan(false).await;
+}
+
+#[tokio::test]
+async fn spend_check_first_prompt_keeps_the_plan_and_retries_with_a_new_send() {
+    first_prompt_keeps_its_plan(true).await;
+}
+
+async fn first_prompt_keeps_its_plan(spend_check: bool) {
     use crate::llm_runner_consumer::send_terminal_0853_tests::vault_wait_v1_tests as vault;
     use prefrontal_core::effects::RecordIntentInput;
     use test_broca::{Answer, FirstSendBroca};
@@ -16,7 +25,13 @@ async fn vault_wait_first_prompt_keeps_the_plan_and_pauses_both_retry_cycles() {
     let effect = "initial-prompt-bg_scope_refusal";
     let mut task = store.get_task(id).unwrap().unwrap();
     task.agent = Some("mason".into());
-    let [pending, status] = vault::pending();
+    let wait = |mut answer: serde_json::Value| {
+        if spend_check {
+            answer["send_awaits"]["reason"] = json!("spend_check");
+        }
+        answer
+    };
+    let [pending, status] = vault::pending().map(wait);
     let since = pending["send_awaits"]["since_ms"].as_i64().unwrap();
     let deadline = pending["send_awaits"]["deadline_ms"].as_i64().unwrap();
     task.started_at = Some(since - 10_000);
@@ -39,7 +54,10 @@ async fn vault_wait_first_prompt_keeps_the_plan_and_pauses_both_retry_cycles() {
             since,
         )
         .unwrap();
-    let [_, terminal] = vault::not_delivered();
+    let [_, mut terminal] = vault::not_delivered();
+    if spend_check {
+        terminal["reason"] = json!("spend_check_unavailable");
+    }
     let broca = FirstSendBroca::new(
         [],
         [Answer::Reply(status), Answer::Reply(terminal.clone())],
@@ -139,7 +157,10 @@ async fn vault_wait_first_prompt_keeps_the_plan_and_pauses_both_retry_cycles() {
     // The same facts may be read again before or after a restart.
     let mut state: LlmRunnerRunState =
         serde_json::from_str(task.substrate_run_json.as_ref().unwrap()).unwrap();
-    let run = vault::run_error();
+    let mut run = vault::run_error();
+    if spend_check {
+        run["error"] = json!({"provider_code":"spend_check_unavailable"});
+    }
     assert_eq!(
         executor
             .hold_ordered_admission(
@@ -159,7 +180,7 @@ async fn vault_wait_first_prompt_keeps_the_plan_and_pauses_both_retry_cycles() {
     assert_eq!(state.plan.as_ref().unwrap().send_id, kept.recorded.send_id);
     assert_eq!(state.first_send_runner_wait().unwrap().paused_ms, 301_000);
 
-    let mut pending = vault::pending()[0].clone();
+    let mut pending = wait(vault::pending()[0].clone());
     pending["send_awaits"]["since_ms"] = json!(kept.retry_at);
     pending["send_awaits"]["deadline_ms"] = json!(kept.retry_at + 300_000);
     let wait = RunnerSendWait::from_pending(&pending).unwrap();

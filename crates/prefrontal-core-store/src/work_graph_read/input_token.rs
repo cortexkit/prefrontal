@@ -37,7 +37,7 @@ pub const ROW_SCOPED_INPUTS: &[&str] = &[
 
 /// Everything the graph's per-node state reads for each execution's task, one
 /// row per id in the JSON array `?1`; an id without a task has no row. After the
-/// id come placement and lifecycle columns, the three progress entries the
+/// id come placement and lifecycle columns, the progress entries the
 /// waiting and paused states read, the run document's revision (it changes with every write to the
 /// run), the heartbeat's active run and observation keys, the pause row and
 /// pause history, the work-wait reason (`task_work_wait`) and effect intents
@@ -50,6 +50,7 @@ const TASK_SQL: &str = "SELECT t.background_task_id, t.session_id, t.parent_sess
     CASE WHEN json_valid(t.progress_json) THEN t.progress_json -> '$.slot_prompt' END,
     CASE WHEN json_valid(t.progress_json) THEN t.progress_json -> '$.masonAccountLaunchWait' END,
     CASE WHEN json_valid(t.progress_json) THEN t.progress_json -> '$.spend_limit_pause' END,
+    CASE WHEN json_valid(t.progress_json) THEN t.progress_json -> '$.spend_check_pause' END,
     t.substrate_run_archive_sha256, s.revision, h.active_run_id, h.active_at,
     h.run_observation_json IS NULL,
     CASE WHEN json_valid(h.run_observation_json) THEN h.run_observation_json -> '$.active_run_id' END,

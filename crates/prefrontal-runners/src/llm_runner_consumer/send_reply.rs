@@ -65,6 +65,12 @@ pub(super) fn receipted_run(value: &Value) -> LlmRunnerSendResponse {
 }
 
 impl LlmRunnerSendReply {
+    pub(super) fn spend_check_not_delivered(&self) -> bool {
+        self.correlation.explicit_not_delivered
+            && matches!(&self.response, LlmRunnerSendResponse::NotDelivered { reason }
+                if reason == super::refusal_rule::SPEND_CHECK_UNAVAILABLE)
+    }
+
     pub(super) fn vault_expired_run(&self) -> Option<&str> {
         if matches!(&self.response, LlmRunnerSendResponse::NotDelivered { reason }
             if reason == super::refusal_rule::CREDENTIAL_VAULT_UNAVAILABLE)
@@ -173,6 +179,16 @@ impl<'de> Deserialize<'de> for LlmRunnerSendReply {
                     .map_err(serde::de::Error::custom)?,
                 send_awaits: super::RunnerSendWait::from_pending(&value),
             },
+            Some("not_delivered")
+                if value["reason"] == super::refusal_rule::SPEND_CHECK_UNAVAILABLE
+                    && !value["delivered"].is_null() =>
+            {
+                if delivered.is_some() {
+                    receipted_run(&value)
+                } else {
+                    Response::Unknown
+                }
+            }
             Some("not_delivered") => Response::NotDelivered {
                 reason: text("reason").unwrap_or_default(),
             },
@@ -237,6 +253,10 @@ impl LlmRunnerSendCorrelation {
 #[cfg(test)]
 #[path = "broca_send_promote_tests.rs"]
 mod broca_send_promote_tests;
+
+#[cfg(test)]
+#[path = "broca_spend_check_tests.rs"]
+mod broca_spend_check_tests;
 
 #[cfg(test)]
 mod tests {

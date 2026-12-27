@@ -434,6 +434,7 @@ impl SessionPort for QuickRuntime<'_> {
     }
 
     async fn send(&self, row: &StoredSession, params: Value) -> Result<Value, FirstSendError> {
+        use prefrontal_base::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE;
         personas::check_archive(row, self.0.persona.catalog_consumer())
             .map_err(FirstSendError::Refused)?;
         let result = self
@@ -446,7 +447,25 @@ impl SessionPort for QuickRuntime<'_> {
             )
             .await;
         match result {
+            Ok(answer)
+                if matches!(
+                    answer["result"]["delivered"]["as"].as_str(),
+                    Some("step" | "turn")
+                ) =>
+            {
+                Ok(answer)
+            }
+            Ok(answer)
+                if answer["result"]["state"] == "not_delivered"
+                    && answer["result"]["reason"] == SPEND_CHECK_UNAVAILABLE
+                    && answer["result"]["delivered"].is_null() =>
+            {
+                Err(FirstSendError::SpendCheckUnavailable)
+            }
             Ok(answer) if answer.get("result").is_some() => {
+                if let Some(wait) = lost_opens::spend_check_pending(&answer["result"]) {
+                    return Err(FirstSendError::SpendCheckPending(wait));
+                }
                 match verdict(&Ok(answer["result"].clone())) {
                     Verdict::Landed => Ok(answer),
                     Verdict::Refused(_) => {
@@ -466,6 +485,9 @@ impl SessionPort for QuickRuntime<'_> {
                 }
             }
             Err(CallError::Module(error)) => {
+                if error.code == SPEND_CHECK_UNAVAILABLE {
+                    return Err(FirstSendError::SpendCheckUnavailable);
+                }
                 if error.code == session_retention::BACKUP_UNSUPPORTED {
                     return Err(FirstSendError::BackupUnsupported);
                 }

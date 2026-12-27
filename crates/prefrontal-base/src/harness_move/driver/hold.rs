@@ -5,6 +5,7 @@ use super::{
     super::ports::{CallFailure, Freeze},
     *,
 };
+pub(super) use crate::llm_runner_consumer::SPEND_CHECK;
 
 /// The blocker a runner names while only a waiting send keeps it busy.
 const SEND_QUEUED: &str = "send_queued";
@@ -189,6 +190,9 @@ impl Driver<'_> {
         row: &HarnessSwitch,
         reason: Option<&str>,
     ) -> Result<bool, CoreStoreError> {
+        if reason == Some(SPEND_CHECK) {
+            return Ok(false);
+        }
         Ok(reason == Some(ACCOUNT_LIMIT)
             || self.move_wait_pending(row)?
             || self
@@ -273,7 +277,18 @@ impl Driver<'_> {
             .map(|deadline| remaining(deadline, self.now()))
             .ok_or_else(|| inconsistent("hold deadline"))?;
         if left.is_zero() {
-            let stall = if runner_reason == Some(ACCOUNT_LIMIT) {
+            let runner_reason = if runner_reason.is_none()
+                && self
+                    .store()
+                    .runner_head_observation(&row.source.agent_id)?
+                    .paused_run
+                    .is_some_and(|pause| pause.paused_run_id().is_some() && pause.is_spend_check())
+            {
+                Some(SPEND_CHECK)
+            } else {
+                runner_reason
+            };
+            let stall = if matches!(runner_reason, Some(ACCOUNT_LIMIT | SPEND_CHECK)) {
                 AppSwitchStall::TurnPaused
             } else {
                 AppSwitchStall::TurnTooLong

@@ -92,6 +92,12 @@ pub const PROGRAM_KEEPS_MODEL: StaticCauseDefinition = StaticCauseDefinition::ne
     "The program that runs the chat can't change the model of a running chat.",
 );
 
+pub const SPENDING_NOT_CHECKED: StaticCauseDefinition = StaticCauseDefinition::new(
+    "spending_not_checked",
+    "connection",
+    "CortexKit can't check the person's spending limits right now, so nothing was started.",
+);
+
 pub const PROGRAM_NOT_READY: StaticCauseDefinition = StaticCauseDefinition::new(
     "program_not_ready",
     "connection",

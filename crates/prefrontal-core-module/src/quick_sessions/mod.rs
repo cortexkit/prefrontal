@@ -341,11 +341,16 @@ impl Service {
                 // one, perhaps of the process before this one, can have arrived.
                 let may_have_arrived =
                     sent_before || key.is_some_and(|key| self.first_sends().contains_key(&key));
-                return Err(if may_have_arrived {
-                    unconfirmed(error)
-                } else {
-                    error
-                });
+                return Err(
+                    if may_have_arrived
+                        && error.code
+                            != prefrontal_base::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE
+                    {
+                        unconfirmed(error)
+                    } else {
+                        error
+                    },
+                );
             }
         };
         let id = receipt["id"]
@@ -500,6 +505,20 @@ impl Service {
                 selection_facts(refusal("host_unavailable"), &row.harness, &row.model_id),
             ),
             Err(FirstSendError::Uncertain) => Err(refusal(OPEN_UNCONFIRMED)),
+            Err(FirstSendError::SpendCheckPending(wait)) => {
+                Err(ErrorBody::new(OPEN_UNCONFIRMED, wait.progress())
+                    .with_detail(json!({"send_awaits":wait})))
+            }
+            Err(FirstSendError::SpendCheckUnavailable) => {
+                // A proven unsent first message can be retried by the app. Do not
+                // cache a terminal reply or replay the expired send in this chat.
+                self.drop_open(&key, &row)?;
+                Err(ErrorBody::new(
+                    prefrontal_base::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE,
+                    "Spending limits can't be checked right now, so the chat didn't start. Try again in a few minutes.",
+                )
+                .with_detail(json!({"retryable": true})))
+            }
         }
     }
 
@@ -641,6 +660,8 @@ struct Message {
 }
 
 enum FirstSendError {
+    SpendCheckPending(prefrontal_base::llm_runner_consumer::RunnerSendWait),
+    SpendCheckUnavailable,
     Refused(ErrorBody),
     Uncertain,
     BackupUnsupported,

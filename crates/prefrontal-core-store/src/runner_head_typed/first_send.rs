@@ -624,6 +624,32 @@ impl AlfonsoCoreStore {
         }).map_err(error)
     }
 
+    /// Renew the hire note after its send ended without delivery. Keep its saved
+    /// words and plan, including when core stops before the next retry.
+    pub fn renew_undelivered_hire_note(
+        &self,
+        binding: &RunnerHeadBinding,
+        request_key: &str,
+        expired: &str,
+        next: &str,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_conn(|conn| {
+            let tx = transaction(conn)?;
+            let agent = &binding.agent_id;
+            if !BoundHead::read(&tx, agent)?.is_some_and(|head| head.matches_plan(binding)) {
+                return Ok(false);
+            }
+            let changed = tx.execute(
+                "UPDATE runner_head_first_send SET send_id=?3,request_json=json_set(request_json,'$.send_id',?3)
+                 WHERE agent_id=?1 AND send_id=?2 AND request_json IS NOT NULL
+                    AND EXISTS(SELECT 1 FROM hire_requests WHERE agent_id=?1 AND request_key=?4 AND state!='started')",
+                params![agent, expired, next, request_key],
+            )?;
+            tx.commit()?;
+            Ok(changed != 0)
+        }).map_err(error)
+    }
+
     pub fn accept_typed_runner_head_first_send(
         &self,
         binding: &RunnerHeadBinding,

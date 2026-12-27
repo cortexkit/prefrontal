@@ -228,6 +228,8 @@ struct Task {
     kept_answer: Option<String>,
     provider_retry_reroutes: Vec<SidekickReroute>,
     runner_send_wait: Option<crate::llm_runner_consumer::RunnerSendWait>,
+    unfinished_sessions: usize,
+    spend_check_sessions: usize,
     /// The latest admission wait among the task's unfinished sessions: when
     /// the next send goes, and routing's reason for the refusal.
     model_slot_wait: Option<(i64, String)>,
@@ -292,8 +294,16 @@ impl ManagerRuntime {
                 }
                 _ => {}
             }
+            if session.answered.is_none() {
+                task.unfinished_sessions += 1;
+            }
             if let Some(progress) = session.progress {
                 if session.answered.is_none() {
+                    if progress.pause.as_ref().is_some_and(|pause| {
+                        pause.reason == crate::llm_runner_consumer::SPEND_CHECK
+                    }) {
+                        task.spend_check_sessions += 1;
+                    }
                     if let Some(wait) = progress
                         .pause
                         .as_ref()
@@ -304,7 +314,7 @@ impl ManagerRuntime {
                             )
                             .ok()
                         })
-                        .filter(|wait| now < wait.expires_at_ms())
+                        .filter(|wait| wait.is_spend_check() || now < wait.expires_at_ms())
                     {
                         if task
                             .runner_send_wait
@@ -370,7 +380,12 @@ impl ManagerRuntime {
             if let Some(answer) = task.kept_answer {
                 kept.push(answer);
             }
-            let state = task.state.unwrap_or(fallback);
+            let spend_check = state == ItemState::Open && task.spend_check_sessions > 0;
+            let state = task.state.unwrap_or(if spend_check && task.spend_check_sessions == task.unfinished_sessions {
+                "paused"
+            } else {
+                fallback
+            });
             let silent_for_ms = (state == "running").then_some(task.silent_since_ms).flatten()
                 .map(|at| now.saturating_sub(at).max(0));
             let mut facts = json!({
@@ -389,7 +404,13 @@ impl ManagerRuntime {
             if let Some(wait) = task.runner_send_wait.filter(|wait| !wait.is_sleep()) {
                 facts["runner_send_wait"] = json!(wait.progress());
             }
-            if let Some((next_ms, reason)) = task.model_slot_wait.filter(|_| state == "running") {
+            let send_wait = task.model_slot_wait.as_ref().is_some_and(|(_, reason)| {
+                reason == crate::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE
+            });
+            if spend_check || send_wait {
+                facts["spend_check_wait"] = json!(crate::llm_runner_consumer::SPEND_CHECK_PAUSE_LABEL);
+            }
+            if let Some((next_ms, reason)) = task.model_slot_wait.filter(|_| state == "running" && !send_wait) {
                 facts["model_slot_wait"] = json!({"reason": reason, "next_ms": next_ms});
             }
             facts
@@ -491,6 +512,37 @@ mod tests {
                 capture.host
             );
         }
+    }
+
+    #[test]
+    fn spend_check_pauses_sidekick_progress_without_a_stall_warning() {
+        use crate::llm_runner_consumer::{status_snapshot_from_envelope, LlmRunnerLineageRunState};
+        let runtime = fixture();
+        let snapshot = status_snapshot_from_envelope(
+            serde_json::from_value(json!({"state":"paused", "reason":"spend_check",
+            "awaits":{"party":"runner", "reason":"spend_check", "since_ms":123}}))
+            .unwrap(),
+        );
+        assert_eq!(snapshot.state, Some(LlmRunnerLineageRunState::Paused));
+        record(
+            &runtime,
+            "sk_progress",
+            "session-one",
+            &[],
+            true,
+            &snapshot,
+            None,
+        );
+        let progress = runtime
+            .sidekick_task_progress("sk_progress", ItemState::Open, 1_000_000)
+            .unwrap();
+        assert_eq!(progress[0]["state"], "paused");
+        assert_eq!(progress[0]["possibly_stalled"], false);
+        assert_eq!(
+            progress[0]["spend_check_wait"],
+            crate::llm_runner_consumer::SPEND_CHECK_PAUSE_LABEL
+        );
+        assert_eq!(progress[1]["state"], "running");
     }
 
     #[test]

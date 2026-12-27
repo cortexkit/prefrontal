@@ -2,11 +2,31 @@ use cortexkit_role_budget::SpendLimitReached;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{LlmRunnerLineageRunState, LlmRunnerStatusSnapshot};
+use super::{LlmRunnerCancelOrigin, LlmRunnerLineageRunState, LlmRunnerStatusSnapshot};
+
+/// How one Broca run ended (or why it is paused), with the details the bare lineage state
+/// cannot carry. Renderers use this to name the tool calls a person has to check after an
+/// interrupted run, and to tell "we stopped it" from "another caller stopped it".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LlmRunnerRunOutcome {
+    pub run_id: Option<String>,
+    pub state: LlmRunnerLineageRunState,
+    /// Set for a cancelled run, and for an interrupted run while this process was cancelling it.
+    pub cancel_origin: Option<LlmRunnerCancelOrigin>,
+    /// Broca's `indeterminate_tool_calls`, verbatim: the tool calls whose side effects may
+    /// have happened without a durable result. `None` when Broca sent none; an empty list is
+    /// Broca's proof that no call was in doubt.
+    pub indeterminate_tool_calls: Option<Vec<String>>,
+    pub pause_reason: Option<LlmRunnerPauseReason>,
+    pub spend_limit: Option<SpendLimitReached>,
+}
 
 /// Shown wherever a worker is paused by a spend limit; the limit itself rides in `spendLimit`.
 pub const SPEND_LIMIT_PAUSE_LABEL: &str =
     "paused at a spend limit; resumes when the limit is raised, its card is approved, or the period resets";
+pub const SPEND_CHECK: &str = "spend_check";
+pub const SPEND_CHECK_PAUSE_LABEL: &str =
+    "waits because spending limits can't be checked right now; goes on by itself as soon as they can";
 
 /// Why Broca paused a run. Keep unknown reasons verbatim so the operator still sees them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +63,7 @@ impl LlmRunnerPauseReason {
                 "the provider credential needs re-authentication; the run resumes after re-auth"
                     .to_string()
             }
+            Self::Other(reason) if reason == SPEND_CHECK => SPEND_CHECK_PAUSE_LABEL.to_owned(),
             Self::Other(reason) => format!("Broca paused the run with reason {reason}"),
             Self::Restart => "waiting for Broca to resume the same run after restart".to_string(),
             Self::AccountLimit => "paused at an account usage limit".to_string(),
@@ -85,6 +106,20 @@ impl LlmRunnerStatusSnapshot {
         !self.is_sleep_wait()
             && self.state == Some(LlmRunnerLineageRunState::Paused)
             && self.pause_reason == Some(LlmRunnerPauseReason::SpendLimit)
+    }
+
+    pub fn is_spend_check_pause(&self) -> bool {
+        self.state == Some(LlmRunnerLineageRunState::Paused)
+            && match self.runner_wait_reason() {
+                Some(reason) => reason == SPEND_CHECK,
+                None => {
+                    matches!(&self.pause_reason, Some(LlmRunnerPauseReason::Other(reason)) if reason == SPEND_CHECK)
+                }
+            }
+            && self
+                .awaits
+                .as_ref()
+                .is_none_or(|wait| wait.party == "runner")
     }
 
     pub fn limit_pause_label(&self) -> Option<String> {

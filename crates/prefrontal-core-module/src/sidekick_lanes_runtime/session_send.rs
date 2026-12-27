@@ -1,6 +1,25 @@
 use super::*;
+use crate::llm_runner_consumer::refusal_rule::SPEND_CHECK_UNAVAILABLE;
 use crate::llm_runner_consumer::LlmRunnerConsumerError;
 use crate::sidekick::lanes::Transient;
+
+pub(super) fn spend_check_outage(undelivered: bool) -> StageError {
+    StageError {
+        code: SPEND_CHECK_UNAVAILABLE.into(),
+        message: if undelivered {
+            "No model could start, because spending limits can't be checked right now. Ask again in a few minutes."
+        } else {
+            "The lookup stopped, because spending limits couldn't be checked. Ask again in a few minutes."
+        }
+        .into(),
+        detail: Some(json!({"retryable": true})),
+        transient: undelivered.then_some(Transient {
+            same_route: true,
+            admission_refused: true,
+            ..Default::default()
+        }),
+    }
+}
 
 /// The runner chose no account, so the request waits. Its code alone says that. Only
 /// a refusal that it calls permanent ends the request: asking again changes nothing.
@@ -51,6 +70,9 @@ pub(super) fn direct_admission_refusal(error: &LlmRunnerConsumerError) -> Option
             message,
             detail,
         } if method == cortexkit_role_llm_runner::ops::SESSION_SEND => {
+            if code == SPEND_CHECK_UNAVAILABLE {
+                return Some(spend_check_outage(true));
+            }
             let detail = detail.as_ref().unwrap_or(&Value::Null);
             if code == crate::routing_wait::CONCURRENCY_FULL {
                 return Some(capacity_refusal(code, message, detail, now_ms()));

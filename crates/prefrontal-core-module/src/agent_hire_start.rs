@@ -639,7 +639,8 @@ impl ManagerRuntime {
         F: FnOnce(RunnerHeadBinding, Value) -> Fut,
         Fut: Future<Output = Result<Value, ErrorBody>>,
     {
-        let send_id = format!("hire-note:{}", request.request_key);
+        use crate::llm_runner_consumer::{refusal_rule::SPEND_CHECK_UNAVAILABLE, RunnerSendWait};
+        let initial_id = format!("hire-note:{}", request.request_key);
         let launch = self.effective_hire_launch(request, agent, launch, "note_failed")?;
         let launch = launch.as_ref();
         let binding = self
@@ -651,15 +652,21 @@ impl ManagerRuntime {
             })?
             .filter(|binding| launch_matches_binding(launch, binding))
             .ok_or("note_failed")?;
-        let recorded = self
+        let saved_id = self
             .store
             .typed_runner_head_first_send(&binding)
             .map_err(|error| {
                 tracing::warn!(%error, "could not read the recorded hire note");
                 "note_failed"
             })?
-            .is_some_and(|first| first.send_id.as_deref() == Some(send_id.as_str()));
-        if !recorded && binding.adopted_at_ms.is_none() {
+            .and_then(|first| first.send_id)
+            .filter(|id| {
+                id == &initial_id
+                    || id
+                        .strip_prefix(&initial_id)
+                        .is_some_and(|tail| tail.starts_with(":spend-check:"))
+            });
+        if saved_id.is_none() && binding.adopted_at_ms.is_none() {
             // A Broca start only reserves its chat. The note can still create
             // the session, so recheck the folder before recording that send.
             self.recheck_hire_folder(request, launch, "note_failed", checks)
@@ -668,12 +675,46 @@ impl ManagerRuntime {
                 self.require_hire_persona(request, "note_failed")?;
             }
         }
+        let send_id = saved_id.unwrap_or_else(|| initial_id.clone());
         let prompt = hire_note(proposer, request.supervisor_agent_id.as_deref());
         let reply = send(
-            binding,
+            binding.clone(),
             json!({"send_id": send_id, "prompt": prompt, "model": launch.model}),
         )
         .await;
+        let unavailable = || {
+            HireFailure {
+            code: "note_failed".into(),
+            detail: Some("Spending limits can't be checked right now, so the new Fonso's first message waits. It goes out by itself.".into()),
+        }
+        };
+        if let Ok(value) = &reply {
+            if value["delivered"].is_null() {
+                if RunnerSendWait::from_pending(value).is_some_and(|wait| wait.is_spend_check()) {
+                    return Err(unavailable());
+                }
+                if value["state"] == "not_delivered" && value["reason"] == SPEND_CHECK_UNAVAILABLE {
+                    let next = format!(
+                        "{initial_id}:spend-check:{}",
+                        blake3::hash(send_id.as_bytes()).to_hex()
+                    );
+                    if let Err(error) = self.store.renew_undelivered_hire_note(
+                        &binding,
+                        &request.request_key,
+                        &send_id,
+                        &next,
+                    ) {
+                        tracing::warn!(%error, "could not renew the undelivered hire note");
+                    }
+                    return Err(unavailable());
+                }
+            }
+        } else if reply
+            .as_ref()
+            .is_err_and(|error| error.code == SPEND_CHECK_UNAVAILABLE)
+        {
+            return Err(unavailable());
+        }
         match verdict(&reply) {
             Verdict::Landed => Ok(()),
             Verdict::Refused(error) | Verdict::Unknown(error) => {

@@ -586,6 +586,27 @@ async fn observe_spend_status_polls<T>(
 }
 
 #[tokio::test(start_paused = true)]
+async fn spend_check_sidekick_remains_paused_without_a_spend_limit_notice() {
+    let status = json!({"state":"paused", "run_id":SPEND_PAUSE_RUN, "pause_reason":"spend_check",
+        "awaits":{"party":"runner", "reason":"spend_check", "since_ms":1234}});
+    let mut probe = spend_pause_probe(status, vec![]).await;
+    let turn = probe.session.send("probe".into());
+    tokio::pin!(turn);
+    observe_spend_status_polls(turn.as_mut(), &probe.frames, 2).await;
+    assert!(spend_pause_notices(&probe.shared).is_empty());
+    let pauses = probe
+        .shared
+        .manager
+        .store
+        .sidekick_pauses("sk_poll_probe")
+        .unwrap();
+    assert_eq!(pauses.len(), 1);
+    assert_eq!(pauses[0]["reason"], "spend_check");
+    assert_eq!(pauses[0]["awaits"]["since_ms"], 1234);
+    assert!(pauses[0]["awaits"].get("deadline_ms").is_none());
+}
+
+#[tokio::test(start_paused = true)]
 async fn sidekick_spend_pause_wakes_the_caller_once_after_two_status_polls() {
     let mut probe = spend_pause_probe(spend_pause_status(), vec![]).await;
     assert!(spend_pause_notices(&probe.shared).is_empty());

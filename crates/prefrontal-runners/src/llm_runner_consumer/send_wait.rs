@@ -25,6 +25,10 @@ impl RunnerSendWait {
         self.party == "person" && self.reason == AGENT_ASLEEP
     }
 
+    pub fn is_spend_check(&self) -> bool {
+        self.party == "runner" && self.reason == super::pause::SPEND_CHECK
+    }
+
     pub fn expires_at_ms(&self) -> i64 {
         // Allow a status poll just after the runner's advertised deadline.
         self.deadline_ms
@@ -45,6 +49,9 @@ impl RunnerSendWait {
         };
         match self.reason.as_str() {
             "runner_restart" => format!("the model runner is restarting; waiting until {deadline}"),
+            super::pause::SPEND_CHECK => format!(
+                "spending limits can't be checked right now, so the message can't start yet; waiting until {deadline}"
+            ),
             super::refusal_rule::CREDENTIAL_VAULT_UNAVAILABLE => format!(
                 "the Credential Vault is restarting, so the message can't start yet; waiting until {deadline}"
             ),

@@ -141,6 +141,29 @@ impl OutageTracker {
 }
 
 pub const SPEND_LIMIT_PAUSE: &str = "spend_limit_pause";
+pub const SPEND_CHECK_PAUSE: &str = "spend_check_pause";
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SpendCheckPause {
+    pub session_id: String,
+    pub run_id: String,
+    pub since_ms: i64,
+}
+
+pub fn spend_check_for_task(task: &ManagerTaskRecord) -> Option<SpendCheckPause> {
+    if task.finalized_at.is_some()
+        || task
+            .task_state
+            .as_deref()
+            .is_some_and(crate::state_token::is_terminal_stored_state)
+    {
+        return None;
+    }
+    let progress: serde_json::Value = serde_json::from_str(task.progress_json.as_deref()?).ok()?;
+    let pause: SpendCheckPause =
+        serde_json::from_value(progress[SPEND_CHECK_PAUSE].clone()).ok()?;
+    (task.session_id.as_deref() == Some(pause.session_id.as_str())).then_some(pause)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SpendLimitPause {

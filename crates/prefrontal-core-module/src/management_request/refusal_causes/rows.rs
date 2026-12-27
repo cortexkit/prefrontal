@@ -213,6 +213,7 @@ pub(super) const ROWS: &[(&str, StaticCauseDefinition, &str)] = &[
     ("skill_inventory_stale", requests::SETTINGS_CHANGED_MEANWHILE, "no"),
     ("skill_legacy_file_id", personas::APP_MIXES_UP_SKILLS, "no"),
     ("skill_source_unavailable", personas::SKILL_UNREADABLE, "no"),
+    ("spend_check_unavailable", programs::SPENDING_NOT_CHECKED, "no"),
     ("store_unavailable", requests::RECORDS_NOT_READABLE_NOW, "no"),
     ("supervisor_cycle", requests::REPORTS_IN_A_CIRCLE, "no"),
     ("switch_depends_on_parts", programs::OLDER_MESSAGES_NOT_READY, "no"),

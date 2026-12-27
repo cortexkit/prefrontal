@@ -1,5 +1,7 @@
 use super::*;
-use prefrontal_base::llm_runner_consumer::{LlmRunnerSendResponse, RunnerSendWait};
+use prefrontal_base::llm_runner_consumer::{
+    refusal_rule::SPEND_CHECK_UNAVAILABLE, LlmRunnerSendResponse, RunnerSendWait,
+};
 use prefrontal_core::consult::AttemptTrigger;
 
 type Delivery =
@@ -61,6 +63,29 @@ pub(super) fn can_follow(
 }
 
 impl CampaignService {
+    pub(crate) fn settle_consult_spend_check(
+        &self,
+        ports: &dyn CampaignPorts,
+        attempt: &LlmAttemptRecord,
+        now: i64,
+    ) {
+        let mut error = json!({"code": SPEND_CHECK_UNAVAILABLE, "retryable": true});
+        super::review_reseat::PreStartSeatRefusal::AskAgain.record(&mut error);
+        let error = error.to_string();
+        let result = if attempt.state == LlmAttemptState::Prepared {
+            ports
+                .store()
+                .fail_llm_attempt_send(&attempt.attempt_id, &error, now)
+        } else {
+            ports
+                .store()
+                .reject_llm_attempt_reply(&attempt.attempt_id, &error, None, now)
+        };
+        if attempt_write_applied(&attempt.attempt_id, "spending check unavailable", result) {
+            self.kick_consult(ports, attempt.consult_id.clone());
+        }
+    }
+
     pub(super) fn settle_runner_send_wait(
         &self,
         ports: &dyn CampaignPorts,
@@ -68,10 +93,13 @@ impl CampaignService {
         wait: &RunnerSendWait,
         now: i64,
     ) {
-        if now < wait.expires_at_ms() {
-            let next = now
-                .saturating_add(CONSULT_RUNNER_WAIT_POLL_MS)
-                .min(wait.expires_at_ms());
+        if wait.is_spend_check() || now < wait.expires_at_ms() {
+            let next = now.saturating_add(CONSULT_RUNNER_WAIT_POLL_MS);
+            let next = if wait.is_spend_check() {
+                next
+            } else {
+                next.min(wait.expires_at_ms())
+            };
             attempt_write_applied(
                 &attempt.attempt_id,
                 "reschedule runner send wait",
@@ -132,6 +160,12 @@ impl CampaignService {
             }
             Some(LlmRunnerSendResponse::NotDelivered { reason }) if reason == "host_refused" => {
                 self.fail_host_refused_consult_send(ports, current, now);
+                true
+            }
+            Some(LlmRunnerSendResponse::NotDelivered { reason })
+                if reason == SPEND_CHECK_UNAVAILABLE =>
+            {
+                self.settle_consult_spend_check(ports, current, now);
                 true
             }
             _ => false,
@@ -242,6 +276,11 @@ impl CampaignService {
                 }
                 if let Some(wait) = response.runner_wait() {
                     self.settle_runner_send_wait(ports.as_ref(), attempt_for_send, wait, now);
+                    return;
+                }
+                if matches!(&response, LlmRunnerSendResponse::NotDelivered { reason } if reason == SPEND_CHECK_UNAVAILABLE)
+                {
+                    self.settle_consult_spend_check(ports.as_ref(), attempt_for_send, now);
                     return;
                 }
                 if matches!(

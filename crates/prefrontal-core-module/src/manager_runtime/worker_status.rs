@@ -44,6 +44,7 @@ impl ManagerRuntime {
                     snapshot.spend_limit.as_ref(),
                     now,
                 );
+                self.remember_worker_spend_check(task, snapshot, run.current_run_id(), now);
             }
             let label = snapshot.account_limit_label().map(Value::String);
             let previous = task
@@ -72,5 +73,48 @@ impl ManagerRuntime {
                     snapshot: snapshot.clone(),
                 },
             );
+    }
+
+    fn remember_worker_spend_check(
+        &self,
+        task: &ManagerTaskRecord,
+        status: &LlmRunnerStatusSnapshot,
+        current_run: Option<&str>,
+        now: i64,
+    ) {
+        use prefrontal_base::runner_outage::{
+            spend_check_for_task, SpendCheckPause, SPEND_CHECK_PAUSE,
+        };
+        let previous = spend_check_for_task(task);
+        let next = status
+            .is_spend_check_pause()
+            .then(|| {
+                let run_id = status.run_id.as_deref().or(current_run)?;
+                let since_ms = status
+                    .awaits
+                    .as_ref()
+                    .and_then(|wait| i64::try_from(wait.since_ms).ok())
+                    .or_else(|| {
+                        previous
+                            .as_ref()
+                            .filter(|pause| pause.run_id == run_id)
+                            .map(|pause| pause.since_ms)
+                    })
+                    .unwrap_or(now);
+                Some(SpendCheckPause {
+                    session_id: task.session_id.clone()?,
+                    run_id: run_id.into(),
+                    since_ms,
+                })
+            })
+            .flatten();
+        if previous != next {
+            self.work.persist_progress_key(
+                &task.background_task_id,
+                SPEND_CHECK_PAUSE,
+                next.map(|pause| serde_json::json!(pause)),
+                now,
+            );
+        }
     }
 }
