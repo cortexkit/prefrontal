@@ -373,6 +373,7 @@ pub(super) const TABLES: &[(Class, &[&str])] = &[
             "catalog_plan_applied",
             "catalog_use_state",
             "change_seq",
+            "chat_command_receipt",
             "chat_delivery_receipt",
             "consult_evidence",
             "consult_follow_up_scope",

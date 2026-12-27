@@ -443,12 +443,14 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(50));
                 seen = programs_in(&moved);
             }
+            // The shell ends by itself once `ping` is ended, which `taskkill` calls a
+            // failure when it is too late for the shell. What counts is that both are gone.
             let stopped = Command::new("taskkill")
                 .args(["/t", "/f", "/pid", &shell.id().to_string()])
                 .output()
                 .unwrap();
+            let _ = shell.kill();
             shell.wait().unwrap();
-            assert!(stopped.status.success(), "{stopped:?}");
             assert!(
                 seen.contains(&(shell.id(), "cmd.exe".into())),
                 "{programs}: {seen:?}"
@@ -464,7 +466,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(50));
                 left = programs_in(&moved);
             }
-            assert_eq!(left, [], "{programs}");
+            assert_eq!(left, [], "{programs}: {stopped:?}");
         }
     }
 }
