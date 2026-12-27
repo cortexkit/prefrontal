@@ -30,10 +30,10 @@ The code is in five crates, each depending only on those below it. `prefrontal-g
 
 Everything for an agent goes through the inbox (`crates/prefrontal-runners/src/inbox`, state in `crates/prefrontal-core-store/src/inbox`).
 - Producers write items.
-- The scheduler decides when a target takes a delivery, renders it and sends it to the target's residence.
+- The scheduler decides when a target takes a delivery, renders it and sends it to its residence.
 - For a head on another computer, core hands peer and wake items over the NATS bus (`bus_handoff.rs`), and admits handoffs for heads held here.
-- Claims, attempts and receipts are durable, so each item is delivered once across restarts.
-- Do-not-disturb set by the person lets only the person through, plus reports of work begun while it is on. A head's own also lets news about its delegated work through. A move hold stops everything while a head moves, sleeps or its host restarts.
+- Claims, attempts and receipts are durable: one delivery per item, across restarts.
+- The person's do-not-disturb passes only the person and work begun during it; a head's own also passes its delegated work. A hold stops all while a head moves, sleeps or its host restarts.
 
 Core encrypts phone pushes (notices, `say`, `notify`) and hands them to Callosum, which alone holds the push key.
 
