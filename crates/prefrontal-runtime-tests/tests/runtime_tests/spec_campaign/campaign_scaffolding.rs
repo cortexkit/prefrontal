@@ -29633,6 +29633,100 @@ Read the following references.
         );
     }
 
+    /// An own finding may name the member findings that led to it, and a member's
+    /// remark may turn out to need the owner once it's folded. Both citations stand.
+    #[test]
+    fn chair_supply_accepts_an_own_id_and_a_remark_that_the_fold_raised() {
+        let rt = runtime();
+        let spec_id = "ct_spec_chair_supply_raised";
+        let now = now_ms();
+        let attempt = seed_spec_aggregator_merge(&rt, spec_id, now);
+        let finding = |id: Option<&str>, detail: &str, blocking: bool| {
+            json!({"id": id, "category": "scope_honesty", "detail": detail,
+                "blocking": blocking, "section": "base"})
+        };
+        let connection = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+        connection
+            .execute(
+                "UPDATE consult SET effective_config_json=?2 WHERE consult_id=?1",
+                rusqlite::params![spec_id, json!({"spec": {"ownerLoop": true}}).to_string()],
+            )
+            .unwrap();
+        let member = json!({
+            "schema": SPEC_MEMBER_REPLY_SCHEMA_V1,
+            "findings": [
+                finding(None, "Is a hold bound to one computer?", false),
+                finding(None, "The base commit is only described.", false),
+            ],
+            "proposed_sections": {},
+            "summary": "Member reply."
+        })
+        .to_string();
+        connection
+            .execute(
+                "INSERT INTO member_verdict
+                 (consult_id,round,member_key,attempt_id,verdict_json,based_on,ingest_flags_json,created_at)
+                 VALUES (?1,0,'slot0:provider/model.zero','member-slot0',?2,0,'{}',?3)",
+                rusqlite::params![spec_id, member, now],
+            )
+            .unwrap();
+        drop(connection);
+        let reply = json!({
+            "schema": SPEC_AGGREGATOR_REPLY_SCHEMA_V1,
+            "findings": [
+                finding(Some("slot0#2"), "The owner has to name the commit.", true),
+                finding(Some("own#1"), "Follows from slot0#1: who releases the hold?", true),
+            ],
+            "revised_sections": [],
+            "unrevised_sections": {"base": "The owner must supply the missing facts."},
+            "convergence_assessment": {
+                "trajectory": [],
+                "novelty_rate": 0.5,
+                "chair_supply": ["own#1", "slot0#2"],
+                "verdict": "ESCALATE",
+                "read": "Two facts need the owner."
+            },
+            "slice_plan": null,
+            "summary": "Owner facts remain."
+        })
+        .to_string();
+
+        assert!(rt.campaign.harvest_spec_aggregator(
+            rt.campaign_ports(),
+            &attempt,
+            Some(&reply),
+            None,
+            now + 1
+        ));
+        let round = rt
+            .store
+            .list_spec_rounds(spec_id)
+            .unwrap()
+            .into_iter()
+            .find(|round| round.round == 0)
+            .expect("round recorded");
+        let ledger: Vec<SpecFinding> = serde_json::from_str(&round.findings_json).unwrap();
+        assert_eq!(
+            ledger
+                .iter()
+                .map(|finding| (finding.id.as_deref(), finding.blocking))
+                .collect::<Vec<_>>(),
+            // The own finding, the untouched remark, the raised one.
+            vec![(Some("own#1"), true), (None, false), (None, true)]
+        );
+        let assessment = rt
+            .store
+            .list_spec_decisions(spec_id)
+            .unwrap()
+            .into_iter()
+            .find(|decision| decision.kind == SpecDecisionKind::Assessment)
+            .expect("accepted owner-loop assessment");
+        assert_eq!(
+            serde_json::from_str::<Vec<String>>(&assessment.chair_supply_ids_json).unwrap(),
+            vec!["finding-1".to_string(), "finding-3".to_string()]
+        );
+    }
+
     #[test]
     fn aggregator_restatements_of_member_findings_stay_out_of_the_round_ledger() {
         let rt = runtime();

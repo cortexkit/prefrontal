@@ -1440,12 +1440,19 @@ pub fn aggregator_finding_restated_member_id(
     finding: &SpecFinding,
     member_ids: &[String],
 ) -> Option<String> {
-    let text = format!(
-        "{} {}",
-        finding.id.as_deref().unwrap_or_default(),
-        finding.detail
-    )
-    .to_ascii_lowercase();
+    let id = finding.id.as_deref().map(str::trim).unwrap_or_default();
+    if let Some(member_id) = member_ids
+        .iter()
+        .find(|member| member.eq_ignore_ascii_case(id))
+    {
+        return Some(member_id.clone());
+    }
+    // `own#k` is the aggregator's word for a finding of its own. Its text may still
+    // name the member findings that led to it.
+    if own_finding_label(id).is_some() {
+        return None;
+    }
+    let text = format!("{id} {}", finding.detail).to_ascii_lowercase();
     member_ids
         .iter()
         .find(|id| {
@@ -1458,6 +1465,11 @@ pub fn aggregator_finding_restated_member_id(
             })
         })
         .cloned()
+}
+
+/// The number in an `own#k` id.
+fn own_finding_label(id: &str) -> Option<usize> {
+    id.trim().strip_prefix("own#")?.parse().ok()
 }
 
 /// Split the aggregator's reply findings into its own findings (kept in the round
@@ -1488,16 +1500,24 @@ pub fn split_aggregator_restatements(
 /// Rewrite `own#k` chair_supply citations in a raw convergence assessment after
 /// restatements left the aggregator's findings: a kept finding moves to its new
 /// position, and a citation of a restatement becomes the member id it restated.
-pub fn remap_own_chair_supply_citations(raw: &mut Value, positions: &[Result<usize, String>]) {
+/// `own#k` means the finding that carries this id; without one, the k-th finding.
+pub fn remap_own_chair_supply_citations(
+    raw: &mut Value,
+    findings: &[SpecFinding],
+    positions: &[Result<usize, String>],
+) {
     let Some(citations) = raw.get_mut("chair_supply").and_then(Value::as_array_mut) else {
         return;
     };
     for citation in citations {
-        let Some(position) = citation
-            .as_str()
-            .and_then(|text| text.trim().strip_prefix("own#"))
-            .and_then(|position| position.parse::<usize>().ok())
-            .and_then(|position| position.checked_sub(1))
+        let Some(label) = citation.as_str().and_then(own_finding_label) else {
+            continue;
+        };
+        let named = findings
+            .iter()
+            .position(|finding| finding.id.as_deref().and_then(own_finding_label) == Some(label));
+        let Some(position) = named
+            .or_else(|| label.checked_sub(1))
             .and_then(|index| positions.get(index))
         else {
             continue;
@@ -1506,6 +1526,37 @@ pub fn remap_own_chair_supply_citations(raw: &mut Value, positions: &[Result<usi
             Ok(index) => Value::String(format!("own#{}", index + 1)),
             Err(member_id) => Value::String(member_id.clone()),
         };
+    }
+}
+
+/// A member finding that the aggregator restates as blocking and cites in
+/// chair_supply blocks from then on: the member may have filed it as a question or
+/// a remark, and the fold showed that it needs the owner.
+pub fn raise_cited_restatements(
+    raw: Option<&Value>,
+    findings: &[SpecFinding],
+    positions: &[Result<usize, String>],
+    member_findings: &mut [SpecFinding],
+    member_ids: &[String],
+) {
+    let cited = raw
+        .and_then(|raw| raw.get("chair_supply"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .collect::<Vec<_>>();
+    for (finding, position) in findings.iter().zip(positions) {
+        let Err(member_id) = position else {
+            continue;
+        };
+        if !finding.blocking || !cited.contains(&member_id.as_str()) {
+            continue;
+        }
+        if let Some(index) = member_ids.iter().position(|id| id == member_id) {
+            member_findings[index].blocking = true;
+        }
     }
 }
 
@@ -1750,12 +1801,26 @@ pub fn spec_chair_supply_only_correction(
         known_sections,
     )
     .ok()?;
-    // Kept own findings, by the position the rejected reply gave them.
+    // Kept own findings, by the `own#k` id that the rejected reply gave them, or by
+    // their position in it.
+    let own_ids = findings
+        .iter()
+        .zip(stamped_ids)
+        .filter(|(_, stamped)| stamped.is_none())
+        .map(|(finding, _)| finding.id.as_deref().and_then(own_finding_label))
+        .collect::<Vec<_>>();
     let own_label = |kept: usize| {
-        own_positions
-            .iter()
-            .position(|position| *position == Ok(kept))
-            .map(|original| format!("own#{}", original + 1))
+        own_ids
+            .get(kept)
+            .copied()
+            .flatten()
+            .or_else(|| {
+                own_positions
+                    .iter()
+                    .position(|position| *position == Ok(kept))
+                    .map(|original| original + 1)
+            })
+            .map(|label| format!("own#{label}"))
     };
     let mut own_seen = 0usize;
     let citable = findings

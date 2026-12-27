@@ -895,8 +895,15 @@ impl CampaignService {
         let (own_findings, own_positions) =
             split_aggregator_restatements(&reply.findings, &member_ids);
         if let Some(raw) = reply.convergence_assessment.as_mut() {
-            remap_own_chair_supply_citations(raw, &own_positions);
+            remap_own_chair_supply_citations(raw, &reply.findings, &own_positions);
         }
+        raise_cited_restatements(
+            reply.convergence_assessment.as_ref(),
+            &reply.findings,
+            &own_positions,
+            &mut member_findings,
+            &member_ids,
+        );
         let mut counts = prefrontal_core::campaign::SpecFindingCounts::default();
         let mut findings = Vec::new();
         let mut finding_stamped_ids = Vec::new();
