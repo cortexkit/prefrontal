@@ -29,17 +29,23 @@ fn a_harness_chat_waits_and_ends_like_one_of_model_runner() {
         let reply = send_reply(result);
         assert_eq!(reply.delivered, None);
         let wait = reply.response.runner_wait().expect("a named wait");
-        assert!(wait.is_spend_check());
+        assert_eq!(wait.spending_wait(), Some(SpendingWait::CheckUnavailable));
         assert_eq!(wait.deadline_ms, Some(1_060_000));
     }
     let unstarted = send_reply(recorded!("unstarted.session-send-status.reply"));
     assert_eq!(unstarted.delivered, None);
-    assert!(unstarted.spend_check_not_delivered());
+    assert_eq!(
+        unstarted.spending_wait_not_delivered(),
+        Some(SpendingWait::CheckUnavailable)
+    );
 
     let paused = recorded!("paused.run-status.reply");
     let status = status_snapshot_from_envelope(serde_json::from_value(paused).unwrap());
     assert_eq!(status.state, Some(LlmRunnerLineageRunState::Paused));
-    assert!(status.is_spend_check_pause());
+    assert_eq!(
+        status.spending_wait_pause(),
+        Some(SpendingWait::CheckUnavailable)
+    );
     let frame = recorded!("paused.run-paused.frame");
     assert_eq!(
         status.pause_reason,
@@ -59,12 +65,14 @@ fn a_harness_chat_waits_and_ends_like_one_of_model_runner() {
         recorded!("unstarted.run-result.reply"),
     ] {
         assert_eq!(result["state"], "error");
-        assert!(super::super::refusal_rule::spend_check_run_error(
-            &result["error"]
-        ));
+        assert_eq!(
+            SpendingWait::from_run_error(&result["error"]),
+            Some(SpendingWait::CheckUnavailable)
+        );
     }
+    let refused = recorded!("side-question.refusal");
     assert_eq!(
-        recorded!("side-question.refusal")["code"],
-        super::super::refusal_rule::SPEND_CHECK_UNAVAILABLE
+        SpendingWait::from_code(refused["code"].as_str().unwrap()),
+        Some(SpendingWait::CheckUnavailable)
     );
 }
