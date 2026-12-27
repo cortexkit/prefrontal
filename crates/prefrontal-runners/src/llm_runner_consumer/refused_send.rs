@@ -617,8 +617,8 @@ impl super::LlmRunnerEffectExecutor {
         let (code, run) = if let Some(run) = reply.vault_expired_run() {
             (refusal_rule::CREDENTIAL_VAULT_UNAVAILABLE, run)
         } else if reply.spend_check_not_delivered() {
-            // Some runners never allocate a run for this send. Its send identifier
-            // still gives a stable, different id for the replacement.
+            // The replacement's id is derived from the run that never started. A runner
+            // that allocated no run leaves only the refused send's own id to derive from.
             (
                 refusal_rule::SPEND_CHECK_UNAVAILABLE,
                 reply

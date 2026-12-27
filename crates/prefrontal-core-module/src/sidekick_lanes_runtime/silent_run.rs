@@ -11,9 +11,9 @@ use crate::llm_runner_consumer::{
 };
 use crate::worker_liveness::stall_watchdog::visible_in_flight_tool;
 
-/// A provider can go silent and still answer pings, so nothing else ends such a call for half
-/// an hour. Of 164,000 finished reader calls in one week, only one had a longer silence than
-/// this; moving it to another model costs one repeated lookup.
+/// A provider can go silent and still answer pings. The runner ends such a call only after half
+/// an hour. Four minutes is enough: of 164,000 finished reader calls in one week, only one was
+/// silent for longer, and moving that one to another model costs one repeated lookup.
 const QUIET_LIMIT: Duration = Duration::from_secs(4 * 60);
 
 #[derive(Default)]
