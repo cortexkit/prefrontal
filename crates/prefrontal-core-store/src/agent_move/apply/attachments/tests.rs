@@ -4,7 +4,10 @@ const DRAFT: &str = "art_00000000000000a1";
 const EVIDENCE: &str = "art_00000000000000a2";
 const REVISED: &str = "art_00000000000000a3";
 
-fn attach(computer: &Computer, ordinal: usize, artifact: &str, path: &str) {
+fn attach(computer: &Computer, ordinal: usize, artifact: &str, name: &str) {
+    // A source path is absolute, which on Windows needs a drive.
+    let folder = if cfg!(windows) { r"C:\out\" } else { "/out/" };
+    let path = format!("{folder}{name}");
     let digest = format!("{:064x}", ordinal + 1);
     computer.sql(&format!(
         "INSERT INTO artifact_blob(digest,byte_count,refcount,created_at) VALUES('{digest}',5,1,1);
@@ -23,9 +26,9 @@ fn an_imported_attachment_names_no_file_here_and_hides_the_same_older_copy() {
         "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,asker_agent_id,question,asked_at)
          VALUES('ask','user','ses_a','head','Send it?',2);",
     );
-    attach(&a, 0, DRAFT, "/out/report.md");
-    attach(&a, 1, EVIDENCE, "/out/evidence.md");
-    attach(&a, 2, REVISED, "/out/report.md");
+    attach(&a, 0, DRAFT, "report.md");
+    attach(&a, 1, EVIDENCE, "evidence.md");
+    attach(&a, 2, REVISED, "report.md");
     let shown = |computer: &Computer| {
         let shown = computer.store.ask_artifact_refresh_candidates("ask");
         shown

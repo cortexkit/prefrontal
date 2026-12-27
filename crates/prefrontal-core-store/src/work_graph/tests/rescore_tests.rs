@@ -267,6 +267,8 @@ fn a_store_fault_during_a_rescore_is_not_a_refusal_and_says_whether_to_retry() {
         assert!(error.can_retry(), "{error}");
     }));
     other.execute_batch("ROLLBACK").unwrap();
+    // Windows deletes no folder with an open file in it.
+    drop(other);
     unchanged();
     assert_eq!(store.rescore_work_item(&input).unwrap().new_score, 62);
     drop(store);
