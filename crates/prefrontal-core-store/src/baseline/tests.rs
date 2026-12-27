@@ -95,9 +95,12 @@ fn quick_sessions_own_folder_migration_keeps_rows_and_schema_objects() {
             .unwrap().query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
             .unwrap().collect::<rusqlite::Result<Vec<(String, _)>>>().unwrap()
             .into_iter()
-            // Later migrations add their own index and triggers.
+            // Later migrations add their own indexes and triggers.
             .filter(|(name, _)| {
-                name != "quick_sessions_runner_ref" && name != "quick_session_scope_relocated" && !name.starts_with("session_description_")
+                name != "quick_sessions_runner_ref"
+                    && name != "chat_command_quick_session"
+                    && name != "quick_session_scope_relocated"
+                    && !name.starts_with("session_description_")
             })
             .collect()
     };
@@ -1160,6 +1163,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             (NAMESPACE, VERSION),
             ("bus_reader_position", 1),
             ("bus_reader_position", 2),
+            ("chat_commands", 1),
             ("codemode_run_scope", 7),
             ("consult", 107),
             ("dead_store_tables", 3),
