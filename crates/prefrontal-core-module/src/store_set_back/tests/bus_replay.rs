@@ -17,7 +17,11 @@ const AGENT: &str = "agent_1234";
 
 struct BrokerRewind {
     bus: BusClient,
+    url: String,
     calls: Mutex<Vec<(ReaderStream, u64)>>,
+    hold_event: AtomicBool,
+    event_entered: tokio::sync::Notify,
+    release_event: tokio::sync::Notify,
 }
 
 impl BrokerRewind {
@@ -41,8 +45,16 @@ impl RewindRoute for Arc<BrokerRewind> {
         Ok(true)
     }
 
-    async fn rewind(&self, stream: ReaderStream, after_seq: u64) -> Result<RewindReply, String> {
+    async fn rewind(
+        &self,
+        stream: ReaderStream,
+        after_seq: u64,
+    ) -> Result<RewindReply, RewindError> {
         self.calls.lock().unwrap().push((stream, after_seq));
+        if stream == ReaderStream::Event && self.hold_event.swap(false, Ordering::SeqCst) {
+            self.event_entered.notify_one();
+            self.release_event.notified().await;
+        }
         let durable = AccountNames::module_consumer_name(prefrontal_core::MODULE_ID).unwrap();
         let stream = self
             .jetstream()
@@ -85,7 +97,7 @@ async fn start_bus(dir: &Path) -> (tokio::process::Child, Arc<BrokerRewind>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     drop(listener);
-    let child = tokio::process::Command::new(server.binary)
+    let child = prefrontal_process::AsyncCommand::new(server.binary)
         .args(["-js", "-a", "127.0.0.1", "-p", &port.to_string(), "-sd"])
         .arg(dir.join("nats"))
         .stdout(std::process::Stdio::null())
@@ -117,16 +129,24 @@ async fn start_bus(dir: &Path) -> (tokio::process::Child, Arc<BrokerRewind>) {
             account,
         },
         calls: Mutex::default(),
+        url,
+        hold_event: AtomicBool::default(),
+        event_entered: tokio::sync::Notify::new(),
+        release_event: tokio::sync::Notify::new(),
     });
     (child, route)
 }
 
 async fn create_reader(route: &BrokerRewind, stream: ReaderStream, subjects: Vec<String>) {
+    create_stream_with_reader(route, route.stream(stream), subjects).await;
+}
+
+async fn create_stream_with_reader(route: &BrokerRewind, stream: &str, subjects: Vec<String>) {
     let durable = AccountNames::module_consumer_name(prefrontal_core::MODULE_ID).unwrap();
     let stream = route
         .jetstream()
         .create_stream(jetstream::stream::Config {
-            name: route.stream(stream).into(),
+            name: stream.into(),
             subjects,
             ..Default::default()
         })
@@ -255,6 +275,8 @@ async fn a_restored_store_reads_the_confirmed_handoff_and_automation_notice_once
     let dir = ScratchDir::new("bus-rewind-replay");
     let (_server, route) = start_bus(&dir).await;
     let account = &route.bus.account;
+    std::env::set_var("PREFRONTAL_CORE_TEST_BUS_URL", &route.url);
+    std::env::set_var("PREFRONTAL_CORE_TEST_BUS_ACCT", account.account());
     let owner_subject = account
         .event_subject("basal", "flow_owner_notice", 1)
         .unwrap();
@@ -269,6 +291,12 @@ async fn a_restored_store_reads_the_confirmed_handoff_and_automation_notice_once
     )
     .await;
     create_reader(&route, ReaderStream::Wake, vec![wake_subject.clone()]).await;
+    create_stream_with_reader(
+        &route,
+        &account.streams().room,
+        vec![account.room_binding()],
+    )
+    .await;
 
     let current = Arc::new(open_store(&dir));
     current
@@ -299,15 +327,18 @@ async fn a_restored_store_reads_the_confirmed_handoff_and_automation_notice_once
     assert_eq!(current.bus_reader_positions().unwrap(), saved);
     let without_notices = copy_rewind_store(&dir);
 
-    publish(
-        &route,
-        owner_subject,
+    let notice = |id, flow| {
         json!({
-            "notice_id": "flow:episode:failing", "flow_id": "flow", "version": 1,
+            "notice_id": id, "flow_id": flow, "version": 1,
             "kind": "failing", "consecutive_failures": 1, "error_kind": "script",
             "phase": "script", "failing_since_ms": T0, "at_ms": T0, "run_id": "run",
             "owner": {"kind": "agent", "agent_id": AGENT}
-        }),
+        })
+    };
+    publish(
+        &route,
+        owner_subject.clone(),
+        notice("flow:episode:failing", "flow"),
     )
     .await;
     read_event(&route, &mut cursor, &manager).await;
@@ -370,38 +401,91 @@ async fn a_restored_store_reads_the_confirmed_handoff_and_automation_notice_once
         let started = start(&store, &dir, Some(RECEIVER), now).unwrap();
         assert!(started.clock.went_back().is_some());
         let manager = manager_for(&store, &dir);
-        let (_bus, reader_connection) = watch::channel(Some(route.bus.clone()));
+        let (reader_bus, reader_connection) = watch::channel(None);
         let repair = tokio::spawn(run(
             manager.clone(),
             store.clone(),
             started,
-            route.clone(),
             reader_connection,
             move || now,
         ));
+        let health: crate::bus::health::SharedHealth = Arc::default();
+        if i == 0 {
+            route.hold_event.store(true, Ordering::SeqCst);
+        }
+        let readers = crate::bus::start_with_rewind(
+            store.clone(),
+            manager.clone(),
+            dir.join("conn.json"),
+            health.clone(),
+            reader_bus,
+            route.clone(),
+        );
+        if i == 0 {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                route.event_entered.notified().await;
+                while !health.lock().unwrap().room_consumer.consuming {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("ROOM starts while EVENT's rewind is held");
+            publish(
+                &route,
+                owner_subject.clone(),
+                notice("another-flow:episode:failing", "another-flow"),
+            )
+            .await;
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while notice_counts(&store).1 == 0 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("WAKE can replay while EVENT's rewind is held");
+            let event = route
+                .jetstream()
+                .get_stream(route.stream(ReaderStream::Event))
+                .await
+                .unwrap();
+            let durable = AccountNames::module_consumer_name(prefrontal_core::MODULE_ID).unwrap();
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            assert_eq!(
+                event
+                    .consumer_info(&durable)
+                    .await
+                    .unwrap()
+                    .delivered
+                    .stream_sequence,
+                3,
+                "the newly published event must still be unread while rewind is held"
+            );
+            assert_eq!(notice_counts(&store), (0, 1));
+            route.release_event.notify_one();
+        }
         tokio::time::timeout(Duration::from_secs(3), async {
-            while store.store_time().unwrap().unwrap().at != now {
+            while !store.pending_bus_reader_rewinds().unwrap().is_empty() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
         .await
-        .expect("rewind finishes before the store clock advances");
-        let handoff = wake_reader(&route, store.clone());
-        let mut cursor = event_cursor(&route).await;
-        read_event(&route, &mut cursor, &manager).await;
-        read_event(&route, &mut cursor, &manager).await;
-        wait_floor(&route, ReaderStream::Event, 3).await;
+        .expect("both rewinds finish");
+        wait_floor(&route, ReaderStream::Event, 4).await;
         wait_floor(&route, ReaderStream::Wake, 1).await;
-        assert_eq!(notice_counts(&store), (1, 1));
+        assert_eq!(notice_counts(&store), (2, 1));
         let copy: (i64, String) = store.with_board_write_for_test(|conn| conn.query_row(
             "SELECT seq, state FROM agent_catalog_flow_copy WHERE agent_id=?1 AND package='package'",
             [AGENT], |row| Ok((row.get(0)?, row.get(1)?)),
         )).unwrap();
         assert_eq!(copy, (20, "ensured".into()));
-        for task in [repair, handoff] {
+        for task in [repair, readers] {
             task.abort();
             task.await.unwrap_err();
         }
     }
-    assert_eq!(*route.calls.lock().unwrap(), [saved, saved].concat());
+    let calls = route.calls.lock().unwrap();
+    for saved in saved {
+        assert_eq!(calls.iter().filter(|call| **call == saved).count(), 2);
+    }
+    assert_eq!(calls.len(), 4);
 }

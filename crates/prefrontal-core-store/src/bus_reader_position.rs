@@ -24,14 +24,27 @@ impl ReaderStream {
 
 impl AlfonsoCoreStore {
     pub fn bus_reader_positions(&self) -> Result<Vec<(ReaderStream, u64)>, CoreStoreError> {
+        self.read_bus_reader_positions("SELECT ack_floor FROM bus_reader_position WHERE stream=?1")
+    }
+
+    pub fn pending_bus_reader_rewinds(&self) -> Result<Vec<(ReaderStream, u64)>, CoreStoreError> {
+        self.read_bus_reader_positions(
+            "SELECT rewind_after FROM bus_reader_position WHERE stream=?1",
+        )
+    }
+
+    fn read_bus_reader_positions(
+        &self,
+        sql: &str,
+    ) -> Result<Vec<(ReaderStream, u64)>, CoreStoreError> {
         self.with_read(|conn| {
-            let mut query =
-                conn.prepare("SELECT ack_floor FROM bus_reader_position WHERE stream=?1")?;
+            let mut query = conn.prepare(sql)?;
             let mut positions = Vec::new();
             for stream in ReaderStream::ALL {
                 if let Some(position) = query
-                    .query_row([stream.as_str()], |row| row.get::<_, i64>(0))
+                    .query_row([stream.as_str()], |row| row.get::<_, Option<i64>>(0))
                     .optional()?
+                    .flatten()
                 {
                     let position =
                         u64::try_from(position).map_err(|_| rusqlite::Error::InvalidQuery)?;
@@ -39,6 +52,31 @@ impl AlfonsoCoreStore {
                 }
             }
             Ok(positions)
+        })
+    }
+
+    pub fn stage_bus_reader_rewinds(&self) -> Result<(), CoreStoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE bus_reader_position SET rewind_after=ack_floor WHERE rewind_after IS NULL",
+                [],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn finish_bus_reader_rewind(
+        &self,
+        stream: ReaderStream,
+        after_seq: u64,
+    ) -> Result<(), CoreStoreError> {
+        self.with_conn(|conn| {
+            let after_seq = i64::try_from(after_seq).map_err(|_| rusqlite::Error::InvalidQuery)?;
+            conn.execute(
+                "UPDATE bus_reader_position SET rewind_after=NULL WHERE stream=?1 AND rewind_after=?2",
+                params![stream.as_str(), after_seq],
+            )?;
+            Ok(())
         })
     }
 

@@ -321,10 +321,16 @@ pub const AFTER: &[(&str, &[Migration])] = &[
     ),
     (
         "bus_reader_position",
-        &[Migration {
-            version: 1,
-            statements: include_str!("../migrations/936_bus_reader_position.sql"),
-        }],
+        &[
+            Migration {
+                version: 1,
+                statements: include_str!("../migrations/936_bus_reader_position.sql"),
+            },
+            Migration {
+                version: 2,
+                statements: include_str!("../migrations/938_bus_reader_rewind.sql"),
+            },
+        ],
     ),
     (
         "runner_head_session_hold",

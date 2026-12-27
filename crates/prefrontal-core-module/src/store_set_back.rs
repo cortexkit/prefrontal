@@ -1,7 +1,7 @@
 //! Keeps the store's clock, and puts right what a store that went back can't know.
 //!
-//! The repairs run beside everything else, and the clock stands still until all of them are
-//! done. A stop before that finds the same difference at the next start and repeats them, so
+//! The repairs run beside everything else, and the clock stands still until the store's own
+//! repairs are done. A stop before that finds the same difference at the next start, so
 //! each one changes nothing the second time.
 
 use crate::{
@@ -10,12 +10,7 @@ use crate::{
 };
 use prefrontal_base::store_clock::{StoreClock, WentBack, INTERVAL};
 use prefrontal_core_store::{AlfonsoCoreStore, MissingAskPush};
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashSet, path::Path, sync::Arc, time::Duration};
 use tokio::{sync::watch, time::Instant};
 
 /// Other modules start beside this one and may take a while to answer. After this time the
@@ -50,6 +45,9 @@ pub fn start(
     if let Some(WentBack { from, to }) = started.clock.went_back() {
         eprintln!("[prefrontal] WARN: the store is an older copy: what happened between {from} and {to} (Unix ms) is missing in it");
         store
+            .stage_bus_reader_rewinds()
+            .map_err(|error| error.to_string())?;
+        store
             .mark_live_runner_head_holds_unknown()
             .map_err(|error| error.to_string())?;
         started.ring = store
@@ -69,14 +67,12 @@ pub fn spawn(
     manager: Arc<ManagerRuntime>,
     store: Arc<AlfonsoCoreStore>,
     started: Started,
-    connection_file: PathBuf,
     reader_connection: watch::Receiver<Option<BusClient>>,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(run(
         manager,
         store,
         started,
-        reader_recovery::DaemonRewind(connection_file),
         reader_connection,
         crate::clock::now_ms,
     ))
@@ -86,7 +82,6 @@ async fn run(
     manager: Arc<ManagerRuntime>,
     store: Arc<AlfonsoCoreStore>,
     started: Started,
-    rewind: impl reader_recovery::RewindRoute,
     reader_connection: watch::Receiver<Option<BusClient>>,
     clock: impl Fn() -> i64,
 ) {
@@ -94,7 +89,14 @@ async fn run(
         for ask in &started.ring {
             ring_again(&manager, &store, ask, clock()).await;
         }
-        repair(&manager, &store, &started, back, &rewind, &clock).await;
+        while let Err(error) = repair_store(&manager, &store, &started, back, &clock).await {
+            tracing::warn!(%error, "the repairs for an older store aren't done; they are tried again");
+            tokio::time::sleep(REPAIR_RETRY).await;
+        }
+        // Checkpoint the completed store repairs without awaiting a broker observation.
+        if let Err(error) = started.clock.note(&store, clock()) {
+            crate::log_throttle::throttled!(warn, "store.clock", error.clone(); %error, "the store's time couldn't be written");
+        }
     }
     let mut tick = tokio::time::interval(INTERVAL);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -113,13 +115,23 @@ async fn note(
     bus: Option<&BusClient>,
     clock: &impl Fn() -> i64,
 ) -> Result<(), String> {
-    if let Some(bus) = bus {
-        let positions = reader_recovery::confirmed_positions(bus).await;
-        store
-            .note_bus_reader_positions(&positions)
-            .map_err(|error| error.to_string())?;
+    let noted = async {
+        if let Some(bus) = bus {
+            // Before a rewind, the broker can confirm deliveries that the restored store never handled.
+            let waiting = store
+                .pending_bus_reader_rewinds()
+                .map_err(|error| error.to_string())?;
+            let mut positions = reader_recovery::confirmed_positions(bus).await;
+            positions.retain(|(kind, _)| !waiting.iter().any(|(stream, _)| kind == stream));
+            store
+                .note_bus_reader_positions(&positions)
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
     }
-    store_clock.note(store, clock())
+    .await;
+    store_clock.note(store, clock())?;
+    noted
 }
 
 async fn ring_again(
@@ -160,23 +172,6 @@ async fn ring_again(
     manager.push_ask_transition(&push, now).await;
 }
 
-async fn repair(
-    manager: &ManagerRuntime,
-    store: &AlfonsoCoreStore,
-    started: &Started,
-    back: WentBack,
-    rewind: &impl reader_recovery::RewindRoute,
-    clock: &impl Fn() -> i64,
-) {
-    let store_repairs = async {
-        while let Err(error) = repair_store(manager, store, started, back, clock).await {
-            tracing::warn!(%error, "the repairs for an older store aren't done; they are tried again");
-            tokio::time::sleep(REPAIR_RETRY).await;
-        }
-    };
-    tokio::join!(store_repairs, rewind_readers(store, rewind));
-}
-
 async fn repair_store(
     manager: &ManagerRuntime,
     store: &AlfonsoCoreStore,
@@ -208,62 +203,6 @@ async fn repair_store(
     };
     let (results, notice) = tokio::join!(results, notice);
     results.and(notice)
-}
-
-async fn rewind_readers(store: &AlfonsoCoreStore, route: &impl reader_recovery::RewindRoute) {
-    let mut waiting = loop {
-        match store.bus_reader_positions() {
-            Ok(positions) => break positions,
-            Err(error) => {
-                crate::log_throttle::throttled!(warn, "bus.rewind.positions", error.to_string(); %error, "the saved bus reader positions couldn't be read yet");
-                tokio::time::sleep(REPAIR_RETRY).await;
-            }
-        }
-    };
-    if waiting.is_empty() {
-        return;
-    }
-    let mut declared = false;
-    loop {
-        let answer = async {
-            while !declared {
-                match route.declared().await {
-                    Ok(false) => return,
-                    Ok(true) => declared = true,
-                    Err(error) => {
-                        crate::log_throttle::throttled!(warn, "bus.rewind.declaration", error; %error, "the bus rewind declaration couldn't be read yet");
-                        tokio::time::sleep(ANSWER_RETRY).await;
-                    }
-                }
-            }
-            while !waiting.is_empty() {
-                let mut index = 0;
-                while let Some(&(stream, after_seq)) = waiting.get(index) {
-                    match route.rewind(stream, after_seq).await {
-                        Ok(reply) => {
-                            eprintln!(
-                                "[prefrontal] bus reader rewind: stream={} outcome={} after_seq={} previous_ack_floor={:?} from_seq={:?} lost={}",
-                                stream.as_str(), reply.outcome, after_seq, reply.previous_ack_floor, reply.from_seq, reply.lost,
-                            );
-                            waiting.remove(index);
-                        }
-                        Err(error) => {
-                            crate::log_throttle::throttled!(warn, "bus.rewind.request", format!("{}: {error}", stream.as_str()); stream = stream.as_str(), after_seq, %error, "the bus reader rewind hasn't answered yet");
-                            index += 1;
-                        }
-                    }
-                }
-                if !waiting.is_empty() {
-                    tokio::time::sleep(ANSWER_RETRY).await;
-                }
-            }
-        };
-        if tokio::time::timeout(ANSWER_WAIT, answer).await.is_ok() {
-            return;
-        }
-        // Leave the store clock unchanged so a restart detects the setback and retries.
-        tokio::time::sleep(REPAIR_RETRY).await;
-    }
 }
 
 /// Read every provider that owes a result once. One that isn't there yet is asked again.

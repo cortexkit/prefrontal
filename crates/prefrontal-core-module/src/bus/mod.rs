@@ -23,6 +23,7 @@ pub mod peer_consumer;
 pub use prefrontal_base::bus::publisher;
 mod preference_hints;
 pub(crate) mod reader_recovery;
+mod readers;
 mod room_board_proposals;
 pub mod room_consumer;
 mod room_hub;
@@ -240,9 +241,21 @@ impl CredentialRoute {
         })
     }
     async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
-        let body = serde_json::to_vec(&json!({"method":method,"params":params}))
+        let reply = self
+            .request(method, params)
+            .await
             .map_err(|e| e.to_string())?;
-        let reply = prefrontal_base::route_open::call(
+        management_result(&reply)
+    }
+    async fn request(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<Vec<u8>, subc_client_rs::CallError> {
+        let body = json!({"method":method,"params":params})
+            .to_string()
+            .into_bytes();
+        prefrontal_base::route_open::call(
             &self.consumer,
             RouteTarget::ManagementSurface {
                 module_id: "ckbus".into(),
@@ -255,12 +268,6 @@ impl CredentialRoute {
             },
         )
         .await
-        .map_err(|e| e.to_string())?;
-        let value: Value = serde_json::from_slice(&reply).map_err(|e| e.to_string())?;
-        value
-            .get("result")
-            .cloned()
-            .ok_or_else(|| format!("ckbus reply lacks result: {value}"))
     }
     async fn sign(&self, key: &str, nonce: &[u8]) -> Result<Vec<u8>, String> {
         let value = self
@@ -281,6 +288,14 @@ impl CredentialRoute {
         }
         Ok(bytes)
     }
+}
+
+fn management_result(reply: &[u8]) -> Result<Value, String> {
+    let value: Value = serde_json::from_slice(reply).map_err(|e| e.to_string())?;
+    value
+        .get("result")
+        .cloned()
+        .ok_or_else(|| format!("ckbus reply lacks result: {value}"))
 }
 /// The ck-bus calls that issue and renew core's login. Production sends them
 /// over the credential route; tests substitute a scripted ck-bus. The future is
@@ -632,14 +647,16 @@ async fn serve(
     health: &health::SharedHealth,
     online_since: Instant,
     renewal: Option<(&Arc<CredentialRoute>, &mut Credential)>,
+    readers: &readers::Readers,
 ) -> Result<(), String> {
     let result = ClientSocket
         .monitor(
             health,
             bus.connection.connection_state(),
-            serve_connected(bus, store, manager, health, online_since, renewal),
+            serve_connected(bus, store, manager, health, online_since, renewal, readers),
         )
         .await;
+    readers.disconnected();
     ClientSocket.finished(
         health,
         bus.connection.client().connection_state(),
@@ -655,6 +672,7 @@ async fn serve_connected(
     health: &health::SharedHealth,
     online_since: Instant,
     mut renewal: Option<(&Arc<CredentialRoute>, &mut Credential)>,
+    readers: &readers::Readers,
 ) -> Result<(), String> {
     let _entorhinal_watch = entorhinal_changes::spawn(
         bus.connection.clone(),
@@ -713,106 +731,13 @@ async fn serve_connected(
     let mut handoff = bus
         .local_box_id()
         .map(|_| handoff::PassSchedule::new(store, online_since));
-    let _handoff_readers = if let Some(handoff) = &handoff {
-        cortexkit_bus_naming::federation_consumer_specs(&bus.account, CORE_MODULE_ID)
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .map(|spec| {
-                AbortOnDrop(tokio::spawn(handoff::read_loop(
-                    async_nats::jetstream::new(bus.connection.client()),
-                    Arc::clone(store),
-                    bus.account.account().to_owned(),
-                    spec.consumer,
-                    handoff.received_signal(),
-                )))
-            })
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
+    readers.connected(bus, tracker, handoff.as_ref())?;
     let mut outbox = outbox_pass::OutboxPass::new(store, Instant::now());
     let mut agents = agent_durables::AgentConsumers::default();
     let mut next_agents_refresh = 0;
     let mut next_renew_attempt = 0;
     let mut last_renew_error: Option<String> = None;
-    // Broca's run events and Basal's flow-instance lifecycle events ride core's
-    // EVENT durable. Its outage only slows short calls and worker status reads
-    // to their fallback polls, and leaves template watches to the snapshot
-    // reconcile, so it never ends this connection: the bind is retried here
-    // instead.
-    let run_events = Arc::clone(&manager.core_ctx.broca_run_events);
-    let event_stream = bus.account.streams().event.clone();
-    let event_subjects = event_cursor::core_event_filter(&bus.account)?;
-    let mut run_event_task: Option<AbortOnDrop<String>> = None;
-    let mut next_event_bind = 0;
-    let mut next_event_lag = 0;
     loop {
-        if run_event_task
-            .as_ref()
-            .is_some_and(|task| task.0.is_finished())
-        {
-            let mut task = run_event_task.take().expect("checked above");
-            let reason = match (&mut task.0).await {
-                Ok(reason) => {
-                    health
-                        .lock()
-                        .unwrap()
-                        .event_feed
-                        .failed(std::time::Instant::now());
-                    reason
-                }
-                Err(error) => error.to_string(),
-            };
-            run_events.detached(reason);
-        }
-        if run_event_task.is_none() && now_ms() >= next_event_bind {
-            match event_cursor::NatsEventCursor::bind(
-                async_nats::jetstream::new(bus.connection.client()),
-                &event_stream,
-                event_subjects.clone(),
-            )
-            .await
-            {
-                Ok(cursor) => {
-                    health.lock().unwrap().event_feed.clear();
-                    run_events.attached();
-                    let delivery = cursor
-                        .supports_flow_version_changes(&bus.account)
-                        .then(|| manager.flows.attach_revocation_delivery());
-                    let run = broca_run_events::run(
-                        cursor,
-                        Arc::clone(&run_events),
-                        Arc::clone(&tracker),
-                        event_readers::Readers {
-                            handler: manager.clone(),
-                            cadence: Arc::clone(&manager.event_cadence),
-                        },
-                        bus.account.clone(),
-                    );
-                    run_event_task = Some(AbortOnDrop(tokio::spawn(async move {
-                        let _delivery = delivery;
-                        run.await
-                    })));
-                    next_event_lag = 0;
-                }
-                Err(error) => {
-                    health
-                        .lock()
-                        .unwrap()
-                        .event_feed
-                        .failed(std::time::Instant::now());
-                    run_events.detached(format!("run event durable bind refused: {error}"))
-                }
-            }
-            next_event_bind = now_ms() + 10_000;
-        }
-        if run_event_task.is_some() && now_ms() >= next_event_lag {
-            match run_event_lag(bus, &event_stream).await {
-                Ok((lag, ack_pending)) => run_events.set_lag(lag, ack_pending),
-                Err(error) => tracing::debug!(%error, "bus.broca_run_events.lag_unavailable"),
-            }
-            next_event_lag = now_ms() + 10_000;
-        }
         if now_ms() >= next_agents_refresh {
             let route = renewal.as_ref().map(|(route, _)| *route);
             if let Err(error) = agents.refresh(bus, manager, route, health, now_ms()).await {
@@ -908,13 +833,6 @@ async fn serve_connected(
     }
 }
 
-/// The durable's backlog (`num_pending`) and unacknowledged deliveries, for health.
-async fn run_event_lag(bus: &BusClient, stream: &str) -> Result<(u64, usize), String> {
-    let consumer = module_reader(bus, stream).await?;
-    let info = consumer.cached_info();
-    Ok((info.num_pending, info.num_ack_pending))
-}
-
 async fn module_reader(
     bus: &BusClient,
     stream: &str,
@@ -944,6 +862,18 @@ pub fn start(
     health: health::SharedHealth,
     reader_bus: tokio::sync::watch::Sender<Option<BusClient>>,
 ) -> tokio::task::JoinHandle<()> {
+    let rewind = reader_recovery::DaemonRewind(path.clone());
+    start_with_rewind(store, manager, path, health, reader_bus, rewind)
+}
+
+pub(crate) fn start_with_rewind(
+    store: Arc<AlfonsoCoreStore>,
+    manager: Arc<ManagerRuntime>,
+    path: PathBuf,
+    health: health::SharedHealth,
+    reader_bus: tokio::sync::watch::Sender<Option<BusClient>>,
+    rewind: impl reader_recovery::RewindRoute + Send + 'static,
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         // Refresh store counters even while the bus is disconnected.
         let _refresh = AbortOnDrop(tokio::spawn(store_health::run(
@@ -966,6 +896,8 @@ pub fn start(
             .core_ctx
             .broca_run_events
             .detached("no credential yet");
+        let readers =
+            readers::Readers::start(store.clone(), manager.clone(), health.clone(), rewind);
         // Room-mention pushes are queued with each committed post and sent
         // from this loop, so it runs whichever bus serves the daemon.
         let _hub_push = AbortOnDrop(tokio::spawn(room_hub::recover_pushes(
@@ -982,7 +914,7 @@ pub fn start(
         )));
         #[cfg(debug_assertions)]
         if let Some(test_bus) = test_bus::from_env() {
-            test_bus::run(test_bus, store, manager, path, health, reader_bus).await;
+            test_bus::run(test_bus, store, manager, path, health, reader_bus, readers).await;
             return;
         }
         let _room_hub = AbortOnDrop(tokio::spawn(room_hub::run(
@@ -1028,7 +960,16 @@ pub fn start(
                 connected_at = Some(now_ms());
                 let since = *online_since.get_or_insert_with(Instant::now);
                 reader_bus.send_replace(Some(bus.clone()));
-                let result = serve(&bus, &store, &manager, &health, since, Some((&route, c))).await;
+                let result = serve(
+                    &bus,
+                    &store,
+                    &manager,
+                    &health,
+                    since,
+                    Some((&route, c)),
+                    &readers,
+                )
+                .await;
                 reader_bus.send_replace(None);
                 result.map_err(AttemptError::Other)
             }
@@ -1133,6 +1074,7 @@ mod test_bus {
         path: PathBuf,
         health: health::SharedHealth,
         reader_bus: tokio::sync::watch::Sender<Option<BusClient>>,
+        readers: readers::Readers,
     ) {
         let test_bus = match test_bus {
             Ok(test_bus) => test_bus,
@@ -1178,7 +1120,16 @@ mod test_bus {
                 };
                 mark_connected(&health);
                 reader_bus.send_replace(Some(bus.clone()));
-                let result = serve(&bus, &store, &manager, &health, Instant::now(), None).await;
+                let result = serve(
+                    &bus,
+                    &store,
+                    &manager,
+                    &health,
+                    Instant::now(),
+                    None,
+                    &readers,
+                )
+                .await;
                 reader_bus.send_replace(None);
                 result
             }
@@ -1487,7 +1438,19 @@ mod tests {
             let (bus, store, manager, health) =
                 (bus.clone(), store.clone(), manager.clone(), health.clone());
             AbortOnDrop(tokio::spawn(async move {
-                serve(&bus, &store, &manager, &health, Instant::now(), None).await
+                let rewind = reader_recovery::DaemonRewind(PathBuf::from("unused"));
+                let readers =
+                    readers::Readers::start(store.clone(), manager.clone(), health.clone(), rewind);
+                serve(
+                    &bus,
+                    &store,
+                    &manager,
+                    &health,
+                    Instant::now(),
+                    None,
+                    &readers,
+                )
+                .await
             }))
         };
         let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
@@ -1679,6 +1642,9 @@ mod tests {
         ));
         let health: health::SharedHealth = Arc::new(std::sync::Mutex::new(Default::default()));
         let test_bus = test_bus::validate(url.clone(), "box_test");
+        let rewind = reader_recovery::DaemonRewind(root.path().join("conn.json"));
+        let readers =
+            readers::Readers::start(store.clone(), manager.clone(), health.clone(), rewind);
         let task = AbortOnDrop(tokio::spawn(test_bus::run(
             test_bus,
             store,
@@ -1686,6 +1652,7 @@ mod tests {
             root.path().join("conn.json"),
             Arc::clone(&health),
             tokio::sync::watch::channel(None).0,
+            readers,
         )));
         let wait_for = |what: &'static str, check: fn(&health::RoomConsumerHealth) -> bool| {
             let health = Arc::clone(&health);

@@ -1,5 +1,5 @@
 use super::*;
-use crate::bus::reader_recovery::{RewindReply, RewindRoute};
+use crate::bus::reader_recovery::{RewindError, RewindReply, RewindRoute};
 use prefrontal_core::{
     ask::{store::AskStore, types::RecordAskInput},
     manager::ManagerTaskStore,
@@ -8,12 +8,13 @@ use prefrontal_core_store::{
     agent_registry::AgentRole, bus_reader_position::ReaderStream,
     entorhinal_residence::EntorhinalResidence,
 };
-use prefrontal_test_support::{copy_store_for_restart, ScratchDir};
+use prefrontal_test_support::{copy_store_for_restart, prepare_store_restart, ScratchDir};
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Mutex,
 };
 
+#[cfg(debug_assertions)]
 mod bus_replay;
 
 const T0: i64 = 1_790_000_000_000;
@@ -81,7 +82,6 @@ async fn an_older_store_is_put_right_before_its_clock_goes_on() {
         manager,
         Arc::clone(&store),
         started,
-        Arc::new(TestRewind::default()),
         watch::channel(None).1,
         move || now,
     ));
@@ -120,8 +120,9 @@ async fn an_older_store_is_put_right_before_its_clock_goes_on() {
 
 #[derive(Default)]
 struct TestRewind {
-    declared: bool,
+    declared: AtomicBool,
     wake_unready: AtomicBool,
+    refusal: Option<&'static str>,
     probes: AtomicUsize,
     calls: Mutex<Vec<(ReaderStream, u64)>>,
 }
@@ -129,13 +130,26 @@ struct TestRewind {
 impl RewindRoute for Arc<TestRewind> {
     async fn declared(&self) -> Result<bool, String> {
         self.probes.fetch_add(1, Ordering::Relaxed);
-        Ok(self.declared)
+        Ok(self.declared.load(Ordering::Relaxed))
     }
 
-    async fn rewind(&self, stream: ReaderStream, after_seq: u64) -> Result<RewindReply, String> {
+    async fn rewind(
+        &self,
+        stream: ReaderStream,
+        after_seq: u64,
+    ) -> Result<RewindReply, RewindError> {
         self.calls.lock().unwrap().push((stream, after_seq));
+        if let Some(code) = self.refusal {
+            if code == "unknown_method" {
+                self.declared.store(false, Ordering::Relaxed);
+            }
+            return Err(RewindError::Remote {
+                code: code.into(),
+                message: "refused".into(),
+            });
+        }
         if stream == ReaderStream::Wake && self.wake_unready.load(Ordering::Relaxed) {
-            return Err("not ready".to_owned());
+            return std::future::pending().await;
         }
         Ok(RewindReply {
             outcome: "future_outcome".into(),
@@ -167,6 +181,20 @@ fn manager_for(store: &Arc<AlfonsoCoreStore>, dir: &Path) -> Arc<ManagerRuntime>
     ))
 }
 
+async fn rewind_readers(store: &AlfonsoCoreStore, route: &impl RewindRoute) {
+    futures_util::future::join_all(ReaderStream::ALL.map(|stream| {
+        reader_recovery::supervise(
+            store,
+            route,
+            stream,
+            Instant::now() + ANSWER_WAIT,
+            || async {},
+            || (),
+        )
+    }))
+    .await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn rewind_requires_a_setback_a_kept_position_and_the_service_declaration() {
     let dir = ScratchDir::new("bus-rewind-gates");
@@ -180,7 +208,7 @@ async fn rewind_requires_a_setback_a_kept_position_and_the_service_declaration()
     first.clock.note(&current, T0 + HOUR).unwrap();
 
     let declared = Arc::new(TestRewind {
-        declared: true,
+        declared: true.into(),
         ..Default::default()
     });
     let now = T0 + 2 * HOUR;
@@ -190,7 +218,6 @@ async fn rewind_requires_a_setback_a_kept_position_and_the_service_declaration()
         manager_for(&current, &dir),
         Arc::clone(&current),
         started,
-        declared.clone(),
         watch::channel(None).1,
         move || now,
     ));
@@ -200,66 +227,126 @@ async fn rewind_requires_a_setback_a_kept_position_and_the_service_declaration()
     task.await.unwrap_err();
     assert_eq!(declared.probes.load(Ordering::Relaxed), 0);
 
+    rewind_readers(&current, &declared).await;
     rewind_readers(&no_positions, &declared).await;
     assert_eq!(declared.probes.load(Ordering::Relaxed), 0);
     assert!(declared.calls.lock().unwrap().is_empty());
 
     let undeclared = Arc::new(TestRewind::default());
+    current.stage_bus_reader_rewinds().unwrap();
     rewind_readers(&current, &undeclared).await;
     assert_eq!(undeclared.probes.load(Ordering::Relaxed), 1);
     assert!(undeclared.calls.lock().unwrap().is_empty());
+    assert!(current.pending_bus_reader_rewinds().unwrap().is_empty());
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_unanswered_rewind_keeps_the_old_clock_and_positions_past_the_answer_window() {
+async fn an_unanswered_rewind_survives_two_restarts_without_repeating_local_repairs() {
     let dir = ScratchDir::new("bus-rewind-unready");
     let newer = open_store(&dir);
     let first = start(&newer, &dir, Some("box"), T0).unwrap();
     let positions = [(ReaderStream::Peer, 0), (ReaderStream::Wake, 5)];
     newer.note_bus_reader_positions(&positions).unwrap();
+    let ask: RecordAskInput = serde_json::from_value(serde_json::json!({
+        "requestID": "ask", "recipientKind": "user", "askerSessionID": "session-a",
+        "question": "Delete the old backups?", "defaultDecision": "Delete it",
+        "silencePolicy": {"mode": "veto_window", "waitUntil": T0 + HOUR, "effectiveAutonomy": 0.5},
+        "askedAt": T0 - HOUR,
+    }))
+    .unwrap();
+    newer.record(&ask).unwrap();
     first.clock.note(&newer, T0).unwrap();
-    let store = Arc::new(copy_rewind_store(&dir));
+    let mut store = Arc::new(copy_rewind_store(&dir));
+    let restored_path = store.test_scratch_guard().unwrap().join("store.db");
     newer
         .note_bus_reader_positions(&[(ReaderStream::Wake, 10)])
         .unwrap();
     first.clock.note(&newer, T0 + HOUR).unwrap();
 
-    let now = T0 + 2 * HOUR;
     let route = Arc::new(TestRewind {
-        declared: true,
+        declared: true.into(),
         ..Default::default()
     });
     route.wake_unready.store(true, Ordering::Relaxed);
-    let started = start(&store, &dir, Some("box"), now).unwrap();
-    assert!(started.clock.went_back().is_some());
-    store.set_entorhinal_residence_current(true);
-    let task = tokio::spawn(run(
-        manager_for(&store, &dir),
-        Arc::clone(&store),
-        started,
-        route.clone(),
-        watch::channel(None).1,
-        move || now,
-    ));
-    tokio::time::sleep(ANSWER_WAIT + Duration::from_secs(1)).await;
-    assert_eq!(store.store_time().unwrap().unwrap().at, T0);
-    assert_eq!(store.bus_reader_positions().unwrap(), positions);
-    assert!(start(&store, &dir, Some("box"), now)
-        .unwrap()
-        .clock
-        .went_back()
-        .is_some());
-    let attempts = route.calls.lock().unwrap().len();
-    assert!(attempts > positions.len());
+    for restart in 0..=2 {
+        store.set_entorhinal_residence_current(true);
+        let now = T0 + (2 + restart) * HOUR;
+        let started = start(&store, &dir, Some("box"), now).unwrap();
+        assert_eq!(started.clock.went_back().is_some(), restart == 0);
+        assert_eq!(started.ring.len(), usize::from(restart == 0));
+        let previously = route.calls.lock().unwrap().len();
+        let task = tokio::spawn(run(
+            manager_for(&store, &dir),
+            store.clone(),
+            started,
+            watch::channel(None).1,
+            move || now,
+        ));
+        let rewind = {
+            let (store, route) = (store.clone(), route.clone());
+            tokio::spawn(async move {
+                rewind_readers(&store, &route).await;
+            })
+        };
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        assert_eq!(store.store_time().unwrap().unwrap().at, now);
+        assert_eq!(
+            store.pending_bus_reader_rewinds().unwrap(),
+            [(ReaderStream::Wake, 5)]
+        );
+        assert!(route.calls.lock().unwrap().len() > previously);
 
-    route.wake_unready.store(false, Ordering::Relaxed);
-    tokio::time::sleep(REPAIR_RETRY + Duration::from_secs(1)).await;
-    assert_eq!(store.store_time().unwrap().unwrap().at, now);
+        // A later broker acknowledgment changes the observed position, not the rewind target.
+        store
+            .note_bus_reader_positions(&[(ReaderStream::Wake, 10)])
+            .unwrap();
+        if restart == 2 {
+            route.wake_unready.store(false, Ordering::Relaxed);
+            tokio::time::sleep(Duration::from_secs(60)).await;
+            assert!(store.pending_bus_reader_rewinds().unwrap().is_empty());
+        }
+        task.abort();
+        task.await.unwrap_err();
+        if restart != 2 {
+            rewind.abort();
+            rewind.await.unwrap_err();
+            let reopen = prepare_store_restart(&store, REWIND_STORE_OWNER, &restored_path);
+            drop(store);
+            store = Arc::new(reopen());
+        } else {
+            rewind.await.unwrap();
+        }
+    }
     let calls = route.calls.lock().unwrap();
     assert_eq!(calls[0], (ReaderStream::Peer, 0));
-    assert_eq!(calls.len(), attempts + 1);
     assert!(calls[1..]
         .iter()
         .all(|call| *call == (ReaderStream::Wake, 5)));
-    task.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_refusal_is_distinct_from_an_outage() {
+    let dir = ScratchDir::new("bus-rewind-refused");
+    let store = open_store(&dir);
+    store
+        .note_bus_reader_positions(&[(ReaderStream::Event, 5)])
+        .unwrap();
+    for (code, probes) in [
+        ("ckbus_bad_request", 1),
+        ("ckbus_caller_not_permitted", 1),
+        ("unknown_method", 2),
+    ] {
+        store.stage_bus_reader_rewinds().unwrap();
+        let route = Arc::new(TestRewind {
+            declared: true.into(),
+            refusal: Some(code),
+            ..Default::default()
+        });
+        tokio::time::timeout(Duration::from_secs(1), rewind_readers(&store, &route))
+            .await
+            .unwrap();
+        assert_eq!(route.probes.load(Ordering::Relaxed), probes);
+        assert_eq!(*route.calls.lock().unwrap(), [(ReaderStream::Event, 5)]);
+        assert!(store.pending_bus_reader_rewinds().unwrap().is_empty());
+    }
 }

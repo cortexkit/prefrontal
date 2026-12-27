@@ -457,7 +457,6 @@ impl CoreHandler {
                     Arc::clone(&manager),
                     Arc::clone(&store),
                     started,
-                    self.inner.connection_file_path.clone(),
                     reader_connection,
                 ));
         }
