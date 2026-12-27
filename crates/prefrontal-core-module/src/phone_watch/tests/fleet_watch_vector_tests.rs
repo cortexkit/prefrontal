@@ -30,16 +30,16 @@ async fn fleet_status_watch_sets_and_clears_the_last_turn_failure() {
         })
         .unwrap();
     let binding = store.runner_head_binding("agent-a").unwrap().unwrap();
-    let content = prefrontal_core_store::user_notice::UserNoticeContent {
-        title: "fixture".into(),
-        body: None,
-        severity: "attention".into(),
-        key: None,
-        attachments: None,
-    };
-    let end = |run, at, failure| {
+    let end = |run, at, failure: Option<(&str, &str)>| {
+        use prefrontal_core_store::user_notice::own::TurnFailure;
         store
-            .observe_runner_head_turn_end(&binding, run, failure, at, &content, "fixture")
+            .observe_runner_head_turn_end(
+                &binding,
+                run,
+                failure.map(|(code, message)| TurnFailure::Program { code, message }),
+                at,
+                |_| "fixture".into(),
+            )
             .unwrap();
     };
 

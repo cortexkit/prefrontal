@@ -68,9 +68,10 @@ async fn not_delivered_step2_head_and_subscribe_count_failed_turns_not_account_w
             }
             let failed = notice(&store, &binding).unwrap();
             assert_eq!(failed.requested_severity, "attention");
+            assert!(failed
+                .title
+                .ends_with("its last 3 turns ended with an error."));
             let body = failed.body.unwrap();
-            assert!(body.contains("3 turns in a row have failed"), "{body}");
-            assert!(body.contains(sample.code), "{body}");
             if !via_head {
                 assert!(
                     body.contains(
@@ -231,10 +232,12 @@ async fn runner_length_refusal_counts_failed_head_turns_without_continuation() {
             .unwrap()
             .is_empty());
     }
-    let body = notice(&store, &binding).unwrap().body.unwrap();
-    assert!(body.contains("3 turns in a row have failed"), "{body}");
-    assert!(body.contains("context_overflow"), "{body}");
-    assert!(body.contains(PROVIDER_MESSAGE), "{body}");
+    let failed = notice(&store, &binding).unwrap();
+    assert!(failed
+        .title
+        .ends_with("its last 3 turns ended with an error."));
+    let body = failed.body.unwrap();
+    assert!(body.ends_with(&format!("\n\n{PROVIDER_MESSAGE}")), "{body}");
 }
 
 #[tokio::test]
@@ -271,9 +274,11 @@ async fn send_not_delivered_v1_05_06_error_result_and_event_count_three_failed_t
     }
     let failed = notice(&store, &binding).unwrap();
     assert_eq!(failed.requested_severity, "attention");
+    assert!(failed
+        .title
+        .ends_with("its last 3 turns ended with an error."));
     let body = failed.body.unwrap();
-    assert!(body.contains("3 turns in a row have failed"));
-    assert!(body.contains("provider_error: the prompt was never handed to the host"));
+    assert!(body.ends_with("\n\nthe prompt was never handed to the host"));
     assert_eq!(port.results.lock().unwrap().len(), 3);
 }
 
@@ -299,7 +304,7 @@ async fn reader_0854_handover_errors_count_toward_head_failed_turn_notice() {
             assert_eq!(notice(&store, &binding).is_some(), seq == 3);
         }
         let body = notice(&store, &binding).unwrap().body.unwrap();
-        assert!(body.contains("provider_error: prompt hand-over failed"));
+        assert!(body.ends_with("\n\nprompt hand-over failed"));
     }
 }
 
@@ -323,9 +328,8 @@ async fn send_terminal_0853_zero_step_handover_errors_still_count_as_failed_turn
     }
     let failed = notice(&store, &binding).unwrap();
     assert!(failed
-        .body
-        .unwrap()
-        .contains("3 turns in a row have failed"));
+        .title
+        .ends_with("its last 3 turns ended with an error."));
     end(
         &subscription,
         &port,
@@ -376,15 +380,16 @@ async fn open_transient_1113_queued_head_fails_turn_and_goes_on_later() {
                 }
                 let failed = notice(&store, &binding).expect("three failed turns notify the owner");
                 let body = failed.body.unwrap();
-                assert!(body.contains(value(bytes)["provider_code"].as_str().unwrap()));
                 // HeadMeta carries an error summary, not the run.result message.
                 let error = value(bytes);
-                let message = if via_head {
-                    "unknown"
+                if via_head {
+                    assert!(!body.contains("\n\n"), "{body}");
                 } else {
-                    error["message"].as_str().unwrap()
-                };
-                assert!(body.contains(message), "{body}");
+                    assert!(
+                        body.ends_with(&format!("\n\n{}", error["message"].as_str().unwrap())),
+                        "{body}"
+                    );
+                }
             }
         }
     }
@@ -422,16 +427,29 @@ async fn thalamus_three_failures_update_one_attention_notice_and_completion_rese
     assert_eq!(third.delivered_severity, "attention");
     assert_eq!(
         third.title,
-        "CEDAR can't answer: its last turns ended in an error"
+        "CEDAR can’t answer: its last 3 turns ended with an error."
     );
-    assert_eq!(third.body.as_deref(), Some(format!("3 turns in a row have failed since {since} UTC. The last error: provider_error: synthetic codeless provider refusal. Messages to CEDAR wait until a turn succeeds.").as_str()));
+    assert_eq!(third.body.as_deref(), Some(format!("This began at {since}. Its messages wait until a turn works again.\n\nsynthetic codeless provider refusal").as_str()));
     let mut fourth_result = failure("failed-4");
     fourth_result["error"]["message"] = json!("é".repeat(350));
     end(&subscription, &port, fourth_result.clone(), 4).await;
     let fourth = notice(&store, &binding).unwrap();
     assert_eq!(fourth.id, third.id);
     assert_eq!(fourth.update_count, third.update_count + 1);
-    assert_eq!(fourth.body.as_deref(), Some(format!("4 turns in a row have failed since {since} UTC. The last error: provider_error: {}…. Messages to CEDAR wait until a turn succeeds.", "é".repeat(299)).as_str()));
+    assert_eq!(
+        fourth.title,
+        "CEDAR can’t answer: its last 4 turns ended with an error."
+    );
+    assert_eq!(
+        fourth.body.as_deref(),
+        Some(
+            format!(
+                "This began at {since}. Its messages wait until a turn works again.\n\n{}…",
+                "é".repeat(299)
+            )
+            .as_str()
+        )
+    );
     assert_eq!(streak(&binding), (4, first));
     // Replaying both observation paths cannot increment or refresh the notice.
     end(&subscription, &port, fourth_result.clone(), 4).await;
@@ -491,7 +509,9 @@ async fn context_ceiling_turns_count_as_failures_and_name_the_sizes() {
         .body
         .unwrap();
     assert!(
-        body.contains("The last error: context_ceiling: the next request was about 878475 tokens, over the 872000-token window (over_window)."),
+        body.ends_with(
+            "The last request was about 878475 tokens, more than the 872000 that the model takes."
+        ),
         "{body}"
     );
     end(
@@ -722,9 +742,8 @@ async fn runner_head_failure_streak_and_head_replay_survive_core_restart() {
     assert_eq!(streak(&binding), (3, first));
     assert!(notice(&store, &binding)
         .unwrap()
-        .body
-        .unwrap()
-        .starts_with("3 turns in a row"));
+        .title
+        .ends_with("its last 3 turns ended with an error."));
 }
 
 /// A queued admission refused for capacity is a wait, not a failed turn.

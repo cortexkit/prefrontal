@@ -1,7 +1,10 @@
 use std::path::Path;
 
 use crate::user_notice::system::SystemNoticePrefix;
-use crate::user_notice::{UserNoticeContent, UserNoticeSender};
+use crate::user_notice::{
+    own::{FonsoFilesStayed, OwnNotice, Thing},
+    UserNoticeSender,
+};
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
 impl AlfonsoCoreStore {
@@ -9,7 +12,7 @@ impl AlfonsoCoreStore {
     /// A repeat for the same move says nothing new.
     pub fn send_left_files_notice(
         &self,
-        name: &str,
+        fonso: Thing,
         folder: &Path,
         cut: &str,
         now: i64,
@@ -23,16 +26,13 @@ impl AlfonsoCoreStore {
             },
             Some(&key),
             || {
-                Ok(UserNoticeContent {
-                    title: format!("{name}'s files stayed on this computer"),
-                    body: Some(format!(
-                        "{name} moved, but the files that it made for itself didn't. They are still here, in {}. Copy the ones that it needs to the other computer: ask {name} there which folder it works in.",
-                        folder.display()
-                    )),
-                    severity: "attention".into(),
-                    key: Some(key.clone()),
-                    attachments: None,
-                })
+                let mut content = FonsoFilesStayed {
+                    fonso,
+                    folder: folder.display().to_string(),
+                }
+                .content();
+                content.key = Some(key.clone());
+                Ok(content)
             },
             || now,
         )?

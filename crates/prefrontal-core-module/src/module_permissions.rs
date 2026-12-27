@@ -13,7 +13,7 @@ use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use prefrontal_core_store::module_hook_permission::ModuleHookPermission;
-use prefrontal_core_store::user_notice::UserNoticeContent;
+use prefrontal_core_store::user_notice::own::{ModuleGoneHow, Thing};
 use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
 use serde_json::{json, Value};
 use subc_client_rs::async_trait;
@@ -340,43 +340,14 @@ impl Pass<'_> {
         let what = match foreign.presence {
             _ if !foreign.may_hold_up_chats() => None,
             Presence::Running => None,
-            Presence::TurnedOff => Some("stopped on"),
-            Presence::Uninstalled => Some("removed from"),
+            Presence::TurnedOff => Some(ModuleGoneHow::Stopped),
+            Presence::Uninstalled => Some(ModuleGoneHow::Removed),
             // A crash or a restart: the chats wait for it.
             Presence::Starting | Presence::NotAnswering => return Ok(()),
         };
-        let notice = |what: &str| UserNoticeContent {
-            severity: "attention".into(),
-            key: None,
-            title: format!("{module} has been {what} {}.", self.computer),
-            body: Some(gone_text(self.known.required_by(module).as_deref())),
-            attachments: None,
-        };
-        let told = what.map(|what| move || notice(what));
-        let told = told.as_ref().map(|told| told as &dyn Fn() -> _);
-        self.store.note_module_gone(module, told, self.now)
+        self.store
+            .note_module_gone(module, what, || self.known.required_by(module), self.now)
     }
-}
-
-/// What it means that a module is gone. `required_by` as in [`ModuleFacts`].
-fn gone_text(required_by: Option<&[String]>) -> String {
-    const NAMED: usize = 3;
-    let who = match required_by {
-        Some([]) => {
-            return "Your chats go on without it: what it would have checked or changed now goes to the model as it is.".into()
-        }
-        Some([one]) => format!("{one} needs it and"),
-        Some(names) if names.len() <= NAMED => {
-            let (last, first) = names.split_last().expect("more than one name");
-            format!("{} and {last} need it and", first.join(", "))
-        }
-        Some(names) => {
-            let more = names.len() - NAMED;
-            format!("{} and {more} more Fonsos need it and", names[..NAMED].join(", "))
-        }
-        None => "A Fonso that needs it".into(),
-    };
-    format!("{who} can't use the tools it checks until it's back. Your other chats go on without it: what it would have checked or changed there goes to the model as it is.")
 }
 
 fn is_unknown_card(error: &ErrorBody) -> bool {
@@ -615,15 +586,12 @@ pub(crate) fn settle_hold(
     let Some(missing) = missing else {
         return store.release_head_module_hold(agent, now).map(|_| ());
     };
-    let notice = UserNoticeContent {
-        severity: "attention".into(),
-        key: None,
-        title: "{name} waits for a module that you haven't allowed.".into(),
-        body: Some(missing.message()),
-        attachments: None,
-    };
+    let module = missing
+        .module
+        .as_deref()
+        .ok_or_else(|| CoreStoreError::new("Missing permission without a module".into()))?;
     store
-        .hold_head_for_module(agent, &missing.detail(), &notice, now)
+        .hold_head_for_module(agent, &missing.detail(), Thing::new(module, module), now)
         .map(|_| ())
 }
 

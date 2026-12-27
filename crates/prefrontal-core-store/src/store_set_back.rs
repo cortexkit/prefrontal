@@ -8,8 +8,11 @@ use rusqlite::{params, Transaction, TransactionBehavior};
 use crate::{
     awaited_work::delivery::head_target,
     inbox::{self, InboxContext, InboxTarget},
-    local_time::local_time,
-    user_notice::{system::SystemNoticePrefix, UserNoticeContent, UserNoticeSender},
+    user_notice::{
+        own::{nonnegative, Names, OwnNotice, RecordsSetBack},
+        system::SystemNoticePrefix,
+        UserNoticeSender,
+    },
     AlfonsoCoreStore, CoreStoreError,
 };
 
@@ -150,16 +153,6 @@ impl AlfonsoCoreStore {
         without_chat: &[String],
         now: i64,
     ) -> Result<(), CoreStoreError> {
-        let mut body = format!(
-            "An update was undone, or a backup was put back. What happened between {} and {} is missing in them: messages may be lost or arrive twice, finished work may look open, and questions that you answered are open again.",
-            local_time(from, now),
-            local_time(to, now),
-        );
-        if let Some(names) = names(without_chat) {
-            body.push_str(&format!(
-                " {names} joined after that time, and can't answer now: retire them and hire them again."
-            ));
-        }
         let key = SystemNoticePrefix::SetBack.key(&from.to_string());
         self.send_user_notice(
             &UserNoticeSender {
@@ -169,32 +162,23 @@ impl AlfonsoCoreStore {
             },
             Some(&key),
             || {
-                Ok(UserNoticeContent {
-                    title: "CortexKit's records were set back".into(),
-                    body: Some(body),
-                    severity: "attention".into(),
-                    key: Some(key.clone()),
-                    attachments: None,
-                })
+                let notice = RecordsSetBack {
+                    from: nonnegative(from),
+                    to: nonnegative(to),
+                    now,
+                    without_chat: (!without_chat.is_empty()).then(|| {
+                        Names::new(without_chat.iter().take(NAMES_SHOWN), without_chat.len())
+                    }),
+                };
+                let mut content = notice.content();
+                content.key = Some(key.clone());
+                Ok(content)
             },
             || now,
         )?
         .map(|_| ())
         .map_err(|refusal| CoreStoreError::new(refusal.to_string()))
     }
-}
-
-/// At most three names, then how many more there are.
-fn names(all: &[String]) -> Option<String> {
-    let shown = &all[..all.len().min(NAMES_SHOWN)];
-    let (last, before) = shown.split_last()?;
-    Some(if all.len() > shown.len() {
-        format!("{} and {} more", shown.join(", "), all.len() - shown.len())
-    } else if before.is_empty() {
-        last.clone()
-    } else {
-        format!("{} and {last}", before.join(", "))
-    })
 }
 
 #[cfg(test)]

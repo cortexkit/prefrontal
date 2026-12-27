@@ -118,12 +118,8 @@ fn created(row: &mut ImportRow, agent_id: &str) {
 
 fn finish(s: &AlfonsoCoreStore, import_id: &str) {
     let snapshot = s.import_run(import_id).unwrap().unwrap();
-    assert!(s
-        .finish_import_run(&snapshot, "fixture notice", 30)
-        .unwrap());
-    assert!(!s
-        .finish_import_run(&snapshot, "fixture notice", 31)
-        .unwrap());
+    assert!(s.finish_import_run(&snapshot, false, 30).unwrap());
+    assert!(!s.finish_import_run(&snapshot, false, 31).unwrap());
 }
 
 #[test]

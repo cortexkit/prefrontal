@@ -2,10 +2,7 @@ use prefrontal_core::{
     consult::store::ConsultStore,
     manager::{store::ManagerStoreResult, task_record::ManagerTaskRecord, ManagerTaskStore},
 };
-use prefrontal_core_store::{
-    user_notice::{QuotaWait, UserNoticeContent},
-    AlfonsoCoreStore, CoreStoreError,
-};
+use prefrontal_core_store::{user_notice::QuotaWait, AlfonsoCoreStore, CoreStoreError};
 use serde_json::Value;
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -338,11 +335,7 @@ pub async fn scan<T: Borrow<ManagerTaskRecord>>(
         };
         add(&mut waits, model, "head", &head.agent_id, head.since, next);
     }
-    store.reconcile_quota_wait_notices(&waits, now, &UserNoticeContent {
-        title: "Work waits for room on {model}".into(),
-        body: Some("{counts} wait since {oldest_wait_start}. It's tried again at {next_check_time} and goes on by itself when there is room. This notice goes away then.".into()),
-        severity: "attention".into(), key: None, attachments: None,
-    })
+    store.reconcile_quota_wait_notices(&waits, now)
 }
 
 #[cfg(test)]

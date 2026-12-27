@@ -476,20 +476,12 @@ mod tests {
         }
 
         fn refuse_account(&self, attempt: &InboxAttempt, deadline: i64, now: i64) {
-            use prefrontal_core_store::user_notice::UserNoticeContent;
             self.store
                 .inbox_runner_head_account_refusal(
                     &attempt.attempt_id,
                     ("account_limit_exhausted", None),
                     deadline,
                     now,
-                    &UserNoticeContent {
-                        title: "Account wait".into(),
-                        body: None,
-                        severity: "attention".into(),
-                        key: None,
-                        attachments: None,
-                    },
                 )
                 .unwrap();
         }

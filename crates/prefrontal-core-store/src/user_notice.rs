@@ -23,19 +23,17 @@ mod retention;
 mod retraction;
 mod say;
 mod send;
-pub(crate) use send::{
-    send_system_attention_notice_conn, send_system_attention_notice_with_subject_conn,
-};
+#[cfg(test)]
+pub(crate) use send::send_system_attention_notice_with_subject_conn;
+pub(crate) use send::{send_own_notice_conn, send_system_attention_notice_conn};
 pub(crate) mod system;
 pub use app::{UserNoticeAppError, UserNoticeListRow, UserNoticeMute, UserNoticePage};
 pub use push::UserNoticePush;
 pub use retraction::SayRetraction;
 pub use say::{SayNotice, SayNoticeDelivery};
 pub use send::{UserNoticeContent, UserNoticeResolveReply, UserNoticeSendReply, UserNoticeSender};
-pub use system::{
-    system_notice_prefix_label, valid_system_notice_key, DeliveryRefusalNotices, QuotaWait,
-    QuotaWaitInputs,
-};
+pub mod own;
+pub use system::{system_notice_prefix_label, valid_system_notice_key, QuotaWait, QuotaWaitInputs};
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UserNotice {
@@ -52,6 +50,9 @@ pub struct UserNotice {
     pub update_count: i64,
     pub title: String,
     pub body: Option<String>,
+    /// Only person-facing projections expose the words saved with the English.
+    #[serde(skip)]
+    pub words_json: Option<String>,
     /// JSON encoded using the same attachment shapes as asks.
     pub attachments: Option<String>,
     pub resolution: Option<String>,
@@ -63,6 +64,14 @@ pub struct UserNotice {
     pub resolved_at: Option<i64>,
     pub expired_at: Option<i64>,
     pub pushed_at: Option<i64>,
+}
+
+impl UserNotice {
+    /// Old rows, or rows without a usable words object, still have their English.
+    pub fn person_words(&self) -> Option<serde_json::Value> {
+        let value: serde_json::Value = serde_json::from_str(self.words_json.as_deref()?).ok()?;
+        value.is_object().then_some(value)
+    }
 }
 
 /// Initial content of an unread notice. The database allocates its numeric id.
@@ -77,6 +86,7 @@ pub struct NewUserNotice {
     pub rate_limit_mark: String,
     pub title: String,
     pub body: Option<String>,
+    pub words_json: Option<String>,
     pub attachments: Option<String>,
     pub now: i64,
 }
@@ -96,6 +106,7 @@ pub(crate) fn row_to_user_notice(row: &Row<'_>) -> rusqlite::Result<UserNotice> 
         update_count: row.get("update_count")?,
         title: row.get("title")?,
         body: row.get("body")?,
+        words_json: row.get("words_json")?,
         attachments: row.get("attachments")?,
         resolution: row.get("resolution")?,
         state: row.get("state")?,
@@ -138,11 +149,11 @@ pub(crate) fn insert_conn(
 ) -> rusqlite::Result<UserNotice> {
     conn.query_row(
         "INSERT INTO user_notice(sender_kind,sender_id,subject_agent_id,key,
-            requested_severity,delivered_severity,rate_limit_mark,title,body,attachments,created_at,updated_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11) RETURNING *",
+            requested_severity,delivered_severity,rate_limit_mark,title,body,attachments,words_json,created_at,updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12) RETURNING *",
         params![input.sender_kind, input.sender_id, input.subject_agent_id, input.key,
             input.requested_severity, input.delivered_severity, input.rate_limit_mark,
-            input.title, input.body, input.attachments, input.now],
+            input.title, input.body, input.attachments, input.words_json, input.now],
         row_to_user_notice,
     )
 }
@@ -155,7 +166,7 @@ pub(crate) fn save_conn(conn: &Connection, notice: &UserNotice) -> rusqlite::Res
             requested_severity=:requested_severity,delivered_severity=:delivered_severity,
             last_pushed_severity=:last_pushed_severity,pushed_update_count=:pushed_update_count,
             rate_limit_mark=:rate_limit_mark,update_count=:update_count,title=:title,body=:body,
-            attachments=:attachments,resolution=:resolution,state=:state,updated_at=:updated_at,
+            attachments=:attachments,words_json=:words_json,resolution=:resolution,state=:state,updated_at=:updated_at,
             read_at=:read_at,dismissed_at=:dismissed_at,resolved_at=:resolved_at,
             expired_at=:expired_at,pushed_at=:pushed_at
          WHERE id=:id AND sender_kind=:sender_kind AND sender_id=:sender_id AND key IS :key",
@@ -166,6 +177,7 @@ pub(crate) fn save_conn(conn: &Connection, notice: &UserNotice) -> rusqlite::Res
             ":last_pushed_severity": notice.last_pushed_severity, ":pushed_update_count": notice.pushed_update_count,
             ":rate_limit_mark": notice.rate_limit_mark, ":update_count": notice.update_count,
             ":title": notice.title, ":body": notice.body, ":attachments": notice.attachments,
+            ":words_json": notice.words_json,
             ":resolution": notice.resolution, ":state": notice.state, ":updated_at": notice.updated_at,
             ":read_at": notice.read_at, ":dismissed_at": notice.dismissed_at,
             ":resolved_at": notice.resolved_at, ":expired_at": notice.expired_at, ":pushed_at": notice.pushed_at,

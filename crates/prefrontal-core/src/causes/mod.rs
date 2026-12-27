@@ -21,6 +21,7 @@ macro_rules! define_cause {
 pub mod health;
 pub mod hire;
 pub mod import;
+pub mod phrases;
 pub mod refusals;
 pub mod switch;
 pub mod task;
@@ -282,6 +283,10 @@ pub const LIST: StaticCauseList = StaticCauseList::new(
     ],
 );
 
+pub fn list() -> CauseList {
+    LIST.to_list_with_phrases(phrases::LIST)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,8 +297,23 @@ mod tests {
             "../../../../test-vectors/causes-prefrontal-v1/causes.json"
         ))
         .unwrap();
-        let list = LIST.to_list();
+        let list = list();
         list.check().unwrap();
         assert_eq!(list, reviewed);
+        let mut phrases: serde_json::Value =
+            serde_json::from_str(include_str!("phrases/phrases.json")).unwrap();
+        let expected = phrases["phrases"].as_array_mut().unwrap();
+        // The printer canonicalizes the order; the reviewed file keeps its original order.
+        expected.sort_by(|a, b| a["code"].as_str().cmp(&b["code"].as_str()));
+        for phrase in expected.iter_mut() {
+            if let Some(values) = phrase
+                .get_mut("values")
+                .and_then(serde_json::Value::as_array_mut)
+            {
+                values.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+            }
+        }
+        let printed: serde_json::Value = serde_json::from_str(&list.to_json()).unwrap();
+        assert_eq!(printed["phrases"], phrases["phrases"]);
     }
 }

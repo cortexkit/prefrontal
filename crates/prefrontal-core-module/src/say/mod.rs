@@ -784,6 +784,7 @@ impl ManagerRuntime {
             },
         };
         let content = UserNoticeContent {
+            words_json: None,
             title: excerpt,
             body: Some(text.into()),
             severity: severity.into(),

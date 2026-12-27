@@ -482,6 +482,7 @@ fn notice(rig: &Rig, sender: &str, key: &str, severity: &str, title: &str, now: 
             None,
             || {
                 Ok(UserNoticeContent {
+                    words_json: None,
                     key: Some(key.into()),
                     severity: severity.into(),
                     title: title.into(),
@@ -1112,6 +1113,68 @@ async fn notice_sealed_budget_and_tagged_real_sender_samples() {
                 );
             }
         }
+    }
+}
+
+#[tokio::test]
+async fn notice_words_are_sealed_or_omitted_before_english_is_trimmed() {
+    use prefrontal_core_store::user_notice::{
+        own::{samples, Names, OwnNotice, RecordsSetBack},
+        UserNoticeSender,
+    };
+    let rig = rig("notice-words-sealed", &[("phone-a", "A")]).await;
+    acknowledge(&rig, "phone-a").await;
+    let sender = UserNoticeSender {
+        kind: "system",
+        id: "system",
+        subject_agent_id: None,
+    };
+    let mut frames = Vec::new();
+    for (case, expected, without_chat, at) in [
+        ("with-words", true, samples::names(), samples::NOW),
+        (
+            "without-words-at-limit",
+            false,
+            Names::new(["Mara", "Sable", "Wren"].map(|stem| stem.repeat(68)), 3),
+            samples::NOW + 1,
+        ),
+    ] {
+        let mut content = RecordsSetBack {
+            from: samples::SINCE,
+            to: samples::NEXT,
+            now: at,
+            without_chat: Some(without_chat),
+        }
+        .content();
+        content.severity = "urgent".into();
+        content.key = Some(case.into());
+        let id = rig
+            .manager
+            .store
+            .send_user_notice(&sender, Some(case), || Ok(content), || at)
+            .unwrap()
+            .unwrap()
+            .id;
+        rig.manager.after_user_notice_send(id, at).await;
+        let submission = rig.transport.take().remove(0);
+        let plain = plaintext(&submission);
+        let row = rig.manager.store.get_user_notice(id).unwrap().unwrap();
+        assert_eq!(plain["title"], row.title);
+        assert_eq!(plain["body"].as_str(), row.body.as_deref());
+        assert_eq!(
+            plain.get("words").cloned(),
+            expected.then(|| row.person_words().unwrap())
+        );
+        assert!(serde_json::to_vec(&plain).unwrap().len() <= 2048);
+        frames
+            .push(json!({"case":case, "plaintext":plain, "submit":submission.request().unwrap()}));
+    }
+    if let Some(output) = std::env::var_os("PREFRONTAL_NOTICE_PUSH_SAMPLE") {
+        std::fs::write(
+            output,
+            format!("{}\n", serde_json::to_string_pretty(&frames).unwrap()),
+        )
+        .unwrap();
     }
 }
 

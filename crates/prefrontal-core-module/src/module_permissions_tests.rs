@@ -599,10 +599,10 @@ async fn the_person_hears_once_that_chats_go_on_without_a_module() {
     computer.pass(vec![in_state("disabled")]).await;
     let notice = computer.notice().unwrap();
     assert_eq!(notice.delivered_severity, "attention");
-    assert_eq!(notice.title, "key-guard has been stopped on example-mac.");
+    assert_eq!(notice.title, "key-guard was turned off on this computer.");
     assert_eq!(
         notice.body.as_deref(),
-        Some("Your chats go on without it: what it would have checked or changed now goes to the model as it is.")
+        Some("Your chats go on without it. What it would have checked or changed now goes to the model as it is.")
     );
     computer.pass(vec![in_state("disabled")]).await;
     assert_eq!(computer.notice().unwrap().update_count, notice.update_count);
@@ -611,7 +611,7 @@ async fn the_person_hears_once_that_chats_go_on_without_a_module() {
     computer.pass(vec![]).await;
     assert_eq!(
         computer.notice().unwrap().title,
-        "key-guard has been removed from example-mac."
+        "key-guard was removed from this computer."
     );
 }
 
@@ -619,25 +619,24 @@ async fn the_person_hears_once_that_chats_go_on_without_a_module() {
 /// can't check is refused. Its person must not read that the protection is gone.
 #[test]
 fn the_notice_names_the_fonsos_that_dont_go_on_without_the_module() {
-    let text = |names: &[&str]| {
-        let names: Vec<_> = names.iter().map(|name| (*name).to_owned()).collect();
-        gone_text(Some(&names))
-    };
-    let rest = " can't use the tools it checks until it's back. Your other chats go on without it: what it would have checked or changed there goes to the model as it is.";
-    assert_eq!(text(&["Ada"]), format!("Ada needs it and{rest}"));
-    assert_eq!(
-        text(&["Ada", "Nora"]),
-        format!("Ada and Nora need it and{rest}")
-    );
-    assert_eq!(
-        text(&["Ada", "Nora", "Olga"]),
-        format!("Ada, Nora and Olga need it and{rest}")
-    );
-    assert_eq!(
-        text(&["Ada", "Nora", "Olga", "Sami", "Tilda"]),
-        format!("Ada, Nora, Olga and 2 more Fonsos need it and{rest}")
-    );
-    assert_eq!(gone_text(None), format!("A Fonso that needs it{rest}"));
+    use prefrontal_core_store::user_notice::own::{ChatModuleGoneNeeded, Names, OwnNotice};
+    for (names, expected) in [
+        (&["Ada"][..], "Ada"),
+        (&["Ada", "Nora"][..], "Ada and Nora"),
+        (&["Ada", "Nora", "Olga"][..], "Ada, Nora and Olga"),
+        (
+            &["Ada", "Nora", "Olga", "Sami", "Tilda"][..],
+            "Ada, Nora, Olga and 2 more Fonsos",
+        ),
+    ] {
+        let notice = ChatModuleGoneNeeded {
+            module: Thing::new("key-guard", "key-guard"),
+            how: ModuleGoneHow::Stopped,
+            fonsos: Some(Names::new(names.iter().take(3), names.len())),
+        }
+        .content();
+        assert_eq!(notice.body.unwrap(), format!("These Fonsos need it, and can’t use the tools that it checks until it’s back: {expected}. Your other chats go on without it."));
+    }
 }
 
 #[test]

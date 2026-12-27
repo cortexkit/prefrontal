@@ -111,7 +111,7 @@ async fn thalamus_chatgpt_usage_limit_head_waits_instead_of_counting_a_failure()
 
 #[tokio::test]
 async fn thalamus_run_media_limit_head_finished_reads_result_without_retry() {
-    use crate::thalamus_run_media_limit_samples_tests::{CODE, MESSAGE, SAMPLES};
+    use crate::thalamus_run_media_limit_samples_tests::{MESSAGE, SAMPLES};
 
     for sample in SAMPLES {
         let (scratch, store, binding) = fixture_on_runner(sample.harness, "thalamus-harness");
@@ -168,7 +168,7 @@ async fn thalamus_run_media_limit_head_finished_reads_result_without_retry() {
             .expect("the third failed turn must surface its error");
         let body = notice.body.unwrap();
         assert!(
-            body.contains(&format!("{CODE}: {MESSAGE}")),
+            body.ends_with(&format!("\n\n{MESSAGE}")),
             "{}: {body}",
             sample.harness
         );

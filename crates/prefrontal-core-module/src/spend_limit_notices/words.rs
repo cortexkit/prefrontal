@@ -1,11 +1,12 @@
 //! What a person and a Fonso read when a spending limit holds paid work back.
 
 use cortexkit_role_budget::{Period, Scope, SpendLimit};
+use prefrontal_core_store::user_notice::own::{
+    dollars, LimitCovers, LimitPeriod, Money, OwnNotice, SpendLimitFacts, SpendLimitTooLittleLeft,
+    SpendLimitUsedUp, CENT,
+};
 
 pub(super) struct Words {
-    pub title: &'static str,
-    /// For the person.
-    pub person: String,
     /// For the Fonso whose work was refused.
     pub refused: String,
     /// For the Fonso whose work waits for an approval card.
@@ -18,7 +19,6 @@ pub(super) struct Words {
 pub(super) fn words(limit: &SpendLimit, owner_name: Option<&str>, resets: &str) -> Words {
     const SIGN_INS: &str = "Work on subscription sign-ins goes on as before. Don't retry refused \
                             paid work in a loop; tell the person if the work matters.";
-    const RAISE: &str = "You can raise the limit in the spend limit settings.";
     let name = limit_name(limit, owner_name);
     let amount = dollars(limit.limit_nanos);
     let used = format!(
@@ -28,11 +28,6 @@ pub(super) fn words(limit: &SpendLimit, owner_name: Option<&str>, resets: &str) 
     let left = limit.limit_nanos.saturating_sub(limit.spent_nanos);
     if left < CENT {
         return Words {
-            title: "Spend limit used up",
-            person: format!(
-                "Your {name} of {amount} is used up ({used}). Paid work is refused until it resets \
-                 at {resets}. {RAISE}"
-            ),
             refused: format!(
                 "The {name} of {amount} is used up ({used}). Paid model calls, searches and media \
                  work are refused until it resets at {resets}, or until the person raises it. \
@@ -47,12 +42,6 @@ pub(super) fn words(limit: &SpendLimit, owner_name: Option<&str>, resets: &str) 
     }
     let left = dollars(left);
     Words {
-        title: "Not enough left under a spend limit",
-        person: format!(
-            "The next step could cost more than your {name} of {amount} has left ({left}; {used}). \
-             It goes on by itself when there is room: after other work has finished, after you \
-             raise the limit, or when it resets at {resets}."
-        ),
         refused: format!(
             "Paid work was refused, because it could cost more than the {name} of {amount} has left \
              ({left}; {used}). Cheaper paid work may still go through. The limit resets at {resets}, \
@@ -86,12 +75,36 @@ fn limit_name(limit: &SpendLimit, owner_name: Option<&str>) -> String {
     }
 }
 
-const CENT: u64 = 10_000_000;
-
-/// Whole cents, rounded down.
-fn dollars(nanos: u64) -> String {
-    let cents = nanos / CENT;
-    format!("${}.{:02}", cents / 100, cents % 100)
+pub(super) fn person_notice(limit: &SpendLimit, owner_name: Option<&str>) -> Box<dyn OwnNotice> {
+    let name = owner_name.or(limit.id.as_deref()).map(str::to_owned);
+    let facts = SpendLimitFacts {
+        limit: Money {
+            nanos: limit.limit_nanos,
+            currency: "USD",
+        },
+        used: Money {
+            nanos: limit.spent_nanos,
+            currency: "USD",
+        },
+        resets: limit.resets_at_ms,
+        period: match limit.period {
+            Period::Day => LimitPeriod::Day,
+            Period::Month => LimitPeriod::Month,
+            _ => LimitPeriod::Other,
+        },
+        covers: match limit.scope {
+            Scope::Overall => LimitCovers::Everything,
+            Scope::Alfonso => LimitCovers::Fonso(name),
+            Scope::Project => LimitCovers::Project(name),
+            Scope::SignIn => LimitCovers::SignIn(name),
+            _ => LimitCovers::Other,
+        },
+    };
+    if limit.limit_nanos.saturating_sub(limit.spent_nanos) < CENT {
+        Box::new(SpendLimitUsedUp(facts))
+    } else {
+        Box::new(SpendLimitTooLittleLeft(facts))
+    }
 }
 
 #[cfg(test)]
@@ -105,22 +118,24 @@ mod tests {
     #[test]
     fn a_limit_with_money_left_never_says_that_it_is_used_up() {
         let some = words(&limit(3_899_999_999), None, "midnight");
-        assert_eq!(some.title, "Not enough left under a spend limit");
+        let person = person_notice(&limit(3_899_999_999), None).content();
         assert_eq!(
-            some.person,
-            "The next step could cost more than your daily overall spend limit of $5.00 has left \
-             ($1.10; $3.89 is used or held for running work). It goes on by itself when there is \
-             room: after other work has finished, after you raise the limit, or when it resets at \
-             midnight."
+            person.title,
+            "The next step can cost more than your spend limit of $5.00 a day has left."
         );
-        for text in [&some.person, &some.refused, &some.pending] {
+        assert_eq!(
+            person.body.as_deref(),
+            Some("It counts all paid work. $1.10 is left, and $3.89 is used or held for running work. It goes on by itself when other work has finished, when you raise the limit, or at 1970-01-01 00:00 UTC.")
+        );
+        for text in [&some.refused, &some.pending] {
             assert!(!text.contains("used up"), "{text}");
         }
         // Less than a cent would read as "$0.00 left".
         for spent in [4_990_000_001, 5_000_000_000, 6_000_000_000] {
             let none = words(&limit(spent), None, "midnight");
-            assert_eq!(none.title, "Spend limit used up");
-            for text in [&none.person, &none.refused, &none.pending] {
+            let person = person_notice(&limit(spent), None).content();
+            assert_eq!(person.title, "Your spend limit of $5.00 a day is used up.");
+            for text in [&none.refused, &none.pending] {
                 assert!(text.contains("is used up"), "{text}");
             }
         }

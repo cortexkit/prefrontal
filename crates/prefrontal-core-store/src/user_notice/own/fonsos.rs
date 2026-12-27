@@ -1,0 +1,267 @@
+use super::*;
+
+pub struct FonsoWaitsForAnswer {
+    pub fonso: Thing,
+    pub waited: u64,
+    pub question: String,
+}
+
+impl OwnNotice for FonsoWaitsForAnswer {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.fonso.name();
+        let waited = decision_duration(self.waited);
+        content(
+            "attention",
+            Line::new(
+                format!("{name} has waited {waited} for your answer."),
+                p::fonso_waits_for_answer(&self.fonso, self.waited),
+            ),
+            Some(Line::new(&self.question, Text::AsWritten)),
+        )
+    }
+}
+
+pub(super) fn decision_duration(ms: u64) -> String {
+    let minutes = ms / 60_000;
+    match (minutes % 60, minutes / 60) {
+        (0, 1) => "an hour".into(),
+        (0, hours) if hours > 1 => format!("{hours} hours"),
+        _ if minutes == 1 => "a minute".into(),
+        _ => format!("{minutes} minutes"),
+    }
+}
+
+pub struct FonsoFilesStayed {
+    pub fonso: Thing,
+    pub folder: String,
+}
+
+impl OwnNotice for FonsoFilesStayed {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.fonso.name();
+        let folder = clean(&self.folder, 400);
+        content("attention", Line::new(format!("{name}’s own files stayed on this computer."), p::fonso_files_stayed(&self.fonso)),
+            Some(Line::new(format!("They are in {folder}. Copy the ones that it needs to its new computer, and ask {name} there which folder it works in."), p::fonso_files_stayed_more(&self.fonso, &folder))))
+    }
+}
+
+pub struct MoveUnconfirmed {
+    pub fonso: Thing,
+    pub to: Option<Thing>,
+}
+
+impl OwnNotice for MoveUnconfirmed {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.fonso.name();
+        let to = self.to.as_ref().map_or("another computer", Thing::name);
+        content("attention", Line::new(format!("{name}’s move to {to} hasn’t finished."), p::move_unconfirmed(&self.fonso, self.to.as_ref())),
+            Some(Line::new("It runs there, but that computer hasn’t confirmed yet that it has all the data. The copy here stays as it is.", p::move_unconfirmed_more())))
+    }
+}
+
+pub struct FonsoWaitsForModule {
+    pub fonso: Thing,
+    pub module: Thing,
+}
+
+impl OwnNotice for FonsoWaitsForModule {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.fonso.name();
+        let module = self.module.name();
+        content(
+            "attention",
+            Line::new(
+                format!("{name} waits for {module}, which you haven’t allowed in its chats."),
+                p::fonso_waits_for_module(&self.fonso, &self.module),
+            ),
+            Some(Line::new(
+                format!("Allow it there, or give {name} another persona."),
+                p::fonso_waits_for_module_more(&self.fonso),
+            )),
+        )
+    }
+}
+
+pub struct FonsoTurnsFail<'a> {
+    pub fonso: Thing,
+    pub count: u64,
+    pub since: u64,
+    pub reason: TurnFailure<'a>,
+}
+
+#[derive(Clone, Copy)]
+pub enum TurnFailure<'a> {
+    Program {
+        code: &'a str,
+        message: &'a str,
+    },
+    ContextCeiling {
+        window: Option<TokenWindow>,
+        diagnostic: &'a str,
+    },
+    Interrupted {
+        code: &'a str,
+        diagnostic: &'a str,
+    },
+}
+
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub struct TokenWindow {
+    pub requested: u64,
+    pub window: u64,
+}
+
+pub(super) fn turn_time(at: u64) -> String {
+    let minute = at / 60_000 % (24 * 60);
+    format!("{:02}:{:02}", minute / 60, minute % 60)
+}
+
+impl OwnNotice for FonsoTurnsFail<'_> {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.fonso.name();
+        let count = self.count;
+        let since = turn_time(self.since);
+        let body = Line::new(
+            format!("This began at {since}. Its messages wait until a turn works again."),
+            p::fonso_turns_fail_more(self.since),
+        );
+        let body = match self.reason {
+            TurnFailure::Program { message, .. } => body.with_outside(Some(message)),
+            TurnFailure::Interrupted { .. } => body,
+            TurnFailure::ContextCeiling { window: Some(TokenWindow { requested, window }), .. } => Line::sentences(vec![body,
+                Line::new(format!("The last request was about {requested} tokens, more than the {window} that the model takes."), p::turn_too_long(requested, window))]),
+            TurnFailure::ContextCeiling { window: None, .. } => Line::sentences(vec![body,
+                Line::new("The last request was longer than the model takes.", p::turn_too_long_unknown())]),
+        };
+        content(
+            "attention",
+            Line::new(
+                format!("{name} can’t answer: its last {count} turns ended with an error."),
+                p::fonso_turns_fail(&self.fonso, count),
+            ),
+            Some(body),
+        )
+    }
+}
+
+pub struct FonsoChatNotStarted<'a> {
+    pub fonso: Thing,
+    pub outside: Option<&'a str>,
+}
+
+impl OwnNotice for FonsoChatNotStarted<'_> {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.fonso.name();
+        content("attention", Line::new(format!("{name}’s chat didn’t start."), p::fonso_chat_not_started(&self.fonso)),
+            Some(Line::new("Its waiting messages are kept. The next try is within an hour, or at once when you change its model or its project folder.", p::fonso_chat_not_started_more()).with_outside(self.outside)))
+    }
+}
+
+pub struct FonsoChatRefusesMessages<'a> {
+    pub fonso: Thing,
+    pub waiting: u64,
+    pub outside: Option<&'a str>,
+}
+
+impl OwnNotice for FonsoChatRefusesMessages<'_> {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.fonso.name();
+        let waiting = counted_waiting(self.waiting);
+        content("attention", Line::new(format!("{name}’s chat refuses its messages."), p::fonso_chat_refuses_messages(&self.fonso)),
+            Some(Line::new(format!("{waiting}. The next try comes when the program that runs the chat restarts, or when you change {name}’s setup."), p::fonso_chat_refuses_messages_more(&self.fonso, self.waiting)).with_outside(self.outside)))
+    }
+}
+
+pub struct FonsoFolderNotApproved {
+    pub fonso: Thing,
+    pub waiting: u64,
+}
+
+impl OwnNotice for FonsoFolderNotApproved {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.fonso.name();
+        let waiting = counted_waiting(self.waiting);
+        content("attention", Line::new(format!("{name} waits until you approve its folder."), p::fonso_folder_not_approved(&self.fonso)),
+            Some(Line::new(format!("{waiting}. As soon as you approve the folder in its project, everything goes out."), p::fonso_folder_not_approved_more(self.waiting))))
+    }
+}
+
+pub struct FonsoGetsNoMessages<'a> {
+    pub fonso: Thing,
+    pub waiting: u64,
+    pub outside: Option<&'a str>,
+}
+
+impl OwnNotice for FonsoGetsNoMessages<'_> {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.fonso.name();
+        let waiting = counted_waiting(self.waiting);
+        content("attention", Line::new(format!("{name} isn’t receiving messages."), p::fonso_gets_no_messages(&self.fonso)),
+            Some(Line::new(format!("The program that runs its chat keeps refusing them. {waiting} and tried again."), p::fonso_gets_no_messages_more(self.waiting)).with_outside(self.outside)))
+    }
+}
+
+pub struct FonsoMessagesOnHold<'a> {
+    pub fonso: Thing,
+    pub waiting: u64,
+    pub outside: Option<&'a str>,
+}
+
+impl OwnNotice for FonsoMessagesOnHold<'_> {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.fonso.name();
+        let waiting = counted_waiting(self.waiting);
+        content("attention", Line::new(format!("{name}’s messages are on hold."), p::fonso_messages_on_hold(&self.fonso)),
+            Some(Line::new(format!("The program that runs its chat refused them, and trying again doesn’t help. {waiting}. Everything goes out once the chat is set up anew, for example when {name} changes to another program."), p::fonso_messages_on_hold_more(&self.fonso, self.waiting)).with_outside(self.outside)))
+    }
+}
+
+pub struct FonsoNeedsSignIn {
+    pub fonso: Thing,
+    pub provider: Thing,
+}
+
+impl OwnNotice for FonsoNeedsSignIn {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.fonso.name();
+        let provider = self.provider.name();
+        content("attention", Line::new(format!("{name} needs a sign-in."), p::fonso_needs_sign_in(&self.fonso)),
+            Some(Line::new(format!("It works with {provider}, and nobody is signed in there on this computer. Sign in, or give it another model. Its messages wait until then."), p::fonso_needs_sign_in_more(&self.provider))))
+    }
+}
+
+pub struct FonsoNeedsSpendingCheck(pub Thing);
+
+impl OwnNotice for FonsoNeedsSpendingCheck {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.0.name();
+        content("attention", Line::new(format!("{name} waits for a new check of the cost."), p::fonso_needs_spending_check(&self.0)),
+            Some(Line::new(format!("The approval from before doesn’t fit this work any more, so nothing was sent. Write to {name} to go on. The cost is checked again then."), p::fonso_needs_spending_check_more(&self.0))))
+    }
+}
+
+pub struct FonsoWithoutAccount(pub Thing);
+
+impl OwnNotice for FonsoWithoutAccount {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.0.name();
+        content("attention", Line::new(format!("{name} can’t run, because no account for its model is free."), p::fonso_without_account(&self.0)),
+            Some(Line::new("Its messages are kept and go out as soon as an account is free, or when you give it another model.", p::fonso_without_account_more())))
+    }
+}
+
+pub struct FonsoRunsAgain(pub Thing);
+
+impl OwnNotice for FonsoRunsAgain {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.0.name();
+        content(
+            "info",
+            Line::new(
+                format!("{name} runs again, and its waiting messages are going out."),
+                p::fonso_runs_again(&self.0),
+            ),
+            None,
+        )
+    }
+}

@@ -332,21 +332,14 @@ async fn runner_head_own_ask_gets_placement_and_decision_wait() {
     dispatch::dispatch("ask.record", params, &state.store, None).unwrap();
     let get = dispatch::dispatch("ask.get", json!({"requestID": ASK}), &state.store, None).unwrap();
     assert_eq!(get["askerSessionID"], "ses_parent");
-    let content = prefrontal_core_store::user_notice::UserNoticeContent {
-        title: "{agent} has waited for your answer".into(),
-        body: Some("{question}".into()),
-        severity: "attention".into(),
-        key: None,
-        attachments: None,
-    };
     assert!(state
         .store
-        .scan_user_notice_decision_wait(asked_at, DELAY, &Default::default(), &content)
+        .scan_user_notice_decision_wait(asked_at, DELAY, &Default::default())
         .unwrap()
         .is_empty());
     let raised = state
         .store
-        .scan_user_notice_decision_wait(asked_at + DELAY + 1, DELAY, &Default::default(), &content)
+        .scan_user_notice_decision_wait(asked_at + DELAY + 1, DELAY, &Default::default())
         .unwrap();
     // The decision-wait notice finds the head from the stored attribution,
     // while the wire leaves a head's own ask without a lead.

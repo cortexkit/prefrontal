@@ -151,6 +151,9 @@ pub fn call(
                     "requestedSeverity":n.requested_severity,"severity":n.delivered_severity,"rateLimited":n.rate_limit_mark,
                     "state":n.state,"resolution":n.resolution,"muted":page.mutes.iter().any(|m| m.matches(n)),
                     "createdAt":n.created_at,"updatedAt":n.updated_at,"readAt":n.read_at,"resolvedAt":n.resolved_at});
+                if let Some(words) = n.person_words() {
+                    row["words"] = words;
+                }
                 if let Some(label) = n.prefix_label() {
                     row["prefixLabel"] = json!(label);
                 }

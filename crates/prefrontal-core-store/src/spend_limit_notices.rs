@@ -4,7 +4,7 @@ use serde_json::json;
 use crate::inbox::{
     insert_core_notice_tx, CoreNotice, CoreNoticeOutcome, InboxTarget, HEAD_ROLE_SQL,
 };
-use crate::user_notice::{system, UserNoticeContent};
+use crate::user_notice::{own::OwnNotice, system};
 use crate::{AlfonsoCoreStore, CoreStoreError};
 use cortexkit_role_agent_inbox::post::Attention;
 
@@ -27,8 +27,7 @@ pub struct SpendLimitDelivery<'a> {
 /// The person's notice about a refused crossing, and what closes it. Retention
 /// deletes a system notice only after it is resolved, so every notice needs an end.
 pub struct SpendLimitPersonNotice<'a> {
-    pub title: &'a str,
-    pub body: &'a str,
+    pub notice: &'a dyn OwnNotice,
     /// Names one limit (scope, id and period). A newer crossing of the same
     /// limit resolves this owner's earlier notices about it.
     pub limit_key: &'a str,
@@ -172,13 +171,7 @@ impl AlfonsoCoreStore {
                     &key,
                     row.agent_id,
                     true,
-                    &UserNoticeContent {
-                        title: person.title.into(),
-                        body: Some(person.body.into()),
-                        severity: "attention".into(),
-                        key: None,
-                        attachments: None,
-                    },
+                    &person.notice.content(),
                     row.now,
                 )?;
                 tx.execute(
@@ -247,6 +240,20 @@ mod tests {
     ) -> i64 {
         let after = store.spend_limit_cursor(owner).unwrap();
         let delivery_key = format!("{owner}:{cursor}");
+        use crate::user_notice::own::{
+            LimitCovers, LimitPeriod, Money, SpendLimitFacts, SpendLimitUsedUp,
+        };
+        let amount = Money {
+            nanos: 5_000_000_000,
+            currency: "USD",
+        };
+        let notice = SpendLimitUsedUp(SpendLimitFacts {
+            limit: amount,
+            used: amount,
+            resets: resets_at_ms as u64,
+            period: LimitPeriod::Day,
+            covers: LimitCovers::Everything,
+        });
         store
             .record_spend_limit_delivery(SpendLimitDelivery {
                 owner,
@@ -256,8 +263,7 @@ mod tests {
                 agent_id: None,
                 head_text: "unused without a head",
                 person: Some(SpendLimitPersonNotice {
-                    title: "Spend limit reached",
-                    body: "fixture",
+                    notice: &notice,
                     limit_key,
                     resets_at_ms,
                 }),

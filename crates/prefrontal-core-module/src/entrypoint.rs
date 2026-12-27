@@ -47,7 +47,7 @@ pub(super) fn main() -> Result<ExitCode, ModuleError> {
             return Ok(ExitCode::SUCCESS);
         }
         StartupMode::Causes => {
-            print!("{}", prefrontal_core::causes::LIST.to_list().to_json());
+            print!("{}", prefrontal_core::causes::list().to_json());
             return Ok(ExitCode::SUCCESS);
         }
         StartupMode::CheckConfig => {

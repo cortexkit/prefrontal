@@ -21,6 +21,7 @@ fn add(
 ) -> UserNotice {
     store
         .create_user_notice(&NewUserNotice {
+            words_json: None,
             sender_kind: if sender == "system" {
                 "system"
             } else {

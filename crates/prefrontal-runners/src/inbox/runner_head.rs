@@ -548,96 +548,20 @@ fn session_refusal(body: &ErrorBody) -> bool {
     body.code == SESSION_RELEASED || refusal_rule::owner_action_send_refusal(&body.code)
 }
 
-fn owner_hold_notice() -> prefrontal_core_store::user_notice::UserNoticeContent {
-    prefrontal_core_store::user_notice::UserNoticeContent {
-        title: "{name}'s messages are on hold".into(),
-        body: Some("The program that runs {name}'s chat refused its messages, and trying again doesn't help: {message} ({code}). All {waiting} waiting messages are kept. They go out once {name}'s chat is set up anew, for example after CortexKit restarts or {name} switches its harness. Don't send them again.".into()),
-        ..refusal_notice()
-    }
-}
-
-fn refusal_notice() -> prefrontal_core_store::user_notice::UserNoticeContent {
-    prefrontal_core_store::user_notice::UserNoticeContent {
-        severity: "attention".into(),
-        key: None,
-        title: "{name} isn't receiving messages".into(),
-        body: Some("The program that runs {name}'s chat has refused its messages for at least 5 minutes: {message} ({code}). All {waiting} waiting messages are kept and tried again, at least every 30 minutes. This notice clears when a message gets through.".into()),
-        attachments: None,
-    }
-}
-
-fn final_refusal_notice(
-    code: &str,
-    attempt: Option<&InboxAttempt>,
-) -> prefrontal_core_store::user_notice::UserNoticeContent {
-    if code == FOLDER_NOT_APPROVED {
-        return prefrontal_core_store::user_notice::UserNoticeContent {
-            title: "{name} waits until you approve its folder".into(),
-            body: Some("{message} {name}'s messages are kept, {waiting} are waiting. They go out as soon as you approve the folder in Alfonso, in the project's settings.".into()),
-            ..refusal_notice()
-        };
-    }
-    attempt
-        .and_then(|attempt| sign_in_notice(code, attempt))
-        .unwrap_or_else(refusal_notice)
-}
-
-/// The notice for a message that was refused because nobody is signed in at the provider of the
-/// model it names. `None` for every other refusal.
-fn sign_in_notice(
+/// The provider named by an attempted send that was refused for lack of sign-in.
+fn sign_in_provider(
     code: &str,
     attempt: &InboxAttempt,
-) -> Option<prefrontal_core_store::user_notice::UserNoticeContent> {
+) -> Option<prefrontal_core_store::user_notice::own::Thing> {
     if !prefrontal_core_store::inbox::sign_in_refusal(code) {
         return None;
     }
-    let (provider, _) = routing_model_pair(attempt.wire_request.as_ref()?.get("model")?)?;
-    let provider = crate::llm_runner_consumer::provider_display_name(provider);
-    let provider = provider.strip_prefix("Provider ").unwrap_or(&provider);
-    Some(prefrontal_core_store::user_notice::UserNoticeContent {
-        severity: "attention".into(),
-        key: None,
-        title: "{name} needs a sign-in".into(),
-        body: Some(format!("{{name}} works with {provider}, and nobody is signed in there on this computer. Sign in under Settings, Sign-ins & keys, or give {{name}} another model. Messages wait and arrive after that.")),
-        attachments: None,
-    })
-}
-
-fn host_refusal_notice() -> prefrontal_core_store::user_notice::UserNoticeContent {
-    prefrontal_core_store::user_notice::UserNoticeContent {
-        severity: "attention".into(),
-        key: None,
-        title: "{name}'s chat refuses its messages".into(),
-        body: Some("The program that runs {name}'s chat refused a message for good: {message}. If a file of the message couldn't be read, only that message is dropped. For any other cause, all {waiting} waiting messages are kept, and not tried again until that program restarts or {name}'s setup changes. This notice clears then.".into()),
-        attachments: None,
-    }
-}
-
-fn creating_refusal_notice() -> prefrontal_core_store::user_notice::UserNoticeContent {
-    prefrontal_core_store::user_notice::UserNoticeContent {
-        severity: "attention".into(),
-        key: None,
-        title: "{name}'s chat didn't start".into(),
-        body: Some("The first message that starts {name}'s chat was refused: {reason}. {name}'s waiting messages are kept. The next try is in an hour, or at once when you change {name}'s model or project folder.".into()),
-        attachments: None,
-    }
-}
-
-fn account_refusal_notice() -> prefrontal_core_store::user_notice::UserNoticeContent {
-    prefrontal_core_store::user_notice::UserNoticeContent {
-        title: "{name} can't run: no model account is available".into(),
-        body: Some("None of the accounts that {name} can use is free: {reason} ({code}). {name}'s messages are kept and tried again at least every 15 minutes. They go out as soon as an account is free or you change {name}'s model. This notice clears when {name} runs again.".into()),
-        ..refusal_notice()
-    }
-}
-
-/// The texts that `scan_user_notice_delivery_refusals` fills.
-pub fn delivery_refusal_notices() -> prefrontal_core_store::user_notice::DeliveryRefusalNotices {
-    prefrontal_core_store::user_notice::DeliveryRefusalNotices {
-        creating: creating_refusal_notice(),
-        owner_hold: owner_hold_notice(),
-        account: account_refusal_notice(),
-    }
+    let (id, _) = routing_model_pair(attempt.wire_request.as_ref()?.get("model")?)?;
+    let name = crate::llm_runner_consumer::provider_display_name(id);
+    let name = name.strip_prefix("Provider ").unwrap_or(&name);
+    Some(prefrontal_core_store::user_notice::own::Thing::new(
+        id, name,
+    ))
 }
 
 /// The `session.send` request for one delivery to a runner-hosted head.
@@ -1702,14 +1626,17 @@ impl RunnerHeadAdapter {
             return self.record_retry_refusal(id, &reply, None, now).map(|_| ());
         };
         let attempt = self.store.inbox_attempt(id)?;
-        let notice = final_refusal_notice(&body.code, attempt.as_ref());
+        let provider = attempt
+            .as_ref()
+            .and_then(|attempt| sign_in_provider(&body.code, attempt));
         self.store.inbox_runner_head_final_refusal(
             id,
             &body.code,
             &body.message,
             !crate::llm_runner_consumer::refusal_rule::item_local_send_refusal(&body.code),
             now,
-            &notice,
+            Some(&body.message),
+            provider,
         )?;
         Ok(())
     }
@@ -1762,7 +1689,6 @@ impl RunnerHeadAdapter {
                 (&body.code, &body.message),
                 delete_after_ms,
                 now,
-                (&refusal_notice(), &owner_hold_notice()),
             );
         }
         if let Some(body) = reply
@@ -1787,15 +1713,11 @@ impl RunnerHeadAdapter {
                 (&body.code, nested),
                 retry_at_ms,
                 now,
-                &account_refusal_notice(),
             );
         }
         let details = match reply {
-            Err(body) => (body.code.as_str(), body.message.as_str()),
-            Ok(reply) => (
-                "not_delivered",
-                reply["reason"].as_str().unwrap_or("no reason given"),
-            ),
+            Err(body) => (body.code.as_str(), Some(body.message.as_str())),
+            Ok(reply) => ("not_delivered", reply["reason"].as_str()),
         };
         self.store.inbox_runner_head_retry_refusal(
             id,
@@ -1803,7 +1725,6 @@ impl RunnerHeadAdapter {
             reason,
             refusal_return_cause(reply, now),
             now,
-            &refusal_notice(),
         )
     }
 
@@ -2013,6 +1934,10 @@ impl RunnerHeadAdapter {
             .as_ref()
             .ok()
             .and_then(|value| value["error"]["cause"].as_str());
+        let outside = result
+            .as_ref()
+            .ok()
+            .and_then(|value| value["error"]["message"].as_str());
         let message = format!("host_refused: {}", cause.unwrap_or("unknown"));
         let report = self.store.inbox_runner_head_final_refusal(
             &attempt.attempt_id,
@@ -2020,7 +1945,8 @@ impl RunnerHeadAdapter {
             &message,
             cause != Some(cortexkit_role_llm_runner::errors::causes::ATTACHMENT_UNREADABLE),
             now,
-            &host_refusal_notice(),
+            outside,
+            None,
         )?;
         if report.changed_items > 0 {
             if let Err(error) = result {
@@ -2597,7 +2523,8 @@ impl RunnerHeadAdapter {
                         &plan,
                         (code, reason.as_str()),
                         now,
-                        &sign_in_notice(code, &attempt).unwrap_or_else(creating_refusal_notice),
+                        reply.as_ref().err().map(|body| body.message.as_str()),
+                        sign_in_provider(code, &attempt),
                     )
                 } else if let Some(body) = final_refusal(&reply) {
                     self.store.inbox_runner_head_final_refusal(
@@ -2608,7 +2535,8 @@ impl RunnerHeadAdapter {
                             &body.code,
                         ),
                         now,
-                        &final_refusal_notice(&body.code, Some(&attempt)),
+                        Some(&body.message),
+                        sign_in_provider(&body.code, &attempt),
                     )
                 } else {
                     self.record_retry_refusal(id, &reply, Some(&reason), now)

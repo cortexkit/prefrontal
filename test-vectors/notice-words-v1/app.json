@@ -1,0 +1,1289 @@
+[
+  {
+    "case": "old-row",
+    "row": {
+      "attachments": null,
+      "body": "Existing English",
+      "createdAt": 1798365599999,
+      "id": 30,
+      "key": "fixture:old",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "An older notice",
+      "updatedAt": 1798365599999
+    }
+  },
+  {
+    "case": "chat-module-gone",
+    "row": {
+      "attachments": null,
+      "body": "Your chats go on without it. What it would have checked or changed now goes to the model as it is.",
+      "createdAt": 1798365600000,
+      "id": 1,
+      "key": "fixture:chat-module-gone",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Key Guard was turned off on this computer.",
+      "updatedAt": 1798365600000,
+      "words": {
+        "body": {
+          "code": "chat_module_gone_more"
+        },
+        "title": {
+          "code": "chat_module_gone",
+          "values": {
+            "how": "stopped",
+            "module": {
+              "id": "key-guard",
+              "name": "Key Guard"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "chat-module-gone-needed",
+    "row": {
+      "attachments": null,
+      "body": "These Fonsos need it, and can’t use the tools that it checks until it’s back: Mara, Sable, Wren and 4 more Fonsos. Your other chats go on without it.",
+      "createdAt": 1798365600001,
+      "id": 2,
+      "key": "fixture:chat-module-gone-needed",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Key Guard was removed from this computer.",
+      "updatedAt": 1798365600001,
+      "words": {
+        "body": {
+          "code": "chat_module_gone_needed_more",
+          "values": {
+            "fonsos": {
+              "names": [
+                "Mara",
+                "Sable",
+                "Wren"
+              ],
+              "total": 7
+            }
+          }
+        },
+        "title": {
+          "code": "chat_module_gone_needed",
+          "values": {
+            "how": "removed",
+            "module": {
+              "id": "key-guard",
+              "name": "Key Guard"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "fonso-chat-not-started",
+    "row": {
+      "attachments": null,
+      "body": "Its waiting messages are kept. The next try is within an hour, or at once when you change its model or its project folder.\n\nThe runner is shutting down.",
+      "createdAt": 1798365600002,
+      "id": 3,
+      "key": "fixture:fonso-chat-not-started",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Mara’s chat didn’t start.",
+      "updatedAt": 1798365600002,
+      "words": {
+        "body": {
+          "join": "paragraphs",
+          "of": [
+            {
+              "code": "fonso_chat_not_started_more"
+            },
+            {
+              "written": "The runner is shutting down."
+            }
+          ]
+        },
+        "title": {
+          "code": "fonso_chat_not_started",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "fonso-chat-refuses-messages",
+    "row": {
+      "attachments": null,
+      "body": "All 2 waiting messages are kept. The next try comes when the program that runs the chat restarts, or when you change Mara’s setup.\n\nThe runner is shutting down.",
+      "createdAt": 1798365600003,
+      "id": 4,
+      "key": "fixture:fonso-chat-refuses-messages",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Mara’s chat refuses its messages.",
+      "updatedAt": 1798365600003,
+      "words": {
+        "body": {
+          "join": "paragraphs",
+          "of": [
+            {
+              "code": "fonso_chat_refuses_messages_more",
+              "values": {
+                "fonso": {
+                  "id": "head-a",
+                  "name": "Mara"
+                },
+                "waiting": 2
+              }
+            },
+            {
+              "written": "The runner is shutting down."
+            }
+          ]
+        },
+        "title": {
+          "code": "fonso_chat_refuses_messages",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "fonso-files-stayed",
+    "row": {
+      "attachments": null,
+      "body": "They are in /workspace/example. Copy the ones that it needs to its new computer, and ask Mara there which folder it works in.",
+      "createdAt": 1798365600004,
+      "id": 5,
+      "key": "fixture:fonso-files-stayed",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Mara’s own files stayed on this computer.",
+      "updatedAt": 1798365600004,
+      "words": {
+        "body": {
+          "code": "fonso_files_stayed_more",
+          "values": {
+            "folder": "/workspace/example",
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        },
+        "title": {
+          "code": "fonso_files_stayed",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "fonso-folder-not-approved",
+    "row": {
+      "attachments": null,
+      "body": "All 2 waiting messages are kept. As soon as you approve the folder in its project, everything goes out.",
+      "createdAt": 1798365600005,
+      "id": 6,
+      "key": "fixture:fonso-folder-not-approved",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Mara waits until you approve its folder.",
+      "updatedAt": 1798365600005,
+      "words": {
+        "body": {
+          "code": "fonso_folder_not_approved_more",
+          "values": {
+            "waiting": 2
+          }
+        },
+        "title": {
+          "code": "fonso_folder_not_approved",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "fonso-gets-no-messages",
+    "row": {
+      "attachments": null,
+      "body": "The program that runs its chat keeps refusing them. All 2 waiting messages are kept and tried again.\n\nThe runner is shutting down.",
+      "createdAt": 1798365600006,
+      "id": 7,
+      "key": "fixture:fonso-gets-no-messages",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Mara isn’t receiving messages.",
+      "updatedAt": 1798365600006,
+      "words": {
+        "body": {
+          "join": "paragraphs",
+          "of": [
+            {
+              "code": "fonso_gets_no_messages_more",
+              "values": {
+                "waiting": 2
+              }
+            },
+            {
+              "written": "The runner is shutting down."
+            }
+          ]
+        },
+        "title": {
+          "code": "fonso_gets_no_messages",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "fonso-messages-on-hold",
+    "row": {
+      "attachments": null,
+      "body": "The program that runs its chat refused them, and trying again doesn’t help. All 2 waiting messages are kept. Everything goes out once the chat is set up anew, for example when Mara changes to another program.\n\nThe runner is shutting down.",
+      "createdAt": 1798365600007,
+      "id": 8,
+      "key": "fixture:fonso-messages-on-hold",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Mara’s messages are on hold.",
+      "updatedAt": 1798365600007,
+      "words": {
+        "body": {
+          "join": "paragraphs",
+          "of": [
+            {
+              "code": "fonso_messages_on_hold_more",
+              "values": {
+                "fonso": {
+                  "id": "head-a",
+                  "name": "Mara"
+                },
+                "waiting": 2
+              }
+            },
+            {
+              "written": "The runner is shutting down."
+            }
+          ]
+        },
+        "title": {
+          "code": "fonso_messages_on_hold",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "fonso-needs-sign-in",
+    "row": {
+      "attachments": null,
+      "body": "It works with OpenAI, and nobody is signed in there on this computer. Sign in, or give it another model. Its messages wait until then.",
+      "createdAt": 1798365600008,
+      "id": 9,
+      "key": "fixture:fonso-needs-sign-in",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Mara needs a sign-in.",
+      "updatedAt": 1798365600008,
+      "words": {
+        "body": {
+          "code": "fonso_needs_sign_in_more",
+          "values": {
+            "provider": {
+              "id": "openai",
+              "name": "OpenAI"
+            }
+          }
+        },
+        "title": {
+          "code": "fonso_needs_sign_in",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "fonso-needs-spending-check",
+    "row": {
+      "attachments": null,
+      "body": "The approval from before doesn’t fit this work any more, so nothing was sent. Write to Mara to go on. The cost is checked again then.",
+      "createdAt": 1798365600009,
+      "id": 10,
+      "key": "fixture:fonso-needs-spending-check",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Mara waits for a new check of the cost.",
+      "updatedAt": 1798365600009,
+      "words": {
+        "body": {
+          "code": "fonso_needs_spending_check_more",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        },
+        "title": {
+          "code": "fonso_needs_spending_check",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "fonso-runs-again",
+    "row": {
+      "attachments": null,
+      "body": null,
+      "createdAt": 1798365600010,
+      "id": 11,
+      "key": "fixture:fonso-runs-again",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "info",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "info",
+      "state": "unread",
+      "title": "Mara runs again, and its waiting messages are going out.",
+      "updatedAt": 1798365600010,
+      "words": {
+        "title": {
+          "code": "fonso_runs_again",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "fonso-turns-fail",
+    "row": {
+      "attachments": null,
+      "body": "This began at 09:50. Its messages wait until a turn works again.\n\nThe provider did not answer.",
+      "createdAt": 1798365600011,
+      "id": 12,
+      "key": "fixture:fonso-turns-fail",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Mara can’t answer: its last 3 turns ended with an error.",
+      "updatedAt": 1798365600011,
+      "words": {
+        "body": {
+          "join": "paragraphs",
+          "of": [
+            {
+              "code": "fonso_turns_fail_more",
+              "values": {
+                "since": 1798365000000
+              }
+            },
+            {
+              "written": "The provider did not answer."
+            }
+          ]
+        },
+        "title": {
+          "code": "fonso_turns_fail",
+          "values": {
+            "count": 3,
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "fonso-waits-for-answer",
+    "row": {
+      "attachments": null,
+      "body": "Can I ship {this}?",
+      "createdAt": 1798365600012,
+      "id": 13,
+      "key": "fixture:fonso-waits-for-answer",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Mara has waited a minute for your answer.",
+      "updatedAt": 1798365600012,
+      "words": {
+        "body": "as_written",
+        "title": {
+          "code": "fonso_waits_for_answer",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            },
+            "waited": 60000
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "fonso-waits-for-module",
+    "row": {
+      "attachments": null,
+      "body": "Allow it there, or give Mara another persona.",
+      "createdAt": 1798365600013,
+      "id": 14,
+      "key": "fixture:fonso-waits-for-module",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Mara waits for Key Guard, which you haven’t allowed in its chats.",
+      "updatedAt": 1798365600013,
+      "words": {
+        "body": {
+          "code": "fonso_waits_for_module_more",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        },
+        "title": {
+          "code": "fonso_waits_for_module",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            },
+            "module": {
+              "id": "key-guard",
+              "name": "Key Guard"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "fonso-without-account",
+    "row": {
+      "attachments": null,
+      "body": "Its messages are kept and go out as soon as an account is free, or when you give it another model.",
+      "createdAt": 1798365600014,
+      "id": 15,
+      "key": "fixture:fonso-without-account",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Mara can’t run, because no account for its model is free.",
+      "updatedAt": 1798365600014,
+      "words": {
+        "body": {
+          "code": "fonso_without_account_more"
+        },
+        "title": {
+          "code": "fonso_without_account",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "fonsos-reported-elsewhere",
+    "row": {
+      "attachments": null,
+      "body": "That’s no normal move, so none of their chats was ended. Look at each one’s page to see where it runs. If one really moved, restart Agent Coordination after its move has finished.",
+      "createdAt": 1798365600015,
+      "id": 16,
+      "key": "fixture:fonsos-reported-elsewhere",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Several Fonsos of this computer were reported on another one at once.",
+      "updatedAt": 1798365600015,
+      "words": {
+        "body": {
+          "code": "fonsos_reported_elsewhere_more"
+        },
+        "title": {
+          "code": "fonsos_reported_elsewhere"
+        }
+      }
+    }
+  },
+  {
+    "case": "import-brought-nothing",
+    "row": {
+      "attachments": null,
+      "body": "The memories and notes of one project couldn’t be brought over. See in the import what stopped it, and try again.",
+      "createdAt": 1798365600016,
+      "id": 17,
+      "key": "fixture:import-brought-nothing",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "None of the 3 chats came over.",
+      "updatedAt": 1798365600016,
+      "words": {
+        "body": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "import_projects_failed",
+              "values": {
+                "projects": 1
+              }
+            },
+            {
+              "code": "import_brought_nothing_more",
+              "values": {
+                "again": "yes"
+              }
+            }
+          ]
+        },
+        "title": {
+          "code": "import_brought_nothing",
+          "values": {
+            "chats": 3
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "import-finished",
+    "row": {
+      "attachments": null,
+      "body": "A long chat can take a few minutes to show all its messages.",
+      "createdAt": 1798365600017,
+      "id": 18,
+      "key": "fixture:import-finished",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "All 3 chats are here.",
+      "updatedAt": 1798365600017,
+      "words": {
+        "body": {
+          "code": "import_finished_more",
+          "values": {
+            "chats": 3
+          }
+        },
+        "title": {
+          "code": "import_finished",
+          "values": {
+            "chats": 3
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "import-finished-in-part",
+    "row": {
+      "attachments": null,
+      "body": "See in the import what stopped the others. A long chat can take a few minutes to show all its messages.",
+      "createdAt": 1798365600018,
+      "id": 19,
+      "key": "fixture:import-finished-in-part",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "1 of 3 chats came over.",
+      "updatedAt": 1798365600018,
+      "words": {
+        "body": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "import_finished_in_part_more",
+              "values": {
+                "again": "no"
+              }
+            },
+            {
+              "code": "import_long_chats"
+            }
+          ]
+        },
+        "title": {
+          "code": "import_finished_in_part",
+          "values": {
+            "chats": 3,
+            "ready": 1
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "import-projects-in-part",
+    "row": {
+      "attachments": null,
+      "body": "See in the import why.",
+      "createdAt": 1798365600019,
+      "id": 20,
+      "key": "fixture:import-projects-in-part",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "The memories and notes of 1 of 3 projects came over.",
+      "updatedAt": 1798365600019,
+      "words": {
+        "body": {
+          "code": "import_see_why",
+          "values": {
+            "again": "no"
+          }
+        },
+        "title": {
+          "code": "import_projects_in_part",
+          "values": {
+            "projects": 3,
+            "ready": 1
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "import-projects-missing",
+    "row": {
+      "attachments": null,
+      "body": "The memories and notes of one project couldn’t be brought over. See in the import why, and try again there. A long chat can take a few minutes to show all its messages.",
+      "createdAt": 1798365600020,
+      "id": 21,
+      "key": "fixture:import-projects-missing",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "The chat is here, but not everything came along.",
+      "updatedAt": 1798365600020,
+      "words": {
+        "body": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "import_projects_failed",
+              "values": {
+                "projects": 1
+              }
+            },
+            {
+              "code": "import_see_why",
+              "values": {
+                "again": "yes"
+              }
+            },
+            {
+              "code": "import_long_chats"
+            }
+          ]
+        },
+        "title": {
+          "code": "import_projects_missing",
+          "values": {
+            "chats": 1
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "move-unconfirmed",
+    "row": {
+      "attachments": null,
+      "body": "It runs there, but that computer hasn’t confirmed yet that it has all the data. The copy here stays as it is.",
+      "createdAt": 1798365600021,
+      "id": 22,
+      "key": "fixture:move-unconfirmed",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Mara’s move to another computer hasn’t finished.",
+      "updatedAt": 1798365600021,
+      "words": {
+        "body": {
+          "code": "move_unconfirmed_more"
+        },
+        "title": {
+          "code": "move_unconfirmed",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "program-takes-no-messages",
+    "row": {
+      "attachments": null,
+      "body": "Mara, Sable got none for 10 minutes. They wait and arrive once it works again.",
+      "createdAt": 1798365600022,
+      "id": 23,
+      "key": "fixture:program-takes-no-messages",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "urgent",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "urgent",
+      "state": "unread",
+      "title": "Messages aren’t reaching Key Guard.",
+      "updatedAt": 1798365600022,
+      "words": {
+        "body": {
+          "code": "program_takes_no_messages_more",
+          "values": {
+            "fonsos": {
+              "names": [
+                "Mara",
+                "Sable"
+              ],
+              "total": 2
+            },
+            "stuck": 600000
+          }
+        },
+        "title": {
+          "code": "program_takes_no_messages",
+          "values": {
+            "module": {
+              "id": "key-guard",
+              "name": "Key Guard"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "records-set-back",
+    "row": {
+      "attachments": null,
+      "body": "What happened between 09:50 and 10:10 is missing: messages may be lost or arrive twice, finished work may look open, and questions that you answered are open again.\n\nMara, Sable, Wren and 4 more can’t answer, because they joined after that time. Retire them and hire them again.",
+      "createdAt": 1798365600023,
+      "id": 24,
+      "key": "fixture:records-set-back",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "CortexKit’s records were set back.",
+      "updatedAt": 1798365600023,
+      "words": {
+        "body": {
+          "join": "paragraphs",
+          "of": [
+            {
+              "code": "records_set_back_more",
+              "values": {
+                "from": 1798365000000,
+                "to": 1798366200000
+              }
+            },
+            {
+              "code": "fonsos_without_chat",
+              "values": {
+                "fonsos": {
+                  "names": [
+                    "Mara",
+                    "Sable",
+                    "Wren"
+                  ],
+                  "total": 7
+                }
+              }
+            }
+          ]
+        },
+        "title": {
+          "code": "records_set_back"
+        }
+      }
+    }
+  },
+  {
+    "case": "spend-limit-too-little-left",
+    "row": {
+      "attachments": null,
+      "body": "It counts all paid work. $1.10 is left, and $3.90 is used or held for running work. It goes on by itself when other work has finished, when you raise the limit, or at 2026-12-27 10:10 UTC.",
+      "createdAt": 1798365600024,
+      "id": 25,
+      "key": "fixture:spend-limit-too-little-left",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "The next step can cost more than your spend limit of $5.00 a day has left.",
+      "updatedAt": 1798365600024,
+      "words": {
+        "body": {
+          "code": "spend_limit_too_little_left_more",
+          "values": {
+            "covers": "everything",
+            "left": {
+              "currency": "USD",
+              "nanos": 1100000000
+            },
+            "resets": 1798366200000,
+            "used": {
+              "currency": "USD",
+              "nanos": 3900000000
+            }
+          }
+        },
+        "title": {
+          "code": "spend_limit_too_little_left",
+          "values": {
+            "limit": {
+              "currency": "USD",
+              "nanos": 5000000000
+            },
+            "period": "day"
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "spend-limit-used-up",
+    "row": {
+      "attachments": null,
+      "body": "It counts what the Fonso Mara spends. $5.00 is used or held for running work. Paid work is refused until 2026-12-27 10:10 UTC, or until you raise the limit.",
+      "createdAt": 1798365600025,
+      "id": 26,
+      "key": "fixture:spend-limit-used-up",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Your spend limit of $5.00 a month is used up.",
+      "updatedAt": 1798365600025,
+      "words": {
+        "body": {
+          "code": "spend_limit_used_up_more",
+          "values": {
+            "covers": "fonso",
+            "name": "Mara",
+            "resets": 1798366200000,
+            "used": {
+              "currency": "USD",
+              "nanos": 5000000000
+            }
+          }
+        },
+        "title": {
+          "code": "spend_limit_used_up",
+          "values": {
+            "limit": {
+              "currency": "USD",
+              "nanos": 5000000000
+            },
+            "period": "month"
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "work-stuck",
+    "row": {
+      "attachments": null,
+      "body": "It made no progress for a minute, and Mara didn’t fix it after two alerts. Ask Mara about it.",
+      "createdAt": 1798365600026,
+      "id": 27,
+      "key": "fixture:work-stuck",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "A worker of Mara is stuck.",
+      "updatedAt": 1798365600026,
+      "words": {
+        "body": {
+          "code": "work_stuck_more",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            },
+            "stuck": 60000
+          }
+        },
+        "title": {
+          "code": "work_stuck",
+          "values": {
+            "fonso": {
+              "id": "head-a",
+              "name": "Mara"
+            },
+            "kind": "worker"
+          }
+        }
+      }
+    }
+  },
+  {
+    "case": "work-waits-for-any-room",
+    "row": {
+      "attachments": null,
+      "body": "One task has waited since 09:50, because every model that this work may use is used up or busy. The next try is at 10:10, and the work goes on by itself.",
+      "createdAt": 1798365600027,
+      "id": 28,
+      "key": "fixture:work-waits-for-any-room",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Work waits for room on a model.",
+      "updatedAt": 1798365600027,
+      "words": {
+        "body": {
+          "code": "work_waits_for_any_room_more",
+          "values": {
+            "count": 1,
+            "next": 1798366200000,
+            "since": 1798365000000
+          }
+        },
+        "title": {
+          "code": "work_waits_for_any_room"
+        }
+      }
+    }
+  },
+  {
+    "case": "work-waits-for-room",
+    "row": {
+      "attachments": null,
+      "body": "2 tasks have waited since 09:50. The next try is at 10:10, and the work goes on by itself.",
+      "createdAt": 1798365600028,
+      "id": 29,
+      "key": "fixture:work-waits-for-room",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Work waits for room on Example Model.",
+      "updatedAt": 1798365600028,
+      "words": {
+        "body": {
+          "code": "work_waits_for_room_more",
+          "values": {
+            "count": 2,
+            "next": 1798366200000,
+            "since": 1798365000000
+          }
+        },
+        "title": {
+          "code": "work_waits_for_room",
+          "values": {
+            "model": {
+              "id": "example/model",
+              "name": "Example Model"
+            }
+          }
+        }
+      }
+    }
+  }
+]

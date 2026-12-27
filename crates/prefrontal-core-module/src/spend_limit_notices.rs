@@ -164,13 +164,11 @@ impl Feed<'_> {
             return Ok(None);
         }
         let key = blake3::hash(json!([self.owner, row.cursor]).to_string().as_bytes()).to_hex();
-        let resets = i64::try_from(row.limit.resets_at_ms)
-            .ok()
-            .and_then(chrono::DateTime::from_timestamp_millis)
-            .map(|time| time.format("%Y-%m-%d %H:%M UTC").to_string())
-            .unwrap_or_else(|| "the end of the period".to_owned());
+        use prefrontal_core_store::user_notice::own::spend_reset_time;
+        let resets = spend_reset_time(row.limit.resets_at_ms);
         let owner_name = self.owner_name(&row.limit)?;
         let words = words::words(&row.limit, owner_name.as_deref(), &resets);
+        let notice = words::person_notice(&row.limit, owner_name.as_deref());
         let head = match row.decision {
             Decision::Refuse => words.refused,
             Decision::Pending => words.pending,
@@ -191,8 +189,7 @@ impl Feed<'_> {
                 agent_id: row.agent_id.as_deref(),
                 head_text: &head,
                 person: (row.decision == Decision::Refuse).then_some(SpendLimitPersonNotice {
-                    title: words.title,
-                    body: &words.person,
+                    notice: notice.as_ref(),
                     limit_key: &limit_key,
                     resets_at_ms: i64::try_from(row.limit.resets_at_ms).unwrap_or(i64::MAX),
                 }),

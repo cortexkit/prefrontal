@@ -1,4 +1,4 @@
-use super::super::tests::{content, store};
+use super::super::tests::store;
 use super::*;
 use crate::inbox::{ActivityObservation, ClaimTrigger, InboxContext};
 use cortexkit_role_agent_inbox::post::{Attention, Content, Notice};
@@ -131,10 +131,9 @@ fn outage_raises_once_resolves_on_any_head_landing_and_reopens_same_row() {
     runner(&store, "head-b", "session-b");
     post(&store, "head-a", "old", 0);
     let other = post(&store, "head-b", "other", 0);
-    let content = content("urgent");
     let scan = |now| {
         store
-            .scan_user_notice_outages(&[plan(&store, "head-a", now)], now, &content)
+            .scan_user_notice_outages(&[plan(&store, "head-a", now)], now)
             .unwrap()
     };
     assert!(scan(OUTAGE_MS).is_empty());
@@ -211,17 +210,16 @@ fn runner_outage_claim_guards_exclude_ride_future_unconfirmed_and_dnd() {
     runner(&store, "head", "session");
     let item = post(&store, "head", "old", 0);
     let now = 15 * 60_000;
-    let content = content("urgent");
     let mut request = plan(&store, "head", now);
     request.ride_only_ids = vec![item.clone()];
     assert!(store
-        .scan_user_notice_outages(&[request.clone()], now, &content)
+        .scan_user_notice_outages(&[request.clone()], now)
         .unwrap()
         .is_empty());
     request.ride_only_ids.clear();
     deliver_after(&store, &item, (now + 1) as u64);
     assert!(store
-        .scan_user_notice_outages(&[request.clone()], now, &content)
+        .scan_user_notice_outages(&[request.clone()], now)
         .unwrap()
         .is_empty());
     deliver_after(&store, &item, 0);
@@ -234,7 +232,7 @@ fn runner_outage_claim_guards_exclude_ride_future_unconfirmed_and_dnd() {
         })
         .unwrap();
     assert!(store
-        .scan_user_notice_outages(&[request.clone()], now, &content)
+        .scan_user_notice_outages(&[request.clone()], now)
         .unwrap()
         .is_empty());
     store
@@ -247,15 +245,13 @@ fn runner_outage_claim_guards_exclude_ride_future_unconfirmed_and_dnd() {
         .unwrap();
     store.with_conn(|c| c.execute("INSERT INTO inbox_dnd_layer(agent_id,layer,until_ms,created_at_ms,updated_at_ms) VALUES('head','agent_self',99999999,0,0)", [])).unwrap();
     assert!(store
-        .scan_user_notice_outages(&[request.clone()], now, &content)
+        .scan_user_notice_outages(&[request.clone()], now)
         .unwrap()
         .is_empty());
     store
         .with_conn(|c| c.execute("DELETE FROM inbox_dnd_layer", []))
         .unwrap();
-    let ids = store
-        .scan_user_notice_outages(&[request], now, &content)
-        .unwrap();
+    let ids = store.scan_user_notice_outages(&[request], now).unwrap();
     assert_eq!(ids.len(), 1);
     assert_eq!(
         store
@@ -276,15 +272,14 @@ fn outage_pi_uses_stable_delivery_owner_and_later_deliver_after_age() {
         .unwrap();
     let item = post(&store, "head", "old", 0);
     deliver_after(&store, &item, 300000);
-    let content = content("urgent");
     for now in [600001, 900000] {
         assert!(store
-            .scan_user_notice_outages(&[plan(&store, "head", now)], now, &content)
+            .scan_user_notice_outages(&[plan(&store, "head", now)], now)
             .unwrap()
             .is_empty());
     }
     let ids = store
-        .scan_user_notice_outages(&[plan(&store, "head", 900001)], 900001, &content)
+        .scan_user_notice_outages(&[plan(&store, "head", 900001)], 900001)
         .unwrap();
     assert_eq!(ids.len(), 1);
     assert_eq!(
@@ -327,23 +322,13 @@ fn seeded_copy_system_scans_write_one_condition_per_transaction() {
         let store = crate::open_migrated_for_tests(&descriptor).unwrap();
         super::super::MAX_HOLD.with(|max| max.set(std::time::Duration::ZERO));
         assert!(store
-            .scan_user_notice_decision_wait(
-                0,
-                180 * 60_000,
-                &Default::default(),
-                &content("attention")
-            )
+            .scan_user_notice_decision_wait(0, 180 * 60_000, &Default::default())
             .unwrap()
             .is_empty());
         super::super::WRITES.with(|writes| writes.set(0));
         assert_eq!(
             store
-                .scan_user_notice_decision_wait(
-                    31 * DAY,
-                    180 * 60_000,
-                    &Default::default(),
-                    &content("attention")
-                )
+                .scan_user_notice_decision_wait(31 * DAY, 180 * 60_000, &Default::default())
                 .unwrap()
                 .len(),
             20
@@ -357,7 +342,7 @@ fn seeded_copy_system_scans_write_one_condition_per_transaction() {
         super::super::MAX_HOLD.with(|max| max.set(std::time::Duration::ZERO));
         assert_eq!(
             store
-                .scan_user_notice_outages(&requests, 31 * DAY, &content("urgent"))
+                .scan_user_notice_outages(&requests, 31 * DAY)
                 .unwrap()
                 .len(),
             1
@@ -372,13 +357,8 @@ fn an_outage_notice_resolves_when_its_heads_receive_messages_on_another_runner()
     let (_scratch, store) = store("outage-runner-left");
     runner(&store, "head-a", "session-a");
     let item = post(&store, "head-a", "old", 0);
-    let content = content("urgent");
     let ids = store
-        .scan_user_notice_outages(
-            &[plan(&store, "head-a", OUTAGE_MS + 1)],
-            OUTAGE_MS + 1,
-            &content,
-        )
+        .scan_user_notice_outages(&[plan(&store, "head-a", OUTAGE_MS + 1)], OUTAGE_MS + 1)
         .unwrap();
     assert_eq!(ids.len(), 1);
     let notice = store.get_user_notice(ids[0]).unwrap().unwrap();
@@ -404,7 +384,7 @@ fn an_outage_notice_resolves_when_its_heads_receive_messages_on_another_runner()
         .unwrap();
     for now in [landed_at, landed_at + OUTAGE_MS + 1, 20 * DAY] {
         assert!(store
-            .scan_user_notice_outages(&[plan(&store, "head-a", now)], now, &content)
+            .scan_user_notice_outages(&[plan(&store, "head-a", now)], now)
             .unwrap()
             .is_empty());
     }
@@ -425,7 +405,6 @@ fn an_unmapped_outage_stays_open_until_every_affected_head_has_a_route_and_a_lan
     runner(&store, "head-b", "session-b");
     let a = post(&store, "head-a", "old", 0);
     let b = post(&store, "head-b", "old", 0);
-    let content = content("urgent");
     let raised_at = OUTAGE_MS + 1;
     let ids = store
         .scan_user_notice_outages(
@@ -434,7 +413,6 @@ fn an_unmapped_outage_stays_open_until_every_affected_head_has_a_route_and_a_lan
                 plan(&store, "head-b", raised_at),
             ],
             raised_at,
-            &content,
         )
         .unwrap();
     assert_eq!(ids.len(), 1);
@@ -453,7 +431,7 @@ fn an_unmapped_outage_stays_open_until_every_affected_head_has_a_route_and_a_lan
         })
         .unwrap();
     assert!(store
-        .scan_user_notice_outages(&[], landed_at, &content)
+        .scan_user_notice_outages(&[], landed_at)
         .unwrap()
         .is_empty());
     assert_eq!(resolved_at(), None, "a new route is not a landing");
@@ -468,7 +446,7 @@ fn an_unmapped_outage_stays_open_until_every_affected_head_has_a_route_and_a_lan
         })
         .unwrap();
     assert!(store
-        .scan_user_notice_outages(&[], landed_at + 1, &content)
+        .scan_user_notice_outages(&[], landed_at + 1)
         .unwrap()
         .is_empty());
     assert_eq!(resolved_at(), None, "a landing is not a live residence");
@@ -489,7 +467,7 @@ fn a_hired_heads_stuck_messages_raise_the_runner_outage() {
     assert_eq!(store.user_notice_outage_heads().unwrap(), ["head-a"]);
     let now = OUTAGE_MS + 1;
     let ids = store
-        .scan_user_notice_outages(&[plan(&store, "head-a", now)], now, &content("urgent"))
+        .scan_user_notice_outages(&[plan(&store, "head-a", now)], now)
         .unwrap();
     assert_eq!(
         ids.len(),

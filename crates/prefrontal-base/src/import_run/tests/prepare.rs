@@ -681,7 +681,7 @@ async fn a_hire_whose_head_another_import_took_over_cant_be_retried_but_imported
     ));
     f.store.advance_import_row(knowledge, &failed, now).unwrap();
     let again = f.store.import_run("head-again").unwrap().unwrap();
-    assert!(f.store.finish_import_run(&again, "ended", now).unwrap());
+    assert!(f.store.finish_import_run(&again, false, now).unwrap());
 
     let refused = retry_row(&f.store, RUN, "hire0", None, None, now).unwrap();
     assert_eq!(refused.unwrap_err().code, "row_not_retryable");

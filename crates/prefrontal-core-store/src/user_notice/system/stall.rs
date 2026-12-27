@@ -28,23 +28,12 @@ fn escalated(conn: &Connection, key: &str) -> rusqlite::Result<Option<(String, i
     .optional()
 }
 
-/// What the user calls each kind of delegated work.
-fn work_label(kind: &str) -> &'static str {
+fn work_kind(kind: &str) -> WorkKind {
     match kind {
-        "task" => "worker",
-        "sidekick" => "reader",
-        "consult" => "Athena consult",
-        _ => "delegated work",
-    }
-}
-
-/// How long the work has been stuck, in whole minutes or hours.
-fn stuck_for(since_ms: i64, now: i64) -> String {
-    let minutes = now.saturating_sub(since_ms).max(0) / 60_000;
-    match minutes {
-        0..=1 => "a minute".into(),
-        2..=119 => format!("{minutes} minutes"),
-        _ => format!("{} hours", minutes / 60),
+        "task" => WorkKind::Worker,
+        "sidekick" => WorkKind::Research,
+        "consult" => WorkKind::Review,
+        _ => WorkKind::Other,
     }
 }
 
@@ -70,39 +59,25 @@ fn changes(conn: &Connection) -> rusqlite::Result<Vec<String>> {
     Ok(changed)
 }
 
-fn reconcile_stall(
-    conn: &Connection,
-    key: &str,
-    content: &UserNoticeContent,
-    now: i64,
-) -> rusqlite::Result<Option<i64>> {
-    let stall = escalated(conn, key)?;
-    let head = stall.as_ref().map(|(owner, _)| owner.clone());
-    let (kind, id) = identity(key)?;
-    let filled = match &stall {
-        Some((head, since)) => fill(
-            content,
-            &[
-                ("agent", &agent_name(conn, head)?),
-                ("work", work_label(kind)),
-                ("execution_id", id),
-                ("stuck_for", &stuck_for(*since, now)),
-            ],
-        ),
-        None => fill(content, &[]),
+fn reconcile_stall(conn: &Connection, key: &str, now: i64) -> rusqlite::Result<Option<i64>> {
+    let Some((head, since)) = escalated(conn, key)? else {
+        close_condition(conn, key, now)?;
+        return Ok(None);
+    };
+    let (kind, _) = identity(key)?;
+    let notice = WorkStuck {
+        fonso: fonso(conn, &head)?,
+        kind: work_kind(kind),
+        stuck: nonnegative(now.saturating_sub(since)),
     };
     // Unlike decision waits, execution stalls count only in the fleet total.
-    reconcile_conn(conn, key, None, head.is_some(), &filled, now)
+    reconcile_conn(conn, key, None, true, &notice.content(), now)
 }
 
 impl AlfonsoCoreStore {
     /// Discover escalated stalls on a reader; recheck each changed condition in
     /// its own write so a recovered execution cannot raise a stale notice.
-    pub fn scan_user_notice_stalls(
-        &self,
-        now: i64,
-        content: &UserNoticeContent,
-    ) -> Result<Vec<i64>, CoreStoreError> {
+    pub fn scan_user_notice_stalls(&self, now: i64) -> Result<Vec<i64>, CoreStoreError> {
         let candidates = self.with_read(changes)?;
         let mut sent = Vec::new();
         for key in candidates {
@@ -110,7 +85,7 @@ impl AlfonsoCoreStore {
                 #[cfg(test)]
                 let _timer = WriteTimer(std::time::Instant::now());
                 let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-                let raised = reconcile_stall(&tx, &key, content, now)?;
+                let raised = reconcile_stall(&tx, &key, now)?;
                 tx.commit()?;
                 Ok(raised)
             })?;

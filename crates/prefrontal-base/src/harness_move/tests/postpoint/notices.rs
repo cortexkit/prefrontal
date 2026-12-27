@@ -18,6 +18,7 @@ impl Fixture {
         }
         self.store
             .create_user_notice(&NewUserNotice {
+                words_json: None,
                 sender_kind: "system".into(),
                 sender_id: "system".into(),
                 subject_agent_id: Some(HEAD.into()),

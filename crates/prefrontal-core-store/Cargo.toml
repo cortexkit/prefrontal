@@ -48,6 +48,7 @@ test-support = []
 fault-seams = []
 
 [dev-dependencies]
+fluent-bundle = "0.16"
 proc-macro2 = "1"
 syn = "2"
 prefrontal-test-support = { path = "../prefrontal-test-support" }

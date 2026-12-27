@@ -8,7 +8,6 @@ use crate::llm_runner_consumer::{
 use prefrontal_core_store::runner_head::{
     RunnerHeadObservation, RunnerHeadTurnEnd, RunnerHeadTurnPosition,
 };
-use prefrontal_core_store::user_notice::UserNoticeContent;
 use serde_json::{Map, Value};
 
 pub(super) fn wal_position(
@@ -91,16 +90,6 @@ pub fn turn_failure_details<'a>(
         .and_then(|error| error["message"].as_str())
         .unwrap_or("unknown");
     Some((code, message.into()))
-}
-
-fn failure_notice() -> UserNoticeContent {
-    UserNoticeContent {
-        severity: "attention".into(),
-        key: None,
-        title: "{name} can't answer: its last turns ended in an error".into(),
-        body: Some("{count} turns in a row have failed since {since} UTC. The last error: {code}: {message}. Messages to {name} wait until a turn succeeds.".into()),
-        attachments: None,
-    }
 }
 
 pub(super) fn covered_stream_turn(
@@ -334,7 +323,26 @@ impl RunnerHeadSubscription {
         }
         // Auth pauses are nonterminal and belong to the runner. Cancellation and
         // other stopped runs are not evidence that the agent can answer again.
-        let failure = turn_failure_details(state, error, ceiling);
+        use prefrontal_core_store::user_notice::own::{TokenWindow, TurnFailure};
+        let detail = turn_failure_details(state, error, ceiling);
+        let failure = detail.as_ref().map(|(code, diagnostic)| {
+            if state == "context_ceiling" {
+                TurnFailure::ContextCeiling {
+                    window: ceiling.map(|detail| TokenWindow {
+                        requested: detail.size as u64,
+                        window: detail.window as u64,
+                    }),
+                    diagnostic,
+                }
+            } else {
+                TurnFailure::Program {
+                    code,
+                    message: error
+                        .and_then(|error| error["message"].as_str())
+                        .unwrap_or_default(),
+                }
+            }
+        });
         if state != "completed" && failure.is_none() {
             if state == "error" {
                 // A wait. A head read may have counted this run
@@ -344,36 +352,27 @@ impl RunnerHeadSubscription {
             return Ok(());
         }
         self.store
-            .observe_runner_head_turn_end(
-                &self.binding,
-                run,
-                failure
-                    .as_ref()
-                    .map(|(code, message)| (*code, message.as_ref())),
-                now,
-                &failure_notice(),
-                "{name} answers again.",
-            )
+            .observe_runner_head_turn_end(&self.binding, run, failure, now, |name| {
+                format!("{name} answers again.")
+            })
             .map_err(|error| error.to_string())
     }
 
     /// Count a turn a restart cut off as a failed one. Only for a head that keeps
     /// being cut off: a single cut turn goes on and says nothing about the agent.
-    pub(super) fn count_cut_turn(
-        &self,
-        run: &str,
-        reason: &str,
-        message: &str,
-        at: i64,
-    ) -> Result<(), String> {
+    pub(super) fn count_cut_turn(&self, run: &str, reason: &str, at: i64) -> Result<(), String> {
         self.store
             .observe_runner_head_turn_end(
                 &self.binding,
                 run,
-                Some((reason, message)),
+                Some(
+                    prefrontal_core_store::user_notice::own::TurnFailure::Interrupted {
+                        code: reason,
+                        diagnostic: "a restart cut the turn off",
+                    },
+                ),
                 at,
-                &failure_notice(),
-                "{name} answers again.",
+                |name| format!("{name} answers again."),
             )
             .map_err(|error| error.to_string())
     }
@@ -390,11 +389,10 @@ impl RunnerHeadSubscription {
                 &self.binding,
                 run,
                 now,
-                &failure_notice(),
                 // The resolution shown when an alert closes because its last counted
                 // turn turned out to be a wait (for an account or for routing capacity),
                 // not a failure.
-                "{name}'s last turn was waiting for model capacity to free up, not failing.",
+                |name| format!("{name}'s last turn was waiting for model capacity to free up, not failing."),
             )
             .map_err(|error| error.to_string())
     }

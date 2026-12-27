@@ -467,7 +467,12 @@ async fn successful_import_retry_retires_the_try_again_notice() {
     let old_notice = read()
         .into_iter()
         .map(|row| row.notice)
-        .find(|notice| notice.title.contains("and to try again"))
+        .find(|notice| {
+            notice
+                .body
+                .as_deref()
+                .is_some_and(|body| body.contains("and try again"))
+        })
         .expect("the stopped import should tell the operator to retry");
     assert_eq!(old_notice.state, "unread");
 
@@ -482,7 +487,11 @@ async fn successful_import_retry_retires_the_try_again_notice() {
     assert!(
         !read().iter().any(|row| row.notice.id == old_notice.id
             && row.notice.resolved_at.is_none()
-            && row.notice.title.contains("and to try again")),
+            && row
+                .notice
+                .body
+                .as_deref()
+                .is_some_and(|body| body.contains("and try again"))),
         "the successful import still has an open attention notice asking the operator to try again"
     );
 }

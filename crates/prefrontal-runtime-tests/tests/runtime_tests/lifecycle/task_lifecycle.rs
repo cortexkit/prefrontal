@@ -50584,15 +50584,13 @@ async fn a_delivered_parent_ask_waits_while_its_parent_cannot_work_and_an_hour_a
                 posted.unwrap().unwrap().item_id
             }
             _ => {
-                let notice = prefrontal_core_store::user_notice::UserNoticeContent {
-                    severity: "attention".into(),
-                    key: None,
-                    title: "{name} waits".into(),
-                    body: None,
-                    attachments: None,
-                };
                 rt.store
-                    .hold_head_for_module(agent, &json!({"module": "sample"}), &notice, held)
+                    .hold_head_for_module(
+                        agent,
+                        &json!({"module": "sample"}),
+                        prefrontal_core_store::user_notice::own::Thing::new("sample", "sample"),
+                        held,
+                    )
                     .unwrap();
                 None
             }

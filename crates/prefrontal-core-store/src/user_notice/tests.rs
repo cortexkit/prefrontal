@@ -2,6 +2,7 @@ use super::*;
 
 fn input(sender: &str, key: Option<&str>, now: i64) -> NewUserNotice {
     NewUserNotice {
+        words_json: None,
         sender_kind: "agent".into(),
         sender_id: sender.into(),
         subject_agent_id: Some(sender.into()),

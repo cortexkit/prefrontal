@@ -534,68 +534,10 @@ pub fn retry_row(
     }
 }
 
-pub(super) fn end_notice(run: &ImportRun) -> String {
-    if run.rows.iter().all(|row| row.role.is_none()) {
-        let all = run.rows.len();
-        let failed = run
-            .rows
-            .iter()
-            .filter(|row| row.state == ImportRowState::Failed)
-            .count();
-        return match (all, failed) {
-            (1, 0) => "Import finished. The project's memories and notes came over.".into(),
-            (_, 0) => format!("Import finished. The memories and notes of {all} projects came over."),
-            (1, _) => "Import stopped. The project's memories and notes couldn't be brought over. Open the import to see why.".into(),
-            _ => format!("Import stopped. The memories and notes of {failed} of {all} projects couldn't be brought over. Open the import to see why."),
-        };
-    }
-    let chats = run.rows.iter().filter(|row| row.role.is_some()).count();
-    let ready = run
-        .rows
-        .iter()
-        .filter(|row| row.role.is_some() && row.state == ImportRowState::Done)
-        .count();
-    // A project whose chats wait for it is already told as those chats.
-    let projects = run
-        .rows
-        .iter()
-        .filter(|row| row.role.is_none() && row.state == ImportRowState::Failed)
-        .filter(|project| {
-            !run.rows
-                .iter()
-                .any(|row| row.waiting_on.as_deref() == Some(project.row_id.as_str()))
-        })
-        .count();
-    let can_retry = run.rows.iter().any(|row| {
+pub(super) fn can_retry(run: &ImportRun) -> bool {
+    run.rows.iter().any(|row| {
         row.failure
             .as_ref()
             .is_some_and(|stop| retry_disposition(stop) != Disposition::Final)
-    });
-    let mut text = match (ready, chats) {
-        (0, 1) => "Import stopped. The chat couldn't be brought over.".to_owned(),
-        (0, _) => format!("Import stopped. None of the {chats} chats came over."),
-        (1, 1) => "Import finished. The chat is here.".to_owned(),
-        _ if ready == chats => format!("Import finished. All {chats} chats are here."),
-        _ => format!("Import finished. {ready} of {chats} chats are here."),
-    };
-    match projects {
-        0 => {}
-        1 => text.push_str(" The memories and notes of one project couldn't be brought over."),
-        _ => {
-            text.push_str(&format!(
-                " The memories and notes of {projects} projects couldn't be brought over."
-            ));
-        }
-    }
-    if ready < chats || projects > 0 {
-        text.push_str(if can_retry {
-            " Open the import to see why, and to try again."
-        } else {
-            " Open the import to see why."
-        });
-    }
-    if ready > 0 {
-        text.push_str(" A long chat can take a few minutes to show all its messages.");
-    }
-    text
+    })
 }

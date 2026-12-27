@@ -1,5 +1,5 @@
 use super::*;
-use crate::user_notice::{system::head_delivery_refusals, UserNoticeContent};
+use crate::user_notice::{own::Thing, system::head_delivery_refusals};
 use crate::{AlfonsoCoreStore, CoreStoreError};
 use head_delivery_refusals::RefusalScope;
 use rusqlite::{params, Transaction, TransactionBehavior};
@@ -140,7 +140,6 @@ impl AlfonsoCoreStore {
         (code, nested): (&str, Option<&str>),
         retry_at_ms: i64,
         now: i64,
-        content: &UserNoticeContent,
     ) -> Result<ReceiptReport, CoreStoreError> {
         self.with_inbox_writer("runner_head_account_refusal", |c| {
             let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
@@ -197,7 +196,6 @@ impl AlfonsoCoreStore {
                     (attempt.residence_epoch, &binding, model),
                     retry_at_ms,
                     now,
-                    content,
                 )?;
             }
             attempt::stamp_returned_with_outcome(&tx, id, now);
@@ -214,7 +212,8 @@ impl AlfonsoCoreStore {
         sent_plan: &crate::runner_head::CreatingPlan,
         (code, reason): (&str, &str),
         now: i64,
-        content: &UserNoticeContent,
+        outside: Option<&str>,
+        provider: Option<Thing>,
     ) -> Result<ReceiptReport, CoreStoreError> {
         self.with_inbox_writer("runner_head_creating_refusal", |c| {
             let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
@@ -259,7 +258,7 @@ impl AlfonsoCoreStore {
             let report = attempt::receipt_tx(&tx, id, &ReceiptOutcome::Unsent(ReturnCause::Unblocked),
                 now, "runner_head_creating_refusal")?;
             if plan_is_current && report.changed_items > 0 {
-                head_delivery_refusals::creating_refused(&tx, agent, &sent_plan.identity, (code, reason), now, content)?;
+                head_delivery_refusals::creating_refused(&tx, agent, &sent_plan.identity, code, now, outside, provider)?;
             }
             attempt::stamp_returned_with_outcome(&tx, id, now);
             tx.commit()?;
@@ -271,11 +270,10 @@ impl AlfonsoCoreStore {
     pub fn inbox_runner_head_retry_refusal(
         &self,
         id: &str,
-        (code, message): (&str, &str),
+        (code, outside): (&str, Option<&str>),
         reason: Option<&str>,
         cause: ReturnCause,
         now: i64,
-        content: &UserNoticeContent,
     ) -> Result<ReceiptReport, CoreStoreError> {
         self.with_inbox_writer("runner_head_retry_refusal", |c| {
             let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
@@ -305,10 +303,10 @@ impl AlfonsoCoreStore {
                     &tx,
                     agent,
                     code,
-                    message,
+                    outside,
                     RefusalScope::Item,
                     now,
-                    content,
+                    None,
                 )?;
             }
             attempt::stamp_returned_with_outcome(&tx, id, now);
@@ -325,7 +323,6 @@ impl AlfonsoCoreStore {
         (code, message): (&str, &str),
         delete_after_ms: Option<i64>,
         now: i64,
-        (retry_notice, hold_notice): (&UserNoticeContent, &UserNoticeContent),
     ) -> Result<ReceiptReport, CoreStoreError> {
         self.with_inbox_writer("runner_head_session_refusal", |c| {
             let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
@@ -381,9 +378,8 @@ impl AlfonsoCoreStore {
                 super::head_catalog::retire_released_session(&tx, &attempt, now)?;
             }
             if report.changed_items > 0 {
-                let (scope, notice) = if hold { (RefusalScope::OwnerHold, hold_notice) }
-                    else { (RefusalScope::Item, retry_notice) };
-                head_delivery_refusals::refused(&tx, agent, code, message, scope, now, notice)?;
+                let scope = if hold { RefusalScope::OwnerHold } else { RefusalScope::Item };
+                head_delivery_refusals::refused(&tx, agent, code, Some(message), scope, now, None)?;
                 if let Some(at) = delete_after_ms.filter(|_| !hold) {
                     // The release deadline is the earliest allowed resend.
                     tx.execute("UPDATE runner_head_delivery_refusals SET retry_at_ms=?2 WHERE agent_id=?1", params![agent, at])?;
@@ -412,7 +408,8 @@ impl AlfonsoCoreStore {
         message: &str,
         agent_wide: bool,
         now: i64,
-        content: &UserNoticeContent,
+        outside: Option<&str>,
+        provider: Option<Thing>,
     ) -> Result<ReceiptReport, CoreStoreError> {
         self.with_inbox_writer("runner_head_final_refusal", |c| {
             let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
@@ -432,7 +429,7 @@ impl AlfonsoCoreStore {
                 return Ok(ReceiptReport::default());
             }
             let scope = if agent_wide { RefusalScope::Agent } else { RefusalScope::Item };
-            let retry_at = head_delivery_refusals::refused(&tx, agent, code, message, scope, now, content)?;
+            let retry_at = head_delivery_refusals::refused(&tx, agent, code, outside, scope, now, provider)?;
             if code == "host_refused" {
                 let report = if agent_wide {
                     let report = attempt::receipt_tx(&tx, id,

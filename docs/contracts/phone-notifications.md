@@ -101,6 +101,7 @@ A post in a room names the person.
 A notice an agent, an automation or CortexKit itself sent.
 
 - Always: `noticeId`, `title`, `severity` (`"attention"` or `"urgent"`), `sender` with `kind` (`"agent"`, `"flow"`, `"module"` or `"system"`), `id` and `name`.
+- Some system notices include `words`: a `title` text and, if there is a body, a `body` text using the phrases from `--causes`. Use the English `title` and `body` as fallbacks. If the push JSON is more than 2048 bytes before sealing, the sender drops `words` before trimming the English.
 - Optional: `notificationId`; `body`; for an automation, `sender.subject`, the agent it belongs to, which can be `null`.
 
 A long `body` is cut first, then `title`, then the sender's name.

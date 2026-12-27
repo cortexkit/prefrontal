@@ -401,6 +401,9 @@ fn fit_user_notice_plaintext(value: &mut serde_json::Value) {
     match value["kind"].as_str() {
         Some("notice" | "agent_message") => {
             let paths = if value["kind"] == "notice" {
+                if value.get("words").is_some() && serialized_len(value) > budget {
+                    value.as_object_mut().unwrap().remove("words");
+                }
                 ["/body", "/title", "/sender/name"]
             } else {
                 ["/excerpt", "/sender/name", "/excerpt"]

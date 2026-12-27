@@ -30,7 +30,7 @@ fn fixture(label: &str) -> (ScratchDir, Arc<AlfonsoCoreStore>, Connection) {
 /// The part of the notice that names the next check.
 fn tried_again(next: i64, now: i64) -> String {
     format!(
-        "It's tried again at {} and goes on by itself when there is room.",
+        "The next try is at {}, and the work goes on by itself.",
         prefrontal_core_store::local_time::local_time(next, now)
     )
 }
@@ -136,7 +136,7 @@ async fn quota_wait_scan_reads_durable_models_kinds_and_excludes_capacity_and_co
         .body
         .as_deref()
         .unwrap()
-        .contains("1 worker, 1 Athena consult"));
+        .contains("2 tasks have waited since "));
     assert!(model
         .body
         .as_deref()
@@ -145,13 +145,13 @@ async fn quota_wait_scan_reads_durable_models_kinds_and_excludes_capacity_and_co
     assert!(found.iter().any(|n| n.title.contains("provider/other")));
     assert!(found
         .iter()
-        .any(|n| n.title.contains("every allowed model")));
+        .any(|n| n.title == "Work waits for room on a model."));
     assert!(!found
         .iter()
         .any(|n| n.title.contains("provider/unselected")));
     assert!(found.iter().all(|n| n.delivered_severity == "attention"
         && n.title.starts_with("Work waits for room on ")
-        && n.body.as_ref().unwrap().contains(" wait since ")));
+        && n.body.as_ref().unwrap().contains(" waited since ")));
     scan(&store, 960_100).await.unwrap();
     assert_eq!(rows(&store, &conn), found);
 }
@@ -187,7 +187,7 @@ async fn quota_wait_periodic_pass_restart_updates_same_notice_then_resolves() {
     assert_eq!(update.id, first.id);
     assert_eq!(update.key, first.key);
     assert_eq!(update.update_count, 2);
-    assert!(update.body.unwrap().contains("2 workers"));
+    assert!(update.body.unwrap().contains("2 tasks have waited"));
     conn.execute("UPDATE manager_task SET finalized_at=1000000,task_state='completed',recovery_state='terminal'", []).unwrap();
     restarted
         .run_user_notice_push_pass_when_due(|| 1_020_101)
@@ -231,7 +231,7 @@ async fn quota_wait_retained_send_effect_and_pause_count_once_and_later_admissio
         .body
         .as_ref()
         .unwrap()
-        .contains("1 worker wait since "));
+        .contains("One task has waited since "));
     assert!(notice
         .body
         .as_ref()
@@ -276,7 +276,7 @@ async fn quota_wait_prepared_attempt_and_head_continuation_join_same_model() {
         .body
         .as_ref()
         .unwrap()
-        .contains("1 Fonso, 1 Athena consult"));
+        .contains("2 tasks have waited since "));
     assert!(found[0]
         .body
         .as_ref()
@@ -364,12 +364,12 @@ async fn quota_wait_head_scan_loads_models_only_for_current_quota_waits() {
     scan(&store, 900_100).await.unwrap();
     let found = rows(&store, &conn);
     assert_eq!(found.len(), 1);
-    assert_eq!(found[0].title, "Work waits for room on p/fallback");
+    assert_eq!(found[0].title, "Work waits for room on p/fallback.");
     assert!(found[0]
         .body
         .as_deref()
         .unwrap()
-        .contains("1 Fonso wait since "));
+        .contains("One task has waited since "));
     conn.execute("UPDATE runner_head_observation SET observation_json=json_set(observation_json,'$.latest_started_run','next') WHERE agent_id='waiting'", []).unwrap();
     scan(&store, 960_100).await.unwrap();
     assert_eq!(rows(&store, &conn)[0].resolved_at, Some(960_100));

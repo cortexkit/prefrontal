@@ -8,8 +8,11 @@ use rusqlite::{params, OptionalExtension, Row, Transaction, TransactionBehavior}
 use serde_json::Value;
 
 use crate::user_notice::{
-    system::{agent_name, fill, reconcile_conn, SystemNoticePrefix},
-    UserNoticeContent,
+    own::{
+        ChatModuleGone, ChatModuleGoneNeeded, FonsoWaitsForModule, ModuleGoneHow, Names, OwnNotice,
+        Thing,
+    },
+    system::{close_condition, fonso, reconcile_conn, SystemNoticePrefix},
 };
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
@@ -221,14 +224,13 @@ impl AlfonsoCoreStore {
     }
 
     /// Hold a Fonso's deliveries because its persona needs a module that the
-    /// person hasn't allowed. `detail` says which one and why; `notice` is what
-    /// the person reads, with `{name}` for the Fonso. A hold that is there
+    /// person hasn't allowed. `detail` says which one and why. A hold that is there
     /// already keeps its notice unless the reason changed.
     pub fn hold_head_for_module(
         &self,
         agent: &str,
         detail: &Value,
-        notice: &UserNoticeContent,
+        module: Thing,
         now: i64,
     ) -> Result<bool, CoreStoreError> {
         let detail = detail.to_string();
@@ -252,9 +254,9 @@ impl AlfonsoCoreStore {
                 params![agent, now, detail],
             )?;
             let key = SystemNoticePrefix::HeadDeliveryRefusals.key(agent);
-            let notice = fill(notice, &[("name", &agent_name(&tx, agent)?)]);
-            reconcile_conn(&tx, &key, Some(agent), false, &notice, now)?;
-            reconcile_conn(&tx, &key, Some(agent), true, &notice, now)?;
+            let notice = FonsoWaitsForModule { fonso: fonso(&tx, agent)?, module };
+            close_condition(&tx, &key, now)?;
+            reconcile_conn(&tx, &key, Some(agent), true, &notice.content(), now)?;
             tx.commit()?;
             Ok(true)
         })
@@ -289,35 +291,41 @@ impl AlfonsoCoreStore {
     }
 
     /// Tell the person once that a module which they expect in their chats is
-    /// gone, or with `None` that this is over. `notice` is asked for its words
+    /// gone, or with `None` that this is over. The dependent names are read
     /// only when nobody was told yet.
     pub fn note_module_gone(
         &self,
         module: &str,
-        notice: Option<&dyn Fn() -> UserNoticeContent>,
+        how: Option<ModuleGoneHow>,
+        required_by: impl FnOnce() -> Option<Vec<String>>,
         now: i64,
     ) -> Result<(), CoreStoreError> {
         let key = SystemNoticePrefix::ModuleStopped.key(module);
         let open = self
             .get_user_notice_by_key("system", "system", &key)?
             .is_some_and(|row| row.resolved_at.is_none());
-        if open == notice.is_some() {
+        if open == how.is_some() {
             return Ok(());
         }
-        let gone = notice.is_some();
-        let content = notice.map_or_else(
-            || UserNoticeContent {
-                severity: String::new(),
-                key: None,
-                title: String::new(),
-                body: None,
-                attachments: None,
-            },
-            |notice| notice(),
-        );
+        let content = how.map(|how| {
+            let module = Thing::new(module, module);
+            match required_by() {
+                Some(names) if names.is_empty() => ChatModuleGone { module, how }.content(),
+                names => ChatModuleGoneNeeded {
+                    module,
+                    how,
+                    fonsos: names.map(|names| Names::new(names.iter().take(3), names.len())),
+                }
+                .content(),
+            }
+        });
         self.with_conn(|conn| {
             let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-            reconcile_conn(&tx, &key, None, gone, &content, now)?;
+            if let Some(content) = content {
+                reconcile_conn(&tx, &key, None, true, &content, now)?;
+            } else {
+                close_condition(&tx, &key, now)?;
+            }
             tx.commit()
         })
     }

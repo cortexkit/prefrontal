@@ -154,13 +154,6 @@ fn a_new_plan_does_not_end_the_hold_for_a_module() {
             })
             .unwrap()
     };
-    let notice = UserNoticeContent {
-        severity: "attention".into(),
-        key: None,
-        title: "needs a module".into(),
-        body: None,
-        attachments: None,
-    };
     let open_notice = || {
         store
             .get_user_notice_by_key("system", "system", "head-delivery-refusals:head-a")
@@ -169,10 +162,10 @@ fn a_new_plan_does_not_end_the_hold_for_a_module() {
     };
     let detail = json!({"module": GUARD, "reason": "not_allowed"});
     assert!(store
-        .hold_head_for_module("head-a", &detail, &notice, 10)
+        .hold_head_for_module("head-a", &detail, Thing::new(GUARD, GUARD), 10)
         .unwrap());
     assert!(!store
-        .hold_head_for_module("head-a", &detail, &notice, 20)
+        .hold_head_for_module("head-a", &detail, Thing::new(GUARD, GUARD), 20)
         .unwrap());
     new_plan(2);
     assert!(
@@ -196,28 +189,23 @@ fn a_new_plan_does_not_end_the_hold_for_a_module() {
 #[test]
 fn a_module_that_goes_brings_one_notice_each_time() {
     let (_scratch, store) = store("module-hook-notice");
-    let notice = || UserNoticeContent {
-        severity: "attention".into(),
-        key: None,
-        title: "stopped".into(),
-        body: None,
-        attachments: None,
-    };
+    let how = Some(ModuleGoneHow::Stopped);
+    let required = || Some(Vec::new());
     let row = || {
         store
             .get_user_notice_by_key("system", "system", "module-stopped:key-guard")
             .unwrap()
             .map(|row| (row.resolved_at, row.update_count))
     };
-    store.note_module_gone(GUARD, None, 5).unwrap();
+    store.note_module_gone(GUARD, None, required, 5).unwrap();
     assert_eq!(row(), None);
-    store.note_module_gone(GUARD, Some(&notice), 10).unwrap();
+    store.note_module_gone(GUARD, how, required, 10).unwrap();
     let first = row().unwrap();
     assert_eq!(first.0, None);
-    store.note_module_gone(GUARD, Some(&notice), 20).unwrap();
+    store.note_module_gone(GUARD, how, required, 20).unwrap();
     assert_eq!(row(), Some(first));
-    store.note_module_gone(GUARD, None, 30).unwrap();
+    store.note_module_gone(GUARD, None, required, 30).unwrap();
     assert_eq!(row().unwrap().0, Some(30));
-    store.note_module_gone(GUARD, Some(&notice), 40).unwrap();
+    store.note_module_gone(GUARD, how, required, 40).unwrap();
     assert_eq!(row(), Some((None, first.1 + 1)));
 }

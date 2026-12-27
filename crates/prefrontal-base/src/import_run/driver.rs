@@ -106,7 +106,7 @@ impl Driver {
                 in_flight.remove(&result?);
             } else if self
                 .store
-                .finish_import_run(run, &policy::end_notice(run), self.now())?
+                .finish_import_run(run, policy::can_retry(run), self.now())?
             {
                 return Ok(());
             } else if self.store.import_run(import_id)?.as_ref() == Some(run) {

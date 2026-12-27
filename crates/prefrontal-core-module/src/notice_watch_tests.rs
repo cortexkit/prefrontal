@@ -2,6 +2,7 @@ fn notice_fixture(state: &CoreState, sender: &str, severity: &str) -> i64 {
     state
         .store
         .create_user_notice(&prefrontal_core_store::user_notice::NewUserNotice {
+            words_json: None,
             sender_kind: "agent".into(),
             sender_id: sender.into(),
             subject_agent_id: Some(sender.into()),
@@ -38,6 +39,7 @@ async fn say_notice_app_real_handler_samples() {
     let now = now_ms();
     let key = Some("release:review");
     let content = |text: &str, level: &str, key: Option<&str>| UserNoticeContent {
+        words_json: None,
         title: text.to_owned(),
         body: Some(text.to_owned()),
         severity: level.to_owned(),
@@ -244,6 +246,7 @@ async fn notice_watch_resume_delivers_wall_clock_mute_expiry() {
 
 #[tokio::test]
 async fn notice_watch_records_keyed_content_prefix_mute_and_dismissal() {
+    use prefrontal_core_store::user_notice::own::{OwnNotice, Thing, WorkKind, WorkStuck};
     use prefrontal_core_store::user_notice::{UserNoticeContent, UserNoticeSender};
     let mut rig = Rig::new().await;
     let state = rig.state();
@@ -262,6 +265,7 @@ async fn notice_watch_records_keyed_content_prefix_mute_and_dismissal() {
             None,
             || {
                 Ok(UserNoticeContent {
+                    words_json: None,
                     key: Some("release:sample".into()),
                     title: "fixture".into(),
                     body: Some("fixture body".into()),
@@ -279,6 +283,7 @@ async fn notice_watch_records_keyed_content_prefix_mute_and_dismissal() {
     let notice = &sent["changed"][0]["row"]["notices"][0];
     assert_eq!(notice["key"], "release:sample");
     assert!(notice.get("prefixLabel").is_none());
+    assert!(notice.get("words").is_none());
     assert_eq!(notice["body"], "fixture body");
     assert_eq!(
         notice["attachments"],
@@ -311,9 +316,11 @@ async fn notice_watch_records_keyed_content_prefix_mute_and_dismissal() {
             .len(),
         1
     );
+    let stuck = WorkStuck { fonso: Thing::new("head", "Head"), kind: WorkKind::Worker, stuck: 60_000 }.content();
     let system_notice = state
         .store
         .create_user_notice(&prefrontal_core_store::user_notice::NewUserNotice {
+            words_json: stuck.words_json,
             sender_kind: "system".into(),
             sender_id: "system".into(),
             subject_agent_id: None,
@@ -321,14 +328,15 @@ async fn notice_watch_records_keyed_content_prefix_mute_and_dismissal() {
             requested_severity: "attention".into(),
             delivered_severity: "attention".into(),
             rate_limit_mark: "none".into(),
-            title: "fixture".into(),
-            body: None,
+            title: stuck.title,
+            body: stuck.body,
             attachments: None,
             now: now_ms(),
         })
         .unwrap();
     let system = rig.next(route, corr).await.notice();
     assert_eq!(system["kind"], "changes");
+    assert_eq!(system["changed"][0]["row"]["notices"][0]["words"]["title"]["code"], "work_stuck");
     assert_eq!(
         system["changed"][0]["row"]["notices"][0]["prefixLabel"],
         "stuck work"
@@ -449,6 +457,7 @@ async fn notice_fleet_watch_counts_follow_delivered_unread_predicate() {
                 None,
                 || {
                     Ok(UserNoticeContent {
+                        words_json: None,
                         title: "fixture".into(),
                         body: None,
                         attachments: None,
@@ -509,6 +518,7 @@ async fn notice_fleet_watch_counts_follow_delivered_unread_predicate() {
     state
         .store
         .create_user_notice(&prefrontal_core_store::user_notice::NewUserNotice {
+            words_json: None,
             sender_kind: "system".into(),
             sender_id: "system".into(),
             subject_agent_id: None,

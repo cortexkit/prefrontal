@@ -144,7 +144,7 @@ impl Fixture {
 
     fn scan_refusals(&self, now: i64) {
         self.store()
-            .scan_user_notice_delivery_refusals(now, &crate::inbox::runner_head::delivery_refusal_notices())
+            .scan_user_notice_delivery_refusals(now)
             .unwrap();
     }
 

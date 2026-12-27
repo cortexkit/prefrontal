@@ -16,19 +16,12 @@ fn spending_key(agent: &str) -> String {
 }
 
 pub(crate) fn spending_refused(conn: &Connection, agent: &str, now: i64) -> rusqlite::Result<()> {
-    let name = agent_name(conn, agent)?;
     let key = spending_key(agent);
     if get_by_key_conn(conn, "system", "system", &key)?.is_some_and(|row| row.resolved_at.is_none())
     {
         return Ok(());
     }
-    let content = UserNoticeContent {
-        severity: "attention".into(),
-        key: None,
-        title: format!("{name} waits for a new spending check"),
-        body: Some(format!("The spending approval from before no longer fits this work, so nothing was sent. Write to {name} to go on; the cost is checked again then.")),
-        attachments: None,
-    };
+    let content = FonsoNeedsSpendingCheck(fonso(conn, agent)?).content();
     reconcile_conn(conn, &key, Some(agent), true, &content, now)?;
     Ok(())
 }
@@ -43,20 +36,12 @@ fn ends_by_itself(code: &str) -> bool {
     !matches!(code, "host_refused" | FOLDER_NOT_APPROVED) && !sign_in_refusal(code)
 }
 
-/// The texts for the refusals that hold an agent's messages for longer than the
-/// delay. No further refusal comes at its end, so a scan sends the notice.
-pub struct DeliveryRefusalNotices {
-    pub creating: UserNoticeContent,
-    pub owner_hold: UserNoticeContent,
-    pub account: UserNoticeContent,
-}
-
 /// Agents (`?1`: refused since then) whose messages are held without an open
 /// notice, with the last refusal of one of them. An accepted message doesn't
 /// end an account wait, but the wait only matters while a refused one is left.
 /// A hold for a module sends its own notice. `?2` is the notice key's prefix.
 const DUE_HOLDS: &str = "SELECT r.agent_id,r.host_refused,r.creating_plan_identity IS NOT NULL,
-        r.first_refused_at_ms,r.consecutive_refusals,t.reason
+        r.notice_error,r.notice_account_codes
     FROM runner_head_delivery_refusals r
     JOIN inbox_target_refusal t ON t.item_id=(
         SELECT i.item_id FROM inbox_item i JOIN inbox_target_refusal l ON l.item_id=i.item_id
@@ -72,11 +57,8 @@ struct DueHold {
     agent: String,
     owner_hold: bool,
     creating: bool,
-    first: i64,
-    count: i64,
-    /// `code: message`, except for a refused first message, whose reason is
-    /// shown as it is.
-    reason: String,
+    outside: Option<String>,
+    account_codes: Option<String>,
 }
 
 fn due_holds(conn: &Connection, now: i64) -> rusqlite::Result<Vec<DueHold>> {
@@ -88,9 +70,8 @@ fn due_holds(conn: &Connection, now: i64) -> rusqlite::Result<Vec<DueHold>> {
             agent: row.get(0)?,
             owner_hold: row.get(1)?,
             creating: row.get(2)?,
-            first: row.get(3)?,
-            count: row.get(4)?,
-            reason: row.get(5)?,
+            outside: row.get(3)?,
+            account_codes: row.get(4)?,
         })
     })?;
     rows.collect()
@@ -99,11 +80,7 @@ fn due_holds(conn: &Connection, now: i64) -> rusqlite::Result<Vec<DueHold>> {
 impl AlfonsoCoreStore {
     /// Tell the person about the agents whose messages are still held five
     /// minutes after the first refusal, although nothing is sent meanwhile.
-    pub fn scan_user_notice_delivery_refusals(
-        &self,
-        now: i64,
-        notices: &DeliveryRefusalNotices,
-    ) -> Result<(), CoreStoreError> {
+    pub fn scan_user_notice_delivery_refusals(&self, now: i64) -> Result<(), CoreStoreError> {
         if self.with_read(|conn| due_holds(conn, now))?.is_empty() {
             return Ok(());
         }
@@ -111,25 +88,25 @@ impl AlfonsoCoreStore {
             let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
             for hold in due_holds(&tx, now)? {
                 let agent = &hold.agent;
-                let (code, message) = hold
-                    .reason
-                    .split_once(": ")
-                    .unwrap_or((hold.reason.as_str(), hold.reason.as_str()));
+                let outside = hold.outside.as_deref();
                 let content = if hold.owner_hold {
-                    refusal_content(
-                        &tx,
-                        agent,
-                        (code, message),
-                        (hold.first, hold.count),
-                        &notices.owner_hold,
-                    )?
+                    refusal_content(&tx, agent, "", outside, true, None)?
                 } else if hold.creating {
-                    creating_content(&tx, agent, &hold.reason, &notices.creating)?
+                    creating_content(&tx, agent, outside, None)?
                 } else {
-                    account_content(&tx, agent, (code, message), &notices.account)?
+                    FonsoWithoutAccount(fonso(&tx, agent)?).content()
                 };
                 let key = SystemNoticePrefix::HeadDeliveryRefusals.key(agent);
-                reconcile_conn(&tx, &key, Some(agent), true, &content, now)?;
+                let raised = reconcile_conn(&tx, &key, Some(agent), true, &content, now)?;
+                if raised.is_some() && !hold.owner_hold && !hold.creating {
+                    if let Some(codes) = hold
+                        .account_codes
+                        .as_deref()
+                        .and_then(|json| serde_json::from_str(json).ok())
+                    {
+                        log_account_notice(agent, codes);
+                    }
+                }
             }
             tx.commit()
         })
@@ -139,35 +116,23 @@ impl AlfonsoCoreStore {
 fn creating_content(
     conn: &Connection,
     agent: &str,
-    reason: &str,
-    content: &UserNoticeContent,
+    outside: Option<&str>,
+    provider: Option<Thing>,
 ) -> rusqlite::Result<UserNoticeContent> {
-    let name = agent_name(conn, agent)?;
-    Ok(fill(
-        content,
-        &[("name", &name), ("reason", &clip(reason, 300))],
-    ))
-}
-
-fn account_content(
-    conn: &Connection,
-    agent: &str,
-    (code, reason): (&str, &str),
-    content: &UserNoticeContent,
-) -> rusqlite::Result<UserNoticeContent> {
-    let name = agent_name(conn, agent)?;
-    Ok(fill(
-        content,
-        &[("name", &name), ("code", code), ("reason", reason)],
-    ))
+    let fonso = fonso(conn, agent)?;
+    Ok(match provider {
+        Some(provider) => FonsoNeedsSignIn { fonso, provider }.content(),
+        None => FonsoChatNotStarted { fonso, outside }.content(),
+    })
 }
 
 fn refusal_content(
     conn: &Connection,
     agent: &str,
-    (code, message): (&str, &str),
-    (first, count): (i64, i64),
-    content: &UserNoticeContent,
+    code: &str,
+    outside: Option<&str>,
+    owner_hold: bool,
+    provider: Option<Thing>,
 ) -> rusqlite::Result<UserNoticeContent> {
     let waiting: i64 = conn.query_row(
         "SELECT COUNT(*) FROM inbox_item WHERE target_kind='head' AND target_id=?1
@@ -175,23 +140,34 @@ fn refusal_content(
         [agent],
         |row| row.get(0),
     )?;
-    let name = agent_name(conn, agent)?;
-    let message = if code == FOLDER_NOT_APPROVED {
-        message.to_owned()
+    let waiting = nonnegative(waiting);
+    let fonso = fonso(conn, agent)?;
+    Ok(if let Some(provider) = provider {
+        FonsoNeedsSignIn { fonso, provider }.content()
+    } else if code == FOLDER_NOT_APPROVED {
+        FonsoFolderNotApproved { fonso, waiting }.content()
+    } else if owner_hold {
+        FonsoMessagesOnHold {
+            fonso,
+            waiting,
+            outside,
+        }
+        .content()
+    } else if code == "host_refused" {
+        FonsoChatRefusesMessages {
+            fonso,
+            waiting,
+            outside,
+        }
+        .content()
     } else {
-        clip(message, 300)
-    };
-    Ok(fill(
-        content,
-        &[
-            ("name", &name),
-            ("code", code),
-            ("message", &message),
-            ("waiting", &waiting.to_string()),
-            ("first_refused_at", &first.to_string()),
-            ("count", &count.to_string()),
-        ],
-    ))
+        FonsoGetsNoMessages {
+            fonso,
+            waiting,
+            outside,
+        }
+        .content()
+    })
 }
 
 pub(crate) fn backoff_ms(count: i64) -> i64 {
@@ -202,9 +178,10 @@ pub(crate) fn creating_refused(
     conn: &Connection,
     agent: &str,
     plan_identity: &str,
-    (code, reason): (&str, &str),
+    code: &str,
     now: i64,
-    content: &UserNoticeContent,
+    outside: Option<&str>,
+    provider: Option<Thing>,
 ) -> rusqlite::Result<()> {
     let already_refused: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM runner_head_delivery_refusals
@@ -213,20 +190,20 @@ pub(crate) fn creating_refused(
         |row| row.get(0),
     )?;
     let first: i64 = conn.query_row(
-        "INSERT INTO runner_head_delivery_refusals(agent_id,consecutive_refusals,first_refused_at_ms,retry_at_ms,creating_plan_identity)
-         VALUES (?1,1,?2,?3,?4) ON CONFLICT(agent_id) DO UPDATE SET
-         retry_at_ms=excluded.retry_at_ms,creating_plan_identity=excluded.creating_plan_identity
+        "INSERT INTO runner_head_delivery_refusals(agent_id,consecutive_refusals,first_refused_at_ms,retry_at_ms,creating_plan_identity,notice_error)
+         VALUES (?1,1,?2,?3,?4,?5) ON CONFLICT(agent_id) DO UPDATE SET
+         retry_at_ms=excluded.retry_at_ms,creating_plan_identity=excluded.creating_plan_identity,notice_error=excluded.notice_error
          RETURNING first_refused_at_ms",
-        params![agent, now, now.saturating_add(60 * 60_000), plan_identity],
+        params![agent, now, now.saturating_add(60 * 60_000), plan_identity, outside.map(|s| clip(s, 300))],
         |row| row.get(0),
     )?;
-    let content = creating_content(conn, agent, reason, content)?;
     let key = SystemNoticePrefix::HeadDeliveryRefusals.key(agent);
     if !already_refused {
         // Replace any short-backoff notice with the first creating-send alert.
-        reconcile_conn(conn, &key, Some(agent), false, &content, now)?;
+        close_condition(conn, &key, now)?;
     }
     if !ends_by_itself(code) || notice_is_due(first, now) {
+        let content = creating_content(conn, agent, outside, provider)?;
         reconcile_conn(conn, &key, Some(agent), true, &content, now)?;
     }
     Ok(())
@@ -242,27 +219,27 @@ pub(crate) fn refused(
     conn: &Connection,
     agent: &str,
     code: &str,
-    message: &str,
+    outside: Option<&str>,
     scope: RefusalScope,
     now: i64,
-    content: &UserNoticeContent,
+    provider: Option<Thing>,
 ) -> rusqlite::Result<i64> {
     let owner_hold = matches!(scope, RefusalScope::OwnerHold);
     let agent_wide = !matches!(scope, RefusalScope::Item);
-    let (count, first, agent_count, creating): (i64, i64, i64, bool) = conn.query_row(
+    let (first, agent_count, creating): (i64, i64, bool) = conn.query_row(
         "INSERT INTO runner_head_delivery_refusals(agent_id,consecutive_refusals,first_refused_at_ms,agent_refusals)
          VALUES (?1,1,?2,?3) ON CONFLICT(agent_id) DO UPDATE SET
          consecutive_refusals=consecutive_refusals+1,agent_refusals=agent_refusals+?3
-          RETURNING consecutive_refusals,first_refused_at_ms,agent_refusals,creating_plan_identity IS NOT NULL",
+          RETURNING first_refused_at_ms,agent_refusals,creating_plan_identity IS NOT NULL",
         params![agent, now, i64::from(agent_wide)],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
     let retry_at = now.saturating_add(backoff_ms(agent_count));
     if owner_hold {
         // The host-refusal flag clears when the head starts or its plan refreshes.
         conn.execute(
-            "UPDATE runner_head_delivery_refusals SET host_refused=1,retry_at_ms=NULL WHERE agent_id=?1",
-            [agent],
+            "UPDATE runner_head_delivery_refusals SET host_refused=1,retry_at_ms=NULL,notice_error=?2 WHERE agent_id=?1",
+            params![agent, outside.map(|s| clip(s, 300))],
         )?;
     } else if agent_wide {
         conn.execute(
@@ -275,7 +252,7 @@ pub(crate) fn refused(
     {
         return Ok(retry_at);
     }
-    let content = refusal_content(conn, agent, (code, message), (first, count), content)?;
+    let content = refusal_content(conn, agent, code, outside, owner_hold, provider)?;
     let key = SystemNoticePrefix::HeadDeliveryRefusals.key(agent);
     if let Some(mut row) =
         get_by_key_conn(conn, "system", "system", &key)?.filter(|row| row.resolved_at.is_none())
@@ -283,6 +260,7 @@ pub(crate) fn refused(
         // Like failed-turn notices, updates preserve dismissal and push state.
         row.title = content.title;
         row.body = content.body;
+        row.words_json = content.words_json;
         row.updated_at = now;
         row.update_count += 1;
         save_conn(conn, &row)?;
@@ -327,11 +305,10 @@ pub(crate) fn landed(conn: &Connection, agent: &str, now: i64) -> rusqlite::Resu
 pub(crate) fn account_refused(
     conn: &Connection,
     agent: &str,
-    (code, nested): (&str, Option<&str>),
+    codes: (&str, Option<&str>),
     (epoch, binding, model): (i64, &str, &str),
     retry_at: i64,
     now: i64,
-    content: &UserNoticeContent,
 ) -> rusqlite::Result<()> {
     let new_episode: bool = conn.query_row(
         "SELECT NOT EXISTS(SELECT 1 FROM runner_head_delivery_refusals WHERE agent_id=?1 AND account_epoch IS NOT NULL)",
@@ -339,33 +316,38 @@ pub(crate) fn account_refused(
     )?;
     let first: i64 = conn.query_row(
         "INSERT INTO runner_head_delivery_refusals(agent_id,consecutive_refusals,first_refused_at_ms,
-             account_epoch,account_model_json,account_retry_at_ms,account_prior_run,account_binding_json)
+             account_epoch,account_model_json,account_retry_at_ms,account_prior_run,account_binding_json,notice_account_codes)
          VALUES (?1,1,?2,?3,?4,?5,(SELECT json_extract(observation_json,'$.latest_started_run')
-             FROM runner_head_observation WHERE agent_id=?1),?6) ON CONFLICT(agent_id) DO UPDATE SET
+              FROM runner_head_observation WHERE agent_id=?1),?6,?7) ON CONFLICT(agent_id) DO UPDATE SET
              account_epoch=excluded.account_epoch,account_model_json=excluded.account_model_json,
              account_retry_at_ms=excluded.account_retry_at_ms,
-             account_prior_run=excluded.account_prior_run,account_binding_json=excluded.account_binding_json
+              account_prior_run=excluded.account_prior_run,account_binding_json=excluded.account_binding_json,
+              notice_account_codes=excluded.notice_account_codes
          RETURNING first_refused_at_ms",
-        params![agent, now, epoch, model, retry_at, binding],
+        params![agent, now, epoch, model, retry_at, binding, serde_json::to_string(&codes).expect("error codes serialize")],
         |row| row.get(0),
     )?;
-    let content = account_content(conn, agent, (code, nested.unwrap_or(code)), content)?;
     let key = SystemNoticePrefix::HeadDeliveryRefusals.key(agent);
     if new_episode {
-        reconcile_conn(conn, &key, Some(agent), false, &content, now)?;
-        reconcile_conn(
-            conn,
-            &format!("{key}:recovered"),
-            Some(agent),
-            false,
-            &content,
-            now,
-        )?;
+        close_condition(conn, &key, now)?;
+        close_condition(conn, &format!("{key}:recovered"), now)?;
     }
     if notice_is_due(first, now) {
-        reconcile_conn(conn, &key, Some(agent), true, &content, now)?;
+        let content = FonsoWithoutAccount(fonso(conn, agent)?).content();
+        if reconcile_conn(conn, &key, Some(agent), true, &content, now)?.is_some() {
+            log_account_notice(agent, codes);
+        }
     }
     Ok(())
+}
+
+fn log_account_notice(agent: &str, (code, nested): (&str, Option<&str>)) {
+    tracing::info!(
+        agent_id = %agent,
+        code = %code,
+        nested_code = %nested.unwrap_or_default(),
+        "filed a notice for a Fonso waiting for an account"
+    );
 }
 
 pub(super) fn account_recovered(
@@ -396,18 +378,8 @@ pub(super) fn account_recovered(
         {
             return Ok(());
         }
-        let name = agent_name(conn, agent)?;
-        let content = fill(
-            &UserNoticeContent {
-                severity: "info".into(),
-                key: None,
-                title: "{name} runs again, and its waiting messages are going out".into(),
-                body: None,
-                attachments: None,
-            },
-            &[("name", &name)],
-        );
-        reconcile_conn(conn, &key, Some(agent), false, &content, now)?;
+        let content = FonsoRunsAgain(fonso(conn, agent)?).content();
+        close_condition(conn, &key, now)?;
         reconcile_conn(
             conn,
             &format!("{key}:recovered"),

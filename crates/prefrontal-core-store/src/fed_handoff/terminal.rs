@@ -114,6 +114,7 @@ fn notice(
     user_notice::insert_conn(
         tx,
         &NewUserNotice {
+            words_json: None,
             sender_kind: "system".into(),
             sender_id: "system".into(),
             subject_agent_id: Some(agent.into()),

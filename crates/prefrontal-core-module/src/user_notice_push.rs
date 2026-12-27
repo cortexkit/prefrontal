@@ -37,34 +37,6 @@ async fn project_settings(root: String) -> (String, Option<Value>) {
     (root, settings)
 }
 
-/// How long a question has waited, for the decision-wait title: whole hours
-/// when the setting is a whole number of hours, otherwise minutes.
-fn wait_phrase(delay_ms: i64) -> String {
-    let minutes = delay_ms / 60_000;
-    match (minutes % 60, minutes / 60) {
-        (0, 1) => "an hour".into(),
-        (0, hours) if hours > 1 => format!("{hours} hours"),
-        _ if minutes == 1 => "a minute".into(),
-        _ => format!("{minutes} minutes"),
-    }
-}
-
-#[cfg(test)]
-mod wait_phrase_tests {
-    #[test]
-    fn whole_hours_read_as_hours_and_the_rest_as_minutes() {
-        for (minutes, phrase) in [
-            (180, "3 hours"),
-            (60, "an hour"),
-            (90, "90 minutes"),
-            (1, "a minute"),
-            (5, "5 minutes"),
-        ] {
-            assert_eq!(super::wait_phrase(minutes * 60_000), phrase);
-        }
-    }
-}
-
 pub fn plaintext(
     store: &prefrontal_core_store::AlfonsoCoreStore,
     push: &UserNoticePush,
@@ -110,6 +82,9 @@ pub fn plaintext(
                 "sender":{"kind":row.sender_kind,"name":name(row),"id":row.sender_id},"severity":row.delivered_severity,"eventAtMs":now});
         if let Some(body) = &row.body {
             value["body"] = json!(body);
+        }
+        if let Some(words) = row.person_words() {
+            value["words"] = words;
         }
         if row.sender_kind == "flow" {
             value["sender"]["subject"] = json!(row.subject_agent_id);
@@ -196,22 +171,10 @@ impl ManagerRuntime {
         }
         pass.last_at = Some(now);
         let delay = self.core_ctx.core_config.decision_wait_delay_ms();
-        // The store fills {agent} and {question} for each question.
-        let decision_content = prefrontal_core_store::user_notice::UserNoticeContent {
-            title: format!(
-                "{{agent}} has waited {} for your answer",
-                wait_phrase(delay)
-            ),
-            body: Some("{question}".into()),
-            severity: "attention".into(),
-            key: None,
-            attachments: None,
-        };
         let scan = match self.heads_in_quiet_hours(now, delay, &pass.slow_settings) {
-            Ok(quiet) => {
-                self.store
-                    .scan_user_notice_decision_wait(now, delay, &quiet, &decision_content)
-            }
+            Ok(quiet) => self
+                .store
+                .scan_user_notice_decision_wait(now, delay, &quiet),
             Err(error) => Err(error),
         };
         if let Err(error) = scan {
@@ -220,25 +183,10 @@ impl ManagerRuntime {
         if let Err(error) = self.scan_user_notice_outages(now) {
             eprintln!("[notice] outage scan failed: {error}");
         }
-        // The store fills {agent}, {work}, {execution_id} and {stuck_for}.
-        let stall_content = prefrontal_core_store::user_notice::UserNoticeContent {
-            title: "{agent}'s {work} is stuck".into(),
-            body: Some(
-                "It has made no progress for {stuck_for}, and {agent} hasn't fixed it after two alerts. \
-                 It is {execution_id}."
-                    .into(),
-            ),
-            severity: "attention".into(),
-            key: None,
-            attachments: None,
-        };
-        if let Err(error) = self.store.scan_user_notice_stalls(now, &stall_content) {
+        if let Err(error) = self.store.scan_user_notice_stalls(now) {
             eprintln!("[notice] stall scan failed: {error}");
         }
-        if let Err(error) = self.store.scan_user_notice_delivery_refusals(
-            now,
-            &crate::inbox::runner_head::delivery_refusal_notices(),
-        ) {
+        if let Err(error) = self.store.scan_user_notice_delivery_refusals(now) {
             eprintln!("[notice] delivery-refusal scan failed: {error}");
         }
         if let Err(error) = super::quota_wait_notice::scan(
@@ -374,21 +322,7 @@ impl ManagerRuntime {
                 requests.push(request);
             }
         }
-        // The store fills {host}, {agents} and {minutes} for each host.
-        let content = prefrontal_core_store::user_notice::UserNoticeContent {
-            title: "Messages aren't reaching {host}".into(),
-            body: Some(
-                "No message has reached {agents} for {minutes} minutes. \
-                 They wait and arrive once delivery resumes."
-                    .into(),
-            ),
-            severity: "urgent".into(),
-            key: None,
-            attachments: None,
-        };
-        Ok(self
-            .store
-            .scan_user_notice_outages(&requests, now, &content)?)
+        Ok(self.store.scan_user_notice_outages(&requests, now)?)
     }
 
     /// None means storage was unavailable; an empty set means the key settled.

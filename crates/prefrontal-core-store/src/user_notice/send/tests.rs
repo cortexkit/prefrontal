@@ -21,6 +21,7 @@ fn sender() -> UserNoticeSender<'static> {
 
 fn content(key: Option<&str>, severity: &str) -> UserNoticeContent {
     UserNoticeContent {
+        words_json: None,
         title: "test title".into(),
         body: None,
         attachments: None,
@@ -49,6 +50,47 @@ fn count(store: &AlfonsoCoreStore, table: &str) -> i64 {
             })
         })
         .unwrap()
+}
+
+#[test]
+fn refresh_replaces_the_english_and_words_as_a_unit_even_when_words_are_removed() {
+    use crate::user_notice::own::{FonsoNeedsSpendingCheck, OwnNotice, Thing};
+    let (_scratch, store) = store();
+    let sender = UserNoticeSender {
+        kind: "system",
+        id: "system",
+        subject_agent_id: Some("head-a"),
+    };
+    let send = |now, content| {
+        store
+            .send_user_notice(&sender, None, || Ok(content), || now)
+            .unwrap()
+            .unwrap()
+            .id
+    };
+    let typed = |name| {
+        let mut content = FonsoNeedsSpendingCheck(Thing::new("head-a", name)).content();
+        content.key = Some("same".into());
+        content
+    };
+    let id = send(10, typed("Mara"));
+    assert_eq!(id, send(20, typed("Sable")));
+    let row = store.get_user_notice(id).unwrap().unwrap();
+    assert_eq!(row.title, "Sable waits for a new check of the cost.");
+    assert!(row.body.as_deref().unwrap().contains("Write to Sable"));
+    assert_eq!(
+        row.person_words().unwrap()["title"]["values"]["fonso"]["name"],
+        "Sable"
+    );
+    assert!(serde_json::to_value(row)
+        .unwrap()
+        .get("words_json")
+        .is_none());
+    assert_eq!(id, send(30, content(Some("same"), "attention")));
+    let row = store.get_user_notice(id).unwrap().unwrap();
+    assert_eq!(row.title, "test title");
+    assert_eq!(row.body, None);
+    assert_eq!(row.words_json, None);
 }
 
 #[test]

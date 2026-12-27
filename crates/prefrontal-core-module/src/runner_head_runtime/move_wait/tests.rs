@@ -213,9 +213,8 @@ async fn a_move_wait_restarts_after_the_cancel_without_cancelling_or_filing_twic
         .unwrap()
         .is_empty());
 
-    use prefrontal_core_store::{
-        inbox::{ActivityObservation, ClaimReply, ClaimTrigger, InboxClaim, InboxTarget},
-        user_notice::UserNoticeContent,
+    use prefrontal_core_store::inbox::{
+        ActivityObservation, ClaimReply, ClaimTrigger, InboxClaim, InboxTarget,
     };
     let target = InboxTarget::Head("head".into());
     let now = crate::clock::now_ms();
@@ -229,20 +228,7 @@ async fn a_move_wait_restarts_after_the_cancel_without_cancelling_or_filing_twic
         .item;
     assert!(!item.passes_dnd());
     reopened
-        .observe_runner_head_turn_end(
-            &binding,
-            "newer-run",
-            None,
-            now + 1,
-            &UserNoticeContent {
-                title: "fixture".into(),
-                body: None,
-                severity: "info".into(),
-                key: None,
-                attachments: None,
-            },
-            "fixture",
-        )
+        .observe_runner_head_turn_end(&binding, "newer-run", None, now + 1, |_| "fixture".into())
         .unwrap();
     let residence = reopened.inbox_target_residence(&target).unwrap().unwrap();
     let reply = reopened

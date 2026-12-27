@@ -1,5 +1,5 @@
 use super::*;
-use crate::user_notice::system::tests::{content, store};
+use crate::user_notice::system::tests::store;
 
 fn stall(store: &AlfonsoCoreStore, kind: &str, id: &str, count: i64) {
     store.with_conn(|c| c.execute(
@@ -8,27 +8,6 @@ fn stall(store: &AlfonsoCoreStore, kind: &str, id: &str, count: i64) {
          ON CONFLICT(kind,execution_id) DO UPDATE SET notice_count=excluded.notice_count",
         params![kind,id,count],
     )).unwrap();
-}
-
-#[test]
-fn stall_text_names_the_work_and_how_long_it_has_been_stuck() {
-    let labels: Vec<_> = ["task", "sidekick", "consult", "other"]
-        .into_iter()
-        .map(work_label)
-        .collect();
-    assert_eq!(
-        labels,
-        ["worker", "reader", "Athena consult", "delegated work"]
-    );
-    let minute = 60_000;
-    for (stuck, text) in [
-        (0, "a minute"),
-        (45 * minute, "45 minutes"),
-        (119 * minute, "119 minutes"),
-        (150 * minute, "2 hours"),
-    ] {
-        assert_eq!(stuck_for(0, stuck), text);
-    }
 }
 
 fn clear(store: &AlfonsoCoreStore) {
@@ -49,17 +28,12 @@ fn second_owner_alert_raises_attention_once_for_each_execution_kind() {
         stall(&store, kind, id, 1);
     }
     WRITES.with(|writes| writes.set(0));
-    assert!(store
-        .scan_user_notice_stalls(0, &content("attention"))
-        .unwrap()
-        .is_empty());
+    assert!(store.scan_user_notice_stalls(0).unwrap().is_empty());
     assert_eq!(WRITES.with(|writes| writes.get()), 0);
     for (kind, id) in identities {
         stall(&store, kind, id, 2);
     }
-    let mut text = content("attention");
-    text.body = Some("{agent} {work} {execution_id} {stuck_for}".into());
-    let ids = store.scan_user_notice_stalls(1, &text).unwrap();
+    let ids = store.scan_user_notice_stalls(1).unwrap();
     assert_eq!(ids.len(), 3);
     assert_eq!(WRITES.with(|writes| writes.get()), 3);
     for (kind, execution_id) in identities {
@@ -73,13 +47,16 @@ fn second_owner_alert_raises_attention_once_for_each_execution_kind() {
         assert_eq!(row.subject_agent_id, None);
         assert_eq!(row.update_count, 1);
         assert_eq!(row.last_pushed_severity, None);
+        let expected = match kind {
+            "task" => "worker",
+            "sidekick" => "research",
+            _ => "review",
+        };
         assert_eq!(
-            row.body,
-            Some(format!(
-                "head-a {} {execution_id} a minute",
-                work_label(kind)
-            ))
+            row.person_words().unwrap()["title"]["values"]["kind"],
+            expected
         );
+        assert_eq!(row.body.as_deref(), Some("It made no progress for a minute, and head-a didn’t fix it after two alerts. Ask head-a about it."));
     }
     assert_eq!(
         store
@@ -93,10 +70,10 @@ fn second_owner_alert_raises_attention_once_for_each_execution_kind() {
     for (kind, id) in identities {
         stall(&store, kind, id, 3);
     }
-    assert!(store.scan_user_notice_stalls(2, &text).unwrap().is_empty());
+    assert!(store.scan_user_notice_stalls(2).unwrap().is_empty());
     assert_eq!(WRITES.with(|writes| writes.get()), 0);
     clear(&store);
-    assert!(store.scan_user_notice_stalls(3, &text).unwrap().is_empty());
+    assert!(store.scan_user_notice_stalls(3).unwrap().is_empty());
     assert_eq!(WRITES.with(|writes| writes.get()), 3);
     for id in ids {
         assert_eq!(
@@ -112,9 +89,7 @@ fn held_stall_preserves_read_dismissed_and_expired_rows_until_clear_and_recurren
     for state in ["read", "dismissed"] {
         let (dir, store) = store("notice-stall-lifecycle");
         stall(&store, "task", "bg_dispatch_stalled", 2);
-        let id = store
-            .scan_user_notice_stalls(0, &content("attention"))
-            .unwrap()[0];
+        let id = store.scan_user_notice_stalls(0).unwrap()[0];
         let pushed = store
             .schedule_user_notice_attention(&|| 0)
             .unwrap()
@@ -125,10 +100,7 @@ fn held_stall_preserves_read_dismissed_and_expired_rows_until_clear_and_recurren
         );
         store.with_conn(|c| c.execute("UPDATE user_notice SET state=?1,read_at=1,dismissed_at=CASE WHEN ?1='dismissed' THEN 1 END WHERE id=?2", params![state,id])).unwrap();
         for now in [60_000, 120_000, 180_000] {
-            assert!(store
-                .scan_user_notice_stalls(now, &content("attention"))
-                .unwrap()
-                .is_empty());
+            assert!(store.scan_user_notice_stalls(now).unwrap().is_empty());
             let row = store.get_user_notice(id).unwrap().unwrap();
             assert_eq!(row.state, state);
             assert_eq!(row.updated_at, 0);
@@ -142,19 +114,14 @@ fn held_stall_preserves_read_dismissed_and_expired_rows_until_clear_and_recurren
         );
         let store = AlfonsoCoreStore::open(&descriptor).unwrap();
         WRITES.with(|writes| writes.set(0));
-        assert!(store
-            .scan_user_notice_stalls(75 * DAY, &content("attention"))
-            .unwrap()
-            .is_empty());
+        assert!(store.scan_user_notice_stalls(75 * DAY).unwrap().is_empty());
         assert_eq!(WRITES.with(|writes| writes.get()), 0);
         let row = store.get_user_notice(id).unwrap().unwrap();
         assert!(row.expired_at.is_some());
         assert_eq!(row.update_count, 1);
         assert_eq!(row.updated_at, 0);
         clear(&store);
-        store
-            .scan_user_notice_stalls(75 * DAY + 1, &content("attention"))
-            .unwrap();
+        store.scan_user_notice_stalls(75 * DAY + 1).unwrap();
         let row = store.get_user_notice(id).unwrap().unwrap();
         assert_eq!(row.resolved_at, Some(75 * DAY + 1));
         assert_eq!(
@@ -168,12 +135,7 @@ fn held_stall_preserves_read_dismissed_and_expired_rows_until_clear_and_recurren
         store.delete_expired_user_notices(90 * DAY).unwrap();
         assert!(store.get_user_notice(id).unwrap().is_some());
         stall(&store, "task", "bg_dispatch_stalled", 2);
-        assert_eq!(
-            store
-                .scan_user_notice_stalls(90 * DAY, &content("attention"))
-                .unwrap(),
-            vec![id]
-        );
+        assert_eq!(store.scan_user_notice_stalls(90 * DAY).unwrap(), vec![id]);
         let row = store.get_user_notice(id).unwrap().unwrap();
         assert_eq!(row.update_count, 2);
         assert_eq!(row.state, "unread");
@@ -185,9 +147,7 @@ fn held_stall_preserves_read_dismissed_and_expired_rows_until_clear_and_recurren
             .unwrap()
             .is_some());
         clear(&store);
-        store
-            .scan_user_notice_stalls(90 * DAY + 1, &content("attention"))
-            .unwrap();
+        store.scan_user_notice_stalls(90 * DAY + 1).unwrap();
         store.expire_user_notices(98 * DAY).unwrap();
         store.delete_expired_user_notices(129 * DAY).unwrap();
         assert!(store.get_user_notice(id).unwrap().is_none());
@@ -205,7 +165,7 @@ fn stall_changes_recheck_both_edges_under_the_writer_and_reject_unusable_ids() {
         store
             .with_conn(|c| {
                 let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
-                let raised = reconcile_stall(&tx, key, &content("attention"), 1)?;
+                let raised = reconcile_stall(&tx, key, 1)?;
                 tx.commit()?;
                 Ok(raised)
             })
@@ -217,9 +177,7 @@ fn stall_changes_recheck_both_edges_under_the_writer_and_reject_unusable_ids() {
         .unwrap()
         .is_none());
     stall(&store, "task", "bg_dispatch_race", 2);
-    let id = store
-        .scan_user_notice_stalls(2, &content("attention"))
-        .unwrap()[0];
+    let id = store.scan_user_notice_stalls(2).unwrap()[0];
     clear(&store);
     let keys = store.with_read(changes).unwrap();
     stall(&store, "task", "bg_dispatch_race", 2);
@@ -231,9 +189,7 @@ fn stall_changes_recheck_both_edges_under_the_writer_and_reject_unusable_ids() {
     for invalid in ["bad/id".to_owned(), "x".repeat(129)] {
         stall(&store, "task", &invalid, 2);
         WRITES.with(|writes| writes.set(0));
-        assert!(store
-            .scan_user_notice_stalls(3, &content("attention"))
-            .is_err());
+        assert!(store.scan_user_notice_stalls(3).is_err());
         assert_eq!(WRITES.with(|writes| writes.get()), 0);
         store
             .with_conn(|c| {

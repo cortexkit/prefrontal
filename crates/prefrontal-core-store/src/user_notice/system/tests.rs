@@ -26,6 +26,7 @@ pub(super) fn store(label: &str) -> (crate::ScratchDir, AlfonsoCoreStore) {
 
 pub(super) fn content(severity: &str) -> UserNoticeContent {
     UserNoticeContent {
+        words_json: None,
         title: "fixture".into(),
         body: None,
         severity: severity.into(),
@@ -42,7 +43,6 @@ fn ask(store: &AlfonsoCoreStore, id: &str, head: Option<&str>) {
 #[test]
 fn decision_wait_skips_startup_backlog_and_keeps_start_across_restart() {
     let (scratch, store) = store("decision-wait-startup");
-    let content = content("attention");
     for id in ["ask_old", "ask_boundary", "ask_new"] {
         ask(&store, id, Some("head-a"));
     }
@@ -59,7 +59,7 @@ fn decision_wait_skips_startup_backlog_and_keeps_start_across_restart() {
         })
         .unwrap();
     assert!(store
-        .scan_user_notice_decision_wait(4 * MINUTE, 3 * MINUTE, &Default::default(), &content)
+        .scan_user_notice_decision_wait(4 * MINUTE, 3 * MINUTE, &Default::default())
         .unwrap()
         .is_empty());
     assert_eq!(store.with_read(decision_start).unwrap(), Some(4 * MINUTE));
@@ -70,7 +70,7 @@ fn decision_wait_skips_startup_backlog_and_keeps_start_across_restart() {
     );
     let store = AlfonsoCoreStore::open(&descriptor).unwrap();
     let ids = store
-        .scan_user_notice_decision_wait(6 * MINUTE, 3 * MINUTE, &Default::default(), &content)
+        .scan_user_notice_decision_wait(6 * MINUTE, 3 * MINUTE, &Default::default())
         .unwrap();
     assert_eq!(ids.len(), 1);
     assert_eq!(
@@ -85,7 +85,7 @@ fn decision_wait_skips_startup_backlog_and_keeps_start_across_restart() {
     let changes = store.with_conn(|c| Ok(c.total_changes())).unwrap();
     for now in [7 * MINUTE, 8 * MINUTE, 75 * DAY] {
         assert!(store
-            .scan_user_notice_decision_wait(now, 3 * MINUTE, &Default::default(), &content)
+            .scan_user_notice_decision_wait(now, 3 * MINUTE, &Default::default())
             .unwrap()
             .is_empty());
         assert_eq!(store.with_read(decision_start).unwrap(), Some(4 * MINUTE));
@@ -114,7 +114,6 @@ fn decision_wait_skips_startup_backlog_and_keeps_start_across_restart() {
 fn decision_wait_startup_guard_still_resolves_preexisting_notices() {
     let (_scratch, store) = store("decision-wait-startup-existing");
     ask(&store, "ask_old", Some("head-a"));
-    let content = content("attention");
     let id = store
         .with_conn(|c| {
             reconcile_conn(
@@ -122,14 +121,14 @@ fn decision_wait_startup_guard_still_resolves_preexisting_notices() {
                 "decision_wait:ask_old",
                 Some("head-a"),
                 true,
-                &content,
+                &content("attention"),
                 1,
             )
         })
         .unwrap()
         .unwrap();
     assert!(store
-        .scan_user_notice_decision_wait(4 * MINUTE, 3 * MINUTE, &Default::default(), &content)
+        .scan_user_notice_decision_wait(4 * MINUTE, 3 * MINUTE, &Default::default())
         .unwrap()
         .is_empty());
     let row = store.get_user_notice(id).unwrap().unwrap();
@@ -144,7 +143,7 @@ fn decision_wait_startup_guard_still_resolves_preexisting_notices() {
         })
         .unwrap();
     assert!(store
-        .scan_user_notice_decision_wait(5 * MINUTE, 3 * MINUTE, &Default::default(), &content)
+        .scan_user_notice_decision_wait(5 * MINUTE, 3 * MINUTE, &Default::default())
         .unwrap()
         .is_empty());
     assert_eq!(
@@ -172,13 +171,12 @@ fn decision_wait_uses_creation_clock_and_head_not_worker_attribution() {
             )
         })
         .unwrap();
-    let content = content("attention");
     assert!(store
-        .scan_user_notice_decision_wait(0, 180 * MINUTE, &Default::default(), &content)
+        .scan_user_notice_decision_wait(0, 180 * MINUTE, &Default::default())
         .unwrap()
         .is_empty());
     assert!(store
-        .scan_user_notice_decision_wait(180 * MINUTE, 180 * MINUTE, &Default::default(), &content)
+        .scan_user_notice_decision_wait(180 * MINUTE, 180 * MINUTE, &Default::default())
         .unwrap()
         .is_empty());
     store
@@ -190,12 +188,7 @@ fn decision_wait_uses_creation_clock_and_head_not_worker_attribution() {
         })
         .unwrap();
     let ids = store
-        .scan_user_notice_decision_wait(
-            180 * MINUTE + 1,
-            180 * MINUTE,
-            &Default::default(),
-            &content,
-        )
+        .scan_user_notice_decision_wait(180 * MINUTE + 1, 180 * MINUTE, &Default::default())
         .unwrap();
     assert_eq!(ids.len(), 1);
     let row = store.get_user_notice(ids[0]).unwrap().unwrap();
@@ -213,9 +206,8 @@ fn decision_wait_raises_only_for_asks_not_kept_for_later() {
     use crate::ask::KeepForLaterChange;
 
     let (_scratch, store) = store("decision-wait-kept");
-    let content = content("attention");
     store
-        .scan_user_notice_decision_wait(0, MINUTE, &Default::default(), &content)
+        .scan_user_notice_decision_wait(0, MINUTE, &Default::default())
         .unwrap();
     ask(&store, "ask_kept", Some("head-a"));
     ask(&store, "ask_waiting", Some("head-a"));
@@ -224,7 +216,7 @@ fn decision_wait_raises_only_for_asks_not_kept_for_later() {
         .unwrap();
 
     let ids = store
-        .scan_user_notice_decision_wait(2 * MINUTE, MINUTE, &Default::default(), &content)
+        .scan_user_notice_decision_wait(2 * MINUTE, MINUTE, &Default::default())
         .unwrap();
     assert_eq!(ids.len(), 1, "a kept ask must not raise a notice");
     let notice = store.get_user_notice(ids[0]).unwrap().unwrap();
@@ -236,13 +228,12 @@ fn decision_wait_resolves_an_open_notice_when_its_ask_is_kept_for_later() {
     use crate::ask::KeepForLaterChange;
 
     let (_scratch, store) = store("decision-wait-kept-end");
-    let content = content("attention");
     store
-        .scan_user_notice_decision_wait(0, MINUTE, &Default::default(), &content)
+        .scan_user_notice_decision_wait(0, MINUTE, &Default::default())
         .unwrap();
     ask(&store, "ask_waiting", Some("head-a"));
     let ids = store
-        .scan_user_notice_decision_wait(2 * MINUTE, MINUTE, &Default::default(), &content)
+        .scan_user_notice_decision_wait(2 * MINUTE, MINUTE, &Default::default())
         .unwrap();
     assert_eq!(ids.len(), 1);
     assert_eq!(
@@ -258,7 +249,7 @@ fn decision_wait_resolves_an_open_notice_when_its_ask_is_kept_for_later() {
         )
         .unwrap();
     assert!(store
-        .scan_user_notice_decision_wait(3 * MINUTE, MINUTE, &Default::default(), &content)
+        .scan_user_notice_decision_wait(3 * MINUTE, MINUTE, &Default::default())
         .unwrap()
         .is_empty());
     assert_eq!(
@@ -271,7 +262,7 @@ fn decision_wait_resolves_an_open_notice_when_its_ask_is_kept_for_later() {
 fn decision_wait_resolves_answer_cancel_and_auto_proceed() {
     let (_scratch, store) = store("decision-wait-end");
     assert!(store
-        .scan_user_notice_decision_wait(0, MINUTE, &Default::default(), &content("attention"))
+        .scan_user_notice_decision_wait(0, MINUTE, &Default::default())
         .unwrap()
         .is_empty());
     for (id, column) in [
@@ -281,12 +272,7 @@ fn decision_wait_resolves_answer_cancel_and_auto_proceed() {
     ] {
         ask(&store, id, Some("head-a"));
         let ids = store
-            .scan_user_notice_decision_wait(
-                2 * MINUTE,
-                MINUTE,
-                &Default::default(),
-                &content("attention"),
-            )
+            .scan_user_notice_decision_wait(2 * MINUTE, MINUTE, &Default::default())
             .unwrap();
         assert_eq!(ids.len(), 1);
         store
@@ -298,12 +284,7 @@ fn decision_wait_resolves_answer_cancel_and_auto_proceed() {
             })
             .unwrap();
         assert!(store
-            .scan_user_notice_decision_wait(
-                3 * MINUTE,
-                MINUTE,
-                &Default::default(),
-                &content("attention")
-            )
+            .scan_user_notice_decision_wait(3 * MINUTE, MINUTE, &Default::default())
             .unwrap()
             .is_empty());
         assert_eq!(
@@ -318,13 +299,12 @@ fn decision_wait_rescans_preserve_read_dismissed_and_expired_until_recurrence() 
     let (_scratch, store) = store("decision-wait-rescan");
     ask(&store, "ask_read", Some("head-a"));
     ask(&store, "ask_dismiss", Some("head-a"));
-    let content = content("attention");
     assert!(store
-        .scan_user_notice_decision_wait(0, MINUTE, &Default::default(), &content)
+        .scan_user_notice_decision_wait(0, MINUTE, &Default::default())
         .unwrap()
         .is_empty());
     let ids = store
-        .scan_user_notice_decision_wait(2 * MINUTE, MINUTE, &Default::default(), &content)
+        .scan_user_notice_decision_wait(2 * MINUTE, MINUTE, &Default::default())
         .unwrap();
     assert_eq!(ids.len(), 2);
     store.with_conn(|c| c.execute("UPDATE user_notice SET state=CASE WHEN key='decision_wait:ask_read' THEN 'read' ELSE 'dismissed' END,
@@ -335,7 +315,7 @@ fn decision_wait_rescans_preserve_read_dismissed_and_expired_until_recurrence() 
         .collect();
     for now in [3 * MINUTE, 4 * MINUTE, 5 * MINUTE] {
         assert!(store
-            .scan_user_notice_decision_wait(now, MINUTE, &Default::default(), &content)
+            .scan_user_notice_decision_wait(now, MINUTE, &Default::default())
             .unwrap()
             .is_empty());
         for row in &originals {
@@ -347,7 +327,7 @@ fn decision_wait_rescans_preserve_read_dismissed_and_expired_until_recurrence() 
         store.delete_expired_user_notices(day * DAY).unwrap();
         let changes = store.with_conn(|c| Ok(c.total_changes())).unwrap();
         assert!(store
-            .scan_user_notice_decision_wait(day * DAY, MINUTE, &Default::default(), &content)
+            .scan_user_notice_decision_wait(day * DAY, MINUTE, &Default::default())
             .unwrap()
             .is_empty());
         assert_eq!(store.with_conn(|c| Ok(c.total_changes())).unwrap(), changes);
@@ -363,7 +343,7 @@ fn decision_wait_rescans_preserve_read_dismissed_and_expired_until_recurrence() 
         .with_conn(|c| c.execute("UPDATE ask_requests SET canceled_at=?1", [75 * DAY]))
         .unwrap();
     store
-        .scan_user_notice_decision_wait(75 * DAY, MINUTE, &Default::default(), &content)
+        .scan_user_notice_decision_wait(75 * DAY, MINUTE, &Default::default())
         .unwrap();
     assert!(store
         .get_user_notice(ids[0])
@@ -378,7 +358,7 @@ fn decision_wait_rescans_preserve_read_dismissed_and_expired_until_recurrence() 
         .unwrap();
     assert_eq!(
         store
-            .scan_user_notice_decision_wait(104 * DAY, MINUTE, &Default::default(), &content)
+            .scan_user_notice_decision_wait(104 * DAY, MINUTE, &Default::default())
             .unwrap()
             .len(),
         2
@@ -419,30 +399,10 @@ fn system_key_alphabet_accepts_native_ids_and_refuses_invalid_ids() {
 }
 
 #[test]
-fn fill_inserts_values_once_and_keeps_unknown_placeholders() {
-    assert_eq!(
-        fill_text(
-            "{agent} asks {question} {unknown} {",
-            &[("agent", "ALF"), ("question", "{agent}?")]
-        ),
-        "ALF asks {agent}? {unknown} {"
-    );
-    assert_eq!(clip("abcdef", 4), "abc\u{2026}");
-    assert_eq!(clip("  abc  ", 4), "abc");
-}
-
-#[test]
 fn decision_wait_notice_names_its_agent_and_question() {
     let (_scratch, store) = store("decision-wait-text");
-    let template = UserNoticeContent {
-        title: "{agent} has waited 3 hours for your answer".into(),
-        body: Some("{question}".into()),
-        severity: "attention".into(),
-        key: None,
-        attachments: None,
-    };
     assert!(store
-        .scan_user_notice_decision_wait(0, MINUTE, &Default::default(), &template)
+        .scan_user_notice_decision_wait(0, MINUTE, &Default::default())
         .unwrap()
         .is_empty());
     ask(&store, "ask_text", Some("head-a"));
@@ -456,7 +416,7 @@ fn decision_wait_notice_names_its_agent_and_question() {
         })
         .unwrap();
     let ids = store
-        .scan_user_notice_decision_wait(2 * MINUTE, MINUTE, &Default::default(), &template)
+        .scan_user_notice_decision_wait(2 * MINUTE, MINUTE, &Default::default())
         .unwrap();
     assert_eq!(ids.len(), 1);
     let (title, body): (String, Option<String>) = store
@@ -469,17 +429,16 @@ fn decision_wait_notice_names_its_agent_and_question() {
         })
         .unwrap();
     // The fixture head has no registry name, so the notice falls back to its id.
-    assert_eq!(title, "head-a has waited 3 hours for your answer");
+    assert_eq!(title, "head-a has waited a minute for your answer.");
     assert_eq!(body.as_deref(), Some("Ship {agent} today?"));
 }
 
 #[test]
 fn quiet_hours_take_back_only_a_reminder_that_was_not_sent() {
     let (_scratch, store) = store("decision-wait-quiet");
-    let content = content("attention");
     let (awake, quiet) = (HashSet::new(), HashSet::from(["head-a".to_owned()]));
     assert!(store
-        .scan_user_notice_decision_wait(0, MINUTE, &awake, &content)
+        .scan_user_notice_decision_wait(0, MINUTE, &awake)
         .unwrap()
         .is_empty());
     for id in ["ask_sent", "ask_read", "ask_unsent"] {
@@ -488,7 +447,7 @@ fn quiet_hours_take_back_only_a_reminder_that_was_not_sent() {
     ask(&store, "ask_elsewhere", Some("head-b"));
     assert_eq!(
         store
-            .scan_user_notice_decision_wait(2 * MINUTE, MINUTE, &awake, &content)
+            .scan_user_notice_decision_wait(2 * MINUTE, MINUTE, &awake)
             .unwrap()
             .len(),
         4
@@ -510,7 +469,7 @@ fn quiet_hours_take_back_only_a_reminder_that_was_not_sent() {
             .is_none()
     };
     assert!(store
-        .scan_user_notice_decision_wait(3 * MINUTE, MINUTE, &quiet, &content)
+        .scan_user_notice_decision_wait(3 * MINUTE, MINUTE, &quiet)
         .unwrap()
         .is_empty());
     assert!(open("ask_sent") && open("ask_read") && open("ask_elsewhere"));
@@ -526,13 +485,13 @@ fn quiet_hours_take_back_only_a_reminder_that_was_not_sent() {
         })
         .unwrap();
     assert!(store
-        .scan_user_notice_decision_wait(4 * MINUTE, MINUTE, &quiet, &content)
+        .scan_user_notice_decision_wait(4 * MINUTE, MINUTE, &quiet)
         .unwrap()
         .is_empty());
     assert!(!open("ask_sent"));
 
     let raised = store
-        .scan_user_notice_decision_wait(5 * MINUTE, MINUTE, &awake, &content)
+        .scan_user_notice_decision_wait(5 * MINUTE, MINUTE, &awake)
         .unwrap();
     assert_eq!(raised.len(), 1);
     assert!(open("ask_unsent"));

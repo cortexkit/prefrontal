@@ -108,6 +108,7 @@ async fn mutes_of_a_head_and_its_flows_move_with_it_and_come_back() {
 fn notice_from(rig: &Rig, kind: &str, sender: &str) -> i64 {
     rig.store
         .create_user_notice(&NewUserNotice {
+            words_json: None,
             sender_kind: kind.into(),
             sender_id: sender.into(),
             subject_agent_id: Some("head".into()),

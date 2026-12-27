@@ -14,6 +14,7 @@ pub struct UserNoticeSender<'a> {
 pub struct UserNoticeContent {
     pub title: String,
     pub body: Option<String>,
+    pub words_json: Option<String>,
     pub severity: String,
     pub key: Option<String>,
     pub attachments: Option<String>,
@@ -176,6 +177,7 @@ pub(super) fn send_conn(
         notice.subject_agent_id = sender.subject_agent_id.map(str::to_owned);
         notice.title = content.title;
         notice.body = content.body;
+        notice.words_json = content.words_json;
         notice.attachments = content.attachments;
         notice.requested_severity = content.severity.clone();
         notice.delivered_severity = severity.into();
@@ -199,6 +201,7 @@ pub(super) fn send_conn(
                     rate_limit_mark: mark.into(),
                     title: content.title,
                     body: content.body,
+                    words_json: content.words_json,
                     attachments: content.attachments,
                     now,
                 },
@@ -277,10 +280,37 @@ pub(crate) fn send_system_attention_notice_with_subject_conn(
             Ok(UserNoticeContent {
                 title: text.into(),
                 body: None,
+                words_json: None,
                 severity: "attention".into(),
                 key: Some(key.into()),
                 attachments: None,
             })
+        },
+        clock,
+    )?
+    .map_err(|_| rusqlite::Error::InvalidQuery)?;
+    Ok(())
+}
+
+pub(crate) fn send_own_notice_conn(
+    conn: &Connection,
+    subject_agent_id: Option<&str>,
+    key: &str,
+    notice: &dyn super::own::OwnNotice,
+    clock: impl FnOnce() -> i64,
+) -> rusqlite::Result<()> {
+    send_conn(
+        conn,
+        &UserNoticeSender {
+            kind: "system",
+            id: "system",
+            subject_agent_id,
+        },
+        Some(key),
+        || {
+            let mut content = notice.content();
+            content.key = Some(key.into());
+            Ok(content)
         },
         clock,
     )?

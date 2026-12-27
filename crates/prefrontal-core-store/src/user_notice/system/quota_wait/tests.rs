@@ -1,14 +1,5 @@
 use super::*;
-
-fn content() -> UserNoticeContent {
-    UserNoticeContent {
-        title: "{model}".into(),
-        body: Some("{count}|{counts}|{oldest_wait_start}|{next_check_time}".into()),
-        severity: "attention".into(),
-        key: None,
-        attachments: None,
-    }
-}
+use crate::local_time::local_time;
 
 fn wait(model: &str, kind: &str, id: &str, since: i64, next: i64) -> QuotaWait {
     QuotaWait {
@@ -30,20 +21,16 @@ fn quota_wait_threshold_group_updates_resolution_and_new_episode() {
             .get_user_notice_by_key("system", "system", &key("provider/model"))
             .unwrap()
     };
-    store
-        .reconcile_quota_wait_notices(&waits, 900_099, &content())
-        .unwrap();
+    store.reconcile_quota_wait_notices(&waits, 900_099).unwrap();
     assert!(read().is_none());
-    store
-        .reconcile_quota_wait_notices(&waits, 900_100, &content())
-        .unwrap();
+    store.reconcile_quota_wait_notices(&waits, 900_100).unwrap();
     let first = read().unwrap();
     assert_eq!(first.delivered_severity, "attention");
     assert_eq!(
         first.body.as_deref(),
         Some(
             format!(
-                "1|1 worker|{}|{}",
+                "One task has waited since {}. The next try is at {}, and the work goes on by itself.",
                 local_time(100, 900_100),
                 local_time(2_000_000, 900_100)
             )
@@ -53,9 +40,7 @@ fn quota_wait_threshold_group_updates_resolution_and_new_episode() {
     waits.push(wait("provider/other", "spec", "b", 100, 1_800_000));
     waits.push(wait("provider/model", "verdict", "c", 500, 1_000_000));
     waits.push(wait("provider/model", "mason", "a", 100, 1_500_000));
-    store
-        .reconcile_quota_wait_notices(&waits, 900_101, &content())
-        .unwrap();
+    store.reconcile_quota_wait_notices(&waits, 900_101).unwrap();
     let updated = read().unwrap();
     assert_eq!(updated.id, first.id);
     assert_eq!(updated.key, first.key);
@@ -64,7 +49,7 @@ fn quota_wait_threshold_group_updates_resolution_and_new_episode() {
         updated.body.as_deref(),
         Some(
             format!(
-                "2|1 worker, 1 Athena consult|{}|{}",
+                "2 tasks have waited since {}. The next try is at {}, and the work goes on by itself.",
                 local_time(100, 900_101),
                 local_time(1_000_000, 900_101)
             )
@@ -76,25 +61,21 @@ fn quota_wait_threshold_group_updates_resolution_and_new_episode() {
         .unwrap()
         .unwrap();
     assert_ne!(other.id, first.id);
-    store
-        .reconcile_quota_wait_notices(&waits, 950_000, &content())
-        .unwrap();
+    store.reconcile_quota_wait_notices(&waits, 950_000).unwrap();
     assert_eq!(
         read().unwrap(),
         updated,
         "unchanged facts must not churn the notice"
     );
-    store
-        .reconcile_quota_wait_notices(&[], 1_000_000, &content())
-        .unwrap();
+    store.reconcile_quota_wait_notices(&[], 1_000_000).unwrap();
     assert_eq!(read().unwrap().resolved_at, Some(1_000_000));
     waits = vec![wait("provider/model", "mason", "new", 1_100_000, 3_000_000)];
     store
-        .reconcile_quota_wait_notices(&waits, 1_999_999, &content())
+        .reconcile_quota_wait_notices(&waits, 1_999_999)
         .unwrap();
     assert_eq!(read().unwrap().state, "resolved");
     store
-        .reconcile_quota_wait_notices(&waits, 2_000_000, &content())
+        .reconcile_quota_wait_notices(&waits, 2_000_000)
         .unwrap();
     let reopened = read().unwrap();
     assert_eq!(reopened.id, first.id);
@@ -107,9 +88,7 @@ fn quota_wait_threshold_group_updates_resolution_and_new_episode() {
 fn quota_wait_refresh_preserves_dismissal_and_push_reservation() {
     let (_dir, store) = super::super::tests::store("quota-wait-dismissal");
     let waits = vec![wait("p/m", "mason", "a", 0, 2_000_000)];
-    store
-        .reconcile_quota_wait_notices(&waits, 900_000, &content())
-        .unwrap();
+    store.reconcile_quota_wait_notices(&waits, 900_000).unwrap();
     let mut row = store
         .get_user_notice_by_key("system", "system", &key("p/m"))
         .unwrap()
@@ -120,9 +99,7 @@ fn quota_wait_refresh_preserves_dismissal_and_push_reservation() {
     row.pushed_update_count = Some(1);
     store.save_user_notice(&row).unwrap();
     let waits = vec![wait("p/m", "mason", "a", 0, 3_000_000)];
-    store
-        .reconcile_quota_wait_notices(&waits, 960_000, &content())
-        .unwrap();
+    store.reconcile_quota_wait_notices(&waits, 960_000).unwrap();
     let refreshed = store.get_user_notice(row.id).unwrap().unwrap();
     assert_eq!(refreshed.state, "dismissed");
     assert_eq!(refreshed.dismissed_at, row.dismissed_at);

@@ -206,6 +206,7 @@ fn module_notice_key_update_client_replay_namespaces_and_resolve() {
             Some("registration-1"),
             || {
                 Ok(UserNoticeContent {
+                    words_json: None,
                     title: "A notice from another module".into(),
                     body: None,
                     severity: "info".into(),
@@ -336,6 +337,7 @@ fn module_notice_rate_limits_and_push_reservations_use_shared_policy() {
             None,
             || {
                 Ok(UserNoticeContent {
+                    words_json: None,
                     title: "A notice from another module".into(),
                     body: None,
                     severity: "urgent".into(),

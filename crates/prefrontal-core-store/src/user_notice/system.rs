@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 
+use super::own::*;
 use super::*;
 
 pub(crate) mod head_delivery_refusals;
@@ -8,7 +9,6 @@ mod outage;
 mod quota_wait;
 mod stall;
 pub(crate) use head_delivery_refusals::head_delivery_refusals_key;
-pub use head_delivery_refusals::DeliveryRefusalNotices;
 pub use quota_wait::{QuotaWait, QuotaWaitInputs};
 
 // Producers build keys through this registry so each prefix has a label.
@@ -171,46 +171,6 @@ pub fn valid_system_notice_key(key: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
 }
 
-/// Notice text is written by the module with `{name}` placeholders, and the
-/// store fills them with facts about one notice. Values are inserted in a single
-/// pass and never scanned again, so a value that happens to contain a
-/// placeholder's spelling (an agent's question, say) stays literal. Unknown
-/// placeholders are kept as written.
-fn fill_text(template: &str, facts: &[(&str, &str)]) -> String {
-    let mut out = String::with_capacity(template.len());
-    let mut rest = template;
-    while let Some(open) = rest.find('{') {
-        out.push_str(&rest[..open]);
-        let tail = &rest[open + 1..];
-        let fact = facts.iter().find(|(name, _)| {
-            tail.strip_prefix(name)
-                .is_some_and(|after| after.starts_with('}'))
-        });
-        match fact {
-            Some((name, value)) => {
-                out.push_str(value);
-                rest = &tail[name.len() + 1..];
-            }
-            None => {
-                out.push('{');
-                rest = tail;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-pub(crate) fn fill(content: &UserNoticeContent, facts: &[(&str, &str)]) -> UserNoticeContent {
-    UserNoticeContent {
-        title: fill_text(&content.title, facts),
-        body: content.body.as_deref().map(|body| fill_text(body, facts)),
-        severity: content.severity.clone(),
-        key: content.key.clone(),
-        attachments: content.attachments.clone(),
-    }
-}
-
 /// Cut text to `max` characters, ending with an ellipsis when cut.
 pub(crate) fn clip(text: &str, max: usize) -> String {
     let text = text.trim();
@@ -234,6 +194,24 @@ pub(crate) fn agent_name(conn: &Connection, agent_id: &str) -> rusqlite::Result<
         .optional()?
         .flatten();
     Ok(clip(name.as_deref().unwrap_or(agent_id), 40))
+}
+
+pub(crate) fn fonso(conn: &Connection, id: &str) -> rusqlite::Result<Thing> {
+    Ok(Thing::new(id, &agent_name(conn, id)?))
+}
+
+pub(crate) fn close_condition(conn: &Connection, key: &str, now: i64) -> rusqlite::Result<()> {
+    if let Some(mut row) =
+        get_by_key_conn(conn, "system", "system", key)?.filter(|row| row.resolved_at.is_none())
+    {
+        row.resolved_at = Some(now);
+        if row.state != "dismissed" {
+            row.state = "resolved".into();
+        }
+        // Expiry hides a notice; a producer must still close its condition.
+        save_conn(conn, &row)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -263,18 +241,11 @@ pub(crate) fn reconcile_conn(
     content: &UserNoticeContent,
     now: i64,
 ) -> rusqlite::Result<Option<i64>> {
-    let previous = get_by_key_conn(conn, "system", "system", key)?;
     if !holds {
-        if let Some(mut row) = previous.filter(|row| row.resolved_at.is_none()) {
-            row.resolved_at = Some(now);
-            if row.state != "dismissed" {
-                row.state = "resolved".into();
-            }
-            // Expiry hides a notice; a producer must still close its condition.
-            save_conn(conn, &row)?;
-        }
+        close_condition(conn, key, now)?;
         return Ok(None);
     }
+    let previous = get_by_key_conn(conn, "system", "system", key)?;
     if previous
         .as_ref()
         .is_some_and(|row| row.resolved_at.is_none())
@@ -288,6 +259,7 @@ pub(crate) fn reconcile_conn(
         row.rate_limit_mark = "none".into();
         row.title = content.title.clone();
         row.body = content.body.clone();
+        row.words_json = content.words_json.clone();
         row.attachments = content.attachments.clone();
         row.resolution = None;
         row.state = "unread".into();
@@ -314,6 +286,7 @@ pub(crate) fn reconcile_conn(
                 rate_limit_mark: "none".into(),
                 title: content.title.clone(),
                 body: content.body.clone(),
+                words_json: content.words_json.clone(),
                 attachments: content.attachments.clone(),
                 now,
             },
@@ -377,16 +350,18 @@ pub(crate) fn stalled_move(
     agent: &str,
     now: i64,
 ) -> rusqlite::Result<()> {
-    let name = agent_name(c, agent)?;
-    let content = UserNoticeContent {
-        title: format!("{name}'s move to another computer has not finished"),
-        body: Some(format!(
-            "{name} now runs on another computer, but that computer has not confirmed that it has all of {name}'s data, one hour after the move started. The copy on this computer stays as it is and isn't deleted."
-        )),
-        severity: "attention".into(),
-        key: None,
-        attachments: None,
-    };
+    let to = c.query_row(
+        "SELECT holder_box, holder_name FROM entorhinal_residence
+         WHERE agent_id=?1 AND status='held_elsewhere'
+           AND NULLIF(trim(holder_box),'') IS NOT NULL AND NULLIF(trim(holder_name),'') IS NOT NULL",
+        [agent],
+        |r| Ok(Thing::new(r.get::<_, String>(0)?, &r.get::<_, String>(1)?)),
+    ).optional()?;
+    let content = MoveUnconfirmed {
+        fonso: fonso(c, agent)?,
+        to,
+    }
+    .content();
     reconcile_conn(
         c,
         &SystemNoticePrefix::StalledMove.key(cut),
@@ -475,13 +450,7 @@ fn held_by_quiet_hours(
 
 impl AlfonsoCoreStore {
     pub fn raise_remote_head_retirement_breaker(&self, now: i64) -> Result<(), CoreStoreError> {
-        let content = UserNoticeContent {
-            title: "Several Fonsos were reported on another computer at once".into(),
-            body: Some("Two or more Fonsos of this computer were reported on another computer in the same check. That isn't a normal move, so none of their chats here was ended, and none is ended for a move until Agent Coordination restarts. Check where each one runs with `ck agents where <name>`. If one really moved, restart Agent Coordination after its move finishes.".into()),
-            severity: "attention".into(),
-            key: None,
-            attachments: None,
-        };
+        let content = FonsosReportedElsewhere.content();
         let key = SystemNoticePrefix::RemoteHeadRetirement.key("breaker");
         self.with_conn(|conn| {
             let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
@@ -554,7 +523,6 @@ impl AlfonsoCoreStore {
         now: i64,
         delay_ms: i64,
         quiet_heads: &HashSet<String>,
-        content: &UserNoticeContent,
     ) -> Result<Vec<i64>, CoreStoreError> {
         let started = self.user_notice_decision_wait_start(now)?;
         // wait start + delay > started, expressed without SQLite integer overflow.
@@ -602,7 +570,7 @@ impl AlfonsoCoreStore {
                 let open = row.as_ref().is_some_and(|row| row.resolved_at.is_none());
                 let head = decision_head(&tx, &id, cutoff, if open { None } else { raise_after })?
                     .filter(|head| !held_by_quiet_hours(head, row.as_ref(), quiet_heads));
-                let filled = match &head {
+                let raised = match &head {
                     Some(head) => {
                         let question: Option<String> = tx.query_row(
                             "SELECT COALESCE(NULLIF(trim(form_title),''), question)
@@ -610,18 +578,18 @@ impl AlfonsoCoreStore {
                             [&id],
                             |r| r.get(0),
                         )?;
-                        fill(
-                            content,
-                            &[
-                                ("agent", &agent_name(&tx, head)?),
-                                ("question", &clip(question.as_deref().unwrap_or(""), 300)),
-                            ],
-                        )
+                        let notice = FonsoWaitsForAnswer {
+                            fonso: fonso(&tx, head)?,
+                            waited: nonnegative(delay_ms),
+                            question: clip(question.as_deref().unwrap_or(""), 300),
+                        };
+                        reconcile_conn(&tx, &key, Some(head), true, &notice.content(), now)?
                     }
-                    None => fill(content, &[]),
+                    None => {
+                        close_condition(&tx, &key, now)?;
+                        None
+                    }
                 };
-                let raised =
-                    reconcile_conn(&tx, &key, head.as_deref(), head.is_some(), &filled, now)?;
                 tx.commit()?;
                 Ok(raised)
             })?;

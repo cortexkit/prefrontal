@@ -1,5 +1,4 @@
 use super::*;
-use crate::local_time::local_time;
 use crate::runner_head::RunnerHeadObservation;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -41,18 +40,6 @@ fn key(scope: &str) -> String {
     SystemNoticePrefix::QuotaWait.key(blake3::hash(scope.as_bytes()).to_hex().as_str())
 }
 
-/// One workload kind with its count, in the person's words ("2 workers").
-fn kind_count(kind: &str, count: usize) -> String {
-    let (one, many) = match kind {
-        "mason" => ("worker", "workers"),
-        "verdict" => ("Athena consult", "Athena consults"),
-        "spec" => ("spec campaign", "spec campaigns"),
-        "head" => ("Fonso", "Fonsos"),
-        other => (other, other),
-    };
-    format!("{count} {}", if count == 1 { one } else { many })
-}
-
 impl AlfonsoCoreStore {
     pub fn quota_wait_inputs(
         &self,
@@ -89,7 +76,6 @@ impl AlfonsoCoreStore {
         &self,
         waits: &[QuotaWait],
         now: i64,
-        content: &UserNoticeContent,
     ) -> Result<(), CoreStoreError> {
         let mut groups: BTreeMap<String, Vec<&QuotaWait>> = BTreeMap::new();
         for wait in waits {
@@ -107,7 +93,7 @@ impl AlfonsoCoreStore {
             drop(q);
             for old in open {
                 if !groups.contains_key(&old) {
-                    reconcile_conn(&tx, &old, None, false, content, now)?;
+                    close_condition(&tx, &old, now)?;
                 }
             }
             for (key, group) in groups {
@@ -123,29 +109,30 @@ impl AlfonsoCoreStore {
                 for wait in &group {
                     kinds.entry(&wait.kind).or_default().insert(&wait.workload);
                 }
-                let counts = kinds
-                    .iter()
-                    .map(|(kind, ids)| kind_count(kind, ids.len()))
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                let count = kinds.values().map(BTreeSet::len).sum::<usize>();
+                let count = kinds.values().map(BTreeSet::len).sum::<usize>() as u64;
                 let next = group.iter().map(|w| w.next_check).min().unwrap();
                 // Minute precision keeps the notice text stable between rechecks, so an
                 // unchanged wait doesn't rewrite the row every pass.
-                let filled = fill(
-                    content,
-                    &[
-                        ("model", &group[0].model),
-                        ("counts", &counts),
-                        ("count", &count.to_string()),
-                        ("oldest_wait_start", &local_time(since, now)),
-                        ("next_check_time", &local_time(next, now)),
-                    ],
-                );
+                let wait = RoomWait {
+                    count,
+                    since: nonnegative(since),
+                    next: nonnegative(next),
+                    now,
+                };
+                let filled = if group[0].scope.starts_with("unselected:") {
+                    WorkWaitsForAnyRoom(wait).content()
+                } else {
+                    WorkWaitsForRoom {
+                        model: Thing::new(&group[0].scope, &group[0].model),
+                        wait,
+                    }
+                    .content()
+                };
                 if let Some(mut row) = previous.filter(|_| open) {
                     if row.title != filled.title || row.body != filled.body {
                         row.title = filled.title;
                         row.body = filled.body;
+                        row.words_json = filled.words_json;
                         row.updated_at = now;
                         row.update_count += 1;
                         save_conn(&tx, &row)?;

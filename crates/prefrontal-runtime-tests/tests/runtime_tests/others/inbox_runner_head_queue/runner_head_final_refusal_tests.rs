@@ -109,12 +109,18 @@ fn notice(f: &Fixture, agent: &str) -> Option<UserNotice> {
 
 /// What the notice pass does every minute. The first refusal in these tests is at 10.
 fn scan_refusals(f: &Fixture, now: i64) {
-    f.store
-        .scan_user_notice_delivery_refusals(
-            now,
-            &crate::inbox::runner_head::delivery_refusal_notices(),
-        )
-        .unwrap();
+    f.store.scan_user_notice_delivery_refusals(now).unwrap();
+}
+
+fn account_notice_logs(logs: &crate::log_capture::LogCapture) -> Vec<String> {
+    logs.entries()
+        .into_iter()
+        .filter_map(|(level, line)| {
+            (level == tracing::Level::INFO
+                && line.contains("filed a notice for a Fonso waiting for an account"))
+            .then_some(line)
+        })
+        .collect()
 }
 
 fn notice_count(f: &Fixture) -> i64 {
@@ -165,10 +171,10 @@ async fn a_missing_sign_in_is_named_and_its_messages_go_out_right_after_routings
     let item = f.sibling();
     send_at(&f, &clock, "head", 10).await.unwrap();
     let shown = notice(&f, "head").expect("waiting doesn't end it, so the person hears at once");
-    assert_eq!(shown.title, "Head needs a sign-in");
+    assert_eq!(shown.title, "Head needs a sign-in.");
     assert_eq!(
         shown.body.unwrap(),
-        "Head works with test, and nobody is signed in there on this computer. Sign in under Settings, Sign-ins & keys, or give Head another model. Messages wait and arrive after that."
+        "It works with test, and nobody is signed in there on this computer. Sign in, or give it another model. Its messages wait until then."
     );
 
     let early = retry_at(&f, &item) - 1;
@@ -434,9 +440,9 @@ async fn spending_placement_changed_retires_words_and_makes_refused_notices_ride
             .unwrap()
     };
     let first = notice();
-    assert!(first.title.ends_with(" waits for a new spending check"));
+    assert!(first.title.ends_with(" waits for a new check of the cost."));
     assert!(first.body.unwrap().starts_with(
-        "The spending approval from before no longer fits this work, so nothing was sent."
+        "The approval from before doesn’t fit this work any more, so nothing was sent."
     ));
     assert!(send_at(&f, &clock, "head", 10_000).await.is_none());
 
@@ -838,10 +844,14 @@ async fn retryable_refusals_stay_fast_except_for_provider_account_hints() {
         assert_eq!(account_retry_at(&f, "head"), 99_999);
         scan_refusals(&f, 300_009);
         assert_eq!(notice_count(&f), 0, "{code}");
+        let logs = crate::log_capture::LogCapture::default();
+        let capture = tracing::subscriber::set_default(logs.clone());
         scan_refusals(&f, 300_010);
-        let raised = notice(&f, "head").unwrap();
-        assert!(raised.body.unwrap().contains(code));
         scan_refusals(&f, 360_010);
+        drop(capture);
+        let lines = account_notice_logs(&logs);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains(&format!(" code={code}")), "{}", lines[0]);
         assert_eq!(notice(&f, "head").unwrap().update_count, 1);
     }
 }
@@ -875,22 +885,10 @@ async fn an_account_wait_that_ends_within_five_minutes_raises_no_notice() {
             }
         )
         .unwrap());
-    let failed_turn = prefrontal_core_store::user_notice::UserNoticeContent {
-        title: "turn failed".into(),
-        severity: "attention".into(),
-        key: None,
-        body: None,
-        attachments: None,
-    };
     f.store
-        .observe_runner_head_turn_end(
-            &binding,
-            "recovered-run",
-            None,
-            300_020,
-            &failed_turn,
-            "recovered",
-        )
+        .observe_runner_head_turn_end(&binding, "recovered-run", None, 300_020, |_| {
+            "recovered".into()
+        })
         .unwrap();
     assert_eq!(streak(&f, "head"), None);
     assert_eq!(notice_count(&f), 0);
@@ -1071,10 +1069,24 @@ async fn runner_head_inbox_treats_queued_start_account_refusal_like_an_error_fra
             assert_eq!(*sender.run_status_ids.lock().unwrap(), [run_id]);
         }
         assert_eq!(notice_count(&f), 0);
+        let logs = crate::log_capture::LogCapture::default();
+        let capture = tracing::subscriber::set_default(logs.clone());
         scan_refusals(&f, 300_010);
+        drop(capture);
         let opening = notice(&f, "head").unwrap();
-        let body = opening.body.as_ref().unwrap();
-        assert!(body.contains(outer_code) && body.contains("account_pool_exhausted"));
+        let lines = account_notice_logs(&logs);
+        assert_eq!(lines.len(), 1);
+        assert!(
+            lines[0].contains(&format!(" code={outer_code}")),
+            "{}",
+            lines[0]
+        );
+        assert!(
+            lines[0].contains("nested_code=account_pool_exhausted"),
+            "{}",
+            lines[0]
+        );
+        assert!(!opening.body.as_ref().unwrap().contains(outer_code));
         let other = f.notice("new-after-refusal");
         assert!(
             send_at(&f, &clock, "head", 10 + ACCOUNT_WAIT_RECHECK_MS - 1)
@@ -1115,23 +1127,11 @@ async fn runner_head_inbox_treats_queued_start_account_refusal_like_an_error_fra
                 }
             )
             .unwrap());
-        let notice_content = prefrontal_core_store::user_notice::UserNoticeContent {
-            title: "run completed".into(),
-            severity: "attention".into(),
-            key: None,
-            body: None,
-            attachments: None,
-        };
         for now in [13 + ACCOUNT_WAIT_RECHECK_MS, 14 + ACCOUNT_WAIT_RECHECK_MS] {
             f.store
-                .observe_runner_head_turn_end(
-                    &binding,
-                    "recovered-run",
-                    None,
-                    now,
-                    &notice_content,
-                    "recovered",
-                )
+                .observe_runner_head_turn_end(&binding, "recovered-run", None, now, |_| {
+                    "recovered".into()
+                })
                 .unwrap();
         }
         assert_eq!(
@@ -1261,7 +1261,7 @@ async fn a_message_whose_model_cant_be_used_waits_also_when_it_was_refused_in_th
         assert_eq!(notices[0], notices[1], "{code}");
         assert_eq!(notices[0], notices[2], "{code}");
         if code == "provider_not_signed_in" {
-            assert_eq!(notices[0].0, "Head needs a sign-in");
+            assert_eq!(notices[0].0, "Head needs a sign-in.");
         }
     }
 }
@@ -1376,6 +1376,7 @@ async fn thalamus_session_retention_inbox_retries_once_at_deletion() {
     ))
     .unwrap();
     let delete_after = 60_010;
+    let message = refusal.message.clone();
     refusal.detail = Some(json!({"delete_after_ms": delete_after}));
     *sender.reply.lock().unwrap() = Err(refusal);
     let item = f.sibling();
@@ -1396,7 +1397,7 @@ async fn thalamus_session_retention_inbox_retries_once_at_deletion() {
         .unwrap()
         .body
         .unwrap()
-        .contains("session_released"));
+        .ends_with(&format!("\n\n{message}")));
 }
 
 #[tokio::test]
@@ -1429,7 +1430,7 @@ async fn thalamus_session_retention_inbox_permanent_refusals_wait_for_the_owner(
         scan_refusals(&f, 300_010);
         let raised = notice(&f, "head").unwrap();
         assert!(raised.title.contains("on hold"), "{}", raised.title);
-        assert!(raised.body.unwrap().contains(&code));
+        assert!(raised.body.unwrap().contains("trying again doesn’t help"));
 
         // A start tries a head refused over its scope once more, because core
         // can take that scope over. The other two still wait for the owner.

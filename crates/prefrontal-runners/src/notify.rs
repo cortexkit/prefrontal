@@ -262,6 +262,7 @@ pub fn content(args: &Value) -> Result<UserNoticeContent, &'static str> {
     }
     let attachments = attachments(args.get("attachments"))?;
     Ok(UserNoticeContent {
+        words_json: None,
         title: title.into(),
         body: body.map(str::to_owned),
         severity: severity.into(),

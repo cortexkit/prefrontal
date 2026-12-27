@@ -1,4 +1,4 @@
-use super::tests::{content, store};
+use super::tests::store;
 use super::*;
 use crate::agent_move::{MovePrepareCheckpoint, MoveRelease, MoveReleaseTarget, PrepareSource};
 use crate::runner_head::RunnerHeadBinding;
@@ -34,7 +34,6 @@ fn binding(
 }
 
 fn turn_failure_alert(store: &AlfonsoCoreStore, binding: &RunnerHeadBinding) -> String {
-    let alert = content("attention");
     for (run, at) in [
         ("run-1", MINUTE),
         ("run-2", 2 * MINUTE),
@@ -44,10 +43,12 @@ fn turn_failure_alert(store: &AlfonsoCoreStore, binding: &RunnerHeadBinding) -> 
             .observe_runner_head_turn_end(
                 binding,
                 run,
-                Some(("model_error", "fixture")),
+                Some(TurnFailure::Program {
+                    code: "model_error",
+                    message: "fixture",
+                }),
                 at,
-                &alert,
-                "fixture",
+                |_| "fixture".into(),
             )
             .unwrap();
     }
@@ -57,7 +58,6 @@ fn turn_failure_alert(store: &AlfonsoCoreStore, binding: &RunnerHeadBinding) -> 
 }
 
 fn delivery_refusal_alert(store: &AlfonsoCoreStore, head: &str) -> String {
-    let alert = content("attention");
     for at in [0, 6 * MINUTE] {
         store
             .with_conn(|c| {
@@ -65,10 +65,10 @@ fn delivery_refusal_alert(store: &AlfonsoCoreStore, head: &str) -> String {
                     c,
                     head,
                     "runner_refused",
-                    "fixture",
+                    Some("fixture"),
                     head_delivery_refusals::RefusalScope::Agent,
                     at,
-                    &alert,
+                    None,
                 )
             })
             .unwrap();
@@ -129,15 +129,20 @@ fn fleet_last_turn_failure_tracks_the_streak_of_the_current_local_chat() {
             .unwrap()
             .remove(&binding.agent_id)
     };
-    let alert = content("attention");
-    let end = |run, at, failure| {
+    let end = |run, at, failure: Option<(&str, &str)>| {
         store
-            .observe_runner_head_turn_end(&binding, run, failure, at, &alert, "fixture")
+            .observe_runner_head_turn_end(
+                &binding,
+                run,
+                failure.map(|(code, message)| TurnFailure::Program { code, message }),
+                at,
+                |_| "fixture".into(),
+            )
             .unwrap();
     };
     let withdraw = |run| {
         store
-            .withdraw_runner_head_turn_failure(&binding, run, 5, &alert, "fixture")
+            .withdraw_runner_head_turn_failure(&binding, run, 5, |_| "fixture".into())
             .unwrap();
     };
 
@@ -212,14 +217,7 @@ fn successful_head_turn_writes_the_failure_notice_only_when_resolving_it() {
         let changes = || store.with_conn(|c| Ok(c.total_changes())).unwrap();
         let before = changes();
         store
-            .observe_runner_head_turn_end(
-                &binding,
-                run,
-                None,
-                now,
-                &content("attention"),
-                "Answers again.",
-            )
+            .observe_runner_head_turn_end(&binding, run, None, now, |_| "Answers again.".into())
             .unwrap();
         // The streak and replay window account for one row change on every turn.
         changes() - before - 1
@@ -242,20 +240,14 @@ fn successful_head_turn_preserves_a_withdrawn_failure_notice_resolution() {
     let (_scratch, store) = store("turn-failure-withdrawn");
     let binding = bind(&store, "head-a");
     let key = turn_failure_alert(&store, &binding);
-    let alert = content("attention");
     store
-        .withdraw_runner_head_turn_failure(&binding, "run-3", 4 * MINUTE, &alert, "Was waiting.")
+        .withdraw_runner_head_turn_failure(&binding, "run-3", 4 * MINUTE, |_| "Was waiting.".into())
         .unwrap();
 
     store
-        .observe_runner_head_turn_end(
-            &binding,
-            "recovered",
-            None,
-            5 * MINUTE,
-            &alert,
-            "Answers again.",
-        )
+        .observe_runner_head_turn_end(&binding, "recovered", None, 5 * MINUTE, |_| {
+            "Answers again.".into()
+        })
         .unwrap();
 
     let withdrawn = notice(&store, &key).unwrap();
@@ -300,14 +292,7 @@ fn retiring_a_head_resolves_its_turn_failure_alert_for_retention() {
     retire(&store, "head-a", at);
     // A success arriving from the retired binding cannot take credit for recovery.
     store
-        .observe_runner_head_turn_end(
-            &binding,
-            "run-4",
-            None,
-            5 * MINUTE,
-            &content("attention"),
-            "fixture",
-        )
+        .observe_runner_head_turn_end(&binding, "run-4", None, 5 * MINUTE, |_| "fixture".into())
         .unwrap();
     assert_eq!(notice(&store, &key).unwrap().resolved_at, Some(at));
     assert_no_streaks(&store, "head-a");

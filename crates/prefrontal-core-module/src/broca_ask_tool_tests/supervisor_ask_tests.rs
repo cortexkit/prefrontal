@@ -620,19 +620,12 @@ async fn escalated_hire_ask_decision_wait_counts_from_the_escalation() {
     const DELAY: i64 = 3 * HOUR;
     let rig = Rig::new(true);
     let store = &rig.state.store;
-    let content = prefrontal_core_store::user_notice::UserNoticeContent {
-        title: "{agent} has waited for your answer".into(),
-        body: Some("{question}".into()),
-        severity: "attention".into(),
-        key: None,
-        attachments: None,
-    };
     let now = now_ms() as i64;
     let asked_at = now - 4 * HOUR;
     // The decision-wait clock started before the hire asked, as on a store
     // that has been running for a while.
     store
-        .scan_user_notice_decision_wait(asked_at - HOUR, DELAY, &Default::default(), &content)
+        .scan_user_notice_decision_wait(asked_at - HOUR, DELAY, &Default::default())
         .unwrap();
     let mut filed = question();
     filed["askedAt"] = json!(asked_at);
@@ -651,7 +644,7 @@ async fn escalated_hire_ask_decision_wait_counts_from_the_escalation() {
     let escalated = store.get(ASK).unwrap().unwrap();
     assert_eq!(escalated.recipient_kind.as_str(), "user");
     let raised = store
-        .scan_user_notice_decision_wait(now + 60_000, DELAY, &Default::default(), &content)
+        .scan_user_notice_decision_wait(now + 60_000, DELAY, &Default::default())
         .unwrap();
     assert!(
         raised.is_empty(),
@@ -663,7 +656,7 @@ async fn escalated_hire_ask_decision_wait_counts_from_the_escalation() {
     );
     // Once the person has had it for the whole delay, the alert is due.
     let raised = store
-        .scan_user_notice_decision_wait(now + 60_000 + DELAY, DELAY, &Default::default(), &content)
+        .scan_user_notice_decision_wait(now + 60_000 + DELAY, DELAY, &Default::default())
         .unwrap();
     assert_eq!(raised.len(), 1);
 }

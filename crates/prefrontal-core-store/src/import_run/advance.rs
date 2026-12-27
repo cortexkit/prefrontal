@@ -335,7 +335,7 @@ impl AlfonsoCoreStore {
     pub fn finish_import_run(
         &self,
         current: &ImportRun,
-        notice_text: &str,
+        can_retry: bool,
         now_ms: i64,
     ) -> Result<bool, CoreStoreError> {
         self.with_conn(|c| {
@@ -350,7 +350,8 @@ impl AlfonsoCoreStore {
                 params![run.import_id, state.as_str(), now_ms, count])?;
             crate::user_notice::system::resolve_import_end_notices(&tx, &run.import_id, now_ms)?;
             let key = crate::user_notice::system::import_end_notice_key(&run.import_id, count);
-            crate::user_notice::send_system_attention_notice_with_subject_conn(&tx, None, &key, notice_text, || now_ms)?;
+            let notice = end_notice(&run, can_retry);
+            crate::user_notice::send_own_notice_conn(&tx, None, &key, notice.as_ref(), || now_ms)?;
             tx.commit_at(now_ms)?;
             if self.import_feed.has_subscribers(&current.import_id) {
                 run.state = state;
@@ -360,6 +361,58 @@ impl AlfonsoCoreStore {
             }
             Ok(true)
         })
+    }
+}
+
+fn end_notice(run: &ImportRun, retry: bool) -> Box<dyn crate::user_notice::own::OwnNotice> {
+    use crate::user_notice::own::*;
+
+    let chats = run.rows.iter().filter(|row| row.role.is_some()).count() as u64;
+    let ready = run
+        .rows
+        .iter()
+        .filter(|row| row.role.is_some() && row.state == ImportRowState::Done)
+        .count() as u64;
+    let projects_failed = run
+        .rows
+        .iter()
+        .filter(|row| {
+            row.role.is_none()
+                && row.state == ImportRowState::Failed
+                && !run
+                    .rows
+                    .iter()
+                    .any(|chat| chat.waiting_on.as_deref() == Some(row.row_id.as_str()))
+        })
+        .count() as u64;
+    match (chats, ready, projects_failed) {
+        (_, _, 0) if chats == ready => Box::new(ImportFinished { chats }),
+        (0, _, _) if projects_failed < run.rows.len() as u64 => Box::new(ImportProjectsInPart {
+            ready: run.rows.len() as u64 - projects_failed,
+            projects: run.rows.len() as u64,
+            retry,
+        }),
+        (0, _, _) => Box::new(ImportBroughtNothing {
+            chats,
+            projects_failed: 0,
+            retry,
+        }),
+        (_, 0, _) => Box::new(ImportBroughtNothing {
+            chats,
+            projects_failed,
+            retry,
+        }),
+        (_, _, _) if chats == ready => Box::new(ImportProjectsMissing {
+            chats,
+            projects_failed,
+            retry,
+        }),
+        _ => Box::new(ImportFinishedInPart {
+            ready,
+            chats,
+            projects_failed,
+            retry,
+        }),
     }
 }
 

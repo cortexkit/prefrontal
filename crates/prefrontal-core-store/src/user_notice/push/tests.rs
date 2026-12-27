@@ -21,6 +21,7 @@ fn send(store: &AlfonsoCoreStore, sender: &str, key: &str, severity: &str, now: 
             None,
             || {
                 Ok(UserNoticeContent {
+                    words_json: None,
                     title: key.into(),
                     body: None,
                     attachments: None,

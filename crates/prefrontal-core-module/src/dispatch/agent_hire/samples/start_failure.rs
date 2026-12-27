@@ -207,7 +207,6 @@ async fn a_failed_direct_start_shows_in_the_fleet_and_in_the_details() {
 #[tokio::test]
 async fn a_fonso_held_for_a_module_shows_it_in_the_fleet_and_in_the_details() {
     use prefrontal_base::fetch_plan::required::{Unserved, UnservedReason};
-    use prefrontal_core_store::user_notice::UserNoticeContent;
 
     let _persona =
         prefrontal_core_module::agent_configuration::test_support::use_configuration_fixture(true);
@@ -236,13 +235,6 @@ async fn a_fonso_held_for_a_module_shows_it_in_the_fleet_and_in_the_details() {
             .with_principal(callosum()),
         )
         .await;
-    let notice = UserNoticeContent {
-        severity: "attention".into(),
-        key: None,
-        title: "{name} waits for a module that you haven't allowed.".into(),
-        body: None,
-        attachments: None,
-    };
     let view = f.manager().fleet_view();
     let mut samples = Samples::new();
     for (fleet, details, reason, card) in [
@@ -269,7 +261,15 @@ async fn a_fonso_held_for_a_module_shows_it_in_the_fleet_and_in_the_details() {
                     .because(reason)
                     .with_card(card);
                 f.store()
-                    .hold_head_for_module(agent, &missing.detail(), &notice, AT)
+                    .hold_head_for_module(
+                        agent,
+                        &missing.detail(),
+                        prefrontal_core_store::user_notice::own::Thing::new(
+                            "key-guard",
+                            "key-guard",
+                        ),
+                        AT,
+                    )
                     .unwrap();
                 let mut expected =
                     json!({"state":"waiting","code":reason.as_str(),"text":missing.message()});

@@ -8,6 +8,10 @@ struct FailedRun {
     at: i64,
     code: String,
     message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    window: Option<TokenWindow>,
+    #[serde(default)]
+    notice_silent: bool,
 }
 
 /// The streak keeps its newest failures, as many as the replay window keeps
@@ -40,26 +44,19 @@ fn run_identity(binding: &RunnerHeadBinding, run: &str) -> rusqlite::Result<Stri
         .map_err(|_| rusqlite::Error::InvalidQuery)
 }
 
-/// The alert's text for a streak of `count` failures since `first`, the last
-/// of them `(code, message)`.
 fn streak_notice(
-    content: &UserNoticeContent,
-    name: &str,
+    fonso: Thing,
     count: i64,
     first: i64,
-    (code, message): (&str, &str),
+    reason: TurnFailure<'_>,
 ) -> UserNoticeContent {
-    let minutes = first.div_euclid(60_000).rem_euclid(24 * 60);
-    fill(
-        content,
-        &[
-            ("name", name),
-            ("count", &count.to_string()),
-            ("since", &format!("{:02}:{:02}", minutes / 60, minutes % 60)),
-            ("code", code),
-            ("message", &clip(message, 300)),
-        ],
-    )
+    FonsoTurnsFail {
+        fonso,
+        count: nonnegative(count),
+        since: nonnegative(first),
+        reason,
+    }
+    .content()
 }
 
 impl AlfonsoCoreStore {
@@ -83,10 +80,9 @@ impl AlfonsoCoreStore {
         &self,
         binding: &RunnerHeadBinding,
         run: &str,
-        failure: Option<(&str, &str)>,
+        failure: Option<TurnFailure<'_>>,
         now: i64,
-        content: &UserNoticeContent,
-        resolution: &str,
+        resolution: impl FnOnce(&str) -> String,
     ) -> Result<(), CoreStoreError> {
         self.with_conn(|conn| {
             let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
@@ -113,14 +109,22 @@ impl AlfonsoCoreStore {
             // prevents a replacement runner's reused run id from being suppressed.
             let excess = recent.len().saturating_sub(9);
             recent.drain(..excess);
-            if let Some((code, message)) = failure {
+            if let Some(failure) = failure {
                 count = count.saturating_add(1);
                 first = first.or(Some(now));
+                let (code, message, window, notice_silent) = match failure {
+                    TurnFailure::Program { code, message: "" } => (code, "unknown", None, true),
+                    TurnFailure::Program { code, message } => (code, message, None, false),
+                    TurnFailure::Interrupted { code, diagnostic } => (code, diagnostic, None, true),
+                    TurnFailure::ContextCeiling { window, diagnostic } => ("context_ceiling", diagnostic, window, false),
+                };
                 failed.push(FailedRun {
                     run: identity,
                     at: now,
                     code: code.to_owned(),
                     message: clip(message, 300),
+                    window,
+                    notice_silent,
                 });
                 let excess = failed.len().saturating_sub(FAILED_RUNS_KEPT);
                 failed.drain(..excess);
@@ -142,13 +146,14 @@ impl AlfonsoCoreStore {
             let name: String = tx.query_row("SELECT name FROM agent WHERE agent_id=?1", [&binding.agent_id], |row| row.get(0))?;
             if let Some(failure) = failure {
                 if count >= 3 {
-                    let content = streak_notice(content, &name, count, first.unwrap_or(now), failure);
+                    let content = streak_notice(Thing::new(&binding.agent_id, &name), count, first.unwrap_or(now), failure);
                     let previous = get_by_key_conn(&tx, "system", "system", &key)?;
                     if let Some(mut row) = previous.filter(|row| row.resolved_at.is_none()) {
                         // Refresh the same condition without reopening a dismissal
                         // or reserving another immediate push.
                         row.title = content.title;
                         row.body = content.body;
+                        row.words_json = content.words_json;
                         row.updated_at = now;
                         row.update_count += 1;
                         save_conn(&tx, &row)?;
@@ -164,7 +169,7 @@ impl AlfonsoCoreStore {
                     params![binding.agent_id, now],
                 )?;
                 super::head_delivery_refusals::account_recovered(&tx, &binding.agent_id, run, now)?;
-                resolve_system_notice(&tx, &key, &fill_text(resolution, &[("name", &name)]), now)?;
+                resolve_system_notice(&tx, &key, &resolution(&name), now)?;
             }
             tx.commit()?;
             Ok(())
@@ -183,10 +188,9 @@ impl AlfonsoCoreStore {
         binding: &RunnerHeadBinding,
         run: &str,
         now: i64,
-        content: &UserNoticeContent,
-        withdrawal: &str,
+        withdrawal: impl FnOnce(&str) -> String,
     ) -> Result<(), CoreStoreError> {
-        self.withdraw_runner_head_failure(binding, run, Some((now, content, withdrawal)))
+        self.withdraw_runner_head_failure(binding, run, Some((now, Box::new(withdrawal))))
     }
 
     /// Remove a catalog stop from the failure count without touching the
@@ -203,7 +207,7 @@ impl AlfonsoCoreStore {
         &self,
         binding: &RunnerHeadBinding,
         run: &str,
-        notice: Option<(i64, &UserNoticeContent, &str)>,
+        notice: Option<(i64, Box<dyn FnOnce(&str) -> String + '_>)>,
     ) -> Result<(), CoreStoreError> {
         self.with_conn(|conn| {
             let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
@@ -246,7 +250,7 @@ impl AlfonsoCoreStore {
                     serde_json::to_string(&failed).map_err(|_| rusqlite::Error::InvalidQuery)?
                 ],
             )?;
-            let Some((now, content, withdrawal)) = notice else {
+            let Some((now, withdrawal)) = notice else {
                 return tx.commit();
             };
             let key = SystemNoticePrefix::HeadTurnFailures.key(&binding.agent_id);
@@ -264,23 +268,37 @@ impl AlfonsoCoreStore {
                 // A streak that began before its failures were kept has no
                 // last error to show; its alert keeps the text it has.
                 if let Some(last) = failed.last() {
+                    let reason = match last.code.as_str() {
+                        "context_ceiling" => TurnFailure::ContextCeiling {
+                            window: last.window,
+                            diagnostic: &last.message,
+                        },
+                        code if last.notice_silent => TurnFailure::Interrupted {
+                            code,
+                            diagnostic: &last.message,
+                        },
+                        code => TurnFailure::Program {
+                            code,
+                            message: &last.message,
+                        },
+                    };
                     let content = streak_notice(
-                        content,
-                        &name,
+                        Thing::new(&binding.agent_id, &name),
                         count,
                         first.unwrap_or(last.at),
-                        (&last.code, &last.message),
+                        reason,
                     );
                     row.title = content.title;
                     row.body = content.body;
+                    row.words_json = content.words_json;
                     row.updated_at = now;
                     row.update_count += 1;
                     save_conn(&tx, &row)?;
                 }
             } else {
-                reconcile_conn(&tx, &key, Some(&binding.agent_id), false, content, now)?;
+                close_condition(&tx, &key, now)?;
                 if let Some(mut row) = get_by_key_conn(&tx, "system", "system", &key)? {
-                    row.resolution = Some(fill_text(withdrawal, &[("name", &name)]));
+                    row.resolution = Some(withdrawal(&name));
                     save_conn(&tx, &row)?;
                 }
             }

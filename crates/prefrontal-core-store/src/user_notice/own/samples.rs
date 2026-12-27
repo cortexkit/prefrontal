@@ -1,0 +1,272 @@
+//! Representative notice facts for the app and push fixtures.
+
+use super::*;
+
+pub const NOW: i64 = 1_798_365_600_000;
+pub const SINCE: u64 = NOW as u64 - 600_000;
+pub const NEXT: u64 = NOW as u64 + 600_000;
+
+pub fn fonso() -> Thing {
+    Thing::new("head-a", "Mara")
+}
+
+pub fn module() -> Thing {
+    Thing::new("key-guard", "Key Guard")
+}
+
+pub fn names() -> Names {
+    Names::new(["Mara", "Sable", "Wren"], 7)
+}
+
+pub fn wait(count: u64) -> RoomWait {
+    RoomWait {
+        count,
+        since: SINCE,
+        next: NEXT,
+        now: NOW,
+    }
+}
+
+pub fn limit(period: LimitPeriod, covers: LimitCovers) -> SpendLimitFacts {
+    SpendLimitFacts {
+        limit: Money {
+            nanos: 5_000_000_000,
+            currency: "USD",
+        },
+        used: Money {
+            nanos: 3_900_000_000,
+            currency: "USD",
+        },
+        resets: NEXT,
+        period,
+        covers,
+    }
+}
+
+pub fn notice_cases() -> Vec<(&'static str, UserNoticeContent)> {
+    let refusal = Some("The runner is shutting down.");
+    let stopped = ModuleGoneHow::Stopped;
+    let removed = ModuleGoneHow::Removed;
+    vec![
+        (
+            "chat-module-gone",
+            ChatModuleGone {
+                module: module(),
+                how: stopped,
+            }
+            .content(),
+        ),
+        (
+            "chat-module-gone-needed",
+            ChatModuleGoneNeeded {
+                module: module(),
+                how: removed,
+                fonsos: Some(names()),
+            }
+            .content(),
+        ),
+        (
+            "fonso-chat-not-started",
+            FonsoChatNotStarted {
+                fonso: fonso(),
+                outside: refusal,
+            }
+            .content(),
+        ),
+        (
+            "fonso-chat-refuses-messages",
+            FonsoChatRefusesMessages {
+                fonso: fonso(),
+                waiting: 2,
+                outside: refusal,
+            }
+            .content(),
+        ),
+        (
+            "fonso-files-stayed",
+            FonsoFilesStayed {
+                fonso: fonso(),
+                folder: "/workspace/example".into(),
+            }
+            .content(),
+        ),
+        (
+            "fonso-folder-not-approved",
+            FonsoFolderNotApproved {
+                fonso: fonso(),
+                waiting: 2,
+            }
+            .content(),
+        ),
+        (
+            "fonso-gets-no-messages",
+            FonsoGetsNoMessages {
+                fonso: fonso(),
+                waiting: 2,
+                outside: refusal,
+            }
+            .content(),
+        ),
+        (
+            "fonso-messages-on-hold",
+            FonsoMessagesOnHold {
+                fonso: fonso(),
+                waiting: 2,
+                outside: refusal,
+            }
+            .content(),
+        ),
+        (
+            "fonso-needs-sign-in",
+            FonsoNeedsSignIn {
+                fonso: fonso(),
+                provider: Thing::new("openai", "OpenAI"),
+            }
+            .content(),
+        ),
+        (
+            "fonso-needs-spending-check",
+            FonsoNeedsSpendingCheck(fonso()).content(),
+        ),
+        ("fonso-runs-again", FonsoRunsAgain(fonso()).content()),
+        (
+            "fonso-turns-fail",
+            FonsoTurnsFail {
+                fonso: fonso(),
+                count: 3,
+                since: SINCE,
+                reason: TurnFailure::Program {
+                    code: "fixture-error",
+                    message: "The provider did not answer.",
+                },
+            }
+            .content(),
+        ),
+        (
+            "fonso-waits-for-answer",
+            FonsoWaitsForAnswer {
+                fonso: fonso(),
+                waited: 60_000,
+                question: "Can I ship {this}?".into(),
+            }
+            .content(),
+        ),
+        (
+            "fonso-waits-for-module",
+            FonsoWaitsForModule {
+                fonso: fonso(),
+                module: module(),
+            }
+            .content(),
+        ),
+        (
+            "fonso-without-account",
+            FonsoWithoutAccount(fonso()).content(),
+        ),
+        (
+            "fonsos-reported-elsewhere",
+            FonsosReportedElsewhere.content(),
+        ),
+        (
+            "import-brought-nothing",
+            ImportBroughtNothing {
+                chats: 3,
+                projects_failed: 1,
+                retry: true,
+            }
+            .content(),
+        ),
+        ("import-finished", ImportFinished { chats: 3 }.content()),
+        (
+            "import-finished-in-part",
+            ImportFinishedInPart {
+                ready: 1,
+                chats: 3,
+                projects_failed: 0,
+                retry: false,
+            }
+            .content(),
+        ),
+        (
+            "import-projects-in-part",
+            ImportProjectsInPart {
+                ready: 1,
+                projects: 3,
+                retry: false,
+            }
+            .content(),
+        ),
+        (
+            "import-projects-missing",
+            ImportProjectsMissing {
+                chats: 1,
+                projects_failed: 1,
+                retry: true,
+            }
+            .content(),
+        ),
+        (
+            "move-unconfirmed",
+            MoveUnconfirmed {
+                fonso: fonso(),
+                to: None,
+            }
+            .content(),
+        ),
+        (
+            "program-takes-no-messages",
+            ProgramTakesNoMessages {
+                module: module(),
+                fonsos: Names::new(["Mara", "Sable"], 2),
+                stuck: 600_000,
+            }
+            .content(),
+        ),
+        (
+            "records-set-back",
+            RecordsSetBack {
+                from: SINCE,
+                to: NEXT,
+                now: NOW,
+                without_chat: Some(names()),
+            }
+            .content(),
+        ),
+        (
+            "spend-limit-too-little-left",
+            SpendLimitTooLittleLeft(limit(LimitPeriod::Day, LimitCovers::Everything)).content(),
+        ),
+        (
+            "spend-limit-used-up",
+            SpendLimitUsedUp(SpendLimitFacts {
+                used: Money {
+                    nanos: 5_000_000_000,
+                    currency: "USD",
+                },
+                ..limit(LimitPeriod::Month, LimitCovers::Fonso(Some("Mara".into())))
+            })
+            .content(),
+        ),
+        (
+            "work-stuck",
+            WorkStuck {
+                fonso: fonso(),
+                kind: WorkKind::Worker,
+                stuck: 60_000,
+            }
+            .content(),
+        ),
+        (
+            "work-waits-for-any-room",
+            WorkWaitsForAnyRoom(wait(1)).content(),
+        ),
+        (
+            "work-waits-for-room",
+            WorkWaitsForRoom {
+                model: Thing::new("example/model", "Example Model"),
+                wait: wait(2),
+            }
+            .content(),
+        ),
+    ]
+}

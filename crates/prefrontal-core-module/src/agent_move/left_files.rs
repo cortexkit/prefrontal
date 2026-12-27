@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use prefrontal_core_store::user_notice::own::Thing;
 use prefrontal_core_store::AlfonsoCoreStore;
 
 /// The Fonso's private folder on this computer, if any file is in it.
@@ -27,7 +28,7 @@ pub(super) fn tell(store: &AlfonsoCoreStore, agent: &str, cut: &str, now: i64) {
         Ok(Some(row)) => row.name,
         _ => "A Fonso".to_owned(),
     };
-    let told = store.send_left_files_notice(&name, &folder, cut, now);
+    let told = store.send_left_files_notice(Thing::new(agent, &name), &folder, cut, now);
     if let Err(error) = told {
         tracing::warn!(%error, %cut, "the person wasn't told about the files that a moved Fonso left here");
     }

@@ -47,7 +47,6 @@ const RESTART_REASONS: [&str; 8] = [
 ];
 
 /// The error a person sees once core stops prompting the head.
-const CUT_TURN_ERROR: &str = "a restart cut the turn off";
 
 pub(super) struct RestartCut {
     run: String,
@@ -189,11 +188,10 @@ impl RunnerHeadSubscription {
                     self.count_cut_turn(
                         &earlier.run_id,
                         &earlier.reason,
-                        CUT_TURN_ERROR,
                         earlier.due_at_ms - PROMPT_DELAY_MS,
                     )?;
                 }
-                self.count_cut_turn(&cut.run, cut.reason, CUT_TURN_ERROR, now)?;
+                self.count_cut_turn(&cut.run, cut.reason, now)?;
                 cuts.last_run = Some(cut.run);
                 return Ok(());
             }

@@ -2642,6 +2642,30 @@ fn notice_payload_budget_handles_multibyte_names_and_escapes() {
 }
 
 #[test]
+fn notice_words_fit_at_the_seal_limit_and_go_first_over_it() {
+    let budget = cortexkit_push_seal::MAX_PLAINTEXT_BYTES;
+    let mut at_limit = json!({"kind":"notice","noticeId":7,"title":"Mara can’t run.",
+        "body":"", "sender":{"kind":"system","name":"Alfonso","id":"system"},
+        "severity":"attention","machineId":MACHINE_ID,"eventAtMs":1,
+        "words":{"title":{"code":"fonso_without_account","values":{"fonso":{"id":"head-a","name":"Mara"}}},
+                 "body":{"code":"fonso_without_account_more"}}});
+    let padding = budget - at_limit.to_string().len();
+    at_limit["body"] = json!("x".repeat(padding));
+    assert_eq!(at_limit.to_string().len(), budget);
+    let mut fits = at_limit.clone();
+    fit_user_notice_plaintext(&mut fits);
+    assert_eq!(fits, at_limit);
+
+    let mut over = at_limit;
+    over["body"] = json!("x".repeat(padding + 1));
+    assert_eq!(over.to_string().len(), budget + 1);
+    let mut english = over.clone();
+    english.as_object_mut().unwrap().remove("words");
+    fit_user_notice_plaintext(&mut over);
+    assert_eq!(over, english);
+}
+
+#[test]
 fn notice_refusal_logging_has_its_own_hourly_window() {
     assert!(super::notice_issue_due("notice-test", 100));
     assert!(!super::notice_issue_due("notice-test", 3_600_099));

@@ -33,18 +33,18 @@ fn host_key(conn: &Connection, head: &str) -> rusqlite::Result<Option<String>> {
 
 /// What the user knows the host as. Keys name a runner module, a Pi session or
 /// an OpenCode provider; only the kind of host means anything to a reader.
-fn host_label(key: &str) -> String {
+fn host_thing(key: &str) -> Thing {
     if let Some(module) = key.strip_prefix("runner:") {
-        format!("the {module} runner")
+        Thing::new(module, &format!("the {module} runner"))
     } else if key.starts_with("host:pi-plugin:") {
-        "Pi".into()
+        Thing::new("pi-plugin", "Pi")
     } else {
-        "OpenCode".into()
+        Thing::new("opencode", "OpenCode")
     }
 }
 
 /// Names of the heads whose messages are stuck, at most five, then a count.
-fn stuck_agents(conn: &Connection, witnesses: &[InboxClaim]) -> rusqlite::Result<String> {
+fn stuck_agents(conn: &Connection, witnesses: &[InboxClaim]) -> rusqlite::Result<Names> {
     let mut names = Vec::new();
     for witness in witnesses {
         if let InboxTarget::Head(head) = &witness.target {
@@ -54,11 +54,8 @@ fn stuck_agents(conn: &Connection, witnesses: &[InboxClaim]) -> rusqlite::Result
             }
         }
     }
-    Ok(match names.len() {
-        0 => "its agents".into(),
-        1..=5 => names.join(", "),
-        n => format!("{} and {} more", names[..5].join(", "), n - 5),
-    })
+    let total = names.len();
+    Ok(Names::new(names.into_iter().take(5), total))
 }
 
 fn heads(conn: &Connection) -> rusqlite::Result<BTreeMap<String, Vec<String>>> {
@@ -173,7 +170,6 @@ impl AlfonsoCoreStore {
         &self,
         requests: &[InboxClaim],
         now: i64,
-        content: &UserNoticeContent,
     ) -> Result<Vec<i64>, CoreStoreError> {
         let changes = self.with_read(|conn| {
             let mut hosts = heads(conn)?;
@@ -229,22 +225,23 @@ impl AlfonsoCoreStore {
                     return Ok(None);
                 };
                 let (holds, landed, stuck) = condition(&tx, &host_heads, &witnesses, now)?;
-                let filled = fill(
-                    content,
-                    &[
-                        ("host", &host_label(&key)),
-                        ("agents", &stuck_agents(&tx, &stuck)?),
-                        ("minutes", &(OUTAGE_MS / 60_000).to_string()),
-                    ],
-                );
-                let content = &filled;
                 let row = get_by_key_conn(&tx, "system", "system", &key)?;
                 if row.is_some_and(|row| {
                     row.resolved_at.is_none() && landed.is_some_and(|at| at >= row.updated_at)
                 }) {
-                    reconcile_conn(&tx, &key, None, false, content, now)?;
+                    close_condition(&tx, &key, now)?;
                 }
-                let sent = reconcile_conn(&tx, &key, None, holds, content, now)?;
+                let sent = if holds {
+                    let notice = ProgramTakesNoMessages {
+                        module: host_thing(&key),
+                        fonsos: stuck_agents(&tx, &stuck)?,
+                        stuck: OUTAGE_MS as u64,
+                    };
+                    reconcile_conn(&tx, &key, None, true, &notice.content(), now)?
+                } else {
+                    close_condition(&tx, &key, now)?;
+                    None
+                };
                 if let Some(id) = sent {
                     // Display names are not stable identities and the body may
                     // omit some of them. Record the heads for this occurrence.

@@ -45,6 +45,7 @@ async fn send_urgent_notice(rig: &Rig) {
         subject_agent_id: None,
     };
     let content = UserNoticeContent {
+        words_json: None,
         title: "The build is red".into(),
         body: None,
         severity: "urgent".into(),

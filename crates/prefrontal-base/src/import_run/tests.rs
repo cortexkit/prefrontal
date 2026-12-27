@@ -562,7 +562,7 @@ impl Fixture {
             .unwrap()
             .map(|notice| {
                 assert_eq!(notice.update_count, 1);
-                notice.title
+                format!("{} {}", notice.title, notice.body.unwrap())
             })
     }
 }
@@ -733,7 +733,7 @@ async fn ordered_parallel_rows_wait_for_knowledge_and_head_avatar_with_writer_fr
     assert_eq!(avatar["version"], 2);
     assert_eq!(
         fixture.notice(1).unwrap(),
-        "Import finished. All 5 chats are here. A long chat can take a few minutes to show all its messages."
+        "All 5 chats are here. A long chat can take a few minutes to show all its messages."
     );
     assert!(fixture.notice(2).is_none());
 }
@@ -1077,7 +1077,7 @@ async fn owner_unavailable_at_fifteen_minutes_keeps_listing_and_install_attempt_
     );
     assert_eq!(
         fixture.notice(1).unwrap(),
-        "Import stopped. The chat couldn't be brought over. Open the import to see why, and to try again."
+        "The chat couldn’t be brought over. See in the import what stopped it, and try again."
     );
     let now = fixture.clock.now_ms();
     let pending = retry_row(&fixture.store, RUN, "head0", None, None, now)
@@ -1604,7 +1604,7 @@ async fn magic_context_stop_is_final_and_keeps_owner_detail_separate_from_create
         .contains("retire that Fonso, then start a new import"));
     assert_eq!(
         fixture.notice(1).unwrap(),
-        "Import stopped. The chat couldn't be brought over. Open the import to see why."
+        "The chat couldn’t be brought over. See in the import what stopped it."
     );
     assert_eq!(
         retry_row(
@@ -1654,7 +1654,7 @@ async fn end_notice_counts_a_refused_project_row_as_a_chat() {
     );
     assert_eq!(
         fixture.notice(1).unwrap(),
-        "Import stopped. The chat couldn't be brought over. Open the import to see why."
+        "The chat couldn’t be brought over. See in the import what stopped it."
     );
 }
 
@@ -1680,7 +1680,7 @@ async fn a_retried_import_leaves_its_first_end_notice_open() {
     assert_eq!(fixture.run().state, ImportRunState::Stopped);
     assert_eq!(
         fixture.notice(1).unwrap(),
-        "Import stopped. The chat couldn't be brought over. Open the import to see why, and to try again."
+        "The chat couldn’t be brought over. See in the import what stopped it, and try again."
     );
 
     recovered.store(true, Ordering::SeqCst);
@@ -1698,7 +1698,7 @@ async fn a_retried_import_leaves_its_first_end_notice_open() {
     assert_eq!(fixture.run().state, ImportRunState::Done);
     assert_eq!(
         fixture.notice(2).unwrap(),
-        "Import finished. The chat is here. A long chat can take a few minutes to show all its messages."
+        "The chat is here. A long chat can take a few minutes to show all its messages."
     );
     let first = fixture
         .store
