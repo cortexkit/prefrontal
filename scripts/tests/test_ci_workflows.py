@@ -721,7 +721,7 @@ esac
         names = [re.search(r"name: (.+)", step)[1] if "name: " in step else "" for step in release_steps]
         make, remove, place, check, verify = map(names.index, (
             "Make the macOS app", "Remove signing credentials", "Put the macOS ZIP and its checksum with the release files",
-            "Check the finished macOS ZIP", "Verify the packaged binary and checksum the final ZIP"))
+            "Check the finished macOS ZIP", "Verify the packaged binary and cause list, then checksum the final ZIP"))
         self.assertEqual([make, remove, place, check, verify], sorted([make, remove, place, check, verify]))
         used = [i for i, step in enumerate(release_steps) if "/macos-module-app@" in step]
         self.assertEqual(used, [make, check])
