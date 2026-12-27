@@ -13,7 +13,7 @@ use prefrontal_process::ProcessMemory;
 use serde_json::{json, Value};
 use subc_protocol::manifest::{ManagementOperation, ManagementOperationKind};
 
-use super::{BrocaStatusObservation, CachedModelFact, ManagerRuntime, PoolAuditState};
+use super::{BrocaStatusObservation, CachedModelFact, ManagerRuntime};
 use crate::attachments::PinnedHarnessSession;
 use crate::op_error::ManagerOpError;
 
@@ -29,7 +29,6 @@ pub fn refused() -> ManagerOpError {
 
 held_bytes!(BrocaStatusObservation { task_id, snapshot });
 held_bytes!(CachedModelFact { fact });
-held_bytes!(none: PoolAuditState);
 
 /// The projections are shared with their readers, so each one's own lock is
 /// tried only after the map is free again.

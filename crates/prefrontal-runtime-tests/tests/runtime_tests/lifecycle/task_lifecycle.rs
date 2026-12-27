@@ -63,14 +63,10 @@ use crate::manager_runtime::{
     PROVIDER_UNREADABLE_DEADLINE_MS, SETTLED_INTENT_RETENTION_MS,
 };
 use crate::manager_runtime::{
-    disk_truth_task_lookup, join_watched_worktree_removals_for_test,
-    llm_oneshot_error_from_consumer, llm_oneshot_status_outcome,
-    purge_terminal_worktree_caches_for_task, run_declaration_block, task_annotation_for_reclaim,
-    terminal_cache_sweep_due, terminal_worktree_cache_purge_due_in_store,
-    uncarried_files_retain_checkout, watch_worktree_removals_for_test, worker_nudge_payload,
-    worktree_cleanup_completed, worktree_cleanup_started, worktree_reclaim_due,
-    AssistantCheckpoint, HarnessIngressSource, LIVENESS_TRANSCRIPT_TEST_GATES,
-    SESSION_ERROR_CONTINUATION_PROMPT,
+    llm_oneshot_error_from_consumer, llm_oneshot_status_outcome, run_declaration_block,
+    uncarried_files_retain_checkout, worker_nudge_payload, worktree_cleanup_completed,
+    worktree_cleanup_started, AssistantCheckpoint, HarnessIngressSource,
+    LIVENESS_TRANSCRIPT_TEST_GATES, SESSION_ERROR_CONTINUATION_PROMPT,
 };
 use crate::module_config::SUBSTRATE_SCOPE_ORIGIN_PARAM;
 use crate::op_error::ManagerOpError;
@@ -104,6 +100,16 @@ use crate::work_run_state::{
 use crate::worktree::task_checkout::parse_worktree;
 use crate::worktree::TaskWorktree;
 use crate::{subscription_hub, work_view_render};
+use prefrontal_base::checkouts::caches::{
+    purge_terminal_worktree_caches_for_task, terminal_cache_sweep_due,
+    terminal_worktree_cache_purge_due_in_store,
+};
+use prefrontal_base::checkouts::reclaim::{
+    disk_truth_task_lookup, task_annotation_for_reclaim, worktree_reclaim_due,
+};
+use prefrontal_base::checkouts::remove::{
+    join_watched_worktree_removals_for_test, watch_worktree_removals_for_test,
+};
 use prefrontal_campaign::campaign::scaffolding::terminal_provider_error_code;
 use prefrontal_campaign::consult::runtime::consult_terminal_label;
 use prefrontal_campaign::gather_evidence::runtime::aft_tool_catalog_from_modules;

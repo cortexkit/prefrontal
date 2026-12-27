@@ -9,34 +9,11 @@ use crate::manager_runtime::work_prompt_items::resolve_model_key;
 use crate::manager_runtime::work_recovery_items::BROCA_QUOTA_EXHAUSTED_KEY;
 use crate::manager_runtime::work_settlement_items::run_scoped_finalization_ids;
 use crate::manager_runtime::{
-    disk_truth_pool_lookup, disk_truth_task_lookup, enumerate_reclaim_sweep,
     finalize_validate_worktree, git_free_reclaim_candidate, interrupted_attempt_carried,
-    join_watched_worktree_removals_for_test, last_worktree_refusal_log_reason, log_reclaim_stop,
-    log_reclaim_sweep_diagnostics, persist_worktree_cleanup_intent,
-    persist_worktree_cleanup_result, plan_task_worktree_on_blocking_pool,
-    pool_recovery_can_forward_adopt, pool_slot_matches_task, prepend_to_first_text,
-    preservation_retry_backoff_ms, purge_terminal_worktree_caches_for_task,
-    reclaim_validate_worktree, remove_idle_build_output_read_only, route_outcome_for_terminal,
-    run_bounded_worktree_removal, run_terminal_cache_pass,
-    should_log_changeable_worktree_reclaim_refusal, task_annotation_for_reclaim,
-    terminal_worktree_cache_purge_due, terminal_worktree_cache_purge_due_in_store,
-    watch_worktree_removals_for_test, worktree_cleanup_completed, worktree_cleanup_started,
-    worktree_cleanup_value, worktree_context_block, worktree_preservation_retry_due,
-    worktree_reclaim_due, worktree_removal_permits, worktree_resume_retention_active,
-    ChangeableRefusalLog, FinalizeVerdict, ForcedReclaimWipCommitFailure, PoolPathSnapshot,
-    ReclaimVerdict, WorktreeMaterializeError, WorktreePreparation, WorktreePreservationFailureRow,
-    BLOCK_TERMINAL_ABORT_INTENT, CHANGEABLE_REFUSAL_RELOG_AFTER_MS, FAIL_AFTER_TASK_TIP_RECORD,
-    PARKED_BUILD_OUTPUT_GRACE_MS, PLAN_WORKTREE_THREAD_RECORDER,
-    PRESERVATION_FAILURE_SURFACE_RETRIES, PRESERVATION_FAILURE_TERMINAL_RETRIES,
-    RECLAIM_BRANCH_READY_ERROR_IDENTITY_BREAK, RECLAIM_BRANCH_READY_IDENTITY_REFUSALS,
-    RECLAIM_POST_CACHE_PURGE_EDIT, RECLAIM_POST_WITNESS_TRANSIENT_ENTRY,
-    RECLAIM_WIP_COMMIT_FAILURE, TERMINAL_CACHE_IDLE_MS, TERMINAL_CACHE_PASS_HOOKS,
-    WORKTREE_ADMISSION_LOGS, WORKTREE_BUSY_RETRY_WINDOW_MS, WORKTREE_CAS_INTERFERENCE,
-    WORKTREE_MARKER_PRUNE_CHUNK, WORKTREE_MARKER_PRUNE_INTERVAL_MS,
-    WORKTREE_POOL_AUDIT_INTERVAL_MS, WORKTREE_POOL_FILL_ZOMBIE_AGE_MS,
-    WORKTREE_RECLAIM_DEFERRED_LOGS, WORKTREE_RECLAIM_INTERVAL_MS, WORKTREE_RECLAIM_SETTLEMENT_LOGS,
-    WORKTREE_RECLAIM_STOP_LOGS, WORKTREE_REMOVAL_CONCURRENCY, WORKTREE_REMOVED_CHECKOUT_FILES_LOGS,
-    WORKTREE_SKIPPED_UNTRACKED,
+    plan_task_worktree_on_blocking_pool, reclaim_validate_worktree, route_outcome_for_terminal,
+    worktree_cleanup_completed, worktree_cleanup_started, worktree_cleanup_value, FinalizeVerdict,
+    ReclaimVerdict, WorktreeMaterializeError, WorktreePreparation, BLOCK_TERMINAL_ABORT_INTENT,
+    PLAN_WORKTREE_THREAD_RECORDER,
 };
 use crate::manager_runtime::{HealthStoreSnapshot, ManagerRuntime, RecoveryIterationTelemetry};
 use crate::runtime_tests::consult_worktree::consult::create_runtime_consult;
@@ -56,6 +33,45 @@ pub(crate) use crate::test_runtime::worktrees::{
 };
 use crate::worktree::task_checkout::parse_worktree;
 use crate::worktree_runtime::timing as worktree_timing;
+use prefrontal_base::checkouts::caches::{
+    purge_terminal_worktree_caches_for_task, remove_idle_build_output_read_only,
+    run_terminal_cache_pass, terminal_worktree_cache_purge_due,
+    terminal_worktree_cache_purge_due_in_store, PARKED_BUILD_OUTPUT_GRACE_MS,
+    TERMINAL_CACHE_IDLE_MS, TERMINAL_CACHE_PASS_HOOKS,
+};
+use prefrontal_base::checkouts::log::{
+    last_worktree_refusal_log_reason, log_reclaim_stop, log_reclaim_sweep_diagnostics,
+    should_log_changeable_worktree_reclaim_refusal, ChangeableRefusalLog,
+    CHANGEABLE_REFUSAL_RELOG_AFTER_MS, WORKTREE_ADMISSION_LOGS, WORKTREE_RECLAIM_DEFERRED_LOGS,
+    WORKTREE_RECLAIM_SETTLEMENT_LOGS, WORKTREE_RECLAIM_STOP_LOGS,
+    WORKTREE_REMOVED_CHECKOUT_FILES_LOGS,
+};
+use prefrontal_base::checkouts::make::{prepend_to_first_text, worktree_context_block};
+use prefrontal_base::checkouts::pool::{
+    disk_truth_pool_lookup, pool_recovery_can_forward_adopt, pool_slot_matches_task,
+    PoolPathSnapshot, WORKTREE_POOL_AUDIT_INTERVAL_MS, WORKTREE_POOL_FILL_ZOMBIE_AGE_MS,
+};
+use prefrontal_base::checkouts::preserve::{
+    preservation_retry_backoff_ms, worktree_preservation_retry_due, ForcedReclaimWipCommitFailure,
+    WorktreePreservationFailureRow, FAIL_AFTER_TASK_TIP_RECORD,
+    PRESERVATION_FAILURE_SURFACE_RETRIES, PRESERVATION_FAILURE_TERMINAL_RETRIES,
+    RECLAIM_WIP_COMMIT_FAILURE, WORKTREE_SKIPPED_UNTRACKED,
+};
+use prefrontal_base::checkouts::ready::{
+    RECLAIM_BRANCH_READY_ERROR_IDENTITY_BREAK, RECLAIM_BRANCH_READY_IDENTITY_REFUSALS,
+};
+use prefrontal_base::checkouts::reclaim::{
+    disk_truth_task_lookup, enumerate_reclaim_sweep, task_annotation_for_reclaim,
+    worktree_reclaim_due, worktree_resume_retention_active, RECLAIM_POST_CACHE_PURGE_EDIT,
+    RECLAIM_POST_WITNESS_TRANSIENT_ENTRY, WORKTREE_MARKER_PRUNE_CHUNK,
+    WORKTREE_MARKER_PRUNE_INTERVAL_MS, WORKTREE_RECLAIM_INTERVAL_MS,
+};
+use prefrontal_base::checkouts::remove::{
+    join_watched_worktree_removals_for_test, persist_worktree_cleanup_intent,
+    persist_worktree_cleanup_result, run_bounded_worktree_removal,
+    watch_worktree_removals_for_test, worktree_removal_permits, WORKTREE_BUSY_RETRY_WINDOW_MS,
+    WORKTREE_CAS_INTERFERENCE, WORKTREE_REMOVAL_CONCURRENCY,
+};
 use prefrontal_core::consult::store::ConsultStore;
 use prefrontal_core::consult::types::{ConsultCasOutcome, ConsultPhase};
 use prefrontal_core::effects::dispatch::DispatchOutcome;
@@ -12437,7 +12453,7 @@ async fn scheduled_terminal_cache_purge_ignores_revived_run() {
 
 #[tokio::test]
 async fn scheduled_terminal_cache_purge_leaves_archived_task_bodies_cold() {
-    use crate::manager_runtime::{TerminalCachePurgeStage, TERMINAL_CACHE_PURGE_HOOKS};
+    use prefrontal_base::checkouts::caches::{TerminalCachePurgeStage, TERMINAL_CACHE_PURGE_HOOKS};
     use prefrontal_core_store::payload_archive::blob_reads_on_this_thread;
 
     let rt = runtime();
@@ -12514,7 +12530,7 @@ async fn scheduled_terminal_cache_purge_leaves_archived_task_bodies_cold() {
 
 #[tokio::test]
 async fn scheduled_terminal_cache_purge_stops_when_its_claim_or_generation_is_lost() {
-    use crate::manager_runtime::{TerminalCachePurgeStage, TERMINAL_CACHE_PURGE_HOOKS};
+    use prefrontal_base::checkouts::caches::{TerminalCachePurgeStage, TERMINAL_CACHE_PURGE_HOOKS};
     use TerminalCachePurgeStage::{AfterClaim, BeforeClaim};
 
     for (task_id, change_at) in [
@@ -13315,8 +13331,8 @@ async fn completion_purge_retries_after_cwd_holder_exits() {
 
 #[tokio::test]
 async fn scheduled_terminal_cache_purge_joins_and_waits_for_recent_build_expiry() {
-    use crate::manager_runtime::{TerminalCachePurgeStage, TERMINAL_CACHE_PURGE_HOOKS};
     use crate::worktree_runtime::activity::activity_skip_signal_for_test;
+    use prefrontal_base::checkouts::caches::{TerminalCachePurgeStage, TERMINAL_CACHE_PURGE_HOOKS};
 
     let rt = runtime();
     let id = "bg_completion_join";
@@ -15607,7 +15623,7 @@ async fn declared_artifact_under_node_modules_cache_survives_the_idle_sweep() {
         .unwrap();
     rt.worktree_runtime_purge_terminal_candidate_caches(
         &mut [],
-        now + crate::manager_runtime::TERMINAL_CACHE_IDLE_MS,
+        now + prefrontal_base::checkouts::caches::TERMINAL_CACHE_IDLE_MS,
     )
     .await;
 
@@ -15785,8 +15801,8 @@ fn stale_store_installs(fixture: &LeftoverFixture) -> usize {
 #[cfg(unix)]
 #[tokio::test]
 async fn scheduled_purge_keeps_the_dependency_clone_source_until_the_idle_sweep() {
-    use crate::manager_runtime::TERMINAL_CACHE_IDLE_MS;
     use crate::worktree::{ExistingDependencies, NodeSourceTaskState};
+    use prefrontal_base::checkouts::caches::TERMINAL_CACHE_IDLE_MS;
 
     let rt = runtime();
     let id = "bg_scheduled_dependency_source";

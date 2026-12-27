@@ -33,12 +33,8 @@ pub use interruption::{interrupted_attempt_carried, record_interrupted_retry_pre
 #[doc(hidden)]
 pub use readiness::checkout_removed_detail;
 pub use readiness::{worktree_readiness_error, WorktreeReadinessMode, CHECKOUT_REMOVED};
+pub use runtime::worktree_runtime_methods;
 #[cfg(any(test, feature = "test-support"))]
 pub use runtime::{notify_worktree_op_release_for_test, worktree_op_release_signal_for_test};
-pub use runtime::{worktree_runtime_items, worktree_runtime_methods};
-mod reclaim_test_seam;
-pub use reclaim_test_seam::worktree_reclaim_test_seam_items;
-mod removal_test_seam;
-pub use removal_test_seam::worktree_removal_test_seam_items;
 
 pub mod service_items;

@@ -1,0 +1,898 @@
+//! Bounded cleanup of regenerable build output.
+
+use super::pool::worktree_path_held_by_live_pool_slot;
+use super::reclaim::{
+    task_is_terminal_for_worktree_reclaim, worktree_reclaim_due, worktree_resume_retention_active,
+};
+use super::remove::worktree_removal_permits;
+use crate::worktree::task_checkout::parse_worktree;
+use crate::worktree_runtime::service_items::{
+    finalized_git_free_husk, worktree_manual_recovery_required, WorktreeOpGuard,
+};
+use crate::worktree_runtime::{interrupted_attempt_carried, terminal_cache_task};
+use prefrontal_core::manager::store::{ManagerTaskStore, WorktreeCasOutcome};
+use prefrontal_core::manager::task_record::ManagerTaskRecord;
+use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
+use prefrontal_core_store::AlfonsoCoreStore;
+use serde_json::{json, Value};
+#[cfg(any(test, feature = "test-support"))]
+use std::collections::HashMap;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+#[cfg(any(test, feature = "test-support"))]
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// Resumable failures retain their checkout through recovery, but only keep build output briefly.
+pub const PARKED_BUILD_OUTPUT_GRACE_MS: i64 = 5 * 60_000;
+pub const TERMINAL_CACHE_IDLE_MS: i64 = 60 * 60_000;
+
+pub const TERMINAL_CACHE_SWEEP_CHUNK: usize = 32;
+/// Keep the entire pass, including process sampling, store reads and admission checks, off
+/// request workers. Share the removal slot with checkout and evidence cleanup; the runtime
+/// handle then drives checkout ownership lookups with the pass polled on a blocking thread.
+/// Move the slot into the closure so cancellation cannot release it while deletion still runs.
+pub async fn run_terminal_cache_pass<F, Fut, T>(
+    config: crate::worktree::WorktreesConfig,
+    run: F,
+) -> Option<T>
+where
+    F: FnOnce(TerminalCachePass) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = T> + Send,
+    T: Send + 'static,
+{
+    if !config.build_output_cleanup.enabled {
+        return None;
+    }
+    let slot = worktree_removal_permits().acquire_owned().await.ok()?;
+    let runtime = tokio::runtime::Handle::current();
+    let joined = tokio::task::spawn_blocking(
+        crate::worktree_runtime::janitor::project_io::wrap_blocking(move || {
+            runtime.block_on(async move {
+                let pass = TerminalCachePass::begin(&config, slot);
+                Some(run(pass).await)
+            })
+        }),
+    )
+    .await;
+    // A panic inside one pass must not take down the timer or reclaim loop that
+    // started it: log it by name and let the next pass try again.
+    match joined {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            eprintln!("[{PREFRONTAL_MODULE_ID}] ERROR: build-output cleanup pass failed: {error}");
+            None
+        }
+    }
+}
+
+/// One bounded cleanup pass. It holds the cleanup slot, visits at most
+/// `max_checkouts_per_pass` checkouts within `pass_budget_ms`, and shares one process sample
+/// across all of them. Callers stop when `exhausted` says so and resume from their cursor on the
+/// next pass.
+pub struct TerminalCachePass {
+    _slot: tokio::sync::OwnedSemaphorePermit,
+    started: Instant,
+    pub visited: usize,
+    pub max_checkouts: usize,
+    budget: Duration,
+    processes: Arc<crate::worktree_runtime::activity::ProcessSnapshot>,
+}
+
+impl TerminalCachePass {
+    /// Sample processes only after the caller has acquired the cleanup slot and moved off workers.
+    fn begin(
+        config: &crate::worktree::WorktreesConfig,
+        slot: tokio::sync::OwnedSemaphorePermit,
+    ) -> Self {
+        let limits = &config.build_output_cleanup;
+        #[cfg(any(test, feature = "test-support"))]
+        observe_terminal_cache_pass(config);
+        Self {
+            _slot: slot,
+            started: Instant::now(),
+            visited: 0,
+            max_checkouts: limits.max_checkouts_per_pass.max(1),
+            budget: Duration::from_millis(limits.pass_budget_ms),
+            processes: Arc::new(crate::worktree_runtime::activity::ProcessSnapshot::new()),
+        }
+    }
+
+    pub fn exhausted(&self) -> bool {
+        self.visited >= self.max_checkouts || self.started.elapsed() >= self.budget
+    }
+
+    /// Purge one checkout on the pass's blocking thread, counting it against this pass. The task must
+    /// still be in the run that `run_anchor` names and still terminal; otherwise nothing happens.
+    #[allow(clippy::too_many_arguments)]
+    pub fn purge(
+        &mut self,
+        guard: WorktreeOpGuard,
+        store: Arc<AlfonsoCoreStore>,
+        task_id: String,
+        run_anchor: i64,
+        mut candidate: Option<crate::disk_truth::DiskTruthCandidate>,
+        now: i64,
+        config: crate::worktree::WorktreesConfig,
+        mode: TerminalCachePurgeMode,
+    ) -> (
+        CachePurgeAttempt,
+        Option<crate::disk_truth::DiskTruthCandidate>,
+    ) {
+        self.visited += 1;
+        #[cfg(any(test, feature = "test-support"))]
+        observe_terminal_cache_pass(&config);
+        let _guard = guard;
+        // The task may have been restarted, and even finished again, after this pass chose
+        // it. Purge only while it is still in the run identified by `run_anchor` and that
+        // run is still terminal; otherwise a newer run's output would be deleted under the
+        // old run's eligibility.
+        let Some(task) =
+            terminal_cache_task(&store, &task_id, task_is_terminal_for_worktree_reclaim).filter(
+                |current| {
+                    current.started_at.unwrap_or(current.time_created) == run_anchor
+                        && task_is_terminal_for_worktree_reclaim(current)
+                },
+            )
+        else {
+            return (CachePurgeAttempt::default(), candidate);
+        };
+        let attempt = purge_terminal_worktree_cache_attempt(
+            store.as_ref(),
+            &task,
+            candidate.as_mut(),
+            now,
+            &config,
+            mode,
+            &self.processes,
+        );
+        #[cfg(any(test, feature = "test-support"))]
+        observe_terminal_cache_purge(&task_id, TerminalCachePurgeStage::Finished);
+        (attempt, candidate)
+    }
+}
+
+#[derive(Default)]
+pub struct CachePurgeAttempt {
+    pub bytes: u64,
+    #[cfg(any(test, feature = "test-support"))]
+    removed: usize,
+    pub retry: Option<crate::worktree_runtime::cache_timer::CachePurgeRetry>,
+}
+
+#[derive(Clone, Copy)]
+pub enum TerminalCachePurgeMode {
+    Scheduled,
+    IdleSweep,
+}
+
+pub fn terminal_cache_sweep_due(
+    task: &ManagerTaskRecord,
+    now: i64,
+    config: &crate::worktree::WorktreesConfig,
+) -> bool {
+    !worktree_manual_recovery_required(task)
+        && crate::internal_docs::reclaim_hold(task.worktree_json.as_deref()).is_none()
+        && config.inactive_timeout_ms > 0
+        && task_is_terminal_for_worktree_reclaim(task)
+        && now.saturating_sub(task.completed_at.unwrap_or(0).max(task.time_updated))
+            >= TERMINAL_CACHE_IDLE_MS
+}
+
+pub fn terminal_cache_windows(
+    store: &AlfonsoCoreStore,
+    task: &ManagerTaskRecord,
+    now: i64,
+    config: &crate::worktree::WorktreesConfig,
+) -> (i64, i64) {
+    let inactive = if task.public_state_token() != "interrupt"
+        && config.inactive_timeout_ms > 0
+        && worktree_resume_retention_active(store, task, now, config.review_grace_ms)
+    {
+        PARKED_BUILD_OUTPUT_GRACE_MS
+    } else {
+        config.inactive_timeout_ms
+    };
+    (inactive, config.review_grace_ms)
+}
+
+/// A completed current-run declaration no longer needs warm build output for review. Scheduled
+/// cleanup without a declaration keeps the existing review grace; the idle-output sweep is separate.
+pub fn terminal_worktree_cache_purge_due_in_store(
+    store: &AlfonsoCoreStore,
+    task: &ManagerTaskRecord,
+    now: i64,
+    config: &crate::worktree::WorktreesConfig,
+) -> bool {
+    if store
+        .is_task_paused(&task.background_task_id)
+        .unwrap_or(true)
+    {
+        return false;
+    }
+    if worktree_manual_recovery_required(task)
+        || crate::internal_docs::reclaim_hold(task.worktree_json.as_deref()).is_some()
+    {
+        return false;
+    }
+    if !task_is_terminal_for_worktree_reclaim(task) || config.inactive_timeout_ms <= 0 {
+        return false;
+    }
+    if task.task_state.as_deref() == Some("completed") {
+        let anchor = task.started_at.unwrap_or(task.time_created);
+        let Ok(results) = store.list_task_result_declarations(&task.background_task_id) else {
+            return false;
+        };
+        if results.iter().any(|result| {
+            result.snapshotted_at >= anchor
+                && result
+                    .result_text
+                    .as_deref()
+                    .and_then(crate::finalization_contract::declaration_value)
+                    .is_some()
+        }) {
+            return true;
+        }
+    }
+    terminal_worktree_cache_purge_due(store, task, now, config)
+}
+
+pub fn terminal_worktree_cache_purge_due(
+    store: &AlfonsoCoreStore,
+    task: &ManagerTaskRecord,
+    now: i64,
+    config: &crate::worktree::WorktreesConfig,
+) -> bool {
+    // Scheduled cleanup preserves the grace period for recovering an interrupted run. The
+    // separate idle-output sweep may delete cached build output sooner, but keeps the worktree.
+    if task.public_state_token() == "interrupt" {
+        return worktree_reclaim_due(
+            store,
+            task,
+            now,
+            config.inactive_timeout_ms,
+            config.review_grace_ms,
+        );
+    }
+    let (inactive, review) = terminal_cache_windows(store, task, now, config);
+    let window = if task.task_state.as_deref() == Some("completed") {
+        review
+    } else {
+        inactive
+    };
+    task_is_terminal_for_worktree_reclaim(task)
+        && inactive > 0
+        && (interrupted_attempt_carried(store, task)
+            || now.saturating_sub(task.completed_at.unwrap_or(0).max(task.time_updated)) >= window)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+/// Return the number of removed roots so tests do not mistake a zero free-space delta for a skip.
+pub fn purge_terminal_worktree_caches_for_task(
+    store: &AlfonsoCoreStore,
+    task_id: &str,
+    sweep_candidate: Option<&mut crate::disk_truth::DiskTruthCandidate>,
+    now: i64,
+    config: &crate::worktree::WorktreesConfig,
+) -> u64 {
+    let Some(task) = terminal_cache_task(store, task_id, task_is_terminal_for_worktree_reclaim)
+    else {
+        return 0;
+    };
+    purge_terminal_worktree_cache_attempt(
+        store,
+        &task,
+        sweep_candidate,
+        now,
+        config,
+        TerminalCachePurgeMode::Scheduled,
+        &crate::worktree_runtime::activity::ProcessSnapshot::new(),
+    )
+    .removed as u64
+}
+
+/// Delete one finished task's build output. `processes` is the calling pass's shared process
+/// sample. The checks here are cheap per checkout: one git process discovers the output, and
+/// no walk of its contents decides whether it is in use. A terminal task past its retention
+/// window is evidence enough when no process works in its checkout and the modification times
+/// of its Cargo target directories and their `debug` folders (a few `stat` calls, see
+/// `activity::RECENT_BUILD_MS`) show no write in the last 15 minutes.
+fn purge_terminal_worktree_cache_attempt(
+    store: &AlfonsoCoreStore,
+    task: &ManagerTaskRecord,
+    sweep_candidate: Option<&mut crate::disk_truth::DiskTruthCandidate>,
+    now: i64,
+    config: &crate::worktree::WorktreesConfig,
+    mode: TerminalCachePurgeMode,
+    processes: &crate::worktree_runtime::activity::ProcessSnapshot,
+) -> CachePurgeAttempt {
+    use crate::worktree_runtime::{activity, cache_scan, cache_timer::CachePurgeRetry};
+    let task_id = task.background_task_id.as_str();
+    let worktree = parse_worktree(task);
+    let task_path = worktree
+        .as_ref()
+        .map(|worktree| worktree.path.as_str())
+        .unwrap_or_default();
+    let skipped = |stage, reason, detail: &str| {
+        crate::worktree_runtime::cache_diagnostics::record(
+            task_id,
+            Path::new(task_path),
+            stage,
+            reason,
+            detail,
+        );
+        CachePurgeAttempt::default()
+    };
+    if store.is_task_paused(task_id).unwrap_or(true) {
+        return skipped(
+            "eligibility",
+            "owner_paused",
+            "the owner retains this worker's checkout and build output",
+        );
+    }
+    if let Some(candidate) = sweep_candidate.as_deref() {
+        if crate::disk_truth::revalidate_candidate(candidate).is_err() {
+            return skipped(
+                "candidate",
+                "candidate_changed",
+                "disk witness revalidation failed",
+            );
+        }
+    }
+    if worktree_manual_recovery_required(task) {
+        return skipped(
+            "eligibility",
+            "manual_recovery",
+            "manual recovery retains build output",
+        );
+    }
+    if crate::internal_docs::reclaim_hold(task.worktree_json.as_deref()).is_some() {
+        return skipped(
+            "eligibility",
+            "uncarried_files",
+            "uncarried files retain the checkout and its build output",
+        );
+    }
+    let include_dependencies = matches!(mode, TerminalCachePurgeMode::IdleSweep)
+        && terminal_cache_sweep_due(task, now, config);
+    if !include_dependencies
+        && !terminal_worktree_cache_purge_due_in_store(store, task, now, config)
+    {
+        return skipped(
+            "eligibility",
+            "not_due",
+            "task is not terminal or its retention window is open",
+        );
+    }
+    let Some(worktree) = worktree.as_ref() else {
+        return skipped("ownership", "worktree_unavailable", "no parseable worktree");
+    };
+    if finalized_git_free_husk(store, task, Path::new(&worktree.path)) {
+        return CachePurgeAttempt::default();
+    }
+    if let Some(candidate) = sweep_candidate.as_deref() {
+        if !crate::worktree_reclaim::task_pointer_matches_candidate(candidate, worktree)
+            .unwrap_or(false)
+        {
+            return skipped(
+                "ownership",
+                "pointer_mismatch",
+                "recorded path does not match disk candidate",
+            );
+        }
+    }
+    if worktree_path_held_by_live_pool_slot(store, worktree) {
+        return skipped(
+            "ownership",
+            "pool_hold",
+            "live pool slot or unavailable pool lookup",
+        );
+    }
+    // Scheduled completion cleanup has no enumerated candidate. Construct one from the configured
+    // containers, never from the task's pointer alone: a corrupt pointer must not delete a parent.
+    let owned_candidate = if sweep_candidate.is_none() {
+        let root = config
+            .root
+            .as_deref()
+            .filter(|root| *root != "auto")
+            .map(PathBuf::from)
+            .unwrap_or_else(crate::worktree::default_worktree_root);
+        crate::disk_truth::recorded_cache_candidate(
+            &root,
+            &config
+                .reclaim_nested_containers
+                .iter()
+                .map(PathBuf::from)
+                .collect::<Vec<_>>(),
+            task_id,
+            Path::new(&worktree.path),
+        )
+        .ok()
+    } else {
+        None
+    };
+    let Some(candidate) = sweep_candidate.as_deref().or(owned_candidate.as_ref()) else {
+        return skipped(
+            "ownership",
+            "outside_container",
+            "recorded checkout is not an owned cache candidate",
+        );
+    };
+    if crate::disk_truth::revalidate_candidate_identity(candidate).is_err() {
+        return skipped(
+            "identity",
+            "identity_changed",
+            "candidate identity revalidation failed",
+        );
+    }
+    // Taken before the scan, so anything written while git lists the checkout shows up as a
+    // changed fingerprint on the next pass.
+    let scan = cache_scan::Fingerprint::new(task, &worktree.path, include_dependencies);
+    if scan.was_clean(task_id) {
+        return skipped(
+            "selection",
+            "unchanged_since_clean_scan",
+            "an earlier scan found no build output and nothing has changed since",
+        );
+    }
+    if let Some(retry) =
+        activity::cache_activity_before_discovery(task_id, Path::new(task_path), now, processes)
+    {
+        return CachePurgeAttempt {
+            retry: Some(retry),
+            ..Default::default()
+        };
+    }
+    let Some(cache_directories) =
+        crate::worktree::terminal_worktree_cache_directories_for_task(worktree, task_id)
+    else {
+        // Git could not list the checkout; that is no evidence it is clean, so try again next pass.
+        return CachePurgeAttempt::default();
+    };
+    // The task can still be revived, so only output a revival gets back by itself is removed.
+    let mut cache_directories =
+        crate::worktree::revival_restored_build_output(&worktree.path, cache_directories);
+    if !include_dependencies {
+        // A finished checkout can seed a clone until its dependency trees age out.
+        cache_directories.retain(|(name, _)| !crate::worktree::is_dependency_cache(name));
+    }
+    let seedable = crate::worktree::rust_seed::enabled(&worktree.repo_root, config, store);
+    if cache_directories.is_empty() {
+        if !seedable {
+            crate::worktree::rust_seed::remove_disabled_seed(worktree);
+        }
+        scan.record_clean(task_id);
+        return skipped(
+            "selection",
+            "no_disposable_output",
+            "no ignored untracked local cache roots",
+        );
+    }
+    if let Some(retry) = activity::cache_activity_after_discovery(
+        task_id,
+        Path::new(task_path),
+        now,
+        &cache_directories,
+    ) {
+        return CachePurgeAttempt {
+            retry: Some(retry),
+            ..Default::default()
+        };
+    }
+    let cache_names = cache_directories
+        .iter()
+        .filter_map(|(name, _)| {
+            (!crate::worktree::is_dependency_cache(name)).then_some(name.as_str())
+        })
+        .collect::<HashSet<_>>();
+    let Ok(mut value) =
+        serde_json::from_str::<Value>(task.worktree_json.as_deref().unwrap_or("null"))
+    else {
+        return skipped(
+            "claim",
+            "invalid_metadata",
+            "cannot decode recorded worktree JSON",
+        );
+    };
+    // When claiming output for deletion, change only the hydration fields.
+    // Keep cleanup intent, preserved tips and unrelated metadata intact; the
+    // compare-and-swap still rejects a task version changed by another writer.
+    value["hydratedPaths"] = json!(worktree
+        .hydrated_paths
+        .iter()
+        .filter(|path| !cache_names.contains(path.as_str()))
+        .collect::<Vec<_>>());
+    let worktree_json = value.to_string();
+    let (inactive, review) = match mode {
+        TerminalCachePurgeMode::IdleSweep
+            if !terminal_worktree_cache_purge_due_in_store(store, task, now, config) =>
+        {
+            (TERMINAL_CACHE_IDLE_MS, TERMINAL_CACHE_IDLE_MS)
+        }
+        TerminalCachePurgeMode::Scheduled | TerminalCachePurgeMode::IdleSweep => {
+            let (inactive, review) = terminal_cache_windows(store, task, now, config);
+            let review = if task.task_state.as_deref() == Some("completed")
+                && terminal_worktree_cache_purge_due_in_store(store, task, now, config)
+            {
+                0
+            } else {
+                review
+            };
+            (inactive, review)
+        }
+    };
+    #[cfg(any(test, feature = "test-support"))]
+    observe_terminal_cache_purge(task_id, TerminalCachePurgeStage::BeforeClaim);
+    let claimed_version = match store.claim_terminal_worktree_cache_purge(
+        task_id,
+        &worktree_json,
+        task.worktree_version,
+        task.started_at,
+        inactive,
+        review,
+        interrupted_attempt_carried(store, task),
+        now,
+    ) {
+        Ok(WorktreeCasOutcome::Applied { new_version }) => new_version,
+        Ok(WorktreeCasOutcome::Lost { .. }) | Err(_) => {
+            return skipped(
+                "claim",
+                "claim_cas_lost",
+                "cache claim lost its version fence or store failed",
+            )
+        }
+    };
+    #[cfg(any(test, feature = "test-support"))]
+    observe_terminal_cache_purge(task_id, TerminalCachePurgeStage::AfterClaim);
+    if crate::disk_truth::revalidate_candidate_identity(candidate).is_err() {
+        return skipped(
+            "identity",
+            "identity_changed",
+            "identity changed after cache claim",
+        );
+    }
+    // The operation guard excludes prompt/retry readiness through the terminal-to-running claim.
+    // Recheck the generation as well, so an external lifecycle writer cannot use a stale claim.
+    if !store
+        .worktree_cache_claimed_task(task, claimed_version)
+        .ok()
+        .flatten()
+        .as_ref()
+        .is_some_and(task_is_terminal_for_worktree_reclaim)
+    {
+        return skipped(
+            "claim",
+            "generation_changed",
+            "task changed after cache claim",
+        );
+    }
+    // Declared completion artifacts inside the doomed directories are copied out first; a
+    // directory whose declared artifacts could not be copied is kept for a later pass.
+    let preservation = crate::artifact_preservation::preserve_for_task_before_removal(
+        store,
+        task_id,
+        &worktree.path,
+        &cache_directories,
+        now,
+    );
+    for name in &preservation.retain {
+        crate::worktree_runtime::cache_diagnostics::record(
+            task_id,
+            &Path::new(&worktree.path).join(name),
+            "artifacts",
+            "artifact_preservation_failed",
+            "declared artifact could not be copied out",
+        );
+    }
+    let cache_directories = cache_directories
+        .into_iter()
+        .filter(|(name, _)| !preservation.retain.contains(name))
+        .collect::<Vec<_>>();
+    let result = crate::worktree::purge_task_build_output(
+        worktree,
+        task_id,
+        task.completed_at.unwrap_or(task.time_updated),
+        &cache_directories,
+        seedable,
+    );
+    for (name, bytes) in &result.deletions {
+        eprintln!(
+            "[{PREFRONTAL_MODULE_ID}] INFO: idle worktree build output removed task_id={task_id} path={}/{name} bytes={bytes} ({} approximate free-space increase)",
+            worktree.path,
+            crate::worktree::human_bytes(*bytes)
+        );
+    }
+    for error in &result.errors {
+        crate::worktree_runtime::cache_diagnostics::record(
+            task_id,
+            Path::new(&worktree.path),
+            "deletion",
+            "deletion_failed",
+            error,
+        );
+        eprintln!(
+            "[{PREFRONTAL_MODULE_ID}] WARN: idle worktree build output removal failed for {task_id}: {error}"
+        );
+    }
+    if !result.deletions.is_empty() || !result.seed_notices.is_empty() {
+        record_build_output_removal(store, task_id, claimed_version, &result, now);
+        // Cache removal deletes immediate entries. Capture the new witness while the purge
+        // still holds the worktree operation guard, so removal does not mistake our own
+        // deletion for new worker activity. The re-witness keeps the original inode and
+        // containment fence, and any later edit still fails full revalidation.
+        if let Some(candidate) = sweep_candidate {
+            let _ = crate::disk_truth::rewitness_candidate(candidate);
+        }
+    }
+    CachePurgeAttempt {
+        bytes: result.bytes_reclaimed,
+        #[cfg(any(test, feature = "test-support"))]
+        removed: result.deletions.len(),
+        retry: result.retry.then_some(CachePurgeRetry::Backoff),
+    }
+}
+
+/// One task's result from `remove_idle_build_output_read_only`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IdleBuildOutputReport {
+    pub task_id: String,
+    pub worktree_path: String,
+    /// Each removed (or, in a dry run, removable) directory and its reclaimable bytes.
+    pub entries: Vec<(String, u64)>,
+    pub errors: Vec<String>,
+}
+
+/// Apply the idle-worktree build-output rule once from outside the core process, against a
+/// store opened read-only. The running core holds the store's single-writer lease, so this cannot
+/// make the purge claim or write the `work show` record; it uses the same selection (the
+/// terminal-task retention window, the regenerable-path list and its git checks) and the same
+/// deletion and byte accounting as the in-process pass, and prints the lines the core log would
+/// carry. Because the row cannot be written, the worktree record still lists the removed
+/// directories among the ones hydration copied in (`hydratedPaths`) and is not marked for
+/// re-hydration; a revived task simply rebuilds the removed output.
+/// Directories still owned by a pool row that is not consumed (a ready or filling slot) are never
+/// touched. Each task's row is read again immediately before deletion so a task revived since the
+/// listing is skipped.
+pub fn remove_idle_build_output_read_only(
+    store: &AlfonsoCoreStore,
+    config: &crate::worktree::WorktreesConfig,
+    now: i64,
+    dry_run: bool,
+) -> Result<Vec<IdleBuildOutputReport>, String> {
+    let tasks = store
+        .list_unfinalized_worktree_tasks()
+        .map_err(|error| format!("list worktree tasks: {error}"))?;
+    let mut reports = Vec::new();
+    for task in tasks {
+        if !terminal_worktree_cache_purge_due_in_store(store, &task, now, config) {
+            continue;
+        }
+        let Some(worktree) = parse_worktree(&task) else {
+            continue;
+        };
+        if worktree_path_held_by_live_pool_slot(store, &worktree)
+            || !Path::new(&worktree.path).is_dir()
+        {
+            continue;
+        }
+        let root = config
+            .root
+            .as_deref()
+            .filter(|root| *root != "auto")
+            .map(PathBuf::from)
+            .unwrap_or_else(crate::worktree::default_worktree_root);
+        let Ok(candidate) = crate::disk_truth::recorded_cache_candidate(
+            &root,
+            &config
+                .reclaim_nested_containers
+                .iter()
+                .map(PathBuf::from)
+                .collect::<Vec<_>>(),
+            &task.background_task_id,
+            Path::new(&worktree.path),
+        ) else {
+            continue;
+        };
+        // The task can still be revived, so only output a revival gets back by itself is removed.
+        let cache_directories = crate::worktree::revival_restored_build_output(
+            &worktree.path,
+            crate::worktree::terminal_worktree_cache_directories(&worktree),
+        );
+        if cache_directories.is_empty() {
+            continue;
+        }
+        if crate::worktree_runtime::activity::skip_if_in_use(Path::new(&worktree.path), now) {
+            continue;
+        }
+        let task_id = task.background_task_id.clone();
+        let mut report = IdleBuildOutputReport {
+            task_id: task_id.clone(),
+            worktree_path: worktree.path.clone(),
+            entries: Vec::new(),
+            errors: Vec::new(),
+        };
+        if dry_run {
+            for (name, path) in &cache_directories {
+                match crate::worktree::directory_reclaimable_bytes(path) {
+                    Ok(bytes) => report.entries.push((name.clone(), bytes)),
+                    Err(error) => report.errors.push(format!("{}: {error}", path.display())),
+                }
+            }
+            reports.push(report);
+            continue;
+        }
+        let still_due = store
+            .get_task(&task_id)
+            .ok()
+            .flatten()
+            .is_some_and(|fresh| {
+                fresh.worktree_version == task.worktree_version
+                    && fresh.started_at == task.started_at
+                    && terminal_worktree_cache_purge_due_in_store(store, &fresh, now, config)
+            });
+        if !still_due {
+            continue;
+        }
+        if crate::disk_truth::revalidate_candidate_identity(&candidate).is_err() {
+            continue;
+        }
+        let preservation = crate::artifact_preservation::preserve_for_task_before_removal(
+            store,
+            &task_id,
+            &worktree.path,
+            &cache_directories,
+            now,
+        );
+        let cache_directories = cache_directories
+            .into_iter()
+            .filter(|(name, _)| !preservation.retain.contains(name))
+            .collect::<Vec<_>>();
+        let seedable = crate::worktree::rust_seed::enabled(&worktree.repo_root, config, store);
+        let result = crate::worktree::purge_task_build_output(
+            &worktree,
+            &task_id,
+            task.completed_at.unwrap_or(task.time_updated),
+            &cache_directories,
+            seedable,
+        );
+        for (name, bytes) in &result.deletions {
+            println!(
+                "[{PREFRONTAL_MODULE_ID}] INFO: idle worktree build output removed task_id={task_id} path={}/{name} bytes={bytes} ({} approximate free-space increase)",
+                worktree.path,
+                crate::worktree::human_bytes(*bytes)
+            );
+        }
+        report.entries = result.deletions;
+        report.errors = result.errors;
+        reports.push(report);
+    }
+    Ok(reports)
+}
+
+/// Write what the idle-worktree pass removed onto the task's worktree record, so `work show`
+/// reports it. The write is guarded by the version the purge claim produced: when a revival or
+/// cleanup wrote the row in between, that newer state wins and only the log line remains.
+fn record_build_output_removal(
+    store: &AlfonsoCoreStore,
+    task_id: &str,
+    claimed_version: i64,
+    result: &crate::worktree::WorktreeCachePurgeResult,
+    now: i64,
+) {
+    let Ok(Some(task)) = store.worktree_cache_task(task_id) else {
+        return;
+    };
+    if task.worktree_version != claimed_version {
+        return;
+    }
+    let Some(mut worktree) = parse_worktree(&task) else {
+        return;
+    };
+    for notice in &result.seed_notices {
+        if !worktree.hydration_errors.contains(notice) {
+            worktree.hydration_errors.push(notice.clone());
+        }
+    }
+    if !result.deletions.is_empty() {
+        worktree.build_output_removed = Some(crate::worktree::BuildOutputRemoval {
+            removed_at: now,
+            bytes: result.bytes_reclaimed,
+            entries: result
+                .deletions
+                .iter()
+                .map(|(path, bytes)| crate::worktree::BuildOutputRemovalEntry {
+                    path: path.clone(),
+                    bytes: *bytes,
+                })
+                .collect(),
+        });
+    }
+    let Ok(mut value) =
+        serde_json::from_str::<Value>(task.worktree_json.as_deref().unwrap_or("null"))
+    else {
+        return;
+    };
+    value["hydrationErrors"] = json!(worktree.hydration_errors);
+    value["buildOutputRemoved"] = json!(worktree.build_output_removed);
+    let removed_dependencies = result
+        .deletions
+        .iter()
+        .filter_map(|(name, _)| crate::worktree::is_dependency_cache(name).then_some(name.as_str()))
+        .collect::<HashSet<_>>();
+    if !removed_dependencies.is_empty() {
+        worktree
+            .hydrated_paths
+            .retain(|path| !removed_dependencies.contains(path.as_str()));
+        value["hydratedPaths"] = json!(worktree.hydrated_paths);
+        value["hydrationPending"] = json!(true);
+    }
+    let worktree_json = value.to_string();
+    if !matches!(
+        store.set_worktree(task_id, &worktree_json, claimed_version, now),
+        Ok(WorktreeCasOutcome::Applied { .. })
+    ) {
+        crate::worktree_runtime::cache_diagnostics::record(
+            task_id,
+            Path::new(&worktree.path),
+            "record",
+            "result_cas_lost",
+            "could not persist cache removal result",
+        );
+        eprintln!(
+            "[{PREFRONTAL_MODULE_ID}] WARN: could not record the build output removed from {task_id}"
+        );
+    } else {
+        prefrontal_core::write_ledger::credit(
+            prefrontal_core::write_ledger::Domain::BuildOutputPurge,
+            task_id,
+            worktree_json.len() as u64,
+            0,
+        );
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+type TerminalCachePassHook = Arc<dyn Fn() + Send + Sync>;
+#[cfg(any(test, feature = "test-support"))]
+pub static TERMINAL_CACHE_PASS_HOOKS: std::sync::LazyLock<
+    Mutex<HashMap<String, TerminalCachePassHook>>,
+> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+#[cfg(any(test, feature = "test-support"))]
+fn observe_terminal_cache_pass(config: &crate::worktree::WorktreesConfig) {
+    let hook = config
+        .root
+        .as_ref()
+        .and_then(|root| TERMINAL_CACHE_PASS_HOOKS.lock().unwrap().get(root).cloned());
+    if let Some(hook) = hook {
+        hook();
+    }
+}
+
+#[cfg(any(test, feature = "test-support"))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TerminalCachePurgeStage {
+    BeforeClaim,
+    AfterClaim,
+    Finished,
+}
+
+#[cfg(any(test, feature = "test-support"))]
+type TerminalCachePurgeHook = Arc<dyn Fn(TerminalCachePurgeStage) + Send + Sync>;
+#[cfg(any(test, feature = "test-support"))]
+pub static TERMINAL_CACHE_PURGE_HOOKS: std::sync::LazyLock<
+    Mutex<HashMap<String, TerminalCachePurgeHook>>,
+> = std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+#[cfg(any(test, feature = "test-support"))]
+fn observe_terminal_cache_purge(task_id: &str, stage: TerminalCachePurgeStage) {
+    let hook = TERMINAL_CACHE_PURGE_HOOKS
+        .lock()
+        .unwrap()
+        .get(task_id)
+        .cloned();
+    if let Some(hook) = hook {
+        hook(stage);
+    }
+}

@@ -16,6 +16,8 @@ pub async fn worktree_runtime_run_worktree_reclaim(&self, now: i64) -> WorktreeR
     }
 
     async fn worktree_runtime_prune_container_markers(&self, now: i64, config: crate::worktree::WorktreesConfig) {
+        use $crate::checkouts::reclaim::WORKTREE_MARKER_PRUNE_CHUNK;
+        use $crate::checkouts::remove::worktree_removal_permits;
         use $crate::worktree_runtime::janitor::project_io;
         let schedule = &self.artifact_prune_schedule;
         if !schedule.markers_due(now, WORKTREE_MARKER_PRUNE_INTERVAL_MS) {
@@ -39,6 +41,14 @@ pub async fn worktree_runtime_run_worktree_reclaim(&self, now: i64) -> WorktreeR
     }
 
     async fn worktree_runtime_reclaim_with_project_io(&self, now: i64) -> WorktreeReclaimTickTelemetry {
+        use $crate::checkouts::log::log_reclaim_sweep_diagnostics;
+        use $crate::checkouts::pool::{append_terminal_pool_reclaim_candidates, PoolPathSnapshot};
+        use $crate::checkouts::reclaim::{enumerate_reclaim_sweep, prefilter_disk_reclaim_candidate};
+        #[cfg(any(test, feature = "test-support"))]
+        use $crate::checkouts::reclaim::{
+            inject_post_cache_purge_edit, inject_post_witness_transient_entry,
+        };
+        use $crate::checkouts::remove::worktree_removal_permits;
         use $crate::worktree_runtime::janitor::{self, project_io};
         use std::sync::atomic::Ordering;
         worktree_timing::measure_async("worktree_reclaim_notices", self.worktree_runtime_send_reclaim_notices()).await;

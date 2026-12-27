@@ -1461,7 +1461,7 @@ fn remove_idle_build_output(store_path: &Path, dry_run: bool) -> Result<(), Modu
             )))
         }
     };
-    let reports = prefrontal_core_module::manager_runtime::remove_idle_build_output_read_only(
+    let reports = prefrontal_base::checkouts::caches::remove_idle_build_output_read_only(
         &store,
         &config,
         now_ms() as i64,

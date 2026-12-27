@@ -160,6 +160,7 @@ pub mod harness_move;
 pub mod head_tools;
 pub use prefrontal_ground::head_workspace;
 pub use prefrontal_ground::heap_future;
+pub mod health_snapshot;
 pub use prefrontal_ground::host_boot;
 pub use prefrontal_ground::host_name;
 pub use prefrontal_runners::history_part_release;
