@@ -1473,6 +1473,10 @@ fn render_page_delivery_line(entry: &Map<String, Value>, now_ms: i64) -> String 
             "error ({})",
             string(entry.get("errorClass")).unwrap_or("unknown")
         ),
+        "merged" if entry.get("launchBaseComparison").and_then(Value::as_bool) == Some(true) => {
+            let reference = string(entry.get("integrationRef")).unwrap_or("HEAD");
+            format!("merged into {reference} · ready to settle with merged_ref \"{reference}\"")
+        }
         "merged" if entry.get("readyToSettle").and_then(Value::as_bool) == Some(true) => {
             "merged · ready to settle".into()
         }

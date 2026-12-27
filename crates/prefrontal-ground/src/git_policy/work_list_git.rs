@@ -194,6 +194,10 @@ struct Key {
     tip: String,
     integration_ref: String,
     integration_tip: String,
+    /// Ref and tip of the launch's base branch when it is a local branch that still
+    /// exists; both empty otherwise, so an absent or deleted base adds no probe.
+    launch_base_ref: String,
+    launch_base_tip: String,
 }
 prefrontal_core::held_bytes!(Key {
     repo,
@@ -201,18 +205,103 @@ prefrontal_core::held_bytes!(Key {
     base,
     tip,
     integration_ref,
-    integration_tip
+    integration_tip,
+    launch_base_ref,
+    launch_base_tip
 });
+
+/// Delivery facts and which ref they were measured against, so callers can tell
+/// a merge into the launch's base branch from a merge into the checked-out branch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProbedDeliveryFacts {
+    pub facts: WorktreeDeliveryFacts,
+    pub against_launch_base: bool,
+}
+prefrontal_core::held_bytes!(ProbedDeliveryFacts { facts });
+
+/// Same branch-name rules as `git check-ref-format --branch`, checked without
+/// spawning Git. Commit ids, tags, and remote-tracking refs are not branch names here.
+fn valid_local_branch_name(short: &str) -> bool {
+    !short.is_empty()
+        && !valid_sha(short)
+        && !short.starts_with('-')
+        && !short.starts_with('/')
+        && !short.ends_with(['/', '.'])
+        && !short.contains("..")
+        && !short.contains("//")
+        && !short.contains("@{")
+        && !short.contains('\\')
+        && !short.chars().any(|c| c.is_control() || c.is_whitespace())
+        && short
+            .split('/')
+            .all(|part| !part.starts_with('.') && !part.ends_with(".lock"))
+}
+
+/// Resolve the launch's base to a local branch ref and its tip by reading ref files
+/// only. A commit id, tag, remote-tracking name, or deleted branch returns empty.
+fn local_launch_branch(refs: &Refs, launch_base: Option<&str>) -> (String, String) {
+    let empty = || (String::new(), String::new());
+    let Some(name) = launch_base.map(str::trim).filter(|name| !name.is_empty()) else {
+        return empty();
+    };
+    if name.starts_with("refs/") && !name.starts_with("refs/heads/") {
+        return empty();
+    }
+    let short = name.strip_prefix("refs/heads/").unwrap_or(name);
+    if !valid_local_branch_name(short) {
+        return empty();
+    }
+    let full = format!("refs/heads/{short}");
+    match refs.resolve(&full, 0) {
+        Some(tip) => (full, tip),
+        None => empty(),
+    }
+}
+
+fn is_unmerged(facts: &WorktreeDeliveryFacts) -> bool {
+    facts.has_task_commits && !facts.merged && facts.commits_ahead > 0
+}
+
+/// Compare with the checked-out branch first; only when that says unmerged, and the
+/// launch named a local base branch other than the checked-out one, compare with
+/// the base branch too. Both comparisons share the caller's delivery deadline.
+fn probe_at_key(worktree: &TaskWorktree, key: &Key) -> Option<ProbedDeliveryFacts> {
+    let first = worktree_delivery_facts_at_tips(
+        worktree,
+        &key.integration_ref,
+        &key.tip,
+        &key.integration_tip,
+    )?;
+    if !is_unmerged(&first)
+        || key.launch_base_ref.is_empty()
+        || key.launch_base_ref == key.integration_ref
+    {
+        return Some(ProbedDeliveryFacts {
+            facts: first,
+            against_launch_base: false,
+        });
+    }
+    let second = worktree_delivery_facts_at_tips(
+        worktree,
+        &key.launch_base_ref,
+        &key.tip,
+        &key.launch_base_tip,
+    )?;
+    Some(ProbedDeliveryFacts {
+        facts: second,
+        against_launch_base: true,
+    })
+}
 
 /// The facts of a branch hold for good once they are known, because the key names all
 /// commits that they were worked out from.
-static KNOWN: OnceLock<Mutex<HashMap<Key, WorktreeDeliveryFacts>>> = OnceLock::new();
+static KNOWN: OnceLock<Mutex<HashMap<Key, ProbedDeliveryFacts>>> = OnceLock::new();
 
-fn known() -> &'static Mutex<HashMap<Key, WorktreeDeliveryFacts>> {
+fn known() -> &'static Mutex<HashMap<Key, ProbedDeliveryFacts>> {
     prefrontal_core::held_memory::once("git.worktree_deliveries", &KNOWN)
 }
 
-fn keep(key: Key, facts: &WorktreeDeliveryFacts) {
+fn keep(key: Key, facts: &ProbedDeliveryFacts) {
     let mut known = known().lock().unwrap();
     // Bound process-lifetime memory even when many projects move their tips.
     if known.len() >= 4096 {
@@ -244,14 +333,8 @@ fn finish_later(worktree: &TaskWorktree, key: Key) {
         .spawn(|| {
             let mut next = UNFINISHED.lock().unwrap().front().cloned();
             while let Some((worktree, key)) = next {
-                let (facts, timed_out) = with_deadline(Instant::now() + BUDGET, || {
-                    worktree_delivery_facts_at_tips(
-                        &worktree,
-                        &key.integration_ref,
-                        &key.tip,
-                        &key.integration_tip,
-                    )
-                });
+                let (facts, timed_out) =
+                    with_deadline(Instant::now() + BUDGET, || probe_at_key(&worktree, &key));
                 if let (Some(facts), false) = (facts, timed_out) {
                     keep(key, &facts);
                 }
@@ -273,12 +356,14 @@ pub struct DeliveryProbe {
 impl DeliveryProbe {
     /// The branch's facts, `None` if it can't be read, or an error if the time ran out.
     /// In that case they are worked out afterwards, for the next listing.
+    /// `launch_base` is the base name recorded in the item's run defaults.
     pub fn facts(
         &self,
         worktree: &TaskWorktree,
         task: &str,
+        launch_base: Option<&str>,
         deadline: Instant,
-    ) -> Result<Option<WorktreeDeliveryFacts>, ()> {
+    ) -> Result<Option<ProbedDeliveryFacts>, ()> {
         // Share the packed-ref snapshot within a page without holding a lock
         // across filesystem reads for probes of other repositories.
         let repo_refs = self
@@ -320,6 +405,7 @@ impl DeliveryProbe {
             refs.resolve(&branch, 0)
         };
         let Some(tip) = tip else { return Ok(None) };
+        let (launch_base_ref, launch_base_tip) = local_launch_branch(refs, launch_base);
         let key = Key {
             repo: worktree.repo_root.clone(),
             branch: worktree.branch.clone(),
@@ -327,18 +413,13 @@ impl DeliveryProbe {
             tip,
             integration_ref,
             integration_tip,
+            launch_base_ref,
+            launch_base_tip,
         };
         if let Some(facts) = known().lock().unwrap().get(&key).cloned() {
             return Ok(Some(facts));
         }
-        let (facts, timed_out) = with_deadline(deadline, || {
-            worktree_delivery_facts_at_tips(
-                worktree,
-                &key.integration_ref,
-                &key.tip,
-                &key.integration_tip,
-            )
-        });
+        let (facts, timed_out) = with_deadline(deadline, || probe_at_key(worktree, &key));
         // Integration helpers traditionally return false on Git failure. A timed
         // out helper must not poison a stable-tip cache with an unmerged verdict.
         if timed_out {

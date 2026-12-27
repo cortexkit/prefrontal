@@ -12,7 +12,7 @@ use prefrontal_core_store::UnsettledWorkExecution;
 use serde_json::{json, Value};
 
 use super::state_token::is_unsuccessful_stored_state;
-use super::work_list_git::DeliveryProbe;
+use super::work_list_git::{DeliveryProbe, ProbedDeliveryFacts};
 use crate::worktree::{TaskWorktree, WorktreeDeliveryFacts};
 
 /// Inspect only the delivered entries already selected by the store. Git state
@@ -46,6 +46,7 @@ pub fn populate_page_delivery_facts(page: &mut Page) {
         let Some((entry, input)) = jobs.lock().unwrap().next() else {
             break;
         };
+        let launch_base = input.launch_base.clone();
         let worktree = TaskWorktree {
             repo_root: input.repo_root,
             path: input.path,
@@ -67,6 +68,7 @@ pub fn populate_page_delivery_facts(page: &mut Page) {
         let facts = probe.facts(
             &worktree,
             entry.execution_id.as_deref().unwrap_or(&worktree.branch),
+            launch_base.as_deref(),
             Instant::now() + Duration::from_secs(1),
         );
         apply_delivery_facts(entry, true, facts);
@@ -82,19 +84,16 @@ pub fn populate_page_delivery_facts(page: &mut Page) {
 fn apply_delivery_facts(
     entry: &mut Entry,
     had_git: bool,
-    facts: Result<Option<WorktreeDeliveryFacts>, ()>,
+    facts: Result<Option<ProbedDeliveryFacts>, ()>,
 ) {
     let timed_out = facts.is_err();
-    let facts = facts.ok().flatten();
+    let probed = facts.ok().flatten();
+    let facts = probed.as_ref().map(|probed| &probed.facts);
     let delivery = if facts
-        .as_ref()
         .is_some_and(|facts| facts.has_task_commits && !facts.merged && facts.commits_ahead > 0)
     {
         "unmerged"
-    } else if facts
-        .as_ref()
-        .is_some_and(|facts| facts.has_task_commits && facts.merged)
-    {
+    } else if facts.is_some_and(|facts| facts.has_task_commits && facts.merged) {
         "merged"
     } else if facts.is_some() || (!entry.has_result && !had_git) {
         "none"
@@ -108,11 +107,12 @@ fn apply_delivery_facts(
         delivery,
     ));
     entry.ready_to_settle = delivery == "merged";
-    entry.branch = facts.as_ref().map(|facts| line_excerpt(&facts.branch, 128));
-    entry.integration_ref = facts
+    entry.launch_base_comparison = probed
         .as_ref()
-        .map(|facts| line_excerpt(&facts.integration_ref, 128));
-    entry.commits_ahead = facts.as_ref().map(|facts| facts.commits_ahead);
+        .is_some_and(|probed| probed.against_launch_base);
+    entry.branch = facts.map(|facts| line_excerpt(&facts.branch, 128));
+    entry.integration_ref = facts.map(|facts| line_excerpt(&facts.integration_ref, 128));
+    entry.commits_ahead = facts.map(|facts| facts.commits_ahead);
     entry.delivery_detail = (delivery == "unknown").then(|| {
         if timed_out {
             "the branch check takes longer and goes on in the background; list again in a minute, or read the delivery with work show"
@@ -307,11 +307,12 @@ fn pick_waiting_page<T: WaitingExecution>(
                         // A spent budget still permits a cache hit, but not a cold probe.
                         let item_deadline = deadline.min(Instant::now() + Duration::from_secs(1));
                         probe
-                            .facts(&worktree, input.task, item_deadline)
+                            .facts(&worktree, input.task, None, item_deadline)
                             .unwrap_or_else(|()| {
                                 timed_out = true;
                                 None
                             })
+                            .map(|probed| probed.facts)
                     })
                     .clone()
             });
@@ -948,5 +949,504 @@ mod tests {
 
         assert_eq!(rows[0]["terminalAt"], 900);
         assert_eq!(rows[0]["ageMs"], 100);
+    }
+}
+
+#[cfg(test)]
+mod launch_base_tests {
+    use super::*;
+    use prefrontal_core_store::work_list::Query;
+    use prefrontal_core_store::{dev_descriptor, open_migrated_for_tests, AlfonsoCoreStore};
+    use prefrontal_test_support::ScratchDir;
+    use rusqlite::params;
+    use serde_json::{json, Value};
+    use std::path::Path;
+
+    struct ItemSpec<'a> {
+        item: &'a str,
+        branch: &'a str,
+        base_sha: &'a str,
+        base_name: Option<&'a str>,
+    }
+
+    fn git_with(bin: &str, repo: &Path, args: &[&str]) -> String {
+        let output = std::process::Command::new(bin)
+            .current_dir(repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "git {args:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    fn commit_file(bin: &str, repo: &Path, name: &str, contents: &str, message: &str) {
+        std::fs::write(repo.join(name), contents).unwrap();
+        git_with(bin, repo, &["add", name]);
+        git_with(bin, repo, &["commit", "-qm", message]);
+    }
+
+    fn store_for(root: &Path) -> AlfonsoCoreStore {
+        open_migrated_for_tests(&dev_descriptor(
+            "work-list-base-branch",
+            root.join("store.db").to_string_lossy(),
+        ))
+        .unwrap()
+    }
+
+    fn fill_store(store: &AlfonsoCoreStore, directory: &str, repo: &Path, specs: &[ItemSpec<'_>]) {
+        let dir_key = prefrontal_core::directory_key(directory).to_string();
+        store
+            .with_board_write_for_test(|conn| {
+                for (n, spec) in specs.iter().enumerate() {
+                    let task = format!("bg_{}", spec.item);
+                    let link = format!("wex_{n}");
+                    let worktree_json = json!({
+                        "path": repo.join("reclaimed").join(spec.branch).to_string_lossy(),
+                        "repoRoot": repo.to_string_lossy(),
+                        "branch": spec.branch,
+                        "baseSha": spec.base_sha,
+                    })
+                    .to_string();
+                    let run_defaults = spec
+                        .base_name
+                        .map(|base| json!({"base": base}).to_string());
+                    let created = 10 + n as i64;
+                    conn.execute(
+                        "INSERT INTO work_items (id,type,title,status,origin_directory,created_at,updated_at,run_defaults_json)
+                         VALUES (?1,'task',?1,'in_progress',?2,?3,?3,?4)",
+                        params![spec.item, &dir_key, created, &run_defaults],
+                    )?;
+                    conn.execute(
+                        "INSERT INTO manager_task (background_task_id,parent_session_id,session_id,parent_directory,
+                           task_state,status_snapshot,worktree_json,started_at,completed_at,time_created,time_updated)
+                         VALUES (?1,'owner',?1,?2,'completed','completed',?3,?4,?5,?4,?5)",
+                        params![task, &dir_key, worktree_json, created, created + 90],
+                    )?;
+                    conn.execute(
+                        "INSERT INTO work_item_executions (id,work_item_id,background_task_id,created_at,origin_directory)
+                         VALUES (?1,?2,?3,?4,?5)",
+                        params![link, spec.item, task, created, &dir_key],
+                    )?;
+                    conn.execute(
+                        "INSERT INTO manager_task_result (background_task_id,declaration_ordinal,result_text,snapshotted_at,source_session_id)
+                         VALUES (?1,1,?2,?3,'worker')",
+                        params![
+                            task,
+                            "<alfonso_background_result>{\"status\":\"completed\"}</alfonso_background_result>",
+                            created + 90
+                        ],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+
+    fn read_list(store: &AlfonsoCoreStore, directory: &str) -> (Vec<Value>, String) {
+        let mut page = store
+            .work_list_page(
+                Query {
+                    directory,
+                    session: None,
+                    campaign: None,
+                    waiting: false,
+                    blocked: None,
+                    updated_since: None,
+                },
+                None,
+            )
+            .unwrap();
+        assert!(page.continuation.is_none());
+        populate_page_delivery_facts(&mut page);
+        let mut value = serde_json::to_value(&page).unwrap();
+        value["schema_version"] = json!(2);
+        let entries = value["entries"].as_array().unwrap().clone();
+        let rendered = crate::work_view_render::dispatch(
+            crate::work_view_render::OP_RENDER_SCOPED_LIST,
+            &json!({"value": value, "now_ms": 1_000_000}),
+        )
+        .unwrap();
+        (
+            entries,
+            rendered["rendered_text"].as_str().unwrap().to_owned(),
+        )
+    }
+
+    fn detail_of(rendered: &str, item: &str) -> String {
+        let prefix = format!("settle {item} (");
+        let line = rendered
+            .lines()
+            .find(|line| line.starts_with(&prefix))
+            .unwrap_or_else(|| panic!("no list line for {item} in:\n{rendered}"));
+        let after = line.split_once(" · delivery: ").unwrap().1;
+        after.split_once(" · delivered").unwrap().0.to_owned()
+    }
+
+    #[test]
+    fn list_compares_against_local_launch_base_when_unmerged_on_checked_out() {
+        let scratch = ScratchDir::new("work-list-base-branch");
+        let root = scratch.path();
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git_with("git", &repo, &["init", "-q", "-b", "master"]);
+        git_with("git", &repo, &["config", "user.name", "Test"]);
+        git_with("git", &repo, &["config", "user.email", "test@example.test"]);
+        commit_file("git", &repo, "base.txt", "base\n", "base");
+
+        git_with("git", &repo, &["checkout", "-qb", "after-011"]);
+        commit_file("git", &repo, "release.txt", "release\n", "release commit");
+        let launch_b = git_with("git", &repo, &["rev-parse", "after-011"]);
+
+        git_with("git", &repo, &["checkout", "-qb", "w_merge", &launch_b]);
+        commit_file("git", &repo, "a_merge.txt", "a\n", "merge delivery");
+        git_with("git", &repo, &["checkout", "-q", "after-011"]);
+        git_with(
+            "git",
+            &repo,
+            &["merge", "-q", "--no-ff", "w_merge", "-m", "merge delivery"],
+        );
+        let launch_b2 = git_with("git", &repo, &["rev-parse", "after-011"]);
+
+        // Launched from after-011 after w_merge landed in it: its base commit is
+        // ahead of master, which the ahead count against master includes.
+        git_with("git", &repo, &["checkout", "-qb", "w_open", &launch_b2]);
+        commit_file("git", &repo, "o1.txt", "1\n", "open 1");
+        commit_file("git", &repo, "o2.txt", "2\n", "open 2");
+        commit_file("git", &repo, "o3.txt", "3\n", "open 3");
+
+        git_with("git", &repo, &["checkout", "-qb", "w_pick", &launch_b]);
+        commit_file("git", &repo, "b_pick.txt", "pick\n", "picked delivery");
+        let tip_pick = git_with("git", &repo, &["rev-parse", "HEAD"]);
+        git_with("git", &repo, &["checkout", "-q", "after-011"]);
+        git_with("git", &repo, &["cherry-pick", &tip_pick]);
+
+        git_with("git", &repo, &["checkout", "-qb", "w_master", &launch_b]);
+        commit_file("git", &repo, "wm.txt", "wm\n", "master delivery");
+        git_with("git", &repo, &["checkout", "-q", "master"]);
+        git_with(
+            "git",
+            &repo,
+            &[
+                "merge",
+                "-q",
+                "--no-ff",
+                "w_master",
+                "-m",
+                "merge master delivery",
+            ],
+        );
+
+        for branch in ["w_gone", "w_tag", "w_remote"] {
+            git_with("git", &repo, &["checkout", "-qb", branch, &launch_b]);
+            commit_file("git", &repo, &format!("{branch}.txt"), branch, branch);
+        }
+        git_with("git", &repo, &["checkout", "-qb", "w_sha", &launch_b]);
+        commit_file("git", &repo, "sha1.txt", "1\n", "sha 1");
+        commit_file("git", &repo, "sha2.txt", "2\n", "sha 2");
+
+        git_with("git", &repo, &["tag", "rel-tag", &launch_b]);
+        git_with(
+            "git",
+            &repo,
+            &["update-ref", "refs/remotes/origin/after-011", &launch_b],
+        );
+        git_with("git", &repo, &["branch", "gone-release", &launch_b]);
+        git_with("git", &repo, &["checkout", "-q", "master"]);
+        git_with("git", &repo, &["pack-refs", "--all", "--prune"]);
+        git_with("git", &repo, &["branch", "-D", "gone-release"]);
+
+        let store = store_for(root);
+        let dir = root.to_string_lossy().to_string();
+        let specs = [
+            ItemSpec {
+                item: "wi_merge",
+                branch: "w_merge",
+                base_sha: &launch_b,
+                base_name: Some("after-011"),
+            },
+            ItemSpec {
+                item: "wi_pick",
+                branch: "w_pick",
+                base_sha: &launch_b,
+                base_name: Some("after-011"),
+            },
+            ItemSpec {
+                item: "wi_open",
+                branch: "w_open",
+                base_sha: &launch_b2,
+                base_name: Some("after-011"),
+            },
+            ItemSpec {
+                item: "wi_master",
+                branch: "w_master",
+                base_sha: &launch_b,
+                base_name: Some("after-011"),
+            },
+            ItemSpec {
+                item: "wi_gone",
+                branch: "w_gone",
+                base_sha: &launch_b,
+                base_name: Some("gone-release"),
+            },
+            ItemSpec {
+                item: "wi_sha",
+                branch: "w_sha",
+                base_sha: &launch_b,
+                base_name: Some(launch_b.as_str()),
+            },
+            ItemSpec {
+                item: "wi_tag",
+                branch: "w_tag",
+                base_sha: &launch_b,
+                base_name: Some("rel-tag"),
+            },
+            ItemSpec {
+                item: "wi_remote",
+                branch: "w_remote",
+                base_sha: &launch_b,
+                base_name: Some("origin/after-011"),
+            },
+        ];
+        fill_store(&store, &dir, &repo, &specs);
+        let (entries, rendered) = read_list(&store, &dir);
+        assert_eq!(entries.len(), specs.len());
+
+        struct Expected {
+            item: &'static str,
+            delivery: &'static str,
+            ready_to_settle: bool,
+            integration_ref: &'static str,
+            commits_ahead: u64,
+            launch_base_comparison: bool,
+            detail: &'static str,
+        }
+        let expected = [
+            Expected {
+                item: "wi_merge",
+                delivery: "merged",
+                ready_to_settle: true,
+                integration_ref: "after-011",
+                commits_ahead: 0,
+                launch_base_comparison: true,
+                detail: "merged into after-011 · ready to settle with merged_ref \"after-011\"",
+            },
+            Expected {
+                item: "wi_pick",
+                delivery: "merged",
+                ready_to_settle: true,
+                integration_ref: "after-011",
+                commits_ahead: 1,
+                launch_base_comparison: true,
+                detail: "merged into after-011 · ready to settle with merged_ref \"after-011\"",
+            },
+            Expected {
+                item: "wi_open",
+                delivery: "unmerged",
+                ready_to_settle: false,
+                integration_ref: "after-011",
+                commits_ahead: 3,
+                launch_base_comparison: true,
+                detail: "unmerged (3 commits ahead of after-011)",
+            },
+            Expected {
+                item: "wi_master",
+                delivery: "merged",
+                ready_to_settle: true,
+                integration_ref: "master",
+                commits_ahead: 0,
+                launch_base_comparison: false,
+                detail: "merged · ready to settle",
+            },
+            Expected {
+                item: "wi_gone",
+                delivery: "unmerged",
+                ready_to_settle: false,
+                integration_ref: "master",
+                commits_ahead: 1,
+                launch_base_comparison: false,
+                detail: "unmerged (1 commits ahead of master)",
+            },
+            Expected {
+                item: "wi_sha",
+                delivery: "unmerged",
+                ready_to_settle: false,
+                integration_ref: "master",
+                commits_ahead: 2,
+                launch_base_comparison: false,
+                detail: "unmerged (2 commits ahead of master)",
+            },
+            Expected {
+                item: "wi_tag",
+                delivery: "unmerged",
+                ready_to_settle: false,
+                integration_ref: "master",
+                commits_ahead: 1,
+                launch_base_comparison: false,
+                detail: "unmerged (1 commits ahead of master)",
+            },
+            Expected {
+                item: "wi_remote",
+                delivery: "unmerged",
+                ready_to_settle: false,
+                integration_ref: "master",
+                commits_ahead: 1,
+                launch_base_comparison: false,
+                detail: "unmerged (1 commits ahead of master)",
+            },
+        ];
+        for want in expected {
+            let row = entries
+                .iter()
+                .find(|entry| entry["id"] == want.item)
+                .unwrap_or_else(|| panic!("missing row {}", want.item));
+            assert_eq!(row["status"], "delivered", "{}: {row}", want.item);
+            assert_eq!(row["delivery"], want.delivery, "{}", want.item);
+            assert_eq!(row["readyToSettle"], want.ready_to_settle, "{}", want.item);
+            assert_eq!(row["integrationRef"], want.integration_ref, "{}", want.item);
+            assert_eq!(row["commitsAhead"], want.commits_ahead, "{}", want.item);
+            assert_eq!(
+                row.get("launchBaseComparison")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+                want.launch_base_comparison,
+                "{}",
+                want.item
+            );
+            assert_eq!(
+                detail_of(&rendered, want.item),
+                want.detail,
+                "{}",
+                want.item
+            );
+        }
+
+        // Moving the launch base branch invalidates the cached base verdict.
+        git_with("git", &repo, &["checkout", "-q", "after-011"]);
+        git_with(
+            "git",
+            &repo,
+            &["merge", "-q", "--no-ff", "w_open", "-m", "merge open"],
+        );
+        git_with("git", &repo, &["checkout", "-q", "master"]);
+        let (after_move, rendered_move) = read_list(&store, &dir);
+        let open_row = after_move
+            .iter()
+            .find(|entry| entry["id"] == "wi_open")
+            .unwrap();
+        assert_eq!(open_row["delivery"], "merged");
+        assert_eq!(
+            detail_of(&rendered_move, "wi_open"),
+            "merged into after-011 · ready to settle with merged_ref \"after-011\""
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn slow_base_comparison_finishes_in_background_for_next_listing() {
+        const CHILD: &str = "LIST_BASE_BUDGET_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let scratch = ScratchDir::new("list-base-budget-log");
+            let script = b"#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$TMPDIR/git.log\"\nread -r slow_range < \"$TMPDIR/slow-range\"\ncase \"$*\" in\n  *\"rev-list --count $slow_range\"*) /bin/sleep 2 ;;\nesac\nexec /usr/bin/git \"$@\"\n";
+            let bin = prefrontal_test_support::stable_executable_dir(&[("git", script)]);
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let path =
+                std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path)))
+                    .unwrap();
+            let output = std::process::Command::new(
+                prefrontal_test_support::current_test_exe().unwrap(),
+            )
+            .args([
+                "--exact",
+                "task_lifecycle::work_list::launch_base_tests::slow_base_comparison_finishes_in_background_for_next_listing",
+                "--nocapture",
+            ])
+            .env("PATH", path)
+            .env("TMPDIR", scratch.path())
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+            assert!(
+                output.status.success(),
+                "{}\n{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+
+        let tmp = std::path::PathBuf::from(std::env::var_os("TMPDIR").unwrap());
+        let repo = tmp.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| git_with("/usr/bin/git", &repo, args);
+        git(&["init", "-q", "-b", "master"]);
+        git(&["config", "user.name", "Test"]);
+        git(&["config", "user.email", "test@example.test"]);
+        commit_file("/usr/bin/git", &repo, "base.txt", "base\n", "base");
+        git(&["checkout", "-qb", "after-011"]);
+        commit_file("/usr/bin/git", &repo, "release.txt", "release\n", "release");
+        let launch_b = git(&["rev-parse", "after-011"]);
+        git(&["checkout", "-qb", "w_slow", &launch_b]);
+        commit_file("/usr/bin/git", &repo, "slow.txt", "slow\n", "slow delivery");
+        let tip_slow = git(&["rev-parse", "HEAD"]);
+        git(&["checkout", "-q", "after-011"]);
+        git(&["merge", "-q", "--no-ff", "w_slow", "-m", "merge slow"]);
+        let base_tip_after_merge = git(&["rev-parse", "after-011"]);
+        git(&["checkout", "-q", "master"]);
+
+        // Only the ahead-of-base count is slow; the checked-out branch probe is fast.
+        std::fs::write(
+            tmp.join("slow-range"),
+            format!("{base_tip_after_merge}..{tip_slow}\n"),
+        )
+        .unwrap();
+
+        let store = store_for(&tmp);
+        let dir = tmp.to_string_lossy().to_string();
+        fill_store(
+            &store,
+            &dir,
+            &repo,
+            &[ItemSpec {
+                item: "wi_slow",
+                branch: "w_slow",
+                base_sha: &launch_b,
+                base_name: Some("after-011"),
+            }],
+        );
+        let log = tmp.join("git.log");
+        std::fs::write(&log, "").unwrap();
+
+        let (first, _) = read_list(&store, &dir);
+        assert_eq!(first[0]["delivery"], "unknown", "{first:?}");
+        assert!(first[0]["deliveryDetail"]
+            .as_str()
+            .unwrap()
+            .starts_with("the branch check takes longer"));
+
+        let mut finished = None;
+        for _ in 0..30 {
+            std::thread::sleep(Duration::from_millis(200));
+            let (rows, text) = read_list(&store, &dir);
+            if rows[0]["delivery"] == "merged" {
+                finished = Some(text);
+                break;
+            }
+        }
+        let rendered = finished.expect("background finish never cached the base comparison");
+        assert_eq!(
+            detail_of(&rendered, "wi_slow"),
+            "merged into after-011 · ready to settle with merged_ref \"after-011\""
+        );
+
+        // The next listing after the background finish reads the cache and spawns no Git.
+        let log_lines = || std::fs::read_to_string(&log).unwrap().lines().count();
+        let before = log_lines();
+        let (cached, _) = read_list(&store, &dir);
+        assert_eq!(cached[0]["delivery"], "merged", "{cached:?}");
+        assert_eq!(
+            log_lines(),
+            before,
+            "cached base comparison must spawn no Git"
+        );
     }
 }

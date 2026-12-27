@@ -1227,6 +1227,10 @@ pub struct Entry {
     pub commits_ahead: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub integration_ref: Option<String>,
+    /// True when Git delivery facts were compared with the launch's base branch
+    /// rather than the branch checked out in the main repository.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub launch_base_comparison: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1258,6 +1262,12 @@ pub struct GitInput {
     pub branch: String,
     pub base_sha: String,
     pub git_admin_id: Option<String>,
+    /// The base named at launch (`run_defaults.base`), before resolving to a commit.
+    pub launch_base: Option<String>,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 /// Bound one presentation field in UTF-8 bytes, keeping it on a single line.
@@ -1443,18 +1453,20 @@ impl AlfonsoCoreStore {
                 let base: Option<String> = row.get(17)?;
                 let aliases: String = row.get(19)?;
                 let git_admin_id = row.get(22)?;
+                let launch_base: Option<String> = row.get(23)?;
                 Ok(Entry { id:row.get(0)?, r#type:row.get(2)?,
                     execution_id:row.get(3)?, key:row.get(4)?, at:row.get(5)?, priority:row.get(6)?,
                     title:row.get::<_, Option<String>>(7)?.unwrap_or_default(), prompt_id:row.get(8)?, request_id:row.get(9)?, terminal_at:row.get(10)?,
                     delivery:(status=="delivered").then(|| "unknown".to_owned()), status,
                     kind:None,review_state:row.get(20)?,
-                    ready_to_settle:false,commits_ahead:None,integration_ref:None,branch:None,
+                    ready_to_settle:false,commits_ahead:None,integration_ref:None,
+                    launch_base_comparison:false,branch:None,
                     has_result:row.get(11)?,has_declaration:row.get(21)?,error_class:row.get(12)?,follow_up_failure:row.get(13)?,
                     unblocks:crate::sql_int::get(row, 18)?,unblocks_aliases:serde_json::from_str(&aliases).map_err(|error|
                         rusqlite::Error::FromSqlConversionFailure(19,rusqlite::types::Type::Text,Box::new(error)))?,
                     delivery_detail:None,
                     git:repo.zip(path).zip(branch).zip(base).map(|(((repo_root,path),branch),base_sha)|
-                        GitInput {repo_root,path,branch,base_sha,git_admin_id}),
+                        GitInput {repo_root,path,branch,base_sha,git_admin_id,launch_base}),
                 })
             })?.collect::<rusqlite::Result<Vec<_>>>()?;
             let remaining = count.saturating_sub(entries.len());
