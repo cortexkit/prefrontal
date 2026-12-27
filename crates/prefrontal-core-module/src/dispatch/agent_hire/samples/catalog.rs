@@ -82,7 +82,22 @@ fn v2_review(body: &Value, workspace: bool, scenario: Scenario) -> Value {
         result["subject"]["title"] = json!("Engineering lead");
     } else {
         result["agent_id"] = response("prepare")["agent_id"].clone();
-        result["picks"] = response("prepare")["picks"].clone();
+        if matches!(scenario, Scenario::WithChanges) {
+            result.as_object_mut().unwrap().remove("picks");
+            let packages = result["packages"].as_array_mut().unwrap();
+            for (name, kind, title) in [
+                (generation::REVIEW_SKILL, "skill", Some("Review skill")),
+                (generation::REVIEW_FLOW, "flow", Some("Review automation")),
+                (generation::MANDATORY_FLOW, "flow", None),
+            ] {
+                packages.push(
+                    json!({"name":name,"kind":kind,"version":"1.0.0","status":"added",
+                    "summary":"Fixture package","parents":[PACKAGE],"title":title}),
+                );
+            }
+        } else {
+            result["picks"] = response("prepare")["picks"].clone();
+        }
     }
     result
 }
@@ -108,6 +123,7 @@ enum Scenario {
     Already,
     AppReview,
     AppPicksReview,
+    WithChanges,
     DigestOnly,
     ReviewContentChanged,
     CreateRefused(&'static str),
@@ -121,6 +137,7 @@ struct CatalogRelay {
     committed: Mutex<Option<Value>>,
     read_at_create: Mutex<Option<prefrontal_core_store::catalog_reconcile::Selections>>,
     create_refusal: Mutex<Option<RoleShapeRefusal>>,
+    reviewed: Mutex<Option<Arc<generation::ReviewedCatalog>>>,
 }
 
 #[subc_client_rs::async_trait]
@@ -214,6 +231,17 @@ impl IdentityRelay for CatalogRelay {
                     return Ok(review);
                 }
                 let key = body["request_key"].as_str().unwrap();
+                if matches!(self.scenario, Scenario::WithChanges) {
+                    let catalog = self.reviewed.lock().unwrap().clone();
+                    if let Some(catalog) = catalog {
+                        catalog.check().await;
+                    }
+                    let mut review = v2_review(&body, false, self.scenario);
+                    if body.get("requested_by").is_none() {
+                        review.as_object_mut().unwrap().remove("requested_by");
+                    }
+                    return Ok(review);
+                }
                 assert!(key.starts_with("hire-proposal:") || key.starts_with("hire-ask:"));
                 assert_v2_placement(&body, workspace_review);
                 if key.ends_with(":resolve") {
@@ -291,16 +319,46 @@ impl IdentityRelay for CatalogRelay {
                         .unwrap()
                         .ends_with(":prepare"));
                     let refreshed = v2_review(prepare, workspace_review, self.scenario);
-                    expected["requested_by"] = prepare["requested_by"].clone();
+                    if let Some(requester) = prepare.get("requested_by") {
+                        expected["requested_by"] = requester.clone();
+                    } else {
+                        expected.as_object_mut().unwrap().remove("requested_by");
+                    }
                     expected["review_id"] = refreshed["review_id"].clone();
                     expected["review_digest"] = refreshed["review_digest"].clone();
-                    if !workspace_review {
+                    if !workspace_review && !matches!(self.scenario, Scenario::WithChanges) {
                         expected["selections"] = selections();
+                    } else if matches!(self.scenario, Scenario::WithChanges) {
+                        expected.as_object_mut().unwrap().remove("selections");
                     }
                 }
                 assert_eq!(body["install"], expected);
                 if let Scenario::CreateRefused(code) = self.scenario {
                     return Err(refusal(code));
+                }
+                let reviewed = self.reviewed.lock().unwrap().clone();
+                if let Some(catalog) = reviewed {
+                    let (version, configuration): (String, String) = self.relay.store
+                        .with_board_write_for_test(|conn| conn.query_row(
+                            "SELECT version, configuration_json FROM catalog_hire_unfinished WHERE agent_id=?1",
+                            [body["agent_id"].as_str().unwrap()],
+                            |row| Ok((row.get(0)?, row.get(1)?)),
+                        )).unwrap();
+                    assert_eq!(version, "1.0.0");
+                    assert_eq!(
+                        serde_json::from_str::<Value>(&configuration).unwrap()["changes"]
+                            .as_array()
+                            .unwrap()
+                            .len(),
+                        4
+                    );
+                    catalog.publish();
+                    catalog.consumer.read_install_target().await.unwrap();
+                    assert!(catalog
+                        .consumer
+                        .installed_packages()
+                        .persona(PACKAGE)
+                        .is_some());
                 }
                 let mut committed = self.committed.lock().unwrap();
                 if let Some(reply) = committed.as_ref() {
@@ -1478,6 +1536,7 @@ fn set_catalog_relay(f: &Fixture, scenario: Scenario) -> Arc<CatalogRelay> {
         committed: Default::default(),
         read_at_create: Default::default(),
         create_refusal: Default::default(),
+        reviewed: Default::default(),
     });
     f.manager().set_identity_relay(relay.clone());
     relay
@@ -1508,20 +1567,260 @@ fn selections() -> Value {
 }
 
 async fn install(f: &Fixture, relay: &CatalogRelay, ask: &str, head: &str) -> HireReply {
+    install_using(f, relay, ask, head, RunnerReply::Accept).await
+}
+
+async fn install_using(
+    f: &Fixture,
+    relay: &CatalogRelay,
+    ask: &str,
+    head: &str,
+    reply: RunnerReply,
+) -> HireReply {
     let checks = f.checks("catalog-hire");
     let authority = ApprovedHire::from_recorded_approval(f.store(), ask)
         .unwrap()
         .unwrap();
     run_approved(f.store(), relay, &checks, &authority, |request| {
-        sample_runner::finish(
-            f.manager(),
-            request,
-            &checks,
-            Some(head),
-            RunnerReply::Accept,
-        )
+        sample_runner::finish(f.manager(), request, &checks, Some(head), reply)
     })
     .await
+}
+
+fn review_configuration() -> Value {
+    use prefrontal_core_module::agent_configuration::test_support::MEDIA_CAPABILITY;
+    json!([
+        {"kind":"capability","id":MEDIA_CAPABILITY,"checked":false},
+        {"kind":"skill","id":generation::REVIEW_SKILL,"delivery":"pinned"},
+        {"kind":"flow","id":generation::REVIEW_FLOW,"checked":false},
+        {"kind":"flow","id":generation::MANDATORY_FLOW,"checked":true},
+    ])
+}
+
+fn attach_reviewed_catalog(f: &Fixture, relay: &CatalogRelay) -> Arc<generation::ReviewedCatalog> {
+    let catalog = Arc::new(generation::ReviewedCatalog::attach(f));
+    *relay.reviewed.lock().unwrap() = Some(catalog.clone());
+    catalog
+}
+
+pub(super) async fn capture_review_configuration(samples: &mut Samples) {
+    let (f, route, head, relay) = setup(Scenario::WithChanges).await;
+    let _inventory =
+        prefrontal_core_module::agent_configuration::test_support::use_configuration_fixture(true);
+    let catalog = attach_reviewed_catalog(&f, &relay);
+    assert!(catalog
+        .consumer
+        .installed_packages()
+        .persona(PACKAGE)
+        .is_none());
+    let mut args = proposal_args(PACKAGE);
+    args["configuration"] = review_configuration();
+    let proposal = propose(&f, &route, &args).await.unwrap();
+    let ask = proposal["requestID"].as_str().unwrap();
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let desktop = module
+        .bind_route(crate::operator_app_authority::desktop_bind_request(
+            12,
+            "ck-desktop",
+            "persona-desktop",
+        ))
+        .await;
+    let mut card_samples = Samples::new();
+    let name = "catalog-card-with-changes";
+    let reply = app_reads::capture(
+        &mut module,
+        desktop,
+        &mut card_samples,
+        name,
+        "ask.get",
+        json!({"requestID":ask,"clientFeatures":["hire-change-titles"]}),
+    )
+    .await;
+    let card = &reply["result"];
+    let context = card["context"].as_str().unwrap();
+    assert!(context.contains("\nPersonas (Agent Coordination):"));
+    assert!(context.contains(&format!(
+        "\nChanges from the persona's defaults: {}",
+        args["configuration"]
+    )));
+    let changes = &card["hireDecision"]["configuration"];
+    let mut expected = review_configuration();
+    expected[0]["title"] = json!("Make media");
+    expected[1]["title"] = json!("Review skill");
+    expected[2]["title"] = json!("Review automation");
+    assert_eq!(changes, &expected, "{reply}");
+    module.shutdown().await;
+    f.store()
+        .persist_answer_by(ask, "Approve", AT + 1, Some("person"))
+        .unwrap();
+    let decision = f.store().active_approved_hire(ask).unwrap().unwrap();
+    let prefrontal_core_store::hire_request::HireDecisionAction::Hire { params } = decision.action
+    else {
+        panic!("expected a hire proposal");
+    };
+    assert_eq!(decision.proposer, head);
+    assert_eq!(params["configuration"], args["configuration"]);
+    let mut sample = card_samples.remove(name).unwrap();
+    super::persona::normalize_catalog_sample(&mut sample, ask, &route.session, &f.root);
+    assert!(samples.insert(name, sample).is_none());
+}
+
+#[tokio::test]
+async fn catalog_hire_review_changes_survive_restart_and_reach_the_first_plan() {
+    let (mut f, route, head, relay) = setup(Scenario::WithChanges).await;
+    let _inventory =
+        prefrontal_core_module::agent_configuration::test_support::use_configuration_fixture(true);
+    let original = attach_reviewed_catalog(&f, &relay);
+    let mut args = proposal_args(PACKAGE);
+    args["configuration"] = review_configuration();
+    let proposal = propose(&f, &route, &args).await.unwrap();
+    let ask = proposal["requestID"].as_str().unwrap();
+    assert!(original
+        .consumer
+        .checked_persona(PACKAGE, "1.0.0")
+        .is_some());
+    drop(original);
+    f.store()
+        .persist_answer_by(ask, "Approve", AT + 1, Some("person"))
+        .unwrap();
+
+    f.manager = Arc::new(ManagerRuntime::new_for_tests(
+        f.relay.store.clone(),
+        f.root.join("subc.json"),
+        f.root.join("store.sqlite"),
+        f.root.clone(),
+    ));
+    approve_project(f.manager(), PROJECT, true);
+    let relay = set_catalog_relay(&f, Scenario::WithChanges);
+    let catalog = Arc::new(generation::ReviewedCatalog::attach(&f));
+    assert!(catalog.consumer.checked_persona(PACKAGE, "1.0.0").is_none());
+    let pending = install_using(
+        &f,
+        &relay,
+        ask,
+        &head,
+        RunnerReply::AcceptWithConfiguredPlan,
+    )
+    .await;
+    assert!(
+        matches!(pending, HireReply::Failed { step: HireStep::B, code, agent_id: None, .. }
+        if code == "hire_catalog_identity_pending")
+    );
+    assert!(relay.committed.lock().unwrap().is_none());
+    assert!(relay
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|(op, _)| op != "agent.create"));
+
+    *relay.reviewed.lock().unwrap() = Some(catalog.clone());
+    let result = install_using(
+        &f,
+        &relay,
+        ask,
+        &head,
+        RunnerReply::AcceptWithConfiguredPlan,
+    )
+    .await;
+    let HireReply::Started { agent_id } = result else {
+        panic!("{result:?}");
+    };
+    assert!(catalog.consumer.checked_persona(PACKAGE, "1.0.0").is_some());
+    assert_reviewed_configuration(&f, &agent_id);
+    let binding = f.store().runner_head_binding(&agent_id).unwrap().unwrap();
+    let selection =
+        prefrontal_base::fetch_plan::head_selection::HeadSelection::from_plan(&binding.plan)
+            .unwrap()
+            .expect("the first plan carries the pinned skill");
+    assert_eq!(
+        selection
+            .pinned_skills
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        [generation::REVIEW_SKILL]
+    );
+}
+
+fn assert_reviewed_configuration(f: &Fixture, agent: &str) {
+    use prefrontal_core_module::agent_configuration::test_support::MEDIA_CAPABILITY;
+    use prefrontal_core_store::agent_configuration::ConfigurationDelivery::Pinned;
+    let configuration = f.store().agent_configuration(agent).unwrap().unwrap();
+    assert_eq!(configuration.persona_id, PACKAGE);
+    let item = |id| {
+        configuration
+            .items
+            .iter()
+            .find(|row| row.item_id == id)
+            .unwrap_or_else(|| panic!("missing {id}: {configuration:?}"))
+    };
+    assert!(!item(MEDIA_CAPABILITY).checked);
+    assert!(!item(generation::REVIEW_FLOW).checked);
+    assert!(item(generation::MANDATORY_FLOW).checked);
+    assert_eq!(item(generation::REVIEW_SKILL).delivery, Some(Pinned));
+}
+
+#[tokio::test]
+async fn catalog_hire_review_changes_use_the_installed_configuration_refusals() {
+    let (f, route, head, relay) = setup(Scenario::WithChanges).await;
+    let _inventory =
+        prefrontal_core_module::agent_configuration::test_support::use_configuration_fixture(true);
+    let mut args = proposal_args(PACKAGE);
+    args["configuration"] = review_configuration();
+    let missing = propose(&f, &route, &args).await.unwrap_err();
+    assert_eq!(missing.code, "hire_catalog_configuration_not_supported");
+    assert_eq!(missing.message, "What this persona offers can't be read before it's installed. Propose the hire without changes; its configuration can change after it starts.");
+
+    attach_reviewed_catalog(&f, &relay);
+    for (change, code) in [
+        (
+            json!({"kind":"capability","id":"code.search/v1","checked":true}),
+            "hire_catalog_configuration_not_supported",
+        ),
+        (
+            json!({"kind":"flow","id":generation::MANDATORY_FLOW,"checked":false}),
+            "item_locked",
+        ),
+        (
+            json!({"kind":"capability","id":"shell.exec/v1","delivery":"pinned"}),
+            "delivery_not_allowed",
+        ),
+        (
+            json!({"kind":"capability","id":"shell.exec/v1","served_by":"gone"}),
+            "served_by_unknown",
+        ),
+    ] {
+        args["configuration"] = json!([change]);
+        assert_eq!(
+            propose(&f, &route, &args).await.unwrap_err().code,
+            code,
+            "{args}"
+        );
+    }
+    assert!(f.store().hire_decision_list(&head).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn catalog_hire_review_changes_are_applied_to_the_persons_own_hire() {
+    let (f, _, _, relay) = setup(Scenario::WithChanges).await;
+    let _inventory =
+        prefrontal_core_module::agent_configuration::test_support::use_configuration_fixture(true);
+    attach_reviewed_catalog(&f, &relay);
+    let mut params = hire_cases::params("catalog-review-changes", hire_cases::hiree());
+    params["persona"] = json!({"package":PACKAGE});
+    params["configuration"] = review_configuration();
+    let result = hire_cases::capture(
+        &f,
+        &mut Samples::new(),
+        "catalog-review-changes",
+        &hire_cases::route("ck-desktop", true, false),
+        params,
+        RunnerReply::Accept,
+    )
+    .await;
+    assert_eq!(result["state"], "started", "{result}");
+    assert_reviewed_configuration(&f, result["agent_id"].as_str().unwrap());
 }
 
 pub(super) async fn collect_vectors() -> serde_json::Map<String, Value> {

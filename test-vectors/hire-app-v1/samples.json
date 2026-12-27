@@ -629,6 +629,94 @@
       }
     }
   },
+  "catalog-card-with-changes": {
+    "reply": {
+      "result": {
+        "answerKind": "single",
+        "answerPhotos": true,
+        "askedAt": 1700000000000,
+        "askerAgentID": "agent_00000002",
+        "askerSessionID": "ses_catalog_hire_sample",
+        "blocking": false,
+        "context": "Purpose: Triage new GitHub issues for this project. Tag: catalog-hire.\nPersona: @cortexkit/hire-persona 1.0.0 from the catalog.\nFlows (Automations)\n@example/flow-board-tidy 1.0.0 (added) — Flow board-tidy\nWhat it does: Keep the project board tidy.\nWhen it runs: Every weekday at 9 a.m.\nRuns on a schedule and changes only the project board.\nCan read: Project board\n@example/flow-remind-at 1.0.0 (added) — Flow remind-at\nWhat it does: Keep the project board tidy.\nWhen it runs: Every weekday at 9 a.m.\nRuns on a schedule and changes only the project board.\nCan read: Project board\nPersonas (Agent Coordination): Adds @cortexkit/hire-persona to this computer's Alfonsos.\n@cortexkit/hire-persona 1.0.0\nHarness: opencode2. Model: anthropic/claude-opus-4-7.\nStarts in the folder /work/hire-persona/project.\nChanges from the persona's defaults: [{\"checked\":false,\"id\":\"colliculus:media/v1\",\"kind\":\"capability\"},{\"delivery\":\"pinned\",\"id\":\"@cortexkit/review-skill\",\"kind\":\"skill\"},{\"checked\":false,\"id\":\"@cortexkit/review-flow\",\"kind\":\"flow\"},{\"checked\":true,\"id\":\"@cortexkit/mandatory-flow\",\"kind\":\"flow\"}]",
+        "deliver": "phone",
+        "hireDecision": {
+          "action": "hire",
+          "configuration": [
+            {
+              "checked": false,
+              "id": "colliculus:media/v1",
+              "kind": "capability",
+              "title": "Make media"
+            },
+            {
+              "delivery": "pinned",
+              "id": "@cortexkit/review-skill",
+              "kind": "skill",
+              "title": "Review skill"
+            },
+            {
+              "checked": false,
+              "id": "@cortexkit/review-flow",
+              "kind": "flow",
+              "title": "Review automation"
+            },
+            {
+              "checked": true,
+              "id": "@cortexkit/mandatory-flow",
+              "kind": "flow"
+            }
+          ],
+          "harness": "opencode2",
+          "model": {
+            "model": "claude-opus-4-7",
+            "provider": "anthropic"
+          },
+          "name": "catalog-hire",
+          "persona": {
+            "package": "@cortexkit/hire-persona",
+            "version": "1.0.0"
+          },
+          "placement": {
+            "hire": true,
+            "project_id": "project-reef"
+          },
+          "purpose": "Triage new GitHub issues for this project.",
+          "start_folder": "/work/hire-persona/project",
+          "tag": "catalog-hire"
+        },
+        "materialDamage": false,
+        "options": [
+          {
+            "label": "Approve"
+          },
+          {
+            "label": "Decline"
+          }
+        ],
+        "purpose": "hire_decision",
+        "question": "Hire a new Fonso named catalog-hire?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-catalog-hire-sample",
+        "revisionDeliver": {
+          "deliver": "phone",
+          "revision": 1
+        },
+        "urgency": "normal",
+        "whyItMatters": "New issues wait days for a first reply."
+      }
+    },
+    "request": {
+      "method": "ask.get",
+      "params": {
+        "clientFeatures": [
+          "hire-change-titles"
+        ],
+        "requestID": "ask-catalog-hire-sample"
+      }
+    }
+  },
   "catalog-workspace-head-install-pending": {
     "reply": {
       "result": {

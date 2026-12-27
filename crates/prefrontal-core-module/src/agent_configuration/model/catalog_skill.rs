@@ -50,6 +50,27 @@ pub(in crate::agent_configuration) struct CatalogSkills {
 }
 
 impl CatalogSkills {
+    pub fn add_reviewed(&mut self, name: &str, revision: skill_inventory::PackageRevision) {
+        if self.served.contains_key(name) {
+            return;
+        }
+        self.packages.retain(
+            |pin| !matches!(pin, PackagePin::Member { member, .. } if member.package == name),
+        );
+        self.packages.push(PackagePin::Member {
+            member: skill_inventory::PackageMember {
+                package: name.into(),
+                member_key: skills::PACKAGE_MEMBER.into(),
+            },
+            installation: skill_inventory::PackageInstallation::Installed {
+                revision,
+                metadata: Default::default(),
+                display: Default::default(),
+            },
+        });
+        self.served.insert(name.into(), ServedSkill::default());
+    }
+
     /// Reads the served catalog skills from the published projection. `title`
     /// names a skill for display; the writer's recheck passes one that returns
     /// `None` because it may not read the blob cache.

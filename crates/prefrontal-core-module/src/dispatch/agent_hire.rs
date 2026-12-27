@@ -187,6 +187,25 @@ impl HireChecks for LiveChecks<'_> {
             .await
     }
 
+    async fn initial_catalog_review_configuration(
+        &self,
+        review: &prefrontal_base::agent_hire::catalog::Review,
+        launch: &prefrontal_core_store::hire_request::HireLaunch,
+        changes: &[prefrontal_core_store::agent_configuration::ConfigurationChange],
+    ) -> Result<
+        Option<prefrontal_core_store::agent_configuration::InitialAgentConfiguration>,
+        &'static str,
+    > {
+        self.0
+            .reviewed_catalog_hire_configuration(
+                review,
+                (!launch.bound_folder.is_empty()).then_some(launch.bound_folder.as_str()),
+                changes,
+            )
+            .await
+            .map(|configuration| configuration.map(|configuration| configuration.initial))
+    }
+
     async fn initial_local_configuration(
         &self,
         id: &str,

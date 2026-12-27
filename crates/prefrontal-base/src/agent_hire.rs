@@ -173,6 +173,15 @@ pub trait HireChecks: Sync {
         Err("persona_not_ready")
     }
 
+    async fn initial_catalog_review_configuration(
+        &self,
+        _review: &catalog::Review,
+        _launch: &HireLaunch,
+        _changes: &[ConfigurationChange],
+    ) -> Result<Option<InitialAgentConfiguration>, &'static str> {
+        Ok(None)
+    }
+
     async fn initial_local_configuration(
         &self,
         _id: &str,
@@ -1170,31 +1179,37 @@ async fn create_identity(
                 .map_err(|_| pending(None))?;
             if !changes.is_empty() {
                 configuration = checks
-                        .initial_catalog_configuration(&package.package, version, launch, changes)
-                        .await
-                        .map_err(|code| {
-                            refuse(hire_refusal(subc_protocol::ErrorBody::new(
-                                code,
-                                "The catalog persona doesn't offer this configuration change. Hire it without the change, or choose only what the persona offers.",
-                            )))
-                        })?;
+                    .initial_catalog_configuration(&package.package, version, launch, changes)
+                    .await
+                    .map_err(|code| refuse(hire_refusal(catalog::configuration_refused(code))))?;
             }
             configuration.persona_incarnation = target
                 .locked
                 .iter()
                 .find(|pin| pin.name == package.package)
                 .map(|pin| pin.incarnation.clone());
-        } else if !changes.is_empty() {
-            return Err(refuse(hire_refusal(subc_protocol::ErrorBody::new(
-                "hire_catalog_configuration_not_supported",
-                "This persona's catalog install needs approval, so the hire can't change its configuration. Hire it as it is and change its configuration after it starts.",
-            ))));
         } else if matches!(&app_prepared, Some(catalog::Prepared::Review(review)) if review.picks.is_some())
         {
             return Err(refuse(hire_refusal(subc_protocol::ErrorBody::new(
                 "hire_catalog_pick_required",
                 "This persona's catalog install asks the person to choose options, and this hire request can't carry the choices. Install the persona from the catalog first, then hire it.",
             ))));
+        } else if !changes.is_empty() {
+            let review = match (&approved_review, &app_prepared) {
+                (Some(review), _) | (_, Some(catalog::Prepared::Review(review))) => review,
+                _ => return Err(refuse(HireReply::refused("caller_not_admitted"))),
+            };
+            configuration = checks
+                .initial_catalog_review_configuration(review, launch, changes)
+                .await
+                .map_err(|code| refuse(hire_refusal(catalog::configuration_refused(code))))?
+                .ok_or_else(|| {
+                    if approval.is_some() {
+                        pending(None)
+                    } else {
+                        refuse(hire_refusal(catalog::checked_persona_missing()))
+                    }
+                })?;
         }
         let agent_id = create["agent_id"]
             .as_str()

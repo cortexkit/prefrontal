@@ -223,16 +223,24 @@ pub(crate) async fn execute(
                     params["persona"]["version"] = json!(prepared.version());
                     let label = match prepared {
                         catalog::Prepared::Review(review) => {
-                            if configuration
-                                .as_ref()
-                                .is_some_and(|changes| !changes.is_empty())
+                            if let Some(changes) = configuration
+                                .as_deref()
+                                .filter(|changes| !changes.is_empty())
                             {
-                                return Err(ErrorBody::new(
-                                    "hire_catalog_configuration_not_supported",
-                                    "This persona's catalog install needs approval, so the hire can't change its configuration. Propose it as it is; its configuration can change after it starts.",
-                                ));
+                                let checked = state
+                                    .manager
+                                    .reviewed_catalog_hire_configuration(
+                                        &review,
+                                        params["start_folder"].as_str(),
+                                        changes,
+                                    )
+                                    .await
+                                    .map_err(catalog::configuration_refused)?
+                                    .ok_or_else(catalog::checked_persona_missing)?;
+                                configuration_titles = Some(checked.titles);
+                            } else {
+                                configuration = None;
                             }
-                            configuration = None;
                             params["catalog_review"] = review.frozen();
                             catalog_sections = review.sections;
                             format!("{} from the catalog", review.subject_label)
@@ -291,7 +299,7 @@ pub(crate) async fn execute(
             append_hire_computer(&mut context, &state.store, &head.agent_id);
             append_start_folder(&mut context, &params);
             if let Some(configuration) = configuration {
-                if !configuration.is_empty() {
+                if configuration_titles.is_none() && !configuration.is_empty() {
                     // Freeze display names on the card now; reading an ask only reads
                     // stored rows and never asks another module for names.
                     configuration_titles = Some(

@@ -337,6 +337,89 @@ async fn roots_stage_separately_and_flow_and_memory_references_need_no_pins() {
 }
 
 #[tokio::test]
+async fn catalog_check_keeps_the_newest_sixteen_root_revisions() {
+    let root = ScratchDir::new("catalog-checked-personas");
+    let mut wire = Wire::default();
+    let pins: Vec<_> = (0..17)
+        .map(|index| {
+            persona(
+                &mut wire,
+                &format!("@example/persona-{index:02}"),
+                json!({}),
+                json!({}),
+                b"Test prompt",
+            )
+        })
+        .collect();
+    let changed = persona(
+        &mut wire,
+        &pins[2].name,
+        json!({}),
+        json!({}),
+        b"A different prompt",
+    );
+    let mut dependency = json!(persona(
+        &mut wire,
+        "@example/dependency",
+        json!({}),
+        json!({}),
+        b"Dependency prompt",
+    ));
+    dependency["root"] = json!(false);
+    let mut present = json!(persona(
+        &mut wire,
+        "@example/present",
+        json!({}),
+        json!({}),
+        b"Present prompt"
+    ));
+    present["status"] = json!("present");
+    wire.answer(Value::Null, vec![]);
+    let consumer = CatalogConsumer::new(Arc::new(wire), BlobCache::new(root.path().join("blobs")));
+    let principal = Principal::Reserved {
+        module_id: "entorhinal".into(),
+    };
+    let check = |packages| {
+        consumer.internal(
+            Some(&principal),
+            CHECK_OP,
+            json!({"plan_id":"plan", "packages":packages}),
+        )
+    };
+
+    assert_eq!(
+        check(json!([dependency, present])).await.unwrap()["ok"],
+        true
+    );
+    assert!(consumer
+        .checked_persona("@example/dependency", "1.0.0")
+        .is_none());
+    assert!(consumer
+        .checked_persona("@example/present", "1.0.0")
+        .is_none());
+    assert_eq!(check(json!(pins[..16])).await.unwrap()["ok"], true);
+    assert!(consumer.checked_persona(&pins[0].name, "1.0.0").is_some());
+    assert_eq!(check(json!([pins[16]])).await.unwrap()["ok"], true);
+    assert!(consumer.checked_persona(&pins[0].name, "1.0.0").is_none());
+    let second = consumer.checked_persona(&pins[1].name, "1.0.0").unwrap();
+    assert_eq!(
+        second.catalog_pin.as_ref().unwrap().head.archive_sha256,
+        pins[1].archive_sha256
+    );
+
+    assert_eq!(check(json!([changed])).await.unwrap()["ok"], true);
+    assert!(
+        consumer.checked_persona(&pins[1].name, "1.0.0").is_none(),
+        "a distinct digest occupied the oldest entry's slot"
+    );
+    let latest = consumer.checked_persona(&changed.name, "1.0.0").unwrap();
+    assert_eq!(
+        latest.catalog_pin.as_ref().unwrap().head.archive_sha256,
+        changed.archive_sha256
+    );
+}
+
+#[tokio::test]
 async fn catalog_persona_install_with_a_flow_in_the_closure_needs_no_flow_blobs() {
     let root = ScratchDir::new("catalog-persona-with-flow");
     let install = Arc::new(InstallRoleConsumer::default());

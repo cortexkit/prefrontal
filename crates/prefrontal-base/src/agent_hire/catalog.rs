@@ -116,8 +116,16 @@ pub(super) struct Installed {
 }
 
 impl Review {
+    pub fn package(&self) -> &str {
+        &self.subject.name
+    }
+
     pub fn version(&self) -> &str {
         &self.subject.version
+    }
+
+    pub fn packages(&self) -> impl Iterator<Item = &Value> {
+        self.snapshot.packages.as_array().into_iter().flatten()
     }
 
     pub fn frozen(&self) -> Value {
@@ -135,6 +143,20 @@ impl Review {
             "review_id": self.review_id, "review_digest": self.review_digest,
         });
     }
+}
+
+pub fn checked_persona_missing() -> ErrorBody {
+    ErrorBody::new(
+        "hire_catalog_configuration_not_supported",
+        "What this persona offers can't be read before it's installed. Propose the hire without changes; its configuration can change after it starts.",
+    )
+}
+
+pub fn configuration_refused(code: &'static str) -> ErrorBody {
+    ErrorBody::new(
+        code,
+        "The catalog persona doesn't offer this configuration change. Hire it without the change, or choose only what the persona offers.",
+    )
 }
 
 pub async fn fresh_install(

@@ -48,6 +48,113 @@ pub(super) async fn attach_uninstalled(f: &Fixture, publish: Arc<std::sync::atom
     attach_named_with_lock(f, WORKSPACE_PACKAGE, None, publish, false, false).await;
 }
 
+pub(super) const REVIEW_SKILL: &str = "@cortexkit/review-skill";
+pub(super) const REVIEW_FLOW: &str = "@cortexkit/review-flow";
+pub(super) const MANDATORY_FLOW: &str = "@cortexkit/mandatory-flow";
+
+pub(super) struct ReviewedCatalog {
+    pub(super) consumer: Arc<CatalogConsumer>,
+    pins: Vec<Value>,
+    publish: Arc<AtomicBool>,
+}
+
+impl ReviewedCatalog {
+    pub(super) fn attach(f: &Fixture) -> Self {
+        use prefrontal_core_module::agent_configuration::test_support::MEDIA_CAPABILITY;
+
+        let mut blobs = BTreeMap::new();
+        let mut package = |name, kind, body, path, bytes: &[u8], requires, root| {
+            let manifest = serde_json::to_vec(&json!({
+                "schema":"ck-package/v1", "name":name, "version":"1.0.0", "kind":kind,
+                "summary":"Fixture package", "license":"MIT", "source":"https://example.test/claimed",
+                "requires":{"capabilities":[],"packages":requires},
+                "files":[{"path":path,"sha256":digest(bytes),"bytes":bytes.len()}], "body":body,
+            })).unwrap();
+            let archive = tar(&[("ck.json", &manifest), (path, bytes)]);
+            let manifest_sha256 = digest(&manifest);
+            let archive_sha256 = digest(&archive);
+            blobs.insert(manifest_sha256.clone(), manifest);
+            blobs.insert(archive_sha256.clone(), archive);
+            json!({"name":name, "kind":kind, "version":"1.0.0", "root":root,
+                "manifest_sha256":manifest_sha256, "archive_sha256":archive_sha256,
+                "publisher_fingerprint": response("prepare")["publisher"]["fingerprint"],
+                "incarnation":"fixture-incarnation"})
+        };
+        let pins = vec![
+            package(
+                PACKAGE,
+                "persona",
+                json!({"prompt":PROMPT_PATH,
+                    "capabilities":[
+                        {"capability":MEDIA_CAPABILITY,"need":"recommended","delivery":"direct"},
+                        {"capability":"shell.exec/v1","need":"optional","delivery":"direct"}
+                    ],
+                    "skills":[{"skill":REVIEW_SKILL,"need":"optional","delivery":"search"}],
+                    "flows":[{"flow":REVIEW_FLOW,"need":"recommended"},{"flow":MANDATORY_FLOW,"need":"mandatory"}],
+                }),
+                PROMPT_PATH,
+                PROMPT,
+                json!({(REVIEW_SKILL):"^1"}),
+                true,
+            ),
+            package(
+                REVIEW_SKILL,
+                "skill",
+                json!({"entry":"SKILL.md", "audience":"developer", "scripts":[]}),
+                "SKILL.md",
+                b"Review skill",
+                json!({}),
+                false,
+            ),
+        ];
+        let publish = Arc::new(AtomicBool::new(false));
+        let consumer = f
+            .manager()
+            .persona
+            .attach_catalog_consumer(Arc::new(CatalogConsumer::new(
+                Arc::new(Wire {
+                    generation: json!({
+                        "target":"install","generation_id":"generation:sample-hire",
+                        "card_id":response("prepare_reused_agent_id")["review_id"],"state":"ready",
+                        "closure":pins,"pin_digest":"4".repeat(64),
+                        "created_at_ms":AT,"activated_at_ms":null,"error":null,
+                    }),
+                    publish: Arc::clone(&publish),
+                    blobs,
+                    packages: vec![PACKAGE.into(), REVIEW_SKILL.into()],
+                    lock_before_publish: false,
+                    installed_flow: Some(REVIEW_FLOW.into()),
+                }),
+                BlobCache::new(f.root.join("catalog-blobs")),
+            )));
+        Self {
+            consumer,
+            pins,
+            publish,
+        }
+    }
+
+    pub(super) async fn check(&self) {
+        let checked = self
+            .consumer
+            .internal(
+                Some(&Principal::Reserved {
+                    module_id: "entorhinal".into(),
+                }),
+                prefrontal_base::catalog_consumer::CHECK_OP,
+                json!({"plan_id":"checked-hire", "packages":self.pins}),
+            )
+            .await
+            .unwrap();
+        assert_eq!(checked["ok"], true, "{checked}");
+    }
+
+    pub(super) fn publish(&self) {
+        self.publish
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 pub(super) async fn attach_with_default(f: &Fixture) {
     attach_named_with_lock(
         f,

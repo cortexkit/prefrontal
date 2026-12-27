@@ -6,11 +6,12 @@ use crate::catalog_package_persona::{self, PackageReads};
 use crate::catalog_skill::{
     checked_publisher, load_skill, mapped_id, render_skill, InstalledSkill,
 };
+use crate::persona::revision::SourceRevisionPayload;
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     path::PathBuf,
     sync::Arc,
     time::Duration,
@@ -31,6 +32,7 @@ pub const CHECK_OP: &str = "catalog_consumer.check";
 pub const PREFETCH_OP: &str = "catalog_consumer.prefetch";
 const TIMEOUT: Duration = Duration::from_secs(3);
 const CONNECT_REF_MAX_BYTES: usize = 128;
+const CHECKED_PERSONA_LIMIT: usize = 16;
 
 #[derive(Deserialize)]
 pub(crate) struct CheckPrefetchRequest {
@@ -194,6 +196,7 @@ pub struct CatalogConsumer {
     pub wire: Arc<dyn CatalogWire>,
     pub cache: BlobCache,
     install_roles: crate::catalog_install::InstallRoleConsumer,
+    checked_personas: std::sync::Mutex<VecDeque<Arc<SourceRevisionPayload>>>,
 }
 
 pub(crate) fn store_error(error: impl std::fmt::Display) -> CatalogRefusal {
@@ -219,7 +222,27 @@ impl CatalogConsumer {
             wire,
             cache,
             install_roles: Default::default(),
+            checked_personas: Default::default(),
         }
+    }
+
+    pub fn checked_persona(
+        &self,
+        package: &str,
+        version: &str,
+    ) -> Option<Arc<SourceRevisionPayload>> {
+        self.checked_personas
+            .lock()
+            .expect("checked personas lock")
+            .iter()
+            .rev()
+            .find(|revision| {
+                revision
+                    .catalog_pin
+                    .as_ref()
+                    .is_some_and(|pin| pin.head.name == package && pin.head.version == version)
+            })
+            .cloned()
     }
 
     pub fn installed_roles(&self) -> Arc<crate::catalog_install::InstalledRoles> {
@@ -651,9 +674,10 @@ impl CatalogConsumer {
             None
         };
         if op == CHECK_OP {
-            let mut lines: Vec<_> = install_personas
+            let personas = install_personas.expect("catalog checks do not target agents");
+            let mut lines: Vec<_> = personas
+                .review_lines
                 .into_iter()
-                .flat_map(|personas| personas.review_lines)
                 .filter(|(name, _)| !present.contains(name.as_str()))
                 .map(|(_, line)| line)
                 .collect();
@@ -675,6 +699,18 @@ impl CatalogConsumer {
                     .map(update_check::PackageAsk::to_json)
                     .collect::<Vec<_>>()
                     .into();
+            }
+            if !personas.roots.is_empty() {
+                let mut checked = self.checked_personas.lock().expect("checked personas lock");
+                for root in personas.roots {
+                    checked.retain(|revision| {
+                        revision.catalog_pin.as_ref().map(|pin| &pin.head) != Some(&root.pin().head)
+                    });
+                    checked.push_back(Arc::new(root.revision.payload));
+                    if checked.len() > CHECKED_PERSONA_LIMIT {
+                        checked.pop_front();
+                    }
+                }
             }
             Ok(reply)
         } else {

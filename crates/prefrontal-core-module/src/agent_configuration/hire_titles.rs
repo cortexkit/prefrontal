@@ -100,7 +100,7 @@ impl ManagerRuntime {
     }
 }
 
-fn section_title(reply: &Value, field: &str, key: &str, id: &str) -> Option<String> {
+pub(super) fn section_title(reply: &Value, field: &str, key: &str, id: &str) -> Option<String> {
     [&reply[field], &reply["other"][field]]
         .into_iter()
         .filter_map(Value::as_array)

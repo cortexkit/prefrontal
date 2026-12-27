@@ -14,6 +14,7 @@ use crate::runner_head_runtime::{movable_session, RunnerHeadPlanTarget};
 pub enum RunnerReply {
     Accept,
     AcceptWithCatalogPlan,
+    AcceptWithConfiguredPlan,
     WithoutHostStart,
     RefuseStart,
     RefuseSend,
@@ -270,11 +271,15 @@ impl RunnerHeadStartBackend for FixtureRunner<'_> {
         let using_default = configured.as_ref().is_some_and(|row| {
             row.persona_id == prefrontal_base::persona::catalog::loader::DEFAULT_HEAD_PERSONA
         });
-        let catalog_guard = if self.reply == RunnerReply::AcceptWithCatalogPlan || using_default {
+        let plan_input = if matches!(
+            self.reply,
+            RunnerReply::AcceptWithCatalogPlan | RunnerReply::AcceptWithConfiguredPlan
+        ) || using_default
+        {
             let input = self
                 .manager
                 .capture_head_plan_input(&request.agent_id, &target.root)?;
-            Some(input.expect("catalog hire has configured plan input").guard)
+            Some(input.expect("catalog hire has configured plan input"))
         } else {
             None
         };
@@ -284,16 +289,47 @@ impl RunnerHeadStartBackend for FixtureRunner<'_> {
             "params":{(crate::forwarding_provider::system_text::OPTIONS_PARAM):{}}
         }], "readers":["thalamus-harness","occipital"],
             "senders":[{"provider":"occipital", "succeeds":"thalamus-harness"}]});
-        if let Some(revision) = catalog_guard
+        if let Some(revision) = plan_input
             .as_ref()
-            .and_then(|guard| guard.persona.as_ref())
+            .and_then(|input| input.guard.persona.as_ref())
         {
             value["system_text_items"][0]["params"]
                 [crate::forwarding_provider::system_text::OPTIONS_REVISION_PARAM] =
                 json!(revision.source_revision_hash);
         }
+        if self.reply == RunnerReply::AcceptWithConfiguredPlan {
+            use crate::fetch_plan::plan::{PlanItem, PlanSpec};
+            use crate::fetch_plan::preflight::{ManifestCache, Preflighter};
+            use crate::fetch_plan::production::SubcPreflightPort;
+
+            let mut spec = PlanSpec::default();
+            spec.system_text_items.push(PlanItem {
+                provider: prefrontal_core::MODULE_ID.into(),
+                preset: None,
+                params: value["system_text_items"][0]["params"]
+                    .as_object()
+                    .unwrap()
+                    .clone(),
+                optional: false,
+            });
+            let preflighter = Preflighter::new(
+                Arc::new(ManifestCache::new()),
+                SubcPreflightPort::new("unused"),
+                "samples",
+            );
+            self.manager
+                .configure_head_plan_from(
+                    plan_input.as_ref().unwrap(),
+                    &mut spec,
+                    &preflighter,
+                    &[],
+                    &target.root,
+                )
+                .await?;
+            value["system_text_items"][0]["params"] = json!(spec.system_text_items[0].params);
+        }
         Ok(FetchPlan {
-            catalog_guard,
+            catalog_guard: plan_input.map(|input| input.guard),
             module_hooks: Default::default(),
             head_route_projection: None,
             app_server_state: crate::fetch_plan::app_server::State::from_plan(&value),

@@ -27,7 +27,7 @@ mod tests;
 pub(super) mod view;
 
 const SKILL_DIRS: [&str; 2] = [".agents/skills", ".cortexkit/skills"];
-const PACKAGE_MEMBER: &str = "skill";
+pub(super) const PACKAGE_MEMBER: &str = "skill";
 
 pub(super) fn project_folder<'a>(
     binding: Option<&'a RunnerHeadBinding>,

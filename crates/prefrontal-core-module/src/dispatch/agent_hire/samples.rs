@@ -529,6 +529,20 @@ impl HireChecks for Checks<'_> {
             .await
     }
 
+    async fn initial_catalog_review_configuration(
+        &self,
+        review: &prefrontal_base::agent_hire::catalog::Review,
+        launch: &prefrontal_core_store::hire_request::HireLaunch,
+        changes: &[prefrontal_core_store::agent_configuration::ConfigurationChange],
+    ) -> Result<
+        Option<prefrontal_core_store::agent_configuration::InitialAgentConfiguration>,
+        &'static str,
+    > {
+        LiveChecks(self.fixture.manager())
+            .initial_catalog_review_configuration(review, launch, changes)
+            .await
+    }
+
     async fn initial_local_configuration(
         &self,
         id: &str,
@@ -624,6 +638,7 @@ async fn hire_app_samples_match_real_handlers() {
     app_reads::collect_paired_desktop(&fixture, &paired, &mut samples).await;
     catalog::capture_project_person_review(&mut samples).await;
     catalog::capture_workspace_person_review(&mut samples).await;
+    catalog::capture_review_configuration(&mut samples).await;
     hire_cases::collect_paired_desktop_catalog_hire(&fixture, &head, &mut samples).await;
     title_cards::collect_samples(&fixture, &head, &mut samples).await;
     let mut value = serde_json::to_value(samples).unwrap();

@@ -15,6 +15,8 @@ use subc_protocol::ErrorBody;
 use crate::manager_runtime::ManagerRuntime;
 
 mod catalog_flows;
+mod catalog_hire;
+pub use catalog_hire::ReviewedHireConfiguration;
 mod edit_skills;
 mod hire_titles;
 mod inventory;
@@ -1031,11 +1033,13 @@ impl ManagerRuntime {
                 id: id.into(),
                 version: Some(version.into()),
             },
-            lists,
-            launch,
+            &lists,
+            (!launch.bound_folder.is_empty()).then_some(launch.bound_folder.as_str()),
             changes,
+            None,
         )
         .await
+        .map(|(initial, _)| initial)
     }
 
     pub async fn initial_catalog_hire_configuration(
@@ -1045,58 +1049,44 @@ impl ManagerRuntime {
         launch: &prefrontal_core_store::hire_request::HireLaunch,
         changes: &[ConfigurationChange],
     ) -> Result<InitialAgentConfiguration, &'static str> {
-        use prefrontal_core_store::agent_configuration::ConfigurationItemKind;
         let installed = self.installed_packages();
         let configured = persona::catalog(package, &installed)
             .map_err(|_| "store_error")?
             .filter(|configured| configured.persona.version.as_deref() == Some(version))
             .ok_or("persona_not_ready")?;
-        let lists = configured.lists;
-        if changes.iter().any(|change| !match change.kind {
-            ConfigurationItemKind::Capability => {
-                lists
-                    .capabilities
-                    .iter()
-                    .any(|item| item.capability == change.id)
-                    || model::declares_head_tool_row(&lists, &change.id)
-            }
-            ConfigurationItemKind::Skill => lists.skills.iter().any(|item| item.skill == change.id),
-            ConfigurationItemKind::Plugin => false,
-            ConfigurationItemKind::Flow => {
-                lists
-                    .catalog_flows
-                    .iter()
-                    .any(|item| item.package == change.id)
-                    || lists.flows.iter().any(|item| item.package == change.id)
-            }
-        }) {
-            return Err("hire_catalog_configuration_not_supported");
-        }
-        self.initial_configuration_for_lists(configured.persona, lists, launch, changes)
-            .await
+        catalog_hire::validate_declared(&configured.lists, changes)?;
+        self.initial_configuration_for_lists(
+            configured.persona,
+            &configured.lists,
+            (!launch.bound_folder.is_empty()).then_some(launch.bound_folder.as_str()),
+            changes,
+            None,
+        )
+        .await
+        .map(|(initial, _)| initial)
     }
 
     async fn initial_configuration_for_lists(
         &self,
         persona: PersonaId,
-        lists: PersonaLists,
-        launch: &prefrontal_core_store::hire_request::HireLaunch,
+        lists: &PersonaLists,
+        root: Option<&str>,
         changes: &[ConfigurationChange],
-    ) -> Result<InitialAgentConfiguration, &'static str> {
+        review: Option<(
+            &prefrontal_base::agent_hire::catalog::Review,
+            &prefrontal_base::persona::revision::SourceRevisionPayload,
+        )>,
+    ) -> Result<(InitialAgentConfiguration, model::Inventory), &'static str> {
         let installed = self.installed_packages();
-        let inventory = self
-            .configuration_inventory(
-                None,
-                None,
-                (!launch.bound_folder.is_empty()).then_some(launch.bound_folder.as_str()),
-                &lists,
-                &installed,
-                false,
-            )
+        let mut inventory = self
+            .configuration_inventory(None, None, root, lists, &installed, false)
             .await
             .map_err(|_| "store_error")?;
+        if let Some((review, source)) = review {
+            catalog_hire::add_review_packages(&mut inventory, lists, review, source);
+        }
         let changes: Vec<RequestedChange> = changes.iter().map(RequestedChange::from).collect();
-        let changes = inventory.validate(&lists, &[], &changes).map_err(|error| {
+        let changes = inventory.validate(lists, &[], &changes).map_err(|error| {
             match error.code.as_str() {
                 "item_locked" => "item_locked",
                 "delivery_not_allowed" => "delivery_not_allowed",
@@ -1107,12 +1097,13 @@ impl ManagerRuntime {
                 _ => "invalid_params",
             }
         })?;
-        Ok(InitialAgentConfiguration {
+        let initial = InitialAgentConfiguration {
             persona_version: None,
             persona_id: persona.id,
             persona_incarnation: None,
             changes,
-        })
+        };
+        Ok((initial, inventory))
     }
 }
 
