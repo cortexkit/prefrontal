@@ -342,6 +342,30 @@ impl AlfonsoCoreStore {
         .map_err(err)
     }
 
+    /// The Fonso's open questions the person keeps for later, newest asked first,
+    /// at most `limit`. Used by `ask(action="create")` to name what is already kept.
+    pub fn list_kept_for_later_asks(
+        &self,
+        scope: AskListScope<'_>,
+        limit: usize,
+    ) -> Result<Vec<AskRequest>, AskStoreError> {
+        self.with_read(|conn| {
+            let earlier = earlier_sessions(conn, scope, "open")?;
+            let sql = format!(
+                "SELECT t.request_id FROM ({}) t WHERE EXISTS(SELECT 1 FROM ask_kept_for_later k WHERE k.request_id=t.request_id) ORDER BY t.asked_at DESC, t.request_id DESC LIMIT {limit}",
+                selection_with_boundary(scope, "open", ""),
+            );
+            let ids = conn
+                .prepare(&sql)?
+                .query_map(bindings(scope, &earlier, None), |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            ids.iter()
+                .map(|id| get_ask_conn(conn, id)?.ok_or(rusqlite::Error::QueryReturnedNoRows))
+                .collect()
+        })
+        .map_err(err)
+    }
+
     pub fn count_ask_list(
         &self,
         scope: AskListScope<'_>,

@@ -17,6 +17,7 @@ use crate::{AlfonsoCoreStore, CoreStoreError};
 
 pub const GROUP_B_FAMILIES: &[&str] = &[
     "ask_auto_resolved",
+    "ask_kept_for_later",
     "ask_wake",
     "parent_question_reminder",
     "user_answer",
@@ -180,7 +181,7 @@ fn record_provider_consent_notice_conn(
     Ok(Some(result))
 }
 
-fn unresolved(
+pub(crate) fn unresolved(
     conn: &Connection,
     family: &str,
     key: &str,
@@ -781,7 +782,7 @@ fn recover_permission(
     Ok((result, true))
 }
 
-pub(super) fn target(
+pub(crate) fn target(
     conn: &Connection,
     ask: &AskRequest,
     parent: bool,

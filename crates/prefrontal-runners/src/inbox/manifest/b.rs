@@ -209,6 +209,34 @@ pub const ROWS: &[FamilyRow] = &[
         carries: "User answer to a head's ask; Consent: permission settlement and consent_answered notices, consent-outcome recovery",
     },
     FamilyRow {
+        family: prefrontal_core_store::ASK_KEPT_FOR_LATER_FAMILY,
+        group: Some(Group::B),
+        // Native to the inbox: written by the store with the keep-for-later mark.
+        status: Status::Moved,
+        producers: &[
+            "prefrontal_core_store::ask::keep_for_later::AlfonsoCoreStore::set_ask_keep_for_later_at",
+        ],
+        #[cfg(any(test, feature = "test-support"))]
+        sites: &[],
+        sources: &[],
+        identity: "{ask_id, note}",
+        currentness: "store: the question is still open and kept for later with the note the notice names (prefrontal_core_store::ask::keep_for_later::notice_current)",
+        principal: "core",
+        delegated_source: prefrontal_core_store::ASK_KEPT_FOR_LATER_FAMILY,
+        // Like an answer, each item is recorded dnd_exempt rather than joining DND_PASSING_FAMILIES.
+        dnd: Dnd::ExemptAnswerToOwnAsk,
+        target: Target::Head,
+        // Maximum attention: an item with a note wakes the Fonso; one without a note
+        // is delivered with other notices without waking the Fonso.
+        attention: Attention::Wake,
+        replace_key: "ask_kept_for_later:{ask_id}",
+        idempotency_key: "minted per keep or note change (crate::mint_id)",
+        residences: HEADS,
+        templates: &[],
+        peer: &[],
+        carries: "The user keeps an open question for later, with or without a note; a newer note replaces a waiting notice",
+    },
+    FamilyRow {
         family: "user_clarification",
         group: Some(Group::B),
         status: Status::Moved,

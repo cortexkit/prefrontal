@@ -920,7 +920,7 @@ async fn real_subc_core_serves_ask_on_the_same_surface() {
     .await;
     assert_eq!(
         common::head_runner::tool_text(&pending),
-        "No outstanding parked questions."
+        "No open questions."
     );
 
     let _ = std::fs::remove_dir_all(&project_root);

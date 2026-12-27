@@ -1,2 +1,2 @@
-1 outstanding parked question(s):
-  ask_one · Ship now? · options: ship, wait · parked 5m ago · on silence: veto_window
+1 open question(s):
+  ask_one · Ship now? · options: ship, wait · asked 5m ago · on silence: veto_window

@@ -46,6 +46,13 @@ impl CountdownClock<'static> {
     };
 }
 
+mod notice;
+
+pub(crate) use notice::{notice_current, record_kept_for_later_notice_tx};
+
+/// Inbox family of the notice that tells the asker the person kept its question for later.
+pub const ASK_KEPT_FOR_LATER_FAMILY: &str = "ask_kept_for_later";
+
 pub(super) fn is_kept(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
     conn.prepare_cached("SELECT EXISTS(SELECT 1 FROM ask_kept_for_later WHERE request_id=?1)")?
         .query_row([id], |row| row.get(0))
@@ -92,12 +99,25 @@ impl AlfonsoCoreStore {
             if !is_open {
                 return Err(refuse(AskRefusal::new(ASK_NOT_OPEN, "This question is already answered or closed, so it can't be kept for later.")));
             }
-            let was_kept = is_kept(&tx, id)?;
+            let previous_note: Option<Option<String>> = tx
+                .query_row(
+                    "SELECT note FROM ask_kept_for_later WHERE request_id=?1",
+                    [id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let was_kept = previous_note.is_some();
+            let previous_note = previous_note.flatten();
             let stored = StoredPolicy::read(&tx, id)?;
             let mut policy = stored.clone();
             let mut stands_still = policy.kept();
+            let mut notice_to_post: Option<Option<&str>> = None;
             let kept = match change {
                 KeepForLaterChange::Keep(note) => {
+                    // Pressing keep again with the same note tells the asker nothing new.
+                    if !was_kept || previous_note.as_deref() != note {
+                        notice_to_post = Some(note);
+                    }
                     if !was_kept {
                         stands_still.countdown =
                             policy.take_deadline().map(|deadline| (at_ms, deadline));
@@ -129,6 +149,9 @@ impl AlfonsoCoreStore {
             policy.set_kept(stands_still)?;
             if policy != stored {
                 policy.write(&tx, id)?;
+            }
+            if let Some(note) = notice_to_post {
+                record_kept_for_later_notice_tx(&tx, id, note, at_ms)?;
             }
             tx.commit()?;
             Ok(kept)

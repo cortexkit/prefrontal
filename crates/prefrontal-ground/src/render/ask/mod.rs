@@ -81,7 +81,26 @@ fn render(input: &Value) -> Result<Value, RenderError> {
         .and_then(Value::as_i64)
         .ok_or_else(|| RenderError::invalid("ask.render requires integer now_ms"))?;
     let text = match operation {
-        "create" => render_create(object_field(input, "request")?, now_ms),
+        "create" => {
+            let mut text = render_create(object_field(input, "request")?, now_ms)?;
+            for kept in input
+                .get("kept_questions")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .take(3)
+            {
+                let kept = kept.as_object().ok_or_else(|| {
+                    RenderError::invalid("ask.render kept_questions entries must be objects")
+                })?;
+                text.push_str(&format!(
+                    "\nThe user already keeps this question of yours for later: {} \"{}\". If the new one asks the same, dismiss it.",
+                    map_string(kept, "requestID")?,
+                    map_string(kept, "question")?
+                ));
+            }
+            Ok(text)
+        }
         "list" => {
             let asks = array_field(input, "asks")?;
             let mut text = render_list(
@@ -101,7 +120,7 @@ fn render(input: &Value) -> Result<Value, RenderError> {
             }
             Ok(text)
         }
-        "read" => return render_read(object_field(input, "request")?, input),
+        "read" => return render_read(object_field(input, "request")?, input, now_ms),
         "append" => render_append(object_field(input, "result")?),
         "dismiss" => render_dismiss(input),
         "update" => render_update(input, now_ms),
@@ -192,7 +211,7 @@ fn describe_silence_policy(request: &Map<String, Value>, now_ms: i64) -> String 
 fn render_list(asks: &[Value], now_ms: i64, state: &str) -> Result<String, RenderError> {
     if asks.is_empty() {
         return Ok(if state == "open" {
-            "No outstanding parked questions."
+            "No open questions."
         } else {
             "No questions match the state filter."
         }
@@ -200,7 +219,7 @@ fn render_list(asks: &[Value], now_ms: i64, state: &str) -> Result<String, Rende
     }
     let mut lines = Vec::with_capacity(asks.len() + 1);
     lines.push(if state == "open" {
-        format!("{} outstanding parked question(s):", asks.len())
+        format!("{} open question(s):", asks.len())
     } else {
         format!("{} question(s):", asks.len())
     });
@@ -245,15 +264,34 @@ fn render_list(asks: &[Value], now_ms: i64, state: &str) -> Result<String, Rende
             .and_then(|policy| policy.get("mode"))
             .and_then(Value::as_str)
             .unwrap_or("block");
-        let status = if state == "open" {
-            "parked"
+        let asked_age = format_age(asked_at, now_ms);
+        let line = if state == "open" {
+            let mut kept = String::new();
+            if let Some(mark) = ask
+                .get("kept_for_later")
+                .filter(|mark| !mark.is_null())
+                .and_then(Value::as_object)
+            {
+                if let Some(kept_at) = mark.get("at_ms").and_then(Value::as_i64) {
+                    kept.push_str(&format!(
+                        " · the user keeps it for later since {}",
+                        format_age(kept_at, now_ms)
+                    ));
+                    if let Some(note) = mark.get("note").and_then(Value::as_str) {
+                        kept.push_str(&format!(" (\"{note}\")"));
+                    }
+                }
+            }
+            format!(
+                "  {request_id} · {question}{options} · asked {asked_age}{kept} · on silence: {mode}"
+            )
         } else {
-            ask_state(ask)
+            format!(
+                "  {request_id} · {question}{options} · {} {asked_age} · on silence: {mode}",
+                ask_state(ask)
+            )
         };
-        lines.push(format!(
-            "  {request_id} · {question}{options} · {status} {} · on silence: {mode}",
-            format_age(asked_at, now_ms)
-        ));
+        lines.push(line);
     }
     Ok(lines.join("\n"))
 }
@@ -284,11 +322,31 @@ fn read_time(at: i64) -> String {
         .unwrap_or_else(|| format!("{at} ms since epoch"))
 }
 
-fn render_read(ask: &Map<String, Value>, input: &Value) -> Result<Value, RenderError> {
-    let mut lines = vec![
-        format!("{} · {}", map_string(ask, "requestID")?, ask_state(ask)),
-        format!("Question: {}", map_string(ask, "question")?),
-    ];
+fn render_read(ask: &Map<String, Value>, input: &Value, now_ms: i64) -> Result<Value, RenderError> {
+    let id = map_string(ask, "requestID")?;
+    let kept = ask
+        .get("kept_for_later")
+        .filter(|mark| !mark.is_null())
+        .and_then(Value::as_object)
+        .and_then(|mark| {
+            mark.get("at_ms")
+                .and_then(Value::as_i64)
+                .map(|at_ms| (mark, at_ms))
+        });
+    let state_line = match kept {
+        Some((_, at_ms)) => format!(
+            "{id} · open, kept for later by the user since {}",
+            format_age(at_ms, now_ms)
+        ),
+        None => format!("{id} · {}", ask_state(ask)),
+    };
+    let mut lines = vec![state_line];
+    if let Some((mark, _)) = kept {
+        if let Some(note) = mark.get("note").and_then(Value::as_str) {
+            lines.push(format!("Their note: {note}"));
+        }
+    }
+    lines.push(format!("Question: {}", map_string(ask, "question")?));
     for (key, label) in [
         ("context", "Context"),
         ("whyItMatters", "Why it matters"),
@@ -680,6 +738,137 @@ mod tests {
         let rendered = render_create(request.as_object().unwrap(), 0).unwrap();
         assert!(rendered.contains("ask(action:\"dismiss\", id:\"ask-example\")"));
         assert!(!rendered.contains("request_id"));
+    }
+
+    #[test]
+    fn list_and_read_show_kept_for_later_and_open_words() {
+        let now = 1_800_000_000_000i64;
+        let empty = dispatch(
+            OP_RENDER,
+            &json!({"operation": "list", "state": "open", "now_ms": now, "asks": []}),
+        )
+        .unwrap();
+        assert_eq!(empty["rendered_text"], "No open questions.");
+
+        let list = dispatch(
+            OP_RENDER,
+            &json!({
+                "operation": "list", "state": "open", "now_ms": now,
+                "asks": [
+                    {"requestID": "ask_noted", "question": "Ship?", "askedAt": now - 60 * 60_000,
+                     "silencePolicy": {"mode": "block"},
+                     "kept_for_later": {"at_ms": now - 5 * 60_000, "note": "After release"}},
+                    {"requestID": "ask_bare", "question": "Ship?", "askedAt": now - 10 * 60_000,
+                     "silencePolicy": {"mode": "veto_window"},
+                     "kept_for_later": {"at_ms": now - 15 * 60_000}},
+                    {"requestID": "ask_plain", "question": "Deploy?", "askedAt": now - 120 * 60_000,
+                     "silencePolicy": {"mode": "block"}},
+                ]
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            list["rendered_text"].as_str().unwrap(),
+            concat!(
+                "3 open question(s):\n",
+                "  ask_noted · Ship? · asked 1h ago · the user keeps it for later since 5m ago (\"After release\") · on silence: block\n",
+                "  ask_bare · Ship? · asked 10m ago · the user keeps it for later since 15m ago · on silence: veto_window\n",
+                "  ask_plain · Deploy? · asked 2h ago · on silence: block"
+            )
+        );
+
+        // Non-open lists keep their filter header and per-row state words.
+        let all = dispatch(
+            OP_RENDER,
+            &json!({
+                "operation": "list", "state": "all", "now_ms": now,
+                "asks": [{"requestID": "ask_done", "question": "Done?", "askedAt": now - 60_000,
+                          "answeredAt": now, "silencePolicy": {"mode": "block"}}]
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            all["rendered_text"],
+            "1 question(s):\n  ask_done · Done? · answered 1m ago · on silence: block"
+        );
+
+        let read_noted = dispatch(
+            OP_RENDER,
+            &json!({
+                "operation": "read", "now_ms": now,
+                "request": {"requestID": "ask_noted", "question": "Ship?",
+                            "kept_for_later": {"at_ms": now - 5 * 60_000, "note": "After release"}}
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            read_noted["rendered_text"].as_str().unwrap(),
+            "ask_noted · open, kept for later by the user since 5m ago\nTheir note: After release\nQuestion: Ship?"
+        );
+
+        let read_bare = dispatch(
+            OP_RENDER,
+            &json!({
+                "operation": "read", "now_ms": now,
+                "request": {"requestID": "ask_bare", "question": "Ship?",
+                            "kept_for_later": {"at_ms": now - 15 * 60_000}}
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            read_bare["rendered_text"].as_str().unwrap(),
+            "ask_bare · open, kept for later by the user since 15m ago\nQuestion: Ship?"
+        );
+
+        let read_plain = dispatch(
+            OP_RENDER,
+            &json!({
+                "operation": "read", "now_ms": now,
+                "request": {"requestID": "ask_plain", "question": "Ship?"}
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            read_plain["rendered_text"],
+            "ask_plain · open\nQuestion: Ship?"
+        );
+    }
+
+    #[test]
+    fn create_names_at_most_three_already_kept_questions() {
+        let base = || {
+            json!({
+                "operation": "create", "now_ms": 0,
+                "request": {"requestID": "ask_new", "question": "Ship?",
+                            "silencePolicy": {"mode": "veto_window", "waitUntil": 1_800_000}, "defaultDecision": "ship"}
+            })
+        };
+        let without = render(&base()).unwrap();
+        let without = without["rendered_text"].as_str().unwrap();
+        assert!(without.contains("parked for the user"), "{without}");
+        assert!(!without.contains("already keeps"), "{without}");
+
+        let mut input = base();
+        input["kept_questions"] = json!([
+            {"requestID": "ask_1", "question": "First kept?"},
+            {"requestID": "ask_2", "question": "Second kept?"},
+            {"requestID": "ask_3", "question": "Third kept?"},
+            {"requestID": "ask_4", "question": "Fourth kept?"},
+        ]);
+        let with = render(&input).unwrap();
+        let text = with["rendered_text"].as_str().unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].contains("parked for the user"), "{text}");
+        assert_eq!(lines.len(), 4, "{text}");
+        assert_eq!(
+            lines[1],
+            "The user already keeps this question of yours for later: ask_1 \"First kept?\". If the new one asks the same, dismiss it."
+        );
+        assert_eq!(
+            lines[3],
+            "The user already keeps this question of yours for later: ask_3 \"Third kept?\". If the new one asks the same, dismiss it."
+        );
+        assert!(!text.contains("ask_4"), "{text}");
     }
 
     #[test]

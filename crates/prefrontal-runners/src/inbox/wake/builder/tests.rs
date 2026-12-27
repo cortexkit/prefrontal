@@ -154,6 +154,7 @@ const NOTICE_FAMILIES: &[&str] = &[
     "campaign_notice",
     "awaited_work_result",
     "ask_auto_resolved",
+    prefrontal_core_store::ASK_KEPT_FOR_LATER_FAMILY,
     "user_answer",
     "user_clarification",
     "parent_answer_to_worker",

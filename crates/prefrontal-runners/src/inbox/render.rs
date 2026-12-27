@@ -559,6 +559,7 @@ fn family_heading(family: &str) -> String {
         "campaign_notice" => "Campaign notices",
         "sidekick_answer" => "Sidekick answers",
         "ask_auto_resolved" => "Questions closed automatically",
+        prefrontal_core_store::ASK_KEPT_FOR_LATER_FAMILY => "Questions kept for later",
         "ask_wake" => "Worker questions",
         // A sandbox-escape request is one of the head's workers asking it something.
         prefrontal_core_store::worker_escape::INBOX_FAMILY => "Worker questions",

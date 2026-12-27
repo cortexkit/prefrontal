@@ -41,6 +41,7 @@ fn title(item: &InboxItem) -> String {
         "parent_question_reminder" => "Question reminder",
         "ask_auto_resolved" => "Question closed automatically",
         "user_answer" => "Your answer",
+        prefrontal_core_store::ASK_KEPT_FOR_LATER_FAMILY => "Question kept for later",
         "user_clarification" => "Your clarification",
         "user_message" => "Your message",
         "parent_answer_to_worker" => "Answer from the head",

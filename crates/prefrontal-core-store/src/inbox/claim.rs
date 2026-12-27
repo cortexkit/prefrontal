@@ -111,6 +111,11 @@ pub enum InboxCurrentness {
         revision: i64,
         index: usize,
     },
+    /// Current only while the question is open and still kept for later with this note.
+    AskKeptForLater {
+        request_id: String,
+        note: Option<String>,
+    },
     RemoteSupervisorAsk {
         origin: String,
         ask_id: String,
@@ -272,6 +277,8 @@ pub(super) fn current(c: &Connection, item: &InboxItem) -> rusqlite::Result<bool
             revision: _,
             index,
         }) => super::adopt_b::clarification_current(c, &request_id, index, &item.target)?,
+        Some(InboxCurrentness::AskKeptForLater { request_id, note }) =>
+            crate::ask::keep_for_later::notice_current(c, &request_id, note.as_deref())?,
         Some(InboxCurrentness::RemoteSupervisorAsk { origin, ask_id, revision }) => c.query_row(
             "SELECT EXISTS(SELECT 1 FROM fed_supervisor_mirror
                 WHERE origin_box=?1 AND ask_id=?2 AND revision=?3 AND state='open')",
@@ -1484,6 +1491,7 @@ mod revive_tests {
         "parent_question_reminder",
         "user_answer",
         "user_clarification",
+        crate::ASK_KEPT_FOR_LATER_FAMILY,
         "parent_answer_to_worker",
         "user_message",
         "review",

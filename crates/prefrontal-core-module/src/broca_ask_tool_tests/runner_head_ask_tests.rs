@@ -386,3 +386,225 @@ async fn runner_head_own_ask_gets_placement_and_decision_wait() {
     assert_eq!(settled.question, "Has anything changed?");
     assert!(settled.canceled_at.is_some());
 }
+
+#[tokio::test]
+async fn runner_head_ask_list_read_and_create_show_kept_for_later() {
+    use crate::runner_head_tool_runtime::execute;
+    use prefrontal_core_store::{CountdownClock, KeepForLaterChange};
+    use subc_protocol::scope::{ScopeAttributes, ScopeKind, ScopeStamp};
+    use subc_protocol::Principal;
+
+    const HEAD: &str = "agent_kept_for_later_head";
+    let (state, sqlite_path) = state_with_running_broca_task_with_database();
+    let machine = state.store.ensure_local_machine_binding().unwrap();
+    let db = rusqlite::Connection::open(&sqlite_path).unwrap();
+    db.execute(
+        "INSERT INTO agent(agent_id,name,tag,role,residence_machine_id,residence_harness,residence_address_json,residence_epoch,residence_state,created_at_ms,updated_at_ms) VALUES (?1,'ALF','alf','assistant',?2,'opencode','{\"server\":\"srv\",\"session\":\"ses_kept_parent\",\"version\":1}',0,'live',1,1)",
+        rusqlite::params![HEAD, machine.machine_id],
+    )
+    .unwrap();
+    state.store.reconcile_session_scopes(1_000, 60_000).unwrap();
+    let head = state.store.session_scope_for_agent(HEAD).unwrap().unwrap();
+    let stamp = ScopeStamp::new(
+        Principal::Reserved {
+            module_id: prefrontal_core::MODULE_ID.into(),
+        },
+        head.scope_ref,
+        head.scope_epoch,
+        ScopeKind::Head,
+    )
+    .with_attributes(ScopeAttributes::new().with_agent_id(Some(HEAD.into())))
+    .with_owner_authorized(true);
+    let mut route = route("ses_kept_parent");
+    route.harness = "opencode".into();
+    route.scope = Some(stamp);
+
+    let now = now_ms() as i64;
+    let empty = execute(&state, &route, "ask", &json!({"action": "list"}), now)
+        .await
+        .unwrap();
+    assert_eq!(empty.text, "No open questions.", "{}", empty.text);
+
+    let id_of = |question: &str| -> String {
+        db.query_row(
+            "SELECT request_id FROM ask_requests WHERE question=?1 AND asker_session_id='ses_kept_parent'",
+            [question],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+
+    let first_create = execute(
+        &state,
+        &route,
+        "ask",
+        &json!({"action": "create", "question": "Which colour for the banner?"}),
+        now,
+    )
+    .await
+    .unwrap();
+    assert!(first_create.error_code().is_none(), "{}", first_create.text);
+    assert!(
+        !first_create.text.contains("already keeps"),
+        "{}",
+        first_create.text
+    );
+    let q1 = id_of("Which colour for the banner?");
+
+    for question in ["Which font for the banner?", "Deploy preview?"] {
+        let created = execute(
+            &state,
+            &route,
+            "ask",
+            &json!({"action": "create", "question": question}),
+            now,
+        )
+        .await
+        .unwrap();
+        assert!(created.error_code().is_none(), "{}", created.text);
+    }
+    let q2 = id_of("Which font for the banner?");
+    let q3 = id_of("Deploy preview?");
+
+    state
+        .store
+        .set_ask_keep_for_later_at(
+            &q1,
+            KeepForLaterChange::Keep(Some("After the release")),
+            now - 5 * 60_000,
+            &CountdownClock::PLAIN,
+        )
+        .unwrap();
+    state
+        .store
+        .set_ask_keep_for_later_at(
+            &q2,
+            KeepForLaterChange::Keep(None),
+            now - 15 * 60_000,
+            &CountdownClock::PLAIN,
+        )
+        .unwrap();
+
+    let listed = execute(
+        &state,
+        &route,
+        "ask",
+        &json!({"action": "list", "state": "open"}),
+        now,
+    )
+    .await
+    .unwrap();
+    let lines: Vec<&str> = listed.text.lines().collect();
+    assert_eq!(
+        lines.first().copied(),
+        Some("3 open question(s):"),
+        "{}",
+        listed.text
+    );
+    assert!(!listed.text.contains("parked"), "{}", listed.text);
+    let row = |id: &str| {
+        lines
+            .iter()
+            .copied()
+            .find(|line| line.contains(id))
+            .unwrap()
+    };
+    assert!(row(&q1).contains(" · asked "), "{}", row(&q1));
+    assert!(
+        row(&q1).contains(" · the user keeps it for later since 5m ago (\"After the release\")"),
+        "{}",
+        row(&q1)
+    );
+    assert!(
+        row(&q2).contains(" · the user keeps it for later since 15m ago · on silence:"),
+        "{}",
+        row(&q2)
+    );
+    assert!(!row(&q3).contains("keeps it for later"), "{}", row(&q3));
+    assert!(row(&q3).contains(" · asked "), "{}", row(&q3));
+
+    let read1 = execute(
+        &state,
+        &route,
+        "ask",
+        &json!({"action": "read", "id": q1}),
+        now,
+    )
+    .await
+    .unwrap();
+    assert!(
+        read1.text.starts_with(&format!(
+            "{q1} · open, kept for later by the user since 5m ago\nTheir note: After the release\nQuestion: Which colour for the banner?"
+        )),
+        "{}",
+        read1.text
+    );
+    let read2 = execute(
+        &state,
+        &route,
+        "ask",
+        &json!({"action": "read", "id": q2}),
+        now,
+    )
+    .await
+    .unwrap();
+    assert!(
+        read2.text.starts_with(&format!(
+            "{q2} · open, kept for later by the user since 15m ago\nQuestion: Which font for the banner?"
+        )),
+        "{}",
+        read2.text
+    );
+    let read3 = execute(
+        &state,
+        &route,
+        "ask",
+        &json!({"action": "read", "id": q3}),
+        now,
+    )
+    .await
+    .unwrap();
+    assert!(
+        read3
+            .text
+            .starts_with(&format!("{q3} · open\nQuestion: Deploy preview?")),
+        "{}",
+        read3.text
+    );
+
+    let second_create = execute(
+        &state,
+        &route,
+        "ask",
+        &json!({"action": "create", "question": "Another question?"}),
+        now,
+    )
+    .await
+    .unwrap();
+    assert!(
+        second_create.error_code().is_none(),
+        "{}",
+        second_create.text
+    );
+    assert!(
+        second_create.text.contains(&format!(
+            "\nThe user already keeps this question of yours for later: {q1} \"Which colour for the banner?\". If the new one asks the same, dismiss it."
+        )),
+        "{}",
+        second_create.text
+    );
+    assert!(
+        second_create.text.contains(&format!(
+            "\nThe user already keeps this question of yours for later: {q2} \"Which font for the banner?\". If the new one asks the same, dismiss it."
+        )),
+        "{}",
+        second_create.text
+    );
+    assert!(
+        !second_create.text.contains(&format!(
+            "The user already keeps this question of yours for later: {q3}"
+        )),
+        "{}",
+        second_create.text
+    );
+}
