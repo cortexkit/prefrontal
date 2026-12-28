@@ -616,7 +616,7 @@ impl PartialPathClassification {
     fn settle_retry_hint(&self) -> String {
         let fields = self.path_fields(false);
         format!(
-            "\nComplete lists for all {} delivered files that differ at merged_ref ({} in left_out: missing there or still at the delivery's base version; {} in merged_with_changes: changed there). To keep these as they are, settle again with notes and these fields: {}",
+            "\nComplete lists for all {} delivered files whose delivered change isn't fully at merged_ref ({} in left_out: missing there or still at the delivery's base version; {} in merged_with_changes: changed there). A file that holds the whole delivered change and differs only by other edits counts as merged and needs no entry. To keep these as they are, settle again with notes and these fields: {}",
             self.left_out.len() + self.merged_with_changes.len(),
             self.left_out.len(),
             self.merged_with_changes.len(),
