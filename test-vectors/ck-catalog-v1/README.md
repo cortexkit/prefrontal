@@ -53,6 +53,7 @@ reads use `catalog-install-target-v1`.
 | `defaults/display-text.json` | Root-signed v2 defaults: one accepted list where one kind carries both display fields and another carries neither, plus refusals for bad display fields. |
 | `refusals/refusals.json` | CLOUD's byte-for-byte publish-refusal vectors: six 422 `manifest_invalid` replies with the full request and reply. |
 | `refusals/refusals.test.ts` | Pins the six refusal field spellings and their 422 `manifest_invalid` replies. |
+| `changelog-v1/` | The root `CHANGELOG.md` of a package: its format, when a publish needs one, and which entries an update shows. Produced by Agents and Projects; its README and checksums are in the folder. |
 | `generate.ts` | The generator and reference implementations. |
 | `generate.test.ts` | Checks the generated files, the pinned checksum of CLOUD's publish-refusal import, and root-set signing and application. |
 | `defaults/reference.ts` and `defaults/reference.test.ts` | The v2 online-key reply reader and root-verified defaults client checks. |
