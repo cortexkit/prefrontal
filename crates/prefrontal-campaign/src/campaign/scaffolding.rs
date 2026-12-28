@@ -1279,7 +1279,7 @@ impl CampaignService {
                     path.clone()
                 } else {
                     path.canonicalize()
-                        .map_err(|error| format!("path cannot be resolved: {error}"))?
+                        .map_err(|error| format!("path cannot be resolved: {error}. evidence.ref pins only the repository that your chat runs in. A path in another repository must exist in the checkout you name, for example in a worktree of the branch that has it."))?
                 };
                 let foreign_root = if let Some(source) = saved {
                     PathBuf::from(&source.repository)

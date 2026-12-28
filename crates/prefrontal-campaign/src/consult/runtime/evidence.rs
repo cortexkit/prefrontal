@@ -3144,7 +3144,7 @@ fn refuse_nested_evidence_checkout(directory: &Path) -> Result<(), ManagerOpErro
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         _ => Err(evidence_intake_error(
             "evidence_path_refused",
-            format!("{}: TODO_HEAD_TEXT_1", directory.display()),
+            format!("{} is a Git repository of its own inside the folder you included. Include it by its own path, so that its own permission is checked.", directory.display()),
         )),
     }
 }
