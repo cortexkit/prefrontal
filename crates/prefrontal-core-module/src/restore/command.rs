@@ -151,7 +151,7 @@ fn from_service(
                 .as_deref()
                 .ok_or_else(|| refusal(Refusal::FolderUnreadable))?;
             let (handoff, _) = open_handoff(folder, Some(digest))?;
-            if handoff.this_computer != plan.this_computer
+            if !same_source(&handoff, plan)
                 || handoff.restore_run.as_deref().is_some_and(|id| id != run)
             {
                 return Err(refusal(Refusal::FolderUnreadable));
@@ -179,7 +179,7 @@ fn from_service(
                         .is_some_and(|path| path == destination);
                     if current_step.phase != Phase::Place
                         || current_step.document_sha256.as_deref() != Some(digest)
-                        || current_plan.this_computer != handoff.this_computer
+                        || !same_source(&handoff, current_plan)
                         || !same_data
                         || same_folder(folder, current_step.folder.as_deref()).is_err()
                         || same_folder(undo, current_step.undo.as_deref()).is_err()
@@ -191,6 +191,18 @@ fn from_service(
             )
         }
     }
+}
+
+/// Whether the copy comes from the computer that the plan names. This computer's own backup
+/// names it, while its plan has `lost` only when the account lists the computer twice, so for
+/// that one only the flags are compared.
+fn same_source(handoff: &Handoff, plan: &Plan) -> bool {
+    let copied_from = handoff
+        .computer
+        .as_ref()
+        .and_then(|computer| computer.machine_id.as_deref());
+    let planned = plan.lost.as_ref().map(|lost| lost.machine_id.as_str());
+    handoff.this_computer == plan.this_computer && (plan.this_computer || copied_from == planned)
 }
 
 fn step_data(

@@ -56,6 +56,11 @@ impl Rig {
     fn reply_for(&self, phase: Phase, lost: Vec<LostHere>, this_computer: bool) -> Value {
         let mut plan = Plan::default();
         plan.this_computer = this_computer;
+        let handoff: Value =
+            serde_json::from_slice(&fs::read(self.folder.join("restore.json")).unwrap()).unwrap();
+        if let (false, Some(id)) = (this_computer, handoff.pointer("/computer/machine_id")) {
+            plan.lost = serde_json::from_value(json!({"name": "Study", "machine_id": id})).unwrap();
+        }
         plan.backup.commit_hash = "a".repeat(64);
         plan.modules.push(
             serde_json::from_value(json!({
@@ -171,6 +176,45 @@ fn service_requires_its_open_phase_paths_and_exact_handoff() {
         .code,
         codes::RUN_UNKNOWN
     );
+}
+
+#[test]
+fn a_copy_from_another_computer_than_the_plan_names_is_refused() {
+    let none = None::<&str>;
+    for (own, copied_from, planned, taken) in [
+        (false, none, none, true),
+        (false, Some("old"), Some("old"), true),
+        (false, Some("old"), none, false),
+        (false, none, Some("old"), false),
+        (false, Some("old"), Some("other"), false),
+        (true, Some("this"), none, true),
+        (true, Some("this"), Some("before"), true),
+    ] {
+        let mut rig = Rig::new();
+        let document = rig.folder.join("restore.json");
+        let mut wire: Value = serde_json::from_slice(&fs::read(&document).unwrap()).unwrap();
+        wire["this_computer"] = json!(own);
+        if let Some(id) = copied_from {
+            wire["computer"] = json!({"name": "Study", "machine_id": id});
+        }
+        fs::write(&document, serde_json::to_vec(&wire).unwrap()).unwrap();
+        rig.digest = restore_json_sha256(&rig.folder).unwrap();
+
+        let mut reply = rig.reply_for(Phase::Check, vec![], own);
+        let mut plan: Plan = serde_json::from_value(reply["plan"].clone()).unwrap();
+        plan.lost = planned
+            .map(|id| serde_json::from_value(json!({"name": "", "machine_id": id})).unwrap());
+        reply["plan_sha256"] = json!(plan.canonical_digest().unwrap());
+        reply["plan"] = json!(plan);
+
+        let answer = rig.ask(&rig.call("--check"), Some(reply));
+        let case = format!("own {own}, copy {copied_from:?}, plan {planned:?}");
+        if taken {
+            assert_eq!(answer.result, AnswerResult::WouldPlace, "{case}");
+        } else {
+            assert_eq!(answer.code, codes::FOLDER_UNREADABLE, "{case}");
+        }
+    }
 }
 
 #[test]
