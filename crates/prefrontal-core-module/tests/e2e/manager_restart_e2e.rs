@@ -10,8 +10,8 @@
 //! This is the recovery path the unit tests can only prove in-process; here it crosses a
 //! real process boundary.
 //!
-//! `#[ignore]` by default (builds subc-core in ../subconscious, binds loopback):
-//!   cargo test -p prefrontal-core-module --features fault-seams,test-support --test e2e manager_restart_e2e:: -- --ignored --nocapture --test-threads=1
+//! To reproduce with the sibling service checkout:
+//!   cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --test e2e --run-ignored all manager_restart_e2e::
 
 use crate::common;
 

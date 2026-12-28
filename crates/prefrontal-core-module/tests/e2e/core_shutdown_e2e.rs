@@ -13,7 +13,7 @@
 //! Core's diagnostic seam starts a ten-minute blocking task and a ten-minute
 //! `sleep` child holding stderr, so every test here runs with both in place.
 //!
-//! `#[ignore]` by default:
+//! To reproduce just the shutdown tests:
 //!   cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --test e2e --run-ignored all core_shutdown_e2e::
 
 use crate::common;
@@ -359,39 +359,92 @@ async fn a_request_whose_route_closed_stops_while_core_keeps_serving() {
     );
 }
 
-/// A request still running when the restart's GOODBYE arrives must not keep
-/// core alive: the client bounds its writer even if the handler ignores cancellation.
-/// Core's shutdown report still names the request it left unfinished.
+/// A restart hands back a wait before the service closes its route. The worker
+/// does not have to finish for core to drain and exit cleanly.
 #[tokio::test]
 #[ignore = "builds subc-core in ../subconscious and binds loopback ports"]
-async fn restart_abandons_a_request_still_running_at_the_goodbye() {
+async fn restart_hands_back_an_active_work_wait_before_closing_its_route() {
     let mut rig = ShutdownRig::start("prefrontal-core-shutdown-held").await;
     let wait = Duration::from_millis(prefrontal_core_module::runner_head_tools::WORK_WAIT_MAX_MS);
-    let (_, started) = rig.start_wait(wait).await;
+    let (route, started) = rig.start_wait(wait).await;
     let exited_after = rig.restart_and_time_exit().await;
     let context = rig.context(exited_after);
     eprintln!("core_shutdown_e2e: {context}");
 
     rig.assert_not_killed(exited_after);
-    // The held request keeps the drain waiting its whole budget; the GOODBYE
-    // comes after it, while the active worker still holds its wait open.
     assert!(
-        exited_after >= Duration::from_millis(DRAIN_MS) - Duration::from_secs(3),
-        "core exited before the drain could send GOODBYE: {context}"
-    );
-    assert!(
-        exited_after <= Duration::from_millis(DRAIN_MS) + EXIT_AFTER_GOODBYE,
-        "core took too long to exit after GOODBYE: {context}"
+        exited_after <= EXIT_AFTER_GOODBYE,
+        "core did not leave before the service's drain budget: {context}"
     );
     assert!(
         started.elapsed() < wait,
         "the work wait must not reach its own deadline before core exits: {context}"
     );
+    tokio::time::timeout(common::READ_TIMEOUT, async {
+        let mut handed_back = false;
+        let mut drained = false;
+        loop {
+            let frame = read_frame(&mut rig.tool_consumer)
+                .await
+                .unwrap()
+                .expect("wait route closed without GOODBYE");
+            match frame.header.ty {
+                FrameType::Response
+                    if frame.header.channel == route.channel && frame.header.corr == 11 =>
+                {
+                    assert!(
+                        !handed_back && !drained,
+                        "the service closed the route before handing back its wait"
+                    );
+                    let body: Value = serde_json::from_slice(&frame.body).unwrap();
+                    assert_eq!(body["isError"], false, "{body}");
+                    assert_eq!(body["structuredContent"]["outcome"], "restarting", "{body}");
+                    handed_back = true;
+                }
+                FrameType::Push => {
+                    let body: Value = serde_json::from_slice(&frame.body).unwrap();
+                    if body["op"] == "route.closed"
+                        && body["channels"]
+                            .as_array()
+                            .is_some_and(|channels| channels.contains(&json!(route.channel)))
+                    {
+                        assert!(
+                            handed_back,
+                            "the service closed the wait route without a reply: {body}"
+                        );
+                        assert_eq!(body["reason"], "restart", "{body}");
+                        assert_eq!(body["drained"], true, "{body}");
+                        drained = true;
+                    }
+                }
+                FrameType::Goodbye if frame.header.channel == route.channel => {
+                    assert!(
+                        handed_back && drained,
+                        "the wait was not handed back before GOODBYE"
+                    );
+                    break;
+                }
+                _ => {}
+            }
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("no complete restart handshake on the wait route: {context}"));
+
     let line = rig
         .shutdown_line()
         .unwrap_or_else(|| panic!("no shutdown line: {context}"));
     assert!(
-        line.contains("request(s) [") && line.contains(WAIT_METHOD),
-        "the shutdown line does not name the unfinished request: {line}"
+        !line.contains(WAIT_METHOD),
+        "core abandoned a wait it handed back: {line}"
+    );
+    let mut consumer = connect_consumer(&rig.service.daemon.connection_file).await;
+    common::wait_for_catalog(&mut consumer, MODULE_ID, SETUP_TIMEOUT).await;
+    let route = common::route_open(&mut consumer, &rig.service.project_root, 101).await;
+    let status = work_op(&mut consumer, route, 102, "manager.status", json!({})).await;
+    assert!(status["requests"].is_object(), "{status}");
+    assert_ne!(
+        status["requests"]["oldestInFlight"]["method"], WAIT_METHOD,
+        "{status}"
     );
 }

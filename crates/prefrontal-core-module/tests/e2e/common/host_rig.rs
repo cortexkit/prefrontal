@@ -239,6 +239,8 @@ pub struct LlmRunnerState {
     pub send_delay_ms: u64,
     pub send_errors_by_provider: HashMap<String, (String, String)>,
     pub oneshot_text_by_prompt: HashMap<String, String>,
+    /// Keep scripted one-shot runs active until the test completes them.
+    pub hold_oneshot_runs: bool,
     pub read_text_by_prompt_fragment: Vec<(String, String)>,
     /// Full session pages for scripted replies that must retain earlier tool calls and results.
     pub read_responses_by_prompt_fragment: Vec<(String, Value)>,
@@ -330,6 +332,7 @@ impl Default for LlmRunnerState {
             send_delay_ms: 0,
             send_errors_by_provider: HashMap::new(),
             oneshot_text_by_prompt: HashMap::new(),
+            hold_oneshot_runs: false,
             read_text_by_prompt_fragment: Vec::new(),
             read_responses_by_prompt_fragment: Vec::new(),
             subscribe_requests: Vec::new(),
@@ -1662,6 +1665,26 @@ pub async fn spawn_single_root_entorhinal_with_packages(
     root: &Path,
     install_generation: Option<Value>,
 ) -> (oneshot::Sender<()>, EntorhinalRequests) {
+    spawn_single_root_entorhinal_fixture(connection_file, root, install_generation, None).await
+}
+
+/// Also report a current residence for each named agent, so room replies can
+/// wake those agents on this computer.
+pub async fn spawn_single_root_entorhinal_with_residence(
+    connection_file: &Path,
+    root: &Path,
+    box_id: String,
+    agents: Vec<String>,
+) -> (oneshot::Sender<()>, EntorhinalRequests) {
+    spawn_single_root_entorhinal_fixture(connection_file, root, None, Some((box_id, agents))).await
+}
+
+async fn spawn_single_root_entorhinal_fixture(
+    connection_file: &Path,
+    root: &Path,
+    install_generation: Option<Value>,
+    residence: Option<(String, Vec<String>)>,
+) -> (oneshot::Sender<()>, EntorhinalRequests) {
     let root = std::fs::canonicalize(root).expect("the registered root exists");
     let git_dir = root.join(".git");
     assert!(
@@ -1688,7 +1711,7 @@ pub async fn spawn_single_root_entorhinal_with_packages(
     let hello = serde_json::to_vec(&ModuleHelloBody {
         module_capabilities: None,
         resume_token: None,
-        manifest: entorhinal_manifest(),
+        manifest: entorhinal_manifest(residence.is_some()),
         protocol_ver: PROTOCOL_VERSION,
         control_ops: None,
         launch_nonce: None,
@@ -1727,7 +1750,7 @@ pub async fn spawn_single_root_entorhinal_with_packages(
                     let Some(frame) = frame.ok().flatten() else { return };
                     let install = install_generation.as_ref();
                     let Some(reply) =
-                        entorhinal_reply(&frame, &root, &record, install, &served)
+                        entorhinal_reply(&frame, &root, &record, install, residence.as_ref(), &served)
                     else {
                         continue;
                     };
@@ -1741,12 +1764,20 @@ pub async fn spawn_single_root_entorhinal_with_packages(
     (stop_tx, requests)
 }
 
-fn entorhinal_manifest() -> ModuleManifest {
+fn entorhinal_manifest(serve_residence: bool) -> ModuleManifest {
     let op = |name: &str| ManagementOperation {
         name: name.to_string(),
         kind: ManagementOperationKind::Query,
         description: None,
     };
+    let mut operations = vec![
+        op("resolve"),
+        op("enumerate"),
+        op(prefrontal_base::catalog_install::INSTALL_GENERATION_OP),
+    ];
+    if serve_residence {
+        operations.push(op("agent.where_many"));
+    }
     ModuleManifest::builder("entorhinal".to_string(), "0.0.0".to_string())
         .trust_tier(Some(TrustTier::FirstParty))
         .capabilities(Some(CapabilityDeclarations {
@@ -1769,11 +1800,7 @@ fn entorhinal_manifest() -> ModuleManifest {
         .protocol_ver(PROTOCOL_VERSION)
         .provides(vec![ProviderRole::ManagementSurface {
             concurrency: Concurrency::ModuleManaged,
-            operations: vec![
-                op("resolve"),
-                op("enumerate"),
-                op(prefrontal_base::catalog_install::INSTALL_GENERATION_OP),
-            ],
+            operations,
             config_schema: json!({ "type": "object" }),
             observability: Vec::new(),
             identity_scope: Vec::new(),
@@ -1896,11 +1923,14 @@ mod entorhinal_contract_tests {
 
     #[test]
     fn single_root_enumeration_advertises_and_returns_the_registered_root() {
-        assert!(entorhinal_manifest().provides.iter().any(|role| matches!(
-            role,
-            ProviderRole::ManagementSurface { operations, .. }
-                if operations.iter().any(|operation| operation.name == "enumerate")
-        )));
+        assert!(entorhinal_manifest(false)
+            .provides
+            .iter()
+            .any(|role| matches!(
+                role,
+                ProviderRole::ManagementSurface { operations, .. }
+                    if operations.iter().any(|operation| operation.name == "enumerate")
+            )));
         let root = "/fixture/registered-single-root";
         let record = single_root_record(root);
         let request = Frame::build(
@@ -1913,7 +1943,7 @@ mod entorhinal_contract_tests {
         )
         .unwrap();
         let requests = Arc::new(Mutex::new(Vec::new()));
-        let response = entorhinal_reply(&request, root, &record, None, &requests).unwrap();
+        let response = entorhinal_reply(&request, root, &record, None, None, &requests).unwrap();
         assert_eq!(response.header.ty, FrameType::Response);
         let census: cortexkit_project_identity::Outcome<
             cortexkit_project_identity::EnumerateReply,
@@ -1937,10 +1967,13 @@ mod entorhinal_contract_tests {
     #[test]
     fn empty_install_generation_is_a_success_without_generation_or_error() {
         let method = prefrontal_base::catalog_install::INSTALL_GENERATION_OP;
-        assert!(entorhinal_manifest().provides.iter().any(|role| matches!(
-            role, ProviderRole::ManagementSurface { operations, .. }
-                if operations.iter().any(|operation| operation.name == method)
-        )));
+        assert!(entorhinal_manifest(false)
+            .provides
+            .iter()
+            .any(|role| matches!(
+                role, ProviderRole::ManagementSurface { operations, .. }
+                    if operations.iter().any(|operation| operation.name == method)
+            )));
         let request = Frame::build(
             FrameType::Request,
             Flags::new(false, Priority::Interactive, false),
@@ -1953,7 +1986,7 @@ mod entorhinal_contract_tests {
         let root = "/fixture/empty-install";
         let requests = Arc::new(Mutex::new(Vec::new()));
         let record = single_root_record(root);
-        let reply = entorhinal_reply(&request, root, &record, None, &requests).unwrap();
+        let reply = entorhinal_reply(&request, root, &record, None, None, &requests).unwrap();
         assert_eq!(reply.header.ty, FrameType::Response);
         let body: Value = serde_json::from_slice(&reply.body).unwrap();
         assert_eq!(
@@ -1969,6 +2002,7 @@ fn entorhinal_reply(
     root: &str,
     record: &Value,
     install_generation: Option<&Value>,
+    residence: Option<&(String, Vec<String>)>,
     requests: &EntorhinalRequests,
 ) -> Option<Frame> {
     let respond = |ty: FrameType, channel: u16, body: Vec<u8>| {
@@ -2016,6 +2050,21 @@ fn entorhinal_reply(
                         .cloned()
                         .unwrap_or_else(|| empty_install_generation(&env)),
                 ),
+                ("agent.where_many", _) => residence.and_then(|(box_id, agents)| {
+                    let ids = params["agentIds"].as_array()?;
+                    let agents: Vec<_> = agents
+                        .iter()
+                        .filter(|agent| ids.iter().any(|id| id == *agent))
+                        .map(|agent| {
+                            json!({
+                                "agent_id": agent, "status": "held_here", "holder": box_id,
+                                "holder_box": box_id, "epoch": 1, "known": true, "stale": false,
+                                "read_at_ms": chrono::Utc::now().timestamp_millis(),
+                            })
+                        })
+                        .collect();
+                    Some(json!({"result":{"agents":agents}}))
+                }),
                 _ => None,
             };
             let body = match body {
@@ -3538,8 +3587,12 @@ async fn serve_llm_runner_frame(
                         if let Some(page) = response {
                             s.read_responses_by_session
                                 .insert(route_session.clone(), page);
-                            s.status_responses_by_session
-                                .insert(route_session.clone(), json!({ "state": "completed" }));
+                            if !(s.hold_oneshot_runs
+                                && s.oneshot_text_by_prompt.contains_key(prompt))
+                            {
+                                s.status_responses_by_session
+                                    .insert(route_session.clone(), json!({ "state": "completed" }));
+                            }
                         }
                     }
                     let queued = s.force_next_send_pending
@@ -4474,13 +4527,14 @@ impl Rig {
         initial: HostState,
         initialize_project: impl FnOnce(&Path),
         module: &str,
-        seed: impl FnOnce(&Path, &Path),
+        seed: impl FnOnce(&Path, &Path) -> Value,
     ) -> Rig {
         let (root, modules) = supervised_runner_identity_module(label, module);
         let project_root = unique_temp_dir(&format!("{label}-project"));
         std::fs::create_dir_all(&project_root).unwrap();
         initialize_project(&project_root);
         let project_root = project_root.canonicalize().unwrap();
+        let mut installed = None;
         let daemon = start_real_daemon_with_options_modules_and_operator_script(
             label,
             true,
@@ -4489,14 +4543,19 @@ impl Rig {
             &[],
             ProjectsRegistryMode::Enabled,
             false,
-            |store, _| seed(store, &project_root),
+            |store, _| installed = Some(seed(store, &project_root)),
             modules,
             Some("approve\napprove"),
             None,
             false,
         )
         .await;
-        let project = spawn_single_root_entorhinal(&daemon.connection_file, &project_root).await;
+        let project = spawn_single_root_entorhinal_with_packages(
+            &daemon.connection_file,
+            &project_root,
+            installed,
+        )
+        .await;
         let rig = Self::from_daemon_with_project(
             label,
             provider_id,

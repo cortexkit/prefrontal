@@ -2,9 +2,8 @@
 
 //! Real-daemon e2e for cancelling a spec campaign before it has minted work.
 //!
-//! `#[ignore]` by default (builds subc-core in ../subconscious and binds
-//! loopback ports):
-//!   cargo test -p prefrontal-core-module --features fault-seams,test-support --test e2e spec_status_e2e:: -- --ignored --nocapture --test-threads=1
+//! To reproduce with the sibling service checkout:
+//!   cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --test e2e --run-ignored all spec_status_e2e::
 
 use crate::common;
 

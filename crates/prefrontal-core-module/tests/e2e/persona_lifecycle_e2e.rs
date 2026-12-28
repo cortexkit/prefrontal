@@ -2,9 +2,8 @@
 
 //! Real-daemon catalog and room compatibility tests.
 //!
-//! `#[ignore]` by default (shells out to build subc-core in ../subconscious and
-//! binds loopback ports):
-//!   cargo test -p prefrontal-core-module --features fault-seams,test-support --test e2e persona_lifecycle_e2e:: -- --ignored --nocapture --test-threads=1
+//! To reproduce with the sibling service checkout:
+//!   cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --test e2e --run-ignored all persona_lifecycle_e2e::
 
 use crate::common;
 

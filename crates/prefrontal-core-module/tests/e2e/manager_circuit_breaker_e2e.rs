@@ -5,8 +5,8 @@
 //! (failed, so the parent can revive it with a follow-up prompt). Diverse inputs / distinct
 //! calls must NOT trip it.
 //!
-//! `#[ignore]` by default:
-//!   cargo test -p prefrontal-core-module --features fault-seams,test-support --test e2e manager_circuit_breaker_e2e:: -- --ignored --test-threads=1
+//! To reproduce with the sibling service checkout:
+//!   cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --test e2e --run-ignored all manager_circuit_breaker_e2e::
 
 use crate::manager_llm_runner_substrate_e2e::{
     init_git_project_at, llm_control, start_mason_rig, wait_for_llm_subscription,

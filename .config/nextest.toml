@@ -7,7 +7,7 @@ slow-timeout = { period = "120s", terminate-after = 2, grace-period = "60s" }
 
 # The core module's e2e tests build subc-core from a sibling ../subconscious
 # checkout, which workspace gate runners do not have. Keep compiling the binary.
-# .github/workflows/service.yml runs them.
+# .github/workflows/service.yml runs them with the two Model Runner tests excluded.
 [profile.workspace]
 default-filter = 'not (package(=prefrontal-core-module) and binary(=e2e))'
 
@@ -17,7 +17,7 @@ core-module-e2e = { max-threads = 1 }
 # The default profile runs core e2e tests in parallel: every rig takes its own
 # scratch directory and ephemeral ports. Only the files in the
 # core-module-e2e override below stay serial. e2e-linux removes even that
-# group's limit; the Linux gate uses its 16 allocated CPUs.
+# group's limit; the real-service workflow sets four test threads for its runner.
 [profile.e2e-linux]
 test-threads = 8
 
@@ -27,6 +27,11 @@ path = "junit.xml"
 [[profile.e2e-linux.overrides]]
 filter = 'package(=prefrontal-core-module) and binary(=e2e)'
 test-group = "@global"
+
+# Build the three sibling executables before starting any behavioral test's clock.
+[[profile.e2e-linux.overrides]]
+filter = 'package(=prefrontal-test-support) and test(=sibling_cache::tests::gate_prebuild_siblings)'
+slow-timeout = { period = "5m", terminate-after = 4, grace-period = "60s" }
 
 [profile.e2e-macos.junit]
 path = "junit.xml"

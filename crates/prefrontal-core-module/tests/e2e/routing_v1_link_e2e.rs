@@ -157,7 +157,6 @@ async fn core_routing_link_is_attested_as_core_and_its_v1_mason_select_is_admitt
     .await;
     // Routing reads this when the restart below starts it again.
     routing_daemon_fixtures::write_operator_routing_config(
-        &routing_bin,
         &daemon.rig_dir().join("config/cortexkit"),
     );
     let project_root = unique_temp_dir("routing-v1-link-project");

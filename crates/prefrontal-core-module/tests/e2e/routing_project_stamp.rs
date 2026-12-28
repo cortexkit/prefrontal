@@ -2,7 +2,7 @@
 
 //! Physical project-bind proof for core's routing client.
 //!
-//! Run this gate alone from a checkout with the sibling daemon checkout:
+//! To reproduce just this proof with both sibling checkouts present:
 //! ```sh
 //! cargo nextest run --locked -p prefrontal-core-module --features fault-seams,test-support --test e2e --run-ignored all --success-output immediate -E 'test(=routing_project_stamp::project_routing_binds_share_process_store_and_trusted_stamp)'
 //! ```
@@ -440,7 +440,7 @@ fn assert_proof(
 }
 
 #[tokio::test]
-#[ignore = "requires sibling daemon checkout, real routing binary and loopback ports; run the documented single-gate command"]
+#[ignore = "requires both sibling checkouts and loopback ports"]
 async fn project_routing_binds_share_process_store_and_trusted_stamp() {
     let scratch = prefrontal_core_store::ScratchDir::new("routing-project-stamp");
     let root_a = scratch.path().join("A");
@@ -520,7 +520,7 @@ async fn project_routing_binds_share_process_store_and_trusted_stamp() {
     )
     .await;
     let config_dir = daemon.rig_dir().join("config/cortexkit");
-    let config_path = routing_fixtures::write_operator_routing_config(&routing_bin, &config_dir);
+    let config_path = routing_fixtures::write_operator_routing_config(&config_dir);
     let [route_a, route_b] = served_catalog_pins();
     let mut config: Value = serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
     config["consumers"][CONSUMER] =

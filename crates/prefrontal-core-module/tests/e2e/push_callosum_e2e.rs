@@ -225,25 +225,22 @@ async fn pushed_ask_uses_hosted_op_reserved_principal_and_records_acceptance() {
         .iter()
         .filter(|(body, _)| body["method"] == "callosum.push_targets_read")
         .collect();
-    assert_eq!(reads.len(), 1);
-    assert_eq!(
-        reads[0].1,
-        Some(Principal::Reserved {
-            module_id: prefrontal_core::MODULE_ID.into()
-        })
-    );
+    // Presence checks and sends can each read the roster. Every read must use
+    // core's reserved principal, and only one submission may reach Callosum.
+    let core_principal = Some(Principal::Reserved {
+        module_id: prefrontal_core::MODULE_ID.into(),
+    });
+    assert!(!reads.is_empty(), "the hosted send did not read the roster");
+    for (body, principal) in reads {
+        assert_eq!(principal, &core_principal, "{body}");
+    }
     let submissions: Vec<_> = received
         .iter()
         .filter(|(body, _)| body["method"] == "callosum.push_submit")
         .collect();
     assert_eq!(submissions.len(), 1);
     let (body, principal) = submissions[0];
-    assert_eq!(
-        principal,
-        &Some(Principal::Reserved {
-            module_id: prefrontal_core::MODULE_ID.into()
-        })
-    );
+    assert_eq!(principal, &core_principal);
     assert_eq!(body["params"]["environment"], "sandbox");
     assert_eq!(body["params"]["target_x25519_pubkey_hex"], "31".repeat(32));
     assert_eq!(body["params"]["kind"], "delivery");
