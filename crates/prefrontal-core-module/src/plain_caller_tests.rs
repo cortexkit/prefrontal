@@ -281,6 +281,11 @@ async fn a_plain_program_gets_no_tool_of_a_fonso_whose_session_it_names() {
             assert_eq!(reply["code"], "session_scope_required", "{name}: {reply}");
         }
     }
+    let body = serde_json::to_vec(&json!({"name": "no_such_tool", "arguments": {}})).unwrap();
+    let corr = module.send_request(route, body).await;
+    let frame = module.read_reply(route, corr).await;
+    let reply: Value = serde_json::from_slice(&frame.body).unwrap();
+    assert_eq!(reply["code"], "unknown_tool", "{reply}");
     for name in ["role.describe", "tool.catalog", "tool.views"] {
         let body = serde_json::to_vec(&json!({"name": name, "arguments": {}})).unwrap();
         let corr = module.send_request(route, body).await;
