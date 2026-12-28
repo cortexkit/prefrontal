@@ -137,7 +137,7 @@ impl Service {
             )
             .await?
         } else {
-            model_moment::unsupported_costs(&input.model)
+            model_moment::unsupported_costs(&row_model(&row), &input.model)
         };
         if !reply.is_object() {
             return Err(refusal("host_unavailable"));

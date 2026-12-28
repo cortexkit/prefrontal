@@ -112,7 +112,8 @@ pub(super) async fn samples(vectors: &mut BTreeMap<String, Value>) {
                 .extend([baseline(0, true), Ok(answer.clone())]);
             answer
         } else {
-            json!({"model":params["model"],"ask":false,"next_step":[],"next_run":[]})
+            json!({"model":params["model"],"current":binding_model(&binding).unwrap().selection(),
+                "ask":false,"next_step":[],"next_run":[]})
         };
         let _held = crate::runner_head_refresh::head_lock(HEAD).await;
         let reply = tokio::time::timeout(
@@ -125,6 +126,9 @@ pub(super) async fn samples(vectors: &mut BTreeMap<String, Value>) {
         let mut expected = expected;
         expected["agent_id"] = json!(HEAD);
         assert_eq!(reply, expected);
+        let costs: cortexkit_role_llm_runner::head_selection::ModelChangeCosts =
+            serde_json::from_value(reply.clone()).unwrap();
+        assert!(costs.ask_consistent());
         assert_eq!(
             backend
                 .base

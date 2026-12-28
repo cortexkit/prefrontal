@@ -19,7 +19,7 @@ The initial binding selects `anthropic / claude-sonnet-4-6` with the default `st
 - `next-run-because-old-basis.json`: the runner accepts the model for the next run because the costs shown are out of date.
 - `unsupported.json`: the session does not support a change during a run, so the model counts from the next run.
 - `costs.json`: the runner gives the costs and a `basis` to send back with `next_step`.
-- `costs-unsupported.json`: there are no costs to show when the runner does not support the choice.
+- `costs-unsupported.json`: the runner does not support the choice. `ask` is false, both lists are empty, and `current` is the model that the chat uses.
 - `refused-operator-required.json`: a non-operator receives `operator_required`.
 - `refused-invalid-shape.json`: an extra model field receives `invalid_params`.
 - `refused-blank-field.json`: a blank provider receives `invalid_params`.

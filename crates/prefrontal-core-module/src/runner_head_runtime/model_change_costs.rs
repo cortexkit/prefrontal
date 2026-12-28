@@ -90,7 +90,8 @@ impl ManagerRuntime {
                 )
                 .await?
         } else {
-            model_moment::unsupported_costs(&request.model)
+            let current = crate::runner_head::binding_model(&binding)?;
+            model_moment::unsupported_costs(&current, &request.model)
         };
         if !reply.is_object() {
             return Err(refuse(

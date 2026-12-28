@@ -19,6 +19,8 @@ pub(super) fn known_without_text(event: &Value) -> bool {
                 | "run_paused"
                 | "reply_method_changed"
                 | "turn_end_word_changed"
+                | "model_changed"
+                | "model_change_failed"
                 | "tool_input_delta"
         )
     )
@@ -56,6 +58,14 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_model_change_inside_a_turn_has_no_text_to_show() {
+        use cortexkit_role_llm_runner::live::event_types::{MODEL_CHANGED, MODEL_CHANGE_FAILED};
+        for kind in [MODEL_CHANGED, MODEL_CHANGE_FAILED] {
+            assert!(known_without_text(&json!({"type": kind})), "{kind}");
+        }
+    }
 
     #[test]
     fn only_an_event_that_was_not_understood_is_worth_a_line() {

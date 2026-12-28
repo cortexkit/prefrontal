@@ -163,8 +163,13 @@ pub(super) async fn moment_samples(
     let fallback = exchange(module, route, label, COSTS, params(id, first.clone())).await;
     assert_eq!(
         fallback["reply"]["result"],
-        json!({"id":id,"model":first,"ask":false,"next_step":[],"next_run":[]})
+        json!({"id":id,"current":second(),"model":first,"ask":false,"next_step":[],"next_run":[]})
     );
+    for costs in [&asked, &fallback] {
+        let costs: cortexkit_role_llm_runner::head_selection::ModelChangeCosts =
+            serde_json::from_value(costs["reply"]["result"].clone()).unwrap();
+        assert!(costs.ask_consistent());
+    }
     let deferred = exchange(
         module,
         route,

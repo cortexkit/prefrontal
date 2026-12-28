@@ -417,11 +417,9 @@ impl SessionPort for Fixture {
         row: &StoredSession,
         params: Value,
     ) -> Result<Option<String>, super::model::ChangeError> {
-        // The published role's strict reader predates the model-moment members.
-        let mut legacy = params.clone();
-        assert!(model_moment::ModelMoment::take(&mut legacy).is_ok());
+        // The contract's own strict reader.
         let request: cortexkit_role_llm_runner::session_change::RefreshRequest =
-            serde_json::from_value(legacy).unwrap();
+            serde_json::from_value(params.clone()).unwrap();
         assert_eq!(request.policy, "immediately");
         assert_eq!(request.plan["compaction_item"]["provider"], CONTEXT);
         self.changes.lock().unwrap().push(params.clone());

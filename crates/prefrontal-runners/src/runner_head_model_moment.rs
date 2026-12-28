@@ -1,12 +1,13 @@
-//! Wire members shared by headed and quick sessions until the runner role types include them.
+//! The moment at which a person's model choice counts, for headed and quick sessions.
 
 use super::{ModelRef, RunnerHeadPort};
+use cortexkit_role_llm_runner::{capabilities, ops};
 use prefrontal_core_store::runner_head_typed::RefreshRequest;
 use serde_json::{json, Value};
 
-pub const GROUP: &str = "mid_run_model";
-pub const COSTS: &str = "session.model_change_costs";
-pub const BASELINE: &str = "session.baseline";
+pub const GROUP: &str = capabilities::MID_RUN_MODEL;
+pub const COSTS: &str = ops::SESSION_MODEL_CHANGE_COSTS;
+pub const BASELINE: &str = ops::SESSION_BASELINE;
 const FROM: &str = "model_from";
 const BASIS: &str = "model_basis";
 const NEXT_STEP: &str = "next_step";
@@ -86,6 +87,8 @@ pub fn write_reply(reply: &mut Value, actual: Option<&str>) {
     reply[FROM] = json!(actual.unwrap_or(NEXT_RUN));
 }
 
-pub fn unsupported_costs(model: &ModelRef) -> Value {
-    json!({"model": model.selection(), "ask": false, "next_step": [], "next_run": []})
+/// The answer for a chat that can't change its model inside a turn, in the runner's own form.
+pub fn unsupported_costs(current: &ModelRef, model: &ModelRef) -> Value {
+    json!({"current": current.selection(), "model": model.selection(), "ask": false,
+        "next_step": [], "next_run": []})
 }
