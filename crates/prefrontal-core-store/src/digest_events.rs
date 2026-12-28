@@ -19,7 +19,7 @@ pub struct DeliveredEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::wake_delivery::{ClaimWakeDeliveryInput, CreateWakeFireInput};
+    use crate::wake_delivery::CreateWakeFireInput;
     use crate::wake_policy::{UrgencyAction, WakeSourceKind};
     use serde_json::json;
     use sha2::{Digest, Sha256};
@@ -64,20 +64,6 @@ mod tests {
         }
     }
 
-    fn claim(fire_id: String) -> ClaimWakeDeliveryInput {
-        ClaimWakeDeliveryInput {
-            fire_ids: vec![fire_id],
-            effect_id: "digest-effect".into(),
-            payload_hash: "a".repeat(64),
-            target_session: "session".into(),
-            owner_provider: "provider".into(),
-            intent_epoch: 1,
-            transport: "live_server".into(),
-            payload_json: "{}".into(),
-            claimed_at: 200,
-        }
-    }
-
     fn event_count(store: &AlfonsoCoreStore, table: &str) -> i64 {
         store
             .with_conn(|conn| {
@@ -100,21 +86,18 @@ mod tests {
     #[test]
     fn flow_delivery_enqueues_one_immutable_event_and_retry_keeps_identity() {
         let (_dir, store) = setup();
-        let row = store.enqueue_wake_fire(&fire("flow_a:run:2")).unwrap();
+        let row = store
+            .seed_legacy_wake_for_test(&fire("flow_a:run:2"))
+            .unwrap();
         assert_eq!(
             event_count(&store, "bus_outbox"),
             0,
             "routing is not delivery"
         );
-        let claim = claim(row.fire_id.clone());
+        let ids = [row.fire_id.clone()];
         assert_eq!(
             store
-                .mark_wake_fires_delivered(
-                    &claim.fire_ids,
-                    &claim.effect_id,
-                    &claim.payload_hash,
-                    claim.claimed_at
-                )
+                .stamp_legacy_wakes_for_test(&ids, "digest-effect", &"a".repeat(64), 200)
                 .unwrap(),
             1
         );
@@ -148,18 +131,13 @@ mod tests {
         assert!(event.published_at.is_none());
         assert_eq!(
             store
-                .mark_wake_fires_delivered(
-                    &claim.fire_ids,
-                    &claim.effect_id,
-                    &claim.payload_hash,
-                    claim.claimed_at
-                )
+                .stamp_legacy_wakes_for_test(&ids, "digest-effect", &"a".repeat(64), 200)
                 .unwrap(),
             0
         );
         assert_eq!(
             store
-                .mark_wake_fires_delivered(&[row.fire_id], "retry", &"b".repeat(64), 300)
+                .stamp_legacy_wakes_for_test(&[row.fire_id], "retry", &"b".repeat(64), 300)
                 .unwrap(),
             0
         );
@@ -187,7 +165,9 @@ mod tests {
     #[test]
     fn flow_delivery_notice_failure_rolls_back_delivery_and_body() {
         let (_dir, store) = setup();
-        let row = store.enqueue_wake_fire(&fire("flow_a:run:2")).unwrap();
+        let row = store
+            .seed_legacy_wake_for_test(&fire("flow_a:run:2"))
+            .unwrap();
         store
             .with_conn(|conn| {
                 conn.execute_batch(
@@ -197,7 +177,7 @@ mod tests {
             })
             .unwrap();
         assert!(store
-            .mark_wake_fires_delivered(&[row.fire_id], "digest-effect", &"a".repeat(64), 200)
+            .stamp_legacy_wakes_for_test(&[row.fire_id], "digest-effect", &"a".repeat(64), 200)
             .is_err());
         assert_eq!(
             store.list_pending_wake_fires("agent_digest").unwrap().len(),
@@ -211,9 +191,9 @@ mod tests {
     fn digest_delivery_retention_prunes_old_bodies_even_without_bus() {
         let (_dir, store) = setup();
         for (key, at) in [("old", 100), ("boundary", 200), ("new", 300)] {
-            let row = store.enqueue_wake_fire(&fire(key)).unwrap();
+            let row = store.seed_legacy_wake_for_test(&fire(key)).unwrap();
             store
-                .mark_wake_fires_delivered(&[row.fire_id], key, &"a".repeat(64), at)
+                .stamp_legacy_wakes_for_test(&[row.fire_id], key, &"a".repeat(64), at)
                 .unwrap();
         }
         assert_eq!(

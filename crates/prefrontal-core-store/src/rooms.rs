@@ -856,25 +856,6 @@ struct BoardLiveSetCleanupState {
     last_refusal: Option<String>,
 }
 
-/// Wake notices need current names, acknowledgement cursors and the room head,
-/// not the historical projections carried by a full `RoomSnapshot`.
-#[derive(Debug, Clone)]
-pub struct RoomWakeContext {
-    pub room: RoomRecord,
-    pub members: Vec<RoomMemberRecord>,
-    pub head_seq: i64,
-}
-
-impl From<RoomSnapshot> for RoomWakeContext {
-    fn from(snapshot: RoomSnapshot) -> Self {
-        Self {
-            room: snapshot.room,
-            members: snapshot.members,
-            head_seq: snapshot.head_seq,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FleetBoardStatus {
     pub owner_harness: String,
@@ -2580,26 +2561,6 @@ impl AlfonsoCoreStore {
                 })
             })
             .optional()
-        })
-        .map_err(err)
-    }
-
-    /// The current room and members needed by wake rendering, without folding
-    /// presence, polls, boards or stage state from the entire event history.
-    pub fn room_wake_context(
-        &self,
-        room_id: &str,
-    ) -> Result<Option<RoomWakeContext>, RoomStoreError> {
-        self.with_read(|conn| {
-            let Some(room) = load_room(conn, room_id)? else {
-                return Ok(None);
-            };
-            let members = load_members(conn, room_id)?;
-            Ok(Some(RoomWakeContext {
-                room,
-                members,
-                head_seq: head_seq(conn, room_id)?,
-            }))
         })
         .map_err(err)
     }

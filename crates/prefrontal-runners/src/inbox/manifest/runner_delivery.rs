@@ -15,7 +15,7 @@ mod tests {
     #[test]
     fn every_item_producing_manifest_family_has_runner_timing() {
         for row in super::super::rows() {
-            if row.status == super::super::Status::Moved && row.family != "wake_planner" {
+            if row.status == super::super::Status::Moved {
                 assert!(
                     group(row.family, &json!({}), row.attention).is_some(),
                     "{} needs runner-head timing",

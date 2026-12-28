@@ -86,6 +86,56 @@ impl Fixture {
     }
 }
 
+#[test]
+fn peer_repair_runs_without_the_bus_and_no_more_than_once_per_minute() {
+    let fixture = Fixture::new(false);
+    let root = fixture._root.path();
+    let c = rusqlite::Connection::open(root.join("store.db")).unwrap();
+    let agent = "agent_00000001";
+    fixture
+        .store
+        .register_inbox_test_head(agent, "opencode", "session")
+        .unwrap();
+    prefrontal_core_store::bus_peer::register_functions(&c).unwrap();
+    let queue = |id| {
+        c.execute(
+            "INSERT INTO agent_delivery(agent_id,delivery_id,canonical_request_hash,canonical_body_bytes,
+                urgency,state,accepted_disposition,committed_order,queued_at_ms,expires_at_ms)
+             VALUES (?1,?2,?3,x'7b7d','normal','accepted_queued','queued',1,?4,?4+120000)",
+            rusqlite::params![agent, id, "a".repeat(64), WALL_START],
+        ).unwrap();
+    };
+    let now = Instant::now();
+    let mut repairs = PeerRepairs::default();
+    repairs.run(&fixture.store, now, WALL_START).unwrap();
+    queue("repair-me");
+    let pending = || {
+        fixture
+            .store
+            .inbox_pending_items(&prefrontal_core_store::inbox::InboxTarget::Head(
+                agent.into(),
+            ))
+            .unwrap()
+            .len()
+    };
+    repairs
+        .run(
+            &fixture.store,
+            now + Duration::from_secs(30),
+            WALL_START + 30_000,
+        )
+        .unwrap();
+    assert_eq!(pending(), 0);
+    repairs
+        .run(
+            &fixture.store,
+            now + Duration::from_secs(60),
+            WALL_START + 60_000,
+        )
+        .unwrap();
+    assert_eq!(pending(), 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn quiet_ticks_dispatch_only_due_actions_connected_or_disconnected() {
     for connected in [true, false] {
@@ -126,12 +176,13 @@ async fn watched_commit_and_quarantine_deadline_dispatch_on_the_next_tick() {
     );
     fixture
         .store
-        .bus_quarantine_wake(
-            "pending-wake",
+        .bus_quarantine_peer(
+            "pending-peer",
+            "agent",
             None,
             "digest_mismatch",
-            None,
-            None,
+            "",
+            "",
             WALL_START,
         )
         .unwrap();

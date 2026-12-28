@@ -184,7 +184,7 @@ fn live_agent_by_session_uses_residence_session_index() {
 
 #[test]
 fn announcement_backfill_plans_only_walk_pending_indexes() {
-    use crate::bus_outbox::{BACKFILL_ROOM_SQL, BACKFILL_WAKE_SQL};
+    use crate::bus_outbox::BACKFILL_ROOM_SQL;
 
     let scratch = crate::ScratchDir::new("announcement-backfill-plans");
     let store = crate::open_cut_migrated_for_tests(&crate::dev_descriptor(
@@ -194,26 +194,16 @@ fn announcement_backfill_plans_only_walk_pending_indexes() {
     .unwrap();
     store
         .with_read(|conn| {
-            for (sql, args, expected) in [
-                (
-                    BACKFILL_ROOM_SQL,
-                    &[0_i64][..],
-                    "SCAN i USING INDEX inbox_item_pending_targets",
-                ),
-                (
-                    BACKFILL_WAKE_SQL,
-                    &[1_i64, 0][..],
-                    "SCAN f USING INDEX idx_wake_fire_pending",
-                ),
-            ] {
-                let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
-                let steps = stmt
-                    .query_map(rusqlite::params_from_iter(args), |row| {
-                        row.get::<_, String>(3)
-                    })?
-                    .collect::<rusqlite::Result<Vec<_>>>()?;
-                assert!(steps.iter().any(|step| step == expected), "{steps:?}");
-            }
+            let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {BACKFILL_ROOM_SQL}"))?;
+            let steps = stmt
+                .query_map([0_i64], |row| row.get::<_, String>(3))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            assert!(
+                steps
+                    .iter()
+                    .any(|step| step == "SCAN i USING INDEX inbox_item_pending_targets"),
+                "{steps:?}"
+            );
             Ok(())
         })
         .unwrap();

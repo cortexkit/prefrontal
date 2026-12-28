@@ -2181,7 +2181,7 @@ mod tests {
             .arm_wake_schedule(&schedule.schedule_id, due_at, local_timestamp(24, 8, 31))
             .unwrap());
         let old = store
-            .enqueue_wake_fire(&CreateWakeFireInput {
+            .seed_legacy_wake_for_test(&CreateWakeFireInput {
                 episode_key: None,
                 origin_flow_id: None,
                 origin_flow_version: None,
@@ -2223,7 +2223,7 @@ mod tests {
         // legacy fires, and the new edition does not touch them.
         assert_eq!(
             store
-                .list_wake_fires(&primary.agent_id, None)
+                .list_wake_fires_for_test(&primary.agent_id, None)
                 .unwrap()
                 .iter()
                 .filter(|fire| fire.superseded_at.is_none())

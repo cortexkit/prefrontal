@@ -483,6 +483,9 @@ impl AlfonsoCoreStore {
             if let Some(scope) = &header.head_scope {
                 crate::session_scope::continue_head_scope(&tx, agent, scope, now)?;
             }
+            // An older source can carry a queued delivery without its inbox
+            // item. Try admission after the carried inbox and its holds exist.
+            self.repair_moved_peer_deliveries(&tx, agent, now)?;
             tx.commit_at(now)?;
             Ok(Ok(rooms_told))
         })

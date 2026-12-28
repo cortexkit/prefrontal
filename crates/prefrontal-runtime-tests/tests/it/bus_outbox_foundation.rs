@@ -1526,7 +1526,7 @@ async fn route_and_late_result_commits_round_trip_wire_samples() {
 }
 
 #[tokio::test]
-async fn unprovisioned_family_does_not_block_later_room_wake_or_peer_and_keeps_order() {
+async fn unprovisioned_family_does_not_block_later_room_peer_or_legacy_wake_drain() {
     use prefrontal_core_store::agent_registry::{
         AgentResidence, AgentRole, CreateAgentRow, ResidenceHarness, ResidenceState,
     };
@@ -1625,12 +1625,15 @@ async fn unprovisioned_family_does_not_block_later_room_wake_or_peer_and_keeps_o
     }
     assert_eq!(
         drained, 4,
-        "one failed board attempt must not stop three later legacy publishes"
+        "one failed board attempt must not stop the three later drain steps"
     );
-    for (index, id) in ["room:r:1", "wake:wf_fffffffffffffff1", peer_id.as_str()]
-        .into_iter()
-        .enumerate()
-    {
+    let wake = store
+        .bus_lookup("wake:wf_fffffffffffffff1")
+        .unwrap()
+        .unwrap();
+    assert_eq!(wake.published_at, Some(100));
+    assert_eq!(wake.stream_seq, Some(0));
+    for (index, id) in ["room:r:1", peer_id.as_str()].into_iter().enumerate() {
         let row = store.bus_lookup(id).unwrap().unwrap();
         assert_eq!(
             row.published_at,

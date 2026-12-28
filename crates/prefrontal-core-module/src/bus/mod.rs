@@ -33,9 +33,6 @@ mod store_health;
 pub(crate) use prefrontal_base::bus::time;
 pub use prefrontal_base::bus::tokens;
 // Public, but hidden, so the binary's tests can drain the room-mention queue.
-#[doc(hidden)]
-pub use room_hub::dispatch_hub_pushes;
-pub mod wake_consumer;
 use self::time::now_ms;
 use crate::manager_runtime::ManagerRuntime;
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -44,6 +41,8 @@ use cortexkit_bus_naming::{shipped_streams, validate_store_retention, AccountNam
 use cortexkit_bus_nats::{ConnectConfig, NatsConnection, NatsStreamCursor};
 use cortexkit_bus_trait::{BusError, DurableOwner, Stream};
 use prefrontal_core_store::AlfonsoCoreStore;
+#[doc(hidden)]
+pub use room_hub::dispatch_hub_pushes;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::HashSet, path::PathBuf, sync::Arc, time::Duration};
@@ -78,11 +77,23 @@ impl MaintenanceCadence {
 pub(crate) struct Maintenance {
     prune: MaintenanceCadence,
     expiry: MaintenanceCadence,
+    peer_summary: MaintenanceCadence,
+    pub(crate) peer_admissions: u64,
 }
 
 impl Maintenance {
     pub(crate) fn reserve_expiry_sweep(&mut self, now: Instant) -> bool {
         self.expiry.due(now, MAINTENANCE_INTERVAL)
+    }
+
+    fn note_peer_admission(&mut self) {
+        self.peer_admissions = self.peer_admissions.saturating_add(1);
+    }
+
+    fn peer_hourly_count(&mut self, now: Instant) -> Option<u64> {
+        let started = self.peer_summary.next.is_some();
+        let due = self.peer_summary.due(now, Duration::from_secs(60 * 60));
+        (started && due).then(|| std::mem::take(&mut self.peer_admissions))
     }
 }
 
@@ -741,7 +752,7 @@ async fn serve_connected(
         if now_ms() >= next_agents_refresh {
             let route = renewal.as_ref().map(|(route, _)| *route);
             if let Err(error) = agents.refresh(bus, manager, route, health, now_ms()).await {
-                health.lock().unwrap().wake_consumer_down(now_ms(), error);
+                health.lock().unwrap().peer_readers_down(now_ms(), error);
             }
             next_agents_refresh = now_ms() + 1_000;
         }
@@ -890,7 +901,7 @@ pub(crate) fn start_with_rewind(
         health
             .lock()
             .unwrap()
-            .wake_consumer_down(now_ms(), "no credential yet");
+            .peer_readers_down(now_ms(), "no credential yet");
         health.lock().unwrap().broca_run_events = Some(manager.core_ctx.broca_run_events.clone());
         manager
             .core_ctx
@@ -1008,7 +1019,7 @@ fn record_disconnect(
     run_events.detached(reason.clone());
     let mut h = health.lock().unwrap();
     h.connected = false;
-    h.wake_consumer_down(now_ms(), reason.clone());
+    h.peer_readers_down(now_ms(), reason.clone());
     h.room_consumer_down(now_ms(), reason.clone());
     if result.is_err() {
         h.last_error = Some(reason.clone());
@@ -1141,7 +1152,7 @@ mod test_bus {
             {
                 let mut h = health.lock().unwrap();
                 h.connected = false;
-                h.wake_consumer_down(now_ms(), "bus disconnected");
+                h.peer_readers_down(now_ms(), "bus disconnected");
                 let reason = result.err().unwrap_or_else(|| "serve returned".to_owned());
                 h.room_consumer_down(now_ms(), reason.clone());
                 h.last_error = Some(reason);
@@ -1862,7 +1873,7 @@ mod tests {
         let h = health.lock().unwrap();
         assert_eq!(h.last_error.as_deref(), Some(expected));
         assert_eq!(h.room_consumer.reason, expected);
-        assert_eq!(h.wake_consumer.reason, expected);
+        assert_eq!(h.peer_readers.reason, expected);
         assert!(credential.is_none());
     }
 

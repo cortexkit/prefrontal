@@ -104,13 +104,13 @@ impl DurableAdmin for CredentialRoute {
 
 /// What one reconcile pass learned from ck-bus's durable inventory.
 struct Reconciled {
-    /// Agents whose WAKE durable ck-bus listed. `None` when the listing itself
+    /// Agents whose PEER durable ck-bus listed. `None` when the listing itself
     /// failed: then a missing agent proves nothing, so running consumers stay.
     known: Option<HashSet<String>>,
     /// Pending messages per stream, summed over the agent rows that passed
     /// the identity check. `None` when the listing failed.
     lag: Option<HashMap<String, u64>>,
-    /// Problems that should mark the wake consumer unhealthy.
+    /// Problems that should mark the peer readers unhealthy.
     failures: Vec<String>,
 }
 
@@ -120,7 +120,7 @@ struct Reconciled {
 /// hides the other agents' rows.
 async fn list_inventory(
     admin: &impl DurableAdmin,
-    wake_stream: &str,
+    peer_stream: &str,
 ) -> Result<(HashSet<String>, HashMap<String, u64>), String> {
     let rows: Vec<ListedDurable> =
         decode(admin.call("ckbus.agent_durables_list", json!({})).await?)?;
@@ -146,7 +146,7 @@ async fn list_inventory(
             );
             continue;
         }
-        if row.stream == wake_stream {
+        if row.stream == peer_stream {
             known.insert(id);
         }
         *lag.entry(row.stream).or_insert(0u64) += row.pending;
@@ -179,18 +179,16 @@ async fn retire_agent(
     Ok(true)
 }
 
-/// The bound WAKE and PEER cursors of one agent.
-type AgentReaders = (NatsStreamCursor, NatsStreamCursor);
-
 #[derive(Default)]
 pub(super) struct AgentConsumers {
-    tasks: HashMap<String, AbortOnDrop<String>>,
     peer_tasks: HashMap<String, AbortOnDrop<String>>,
-    /// Binds under way. Their agents may still have older consumers in `tasks`.
-    binds: Binds<AgentReaders>,
+    /// Binds under way. The previous peer cursor may still be running.
+    binds: Binds<Option<NatsStreamCursor>>,
+    /// The hub confirmed these agents no longer need per-agent readers. Keep
+    /// this for the connection; an empty inventory agrees with that reply.
+    not_required: HashSet<String>,
     /// Served agents whose durables ck-bus no longer listed.
     rebind: HashSet<String>,
-    residence: HashMap<String, String>,
     next_reconcile: i64,
     inventory: Option<Inventory>,
     /// Problems of the last inventory, until the next pass reports them.
@@ -229,7 +227,7 @@ async fn inventory_done(
 }
 
 /// Per-agent backoff for failed durable binds. The bind step runs every
-/// second, and each attempt calls ck-bus and opens two bus consumers, so an
+/// second, and each attempt calls ck-bus and opens a bus consumer, so an
 /// agent whose bind keeps failing waits longer between attempts: from
 /// [`BIND_RETRY_FIRST_MS`], doubling up to [`BIND_RETRY_MAX_MS`]. A reader that
 /// ends counts as a failed bind.
@@ -305,13 +303,13 @@ async fn end_reason(
 /// census or a failed delete never stops the other agents' cleanup.
 async fn reconcile_durables(
     admin: &impl DurableAdmin,
-    wake_stream: &str,
+    peer_stream: &str,
     effect_stream: &str,
     terminal: &[String],
     retired: &mut HashSet<String>,
 ) -> Reconciled {
     let mut failures = Vec::new();
-    let (known, lag) = match list_inventory(admin, wake_stream).await {
+    let (known, lag) = match list_inventory(admin, peer_stream).await {
         Ok((known, lag)) => (Some(known), Some(lag)),
         Err(error) => {
             crate::log_throttle::throttled!(warn, "bus.agent_durable_list", error.to_string(); error, "bus.agent_durable.list_failed");
@@ -345,28 +343,41 @@ async fn reconcile_durables(
     }
 }
 
-/// Have ck-bus create or confirm one agent's durables, then open its cursors.
+/// A successful bind may explicitly say that per-agent readers are obsolete.
+fn validate_bind(reply: &BindReply, id: &str, peer_stream: &str) -> Result<bool, String> {
+    let durable =
+        cortexkit_bus_naming::AccountNames::consumer_name(id).map_err(|e| e.to_string())?;
+    if reply.agent_id != id
+        || reply
+            .durables
+            .iter()
+            .any(|row| row.durable != durable || row.filter_subject.is_empty())
+    {
+        return Err("ckbus bind identity mismatch".into());
+    }
+    if reply.durables.is_empty() {
+        return Ok(false);
+    }
+    if !reply.durables.iter().any(|row| row.stream == peer_stream) {
+        return Err("ckbus bind reply is missing the PEER durable".into());
+    }
+    Ok(true)
+}
+
 async fn bind_readers(
     bus: BusClient,
     route: Option<Arc<CredentialRoute>>,
     id: String,
-) -> Result<AgentReaders, String> {
+) -> Result<Option<NatsStreamCursor>, String> {
+    let streams = bus.account.streams();
     if let Some(route) = route {
         let reply: BindReply = decode(
             route
                 .call("ckbus.agent_durable_bind", json!({"agent_id":id}))
                 .await?,
         )?;
-        let durable =
-            cortexkit_bus_naming::AccountNames::consumer_name(&id).map_err(|e| e.to_string())?;
-        if reply.agent_id != id
-            || reply.durables.len() != 3
-            || reply
-                .durables
-                .iter()
-                .any(|row| row.durable != durable || row.filter_subject.is_empty())
-        {
-            return Err("ckbus bind identity mismatch".into());
+        if !validate_bind(&reply, &id, &streams.peer)? {
+            return Ok(None);
         }
         for row in reply.durables {
             tracing::debug!(
@@ -379,26 +390,20 @@ async fn bind_readers(
         #[cfg(debug_assertions)]
         provision_test_agent(&bus, &id).await?;
     }
-    let streams = bus.account.streams();
-    let wake = bus.bind(&streams.wake, DurableOwner::Agent(&id)).await?;
-    let peer = bus.bind(&streams.peer, DurableOwner::Agent(&id)).await?;
-    Ok((wake, peer))
+    bus.bind(&streams.peer, DurableOwner::Agent(&id))
+        .await
+        .map(Some)
 }
 
 impl AgentConsumers {
-    /// Forget the agent's readers that ended, write down why, and hold back the
+    /// Forget the agent's reader if it ended, write down why, and hold back the
     /// next bind like after one that failed.
-    async fn note_ended_readers(&mut self, agent: &str, now: i64) {
-        let mut ended = Vec::new();
-        for (stream, tasks) in [("wake", &mut self.tasks), ("peer", &mut self.peer_tasks)] {
-            let Some(reason) = end_reason(tasks, agent).await else {
-                continue;
-            };
+    async fn note_ended_reader(&mut self, agent: &str, now: i64) {
+        if let Some(reason) = end_reason(&mut self.peer_tasks, agent).await {
+            let stream = "peer";
             crate::log_throttle::throttled!(warn, "bus.agent_reader_ended", format!("{agent} {stream} {reason}"); agent, stream, reason, "bus.agent_durable.reader_ended");
-            ended.push(format!("{stream} reader ended: {reason}"));
-        }
-        if !ended.is_empty() {
-            self.bind_retry.failed(agent, now, ended.join("; "));
+            self.bind_retry
+                .failed(agent, now, format!("{stream} reader ended: {reason}"));
         }
     }
 
@@ -425,36 +430,8 @@ impl AgentConsumers {
             .filter(|a| a.terminal.is_none())
             .map(|a| a.agent_id.clone())
             .collect::<HashSet<_>>();
-        // The replan entry lives only while this pass serves the agent. An
-        // agent that left the live set (terminal, or gone from the registry)
-        // loses its serving tasks here, so its replan entry goes with them.
-        // A stored replan permit survives while the agent is served, even
-        // when no consumer currently holds the entry.
-        let mut unserved = Vec::new();
-        self.tasks.retain(|id, _| {
-            let keep = live.contains(id);
-            if !keep {
-                unserved.push(id.clone());
-            }
-            keep
-        });
-        self.peer_tasks.retain(|id, _| {
-            let keep = live.contains(id);
-            if !keep {
-                unserved.push(id.clone());
-            }
-            keep
-        });
-        self.residence.retain(|id, _| {
-            let keep = live.contains(id);
-            if !keep {
-                unserved.push(id.clone());
-            }
-            keep
-        });
-        for id in unserved {
-            manager.forget_wake_replan(&id);
-        }
+        self.peer_tasks.retain(|id, _| live.contains(id));
+        self.not_required.retain(|id| live.contains(id));
         self.bind_retry.retain(&live);
         self.rebind.retain(|id| live.contains(id));
         let stopped = self.binds.retain(&live);
@@ -470,16 +447,16 @@ impl AgentConsumers {
                     .collect::<Vec<_>>();
                 let served = live
                     .iter()
-                    .filter(|id| self.serves(id) && !self.binds.contains(id))
+                    .filter(|id| self.in_inventory(id))
                     .cloned()
                     .collect();
                 let route = Arc::clone(route);
                 let streams = bus.account.streams();
-                let (wake, effect) = (streams.wake.clone(), streams.effect.clone());
+                let (peer, effect) = (streams.peer.clone(), streams.effect.clone());
                 let mut retired = std::mem::take(&mut self.retired);
                 let pass = AbortOnDrop(tokio::spawn(async move {
                     let pass =
-                        reconcile_durables(&*route, &wake, &effect, &terminal, &mut retired).await;
+                        reconcile_durables(&*route, &peer, &effect, &terminal, &mut retired).await;
                     (pass, retired)
                 }));
                 self.inventory = Some(Inventory { pass, served });
@@ -492,13 +469,8 @@ impl AgentConsumers {
                 failures.push(error);
                 continue;
             }
-            let identity = format!("{:?}", agent.residence);
-            if self.residence.get(id).is_some_and(|old| old != &identity) {
-                manager.wake_replan_notify(id).notify_one();
-            }
-            self.residence.insert(id.clone(), identity);
-            self.note_ended_readers(id, now).await;
-            let served = self.serves(id) && !self.rebind.contains(id);
+            self.note_ended_reader(id, now).await;
+            let served = self.ready(id);
             if served {
                 self.bind_retry.running(id, now);
             }
@@ -517,17 +489,25 @@ impl AgentConsumers {
             health
                 .lock()
                 .unwrap()
-                .wake_consumer_down(now, failures.join("; "));
+                .peer_readers_down(now, failures.join("; "));
         } else if live.iter().all(|id| self.serves(id)) {
             // Until the first binds have ended, the state of before stays.
-            health.lock().unwrap().wake_consumer_up();
+            health.lock().unwrap().peer_readers_up();
         }
         Ok(())
     }
 
-    /// Whether both of the agent's consumers were started.
+    /// Whether the agent has its reader or the hub says it needs none.
     fn serves(&self, id: &str) -> bool {
-        self.tasks.contains_key(id) && self.peer_tasks.contains_key(id)
+        self.peer_tasks.contains_key(id) || self.not_required.contains(id)
+    }
+
+    fn ready(&self, id: &str) -> bool {
+        self.serves(id) && !self.rebind.contains(id)
+    }
+
+    fn in_inventory(&self, id: &str) -> bool {
+        self.peer_tasks.contains_key(id) && !self.binds.contains(id)
     }
 
     /// Take the next result of what [`Self::refresh`] started. Waits forever
@@ -540,7 +520,8 @@ impl AgentConsumers {
     ) {
         tokio::select! {
             (id, bound) = self.binds.next() => match bound {
-                Ok((wake, peer)) => self.install(bus, manager, id, wake, peer),
+                Ok(Some(peer)) => self.install(bus, manager, id, peer),
+                Ok(None) => self.confirm_no_reader(id),
                 Err(error) => self.bind_retry.failed(&id, now_ms(), error),
             },
             done = inventory_done(&mut self.inventory) => {
@@ -565,28 +546,27 @@ impl AgentConsumers {
         }
     }
 
-    /// Start the consumers of an agent whose cursors were bound. They replace
-    /// older ones.
+    fn confirm_no_reader(&mut self, id: String) {
+        if let Some(inventory) = &mut self.inventory {
+            inventory.served.remove(&id);
+        }
+        self.peer_tasks.remove(&id);
+        self.rebind.remove(&id);
+        self.bind_retry.0.remove(&id);
+        self.not_required.insert(id);
+    }
+
+    /// Start the agent's PEER reader, replacing the previous one.
     fn install(
         &mut self,
         bus: &BusClient,
         manager: &Arc<ManagerRuntime>,
         id: String,
-        wake: NatsStreamCursor,
         peer: NatsStreamCursor,
     ) {
         if let Some(inventory) = &mut self.inventory {
             inventory.served.remove(&id);
         }
-        self.tasks.insert(
-            id.clone(),
-            AbortOnDrop(tokio::spawn(super::wake_consumer::run(
-                manager.clone(),
-                id.clone(),
-                bus.account.clone(),
-                wake,
-            ))),
-        );
         self.peer_tasks.insert(
             id.clone(),
             AbortOnDrop(tokio::spawn(super::peer_consumer::run(
@@ -608,10 +588,6 @@ async fn provision_test_agent(bus: &BusClient, agent: &str) -> Result<(), String
     let js = async_nats::jetstream::new(bus.connection.client());
     let names = bus.account.streams();
     for (stream, filter) in [
-        (
-            &names.wake,
-            bus.account.wake_fire(agent).map_err(|e| e.to_string())?,
-        ),
         (
             &names.peer,
             bus.account
@@ -704,36 +680,72 @@ mod tests {
                 tokio::task::yield_now().await;
             }
             consumers
-                .tasks
+                .peer_tasks
                 .insert("agent_a".into(), AbortOnDrop(reader));
-            consumers.peer_tasks.insert(
-                "agent_a".into(),
-                AbortOnDrop(tokio::spawn(std::future::pending::<String>())),
-            );
-            consumers.note_ended_readers("agent_a", now).await;
-            assert!(consumers.tasks.is_empty());
-            assert!(consumers.peer_tasks.contains_key("agent_a"));
+            consumers.note_ended_reader("agent_a", now).await;
+            assert!(consumers.peer_tasks.is_empty());
             assert_eq!(
                 consumers.bind_retry.waiting("agent_a", now + delay - 1),
-                Some("wake reader ended: cursor closed")
+                Some("peer reader ended: cursor closed")
             );
             now += delay;
             assert_eq!(consumers.bind_retry.waiting("agent_a", now), None);
         }
         // The line was written once, so a repeat is held back.
-        let cause = "agent_a wake cursor closed";
+        let cause = "agent_a peer cursor closed";
         assert_eq!(
             crate::log_throttle::admit("bus.agent_reader_ended", cause),
             None
         );
         // Without an ended reader nothing waits.
-        consumers.note_ended_readers("agent_b", now).await;
+        consumers.note_ended_reader("agent_b", now).await;
         assert_eq!(consumers.bind_retry.waiting("agent_b", now), None);
     }
     #[test]
     fn bus_agent_bind_wire_fixture() {
         let reply: BindReply = decode(vector("bind")).unwrap();
-        assert_eq!(reply.durables.len(), 3);
+        assert!(validate_bind(&reply, "agent_test", PEER).unwrap());
+        let mut reply = reply;
+        reply.durables.retain(|row| row.stream == PEER);
+        assert!(validate_bind(&reply, "agent_test", PEER).unwrap());
+        assert!(validate_bind(&reply, "someone_else", PEER).is_err());
+        assert!(validate_bind(&reply, "agent_test", EFFECT).is_err());
+    }
+
+    #[tokio::test]
+    async fn bus_agent_empty_bind_needs_no_reader_or_rebind() {
+        let id = "agent_test";
+        let reply = decode(json!({"agent_id":id,"durables":[]})).unwrap();
+        assert!(!validate_bind(&reply, id, PEER).unwrap());
+        assert!(validate_bind(&reply, "someone_else", PEER).is_err());
+
+        let mut consumers = AgentConsumers::default();
+        consumers.rebind.insert(id.into());
+        consumers.bind_retry.failed(id, 1, "old failure".into());
+        consumers.confirm_no_reader(id.into());
+        assert!(consumers.peer_tasks.is_empty());
+        assert!(consumers.serves(id), "health does not require a reader");
+        assert!(consumers.ready(id), "refresh must not request another bind");
+        assert_eq!(consumers.bind_retry.waiting(id, 2), None);
+
+        let mut bus = ScriptedBus {
+            list: Some(Ok(json!([]))),
+            ..Default::default()
+        };
+        bus.census
+            .insert("agent_retired".into(), census("agent_retired", 0));
+        bus.delete.insert(
+            "agent_retired".into(),
+            Ok(json!({"agent_id":"agent_retired","deleted":[],"purged":{}})),
+        );
+        let pass = reconcile(&bus, &["agent_retired"], &mut consumers.retired).await;
+        assert_eq!(pass.known, Some(HashSet::new()));
+        assert!(pass.failures.is_empty());
+        assert!(
+            !consumers.in_inventory(id),
+            "empty inventory must not rebind the agent"
+        );
+        assert!(consumers.retired.contains("agent_retired"));
     }
     #[test]
     fn bus_agent_delete_wire_fixture() {
@@ -785,7 +797,7 @@ mod tests {
         assert!(can_delete(value, "agent_test", "CK_BOX_TEST_EFFECT").is_err());
     }
 
-    const WAKE: &str = "CK_BOX_TEST_WAKE";
+    const PEER: &str = "CK_BOX_TEST_PEER";
     const EFFECT: &str = "CK_BOX_TEST_EFFECT";
 
     /// A ck-bus management surface that answers from a script and records
@@ -863,12 +875,12 @@ mod tests {
         retired: &mut HashSet<String>,
     ) -> Reconciled {
         let terminal: Vec<_> = terminal.iter().map(|id| (*id).to_owned()).collect();
-        reconcile_durables(bus, WAKE, EFFECT, &terminal, retired).await
+        reconcile_durables(bus, PEER, EFFECT, &terminal, retired).await
     }
 
     fn listed(agent: &str, durable: &str, pending: u64) -> Value {
-        json!({"agent_id":agent,"stream":WAKE,"durable":durable,"pending":pending,
-            "filter_subject":format!("ck.box_test.wake.{agent}.fire")})
+        json!({"agent_id":agent,"stream":PEER,"durable":durable,"pending":pending,
+            "filter_subject":format!("ck.box_test.peer.{agent}.>")})
     }
 
     #[tokio::test]
@@ -907,7 +919,7 @@ mod tests {
             ]))
         );
         // The poisoned row's pending count is not trusted into the lag.
-        assert_eq!(pass.lag.unwrap()[WAKE], 2 + 3);
+        assert_eq!(pass.lag.unwrap()[PEER], 3);
         assert!(pass.failures.is_empty(), "{:?}", pass.failures);
         assert_eq!(
             bus.calls("ckbus.agent_durable_delete"),

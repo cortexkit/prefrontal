@@ -5866,17 +5866,6 @@ async fn rooms_operator_remove_drops_the_members_pending_room_wakes_and_fold() {
         0,
         "no undelivered room wake is left"
     );
-    assert_eq!(
-        state
-            .store
-            .live_fold_generations(&scout)
-            .unwrap()
-            .iter()
-            .filter(|fold| fold.room_id == id)
-            .count(),
-        0,
-        "its open fold is gone"
-    );
     // Only this member in this room is affected.
     assert_eq!(room_items(id, &lark).len(), 1);
     assert_eq!(room_items(other, &scout).len(), 1);

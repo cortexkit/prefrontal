@@ -191,7 +191,11 @@ fn acceptance_and_bus_replay_make_one_item_and_no_legacy_peer_fire() {
     f.store.bus_produce_peer("head", "atomic").unwrap();
     assert_eq!(f.items().len(), 1);
     assert_eq!(f.items()[0].item_id, item.item_id);
-    assert!(f.store.list_wake_fires("head", None).unwrap().is_empty());
+    assert!(f
+        .store
+        .list_wake_fires_for_test("head", None)
+        .unwrap()
+        .is_empty());
     assert_eq!(item.principal, "external-peer");
 }
 
@@ -562,7 +566,7 @@ fn a_prepared_generic_delivery_is_admitted_only_after_acceptance() {
     let bytes = br#"{"value":1}"#;
     let hash = "a".repeat(64);
     f.store
-        .begin_agent_delivery("head", "prepared", &hash, bytes, "normal", None, None)
+        .seed_prepared_delivery_for_test("head", "prepared", &hash, bytes)
         .unwrap();
     f.store.bus_produce_peer("head", "prepared").unwrap();
     assert!(f.items().is_empty());

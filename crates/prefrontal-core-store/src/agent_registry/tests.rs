@@ -208,14 +208,16 @@ fn deliver_to_a_dormant_agent_queues_instead_of_panicking() {
         insert_role_shape(&connection, "agent_dormant", "head", Some("pj-x"), None).unwrap();
     }
     let outcome = store
-        .begin_agent_delivery(
+        .queue_agent_delivery(
             "agent_dormant",
-            "delivery-dormant-1",
+            Some("delivery-dormant-1"),
             &"ab".repeat(32),
             b"{}",
             "low",
             None,
             None,
+            None,
+            false,
         )
         .unwrap();
     assert!(
@@ -445,6 +447,19 @@ fn expired_delivery_bounce_closes_the_mirrored_peer_inbox_row() {
         1,
         "expiry must execute and notify the sender"
     );
+    let presented: (i64, String) = store
+        .with_conn(|c| {
+            c.query_row(
+                "SELECT count(*), COALESCE(max(i.state),'')
+                 FROM inbox_peer_message m JOIN inbox_item i USING(item_id)
+                 JOIN agent_delivery d ON d.sender_agent_id=m.recipient_agent_id
+                 WHERE d.agent_id=?1 AND d.delivery_id=?2 AND m.message_id=?3",
+                params![recipient.agent_id, id, bounces[0]],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+        })
+        .unwrap();
+    assert_eq!(presented, (1, "pending".to_owned()));
     let delivery = store
         .get_agent_delivery(&recipient.agent_id, &id)
         .unwrap()
@@ -465,6 +480,190 @@ fn expired_delivery_bounce_closes_the_mirrored_peer_inbox_row() {
         claimed.is_empty(),
         "expired envelope is still admitted to peer dispatch: {claimed:?}"
     );
+}
+
+#[test]
+fn peer_repair_admits_a_bounce_that_could_not_fit_without_resurrecting_an_expired_one() {
+    use crate::inbox::{PeerRepair, INBOX_PENDING_LIMIT};
+
+    let (store, recipient, first) = bounce_probe_queued_peer();
+    let first = store
+        .get_agent_delivery(&recipient.agent_id, &first)
+        .unwrap()
+        .unwrap();
+    let sender = first.sender_agent_id.as_deref().unwrap();
+    let expiry = first.expires_at_ms.unwrap();
+    store.with_conn(|c| c.execute(
+        "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<?2)
+         INSERT INTO inbox_item(item_id,principal,delegated_source,target_kind,target_id,
+             family,source_json,idempotency_key,notice_json,attention,deliver_after_ms,state,created_at_ms)
+         SELECT 'preexisting-'||i,'external-peer','peer','head',?1,
+             'peer_message','{}','preexisting-'||i,'{}','wake',0,'pending',0 FROM n",
+        params![sender, INBOX_PENDING_LIMIT],
+    ).map(|_| ())).unwrap();
+    let second = "pm_also_expired";
+    store
+        .queue_agent_delivery(
+            &recipient.agent_id,
+            Some(second),
+            &"cd".repeat(32),
+            &peer_delivery_body(),
+            "normal",
+            None,
+            Some(sender),
+            None,
+            false,
+        )
+        .unwrap();
+    let expiry = store
+        .get_agent_delivery(&recipient.agent_id, second)
+        .unwrap()
+        .unwrap()
+        .expires_at_ms
+        .unwrap()
+        .max(expiry);
+    let bounces = store.expire_agent_deliveries(expiry).unwrap();
+    assert_eq!(bounces.len(), 2);
+    for delivery in [first.delivery_id.as_str(), second] {
+        assert!(store
+            .get_agent_delivery(&recipient.agent_id, delivery)
+            .unwrap()
+            .unwrap()
+            .bounced_at_ms
+            .is_some());
+    }
+    assert_eq!(store.unfiled_peer_deliveries(expiry).unwrap().len(), 2);
+    assert_eq!(
+        store
+            .repair_peer_delivery(sender, &bounces[0], expiry)
+            .unwrap(),
+        PeerRepair::Refused
+    );
+    store
+        .with_conn(|c| {
+            c.execute("DELETE FROM inbox_item WHERE item_id='preexisting-1'", [])
+                .map(|_| ())
+        })
+        .unwrap();
+    assert_eq!(
+        store
+            .repair_peer_delivery(sender, &bounces[0], expiry + 1)
+            .unwrap(),
+        PeerRepair::Admitted
+    );
+    assert_eq!(
+        store
+            .repair_peer_delivery(sender, &bounces[0], expiry + 1)
+            .unwrap(),
+        PeerRepair::Skipped
+    );
+
+    let due = store
+        .get_agent_delivery(sender, &bounces[1])
+        .unwrap()
+        .unwrap()
+        .expires_at_ms
+        .unwrap();
+    assert!(store.unfiled_peer_deliveries(due).unwrap().is_empty());
+    assert_eq!(
+        store
+            .repair_peer_delivery(sender, &bounces[1], due)
+            .unwrap(),
+        PeerRepair::Skipped
+    );
+    store.expire_agent_deliveries(due).unwrap();
+    assert!(store
+        .get_agent_delivery(sender, &bounces[1])
+        .unwrap()
+        .unwrap()
+        .bounced_at_ms
+        .is_some());
+}
+
+#[test]
+fn peer_repair_only_selects_a_missing_eligible_item_including_under_sleep() {
+    use crate::inbox::{DndLayerKey, PeerRepair};
+
+    let (store, awake, pending) = bounce_probe_queued_peer();
+    let sleeper = store
+        .get_agent_delivery(&awake.agent_id, &pending)
+        .unwrap()
+        .unwrap()
+        .sender_agent_id
+        .unwrap();
+    let now = crate::now_ms();
+    let queue = |agent: &str, id: &str| {
+        store
+            .queue_agent_delivery(
+                agent,
+                Some(id),
+                &"cd".repeat(32),
+                &peer_delivery_body(),
+                "normal",
+                None,
+                Some(&sleeper),
+                None,
+                false,
+            )
+            .unwrap();
+    };
+    for id in ["pm_landed", "pm_quarantined", "pm_restored", "pm_overdue"] {
+        queue(&awake.agent_id, id);
+    }
+    queue(&sleeper, "pm_sleeping");
+    store
+        .with_conn(|c| {
+            c.execute_batch(
+                "UPDATE inbox_item SET state='landed',terminal_at_ms=1 WHERE item_id IN
+             (SELECT item_id FROM inbox_peer_message WHERE message_id='pm_landed');
+         UPDATE peer_messages SET last_error='computer_replaced' WHERE id='pm_restored';
+         DELETE FROM inbox_receipt WHERE item_id IN (SELECT item_id FROM inbox_peer_message
+             WHERE message_id IN ('pm_quarantined','pm_restored','pm_overdue','pm_sleeping'));
+         DELETE FROM inbox_item WHERE item_id IN (SELECT item_id FROM inbox_peer_message
+             WHERE message_id IN ('pm_quarantined','pm_restored','pm_overdue','pm_sleeping'));",
+            )
+        })
+        .unwrap();
+    store
+        .with_conn(|c| {
+            c.execute(
+                "UPDATE agent_delivery SET queued_at_ms=?1, expires_at_ms=?2
+           WHERE delivery_id IN ('pm_overdue','pm_sleeping')",
+                params![now - 3_000, now - 1_000],
+            )
+            .map(|_| ())
+        })
+        .unwrap();
+    store
+        .bus_quarantine_peer(
+            &crate::bus_peer::message_id(&awake.agent_id, "pm_quarantined"),
+            &awake.agent_id,
+            None,
+            "digest_mismatch",
+            "",
+            "",
+            now,
+        )
+        .unwrap();
+    store
+        .inbox_dnd_set(
+            &DndLayerKey::MoveHold(sleeper.clone()),
+            now + 60_000,
+            now - 2_000,
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        store.unfiled_peer_deliveries(now).unwrap(),
+        [(sleeper.clone(), "pm_sleeping".to_owned(), now - 3_000)]
+    );
+    assert_eq!(
+        store
+            .repair_peer_delivery(&sleeper, "pm_sleeping", now)
+            .unwrap(),
+        PeerRepair::Admitted
+    );
+    assert!(store.unfiled_peer_deliveries(now).unwrap().is_empty());
 }
 
 fn expiry_receipt(store: &AlfonsoCoreStore, recipient: &str, message_id: &str, state: &str) {
@@ -1744,7 +1943,7 @@ fn disposing_an_agent_closes_its_undelivered_wake_fires() {
         .item_id
         .unwrap();
     let fire = store
-        .enqueue_wake_fire(&CreateWakeFireInput {
+        .seed_legacy_wake_for_test(&CreateWakeFireInput {
             episode_key: None,
             origin_flow_id: None,
             origin_flow_version: None,
@@ -1770,13 +1969,6 @@ fn disposing_an_agent_closes_its_undelivered_wake_fires() {
             .len(),
         1
     );
-    assert_eq!(
-        store
-            .list_agents_with_pending_wake_fires(5, 200)
-            .unwrap()
-            .len(),
-        1
-    );
     store.dispose_agent(&agent.agent_id, 10).unwrap();
     let item = store.inbox_get(&item_id).unwrap().unwrap();
     assert_eq!(
@@ -1788,17 +1980,13 @@ fn disposing_an_agent_closes_its_undelivered_wake_fires() {
     // Check closure before retention can remove the evidence. Disposal must
     // supersede the fire without marking it as delivered or acknowledged.
     let closed = store
-        .get_wake_fire_by_input(&agent.agent_id, WakeSourceKind::Condition, "input")
+        .legacy_wake_by_input_for_test(&agent.agent_id, WakeSourceKind::Condition, "input")
         .unwrap()
         .expect("disposal retains the fire until its retention window expires");
     assert_eq!(closed.fire_id, fire.fire_id);
     assert_eq!(closed.superseded_at, Some(10));
     assert_eq!(closed.delivered_at, None);
     assert_eq!(closed.acked_at, None);
-    assert!(store
-        .list_agents_with_pending_wake_fires(11, 200)
-        .unwrap()
-        .is_empty());
     assert!(
         store
             .list_pending_wake_fires(&agent.agent_id)
@@ -1815,7 +2003,7 @@ fn disposing_an_agent_closes_its_undelivered_wake_fires() {
     );
     assert_eq!(
         store
-            .bus_wake_deletion_reason(&fire.fire_id)
+            .wake_tombstone_reason_for_test(&fire.fire_id)
             .unwrap()
             .as_deref(),
         Some("history_pruned")
@@ -1937,52 +2125,6 @@ fn list_agents_uses_agent_id_keysets_and_optional_terminal_rows() {
         vec![created[2].agent_id.as_str()]
     );
     assert_eq!(rest.next_cursor, None);
-}
-
-#[test]
-fn pending_wake_agent_query_excludes_agents_without_pending_fires() {
-    use crate::wake_delivery::CreateWakeFireInput;
-    use crate::wake_policy::{UrgencyAction, WakeSourceKind};
-
-    let store = fresh_store();
-    insert_local_binding(&store);
-    let pending = store
-        .create_agent_row(&assistant("Pending wake", 1))
-        .unwrap();
-    let idle = store.create_agent_row(&assistant("Idle agent", 2)).unwrap();
-    store
-        .enqueue_wake_fire(&CreateWakeFireInput {
-            episode_key: None,
-            origin_flow_id: None,
-            origin_flow_version: None,
-            claimed_kind: None,
-            requested_action: None,
-            action_cap: None,
-            agent_id: pending.agent_id.clone(),
-            source_kind: WakeSourceKind::Condition,
-            source_key: "condition-pending".to_owned(),
-            input_key: "input-pending".to_owned(),
-            user_prose: "Pending wake work.".to_owned(),
-            machine_value: serde_json::json!({}),
-            delivery_directory: None,
-            delivery_action: UrgencyAction::Wake,
-            due_at: 5,
-            created_at: 5,
-        })
-        .unwrap();
-
-    assert!(store
-        .list_agents_with_pending_wake_fires(4, 200)
-        .unwrap()
-        .is_empty());
-    let rows = store.list_agents_with_pending_wake_fires(5, 200).unwrap();
-    assert_eq!(
-        rows.iter()
-            .map(|row| row.agent_id.as_str())
-            .collect::<Vec<_>>(),
-        vec![pending.agent_id.as_str()]
-    );
-    assert!(!rows.iter().any(|row| row.agent_id == idle.agent_id));
 }
 
 #[test]

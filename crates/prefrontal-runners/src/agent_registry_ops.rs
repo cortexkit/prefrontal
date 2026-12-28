@@ -2174,9 +2174,6 @@ pub fn queue_peer_delivery_with_attestation(
     {
         BeginDelivery::Queued { .. } => Ok("queued".to_owned()),
         BeginDelivery::Recorded { disposition, .. } => Ok(disposition),
-        BeginDelivery::Prepared { .. } => Err(RegistryOpError::storage(
-            "queue operation returned an unaccepted delivery",
-        )),
     }
 }
 
@@ -2835,9 +2832,6 @@ fn dispatch_with_environment_impl(
                     store,
                     &request.agent_id,
                     json!({"disposition":disposition,"committed_order":committed_order}),
-                )),
-                BeginDelivery::Prepared { .. } => Err(RegistryOpError::storage(
-                    "queue returned a prepared delivery",
                 )),
             }
         }

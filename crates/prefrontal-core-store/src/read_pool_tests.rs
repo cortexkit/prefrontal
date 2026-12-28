@@ -533,8 +533,6 @@ fn every_moved_method_executes_on_a_query_only_reader() {
         store.rooms_with_due_deadlines(1);
         store.room_health_counts(1);
         store.list_pending_wake_fires("reader-agent");
-        store.list_wake_fires("reader-agent", None);
-        store.last_wake_delivery_for_source("reader-agent", WakeSourceKind::RoomPost, &room_id);
         store.bus_pending();
         store.bus_lookup("reader-missing-outbox");
         store.bus_health_at(1);

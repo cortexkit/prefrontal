@@ -1,14 +1,17 @@
-use super::{health, now_ms, Maintenance, MAINTENANCE_INTERVAL};
+use super::{health, now_ms, peer_consumer::backoff, Maintenance, MAINTENANCE_INTERVAL};
 use prefrontal_core_store::{
-    bus_outbox::BusStoreHealth, change_feed::ChangeSubscription, AlfonsoCoreStore, CoreStoreError,
+    bus_outbox::BusStoreHealth, change_feed::ChangeSubscription, inbox::PeerRepair,
+    AlfonsoCoreStore, CoreStoreError,
 };
 use std::{
+    collections::HashMap,
     sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::{task::JoinHandle, time::Instant};
 
 const REFRESH_TICK: Duration = Duration::from_secs(1);
+const PEER_REPAIR_INTERVAL: Duration = Duration::from_secs(60);
 
 type RefreshResult = (
     Option<Result<BusStoreHealth, CoreStoreError>>,
@@ -75,7 +78,16 @@ impl StoreHealthRefresh {
         dispatch: impl FnOnce(RefreshActions) -> JoinHandle<RefreshResult>,
     ) {
         let read_health = self.due(now, wall_ms);
-        let sweep_expiry = maintenance.lock().unwrap().reserve_expiry_sweep(now);
+        let (sweep_expiry, peer_admissions) = {
+            let mut maintenance = maintenance.lock().unwrap();
+            (
+                maintenance.reserve_expiry_sweep(now),
+                maintenance.peer_hourly_count(now),
+            )
+        };
+        if let Some(peer_admissions) = peer_admissions {
+            tracing::info!(peer_admissions, "hourly peer reader admission summary");
+        }
         if !read_health && !sweep_expiry {
             return;
         }
@@ -126,18 +138,84 @@ fn expire(store: &AlfonsoCoreStore, now: i64) -> Result<(), String> {
         .and(noticed.map_err(|error| error.to_string()))
 }
 
+#[derive(Default)]
+struct PeerRepairs {
+    next: Option<Instant>,
+    refused: HashMap<(String, String), (Instant, u64)>,
+}
+
+impl PeerRepairs {
+    fn run(
+        &mut self,
+        store: &AlfonsoCoreStore,
+        now: Instant,
+        wall: i64,
+    ) -> Result<(), CoreStoreError> {
+        if self.next.is_some_and(|next| now < next) {
+            return Ok(());
+        }
+        self.next = Some(now + PEER_REPAIR_INTERVAL);
+        let candidates = store.unfiled_peer_deliveries(wall)?;
+        let mut old = std::mem::take(&mut self.refused);
+        for (agent, id, queued_at) in candidates {
+            let key = (agent, id);
+            let mut attempts = 0;
+            if let Some((retry_at, count)) = old.remove(&key) {
+                if now < retry_at {
+                    self.refused.insert(key, (retry_at, count));
+                    continue;
+                }
+                attempts = count;
+            }
+            match store.repair_peer_delivery(&key.0, &key.1, wall) {
+                Ok(PeerRepair::Admitted) => {
+                    tracing::warn!(
+                        delivery_id = %key.1,
+                        age_ms = wall.saturating_sub(queued_at),
+                        "repaired missing peer inbox item"
+                    );
+                }
+                Ok(PeerRepair::Refused) => {
+                    let attempts = attempts.saturating_add(1);
+                    self.refused
+                        .insert(key, (now + backoff(attempts), attempts));
+                }
+                Ok(PeerRepair::Skipped) => {}
+                Err(error) => {
+                    self.refused.extend(old);
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 pub(super) async fn run(
     store: Arc<AlfonsoCoreStore>,
     maintenance: Arc<Mutex<Maintenance>>,
     health: health::SharedHealth,
 ) {
     let mut refresh = StoreHealthRefresh::new(&store);
+    let repairs = Arc::new(Mutex::new(PeerRepairs::default()));
     loop {
         refresh
             .tick(&maintenance, &health, Instant::now(), now_ms(), |actions| {
                 let store = Arc::clone(&store);
+                let repairs = Arc::clone(&repairs);
                 tokio::task::spawn_blocking(move || {
-                    actions.run(|| store.bus_health(), || expire(&store, now_ms()))
+                    actions.run(
+                        || store.bus_health(),
+                        || {
+                            let wall = now_ms();
+                            expire(&store, wall)?;
+                            repairs
+                                .lock()
+                                .unwrap()
+                                .run(&store, Instant::now(), wall)
+                                .map_err(|error| error.to_string())
+                        },
+                    )
                 })
             })
             .await;

@@ -13,7 +13,7 @@ pub struct BusHealth {
     pub room_hub: Option<RoomHubHealth>,
     pub event_feed: BusConnectionHealth,
     pub room_consumer: RoomConsumerHealth,
-    pub wake_consumer: RoomConsumerHealth,
+    pub peer_readers: RoomConsumerHealth,
     pub consumer_lag: std::collections::HashMap<String, u64>,
     pub consent: Option<crate::consent_client::SharedConsentHealth>,
     /// Broca run events consumed from core's EVENT durable: source, lag, counters.
@@ -101,29 +101,20 @@ impl BusHealth {
         }
     }
 
-    pub fn wake_consumer_down(&mut self, now: i64, reason: impl Into<String>) {
-        if self.wake_consumer.consuming || self.wake_consumer.down_since.is_none() {
-            self.wake_consumer.down_since = Some(now);
+    /// These readers only confirm deliveries that the store has made already.
+    /// Their outage delays nothing, so it is recorded but is no health finding.
+    pub fn peer_readers_down(&mut self, now: i64, reason: impl Into<String>) {
+        if self.peer_readers.consuming || self.peer_readers.down_since.is_none() {
+            self.peer_readers.down_since = Some(now);
         }
-        self.wake_consumer.consuming = false;
-        self.wake_consumer.reason = reason.into();
+        self.peer_readers.consuming = false;
+        self.peer_readers.reason = reason.into();
     }
-    pub fn wake_consumer_up(&mut self) {
-        self.wake_consumer = RoomConsumerHealth {
+    pub fn peer_readers_up(&mut self) {
+        self.peer_readers = RoomConsumerHealth {
             consuming: true,
             ..Default::default()
         };
-    }
-    pub fn wake_consumer_finding(&self, now: i64) -> Option<String> {
-        let since = self.wake_consumer.down_since?;
-        (!self.wake_consumer.consuming && now.saturating_sub(since) > ROOM_CONSUMER_GRACE_MS).then(
-            || {
-                format!(
-                    "bus: wake consumer not consuming ({}); pending fires remain in the store",
-                    plain_reason(&self.wake_consumer.reason)
-                )
-            },
-        )
     }
     /// Record that the room consumer is not consuming. The outage keeps the
     /// time it started, so retries with new reasons do not reset the clock.
@@ -160,7 +151,9 @@ impl BusHealth {
             "quarantined_total":self.store.quarantined_total,"last_quarantined_at":self.store.last_quarantined_at,
             "quarantine_window_ms":BUS_QUARANTINE_HEALTH_WINDOW_MS,
             "invalid_live_agents":self.store.invalid_live_agents,"consumer_lag":self.consumer_lag,"last_error":self.last_error,
-            "broca_run_events":self.broca_run_events.as_ref().map(|events| events.health())});
+            "broca_run_events":self.broca_run_events.as_ref().map(|events| events.health()),
+            "peer_readers":{"consuming":self.peer_readers.consuming,"down_since":self.peer_readers.down_since,
+                "reason":self.peer_readers.reason}});
         if let Some(hub) = &self.room_hub {
             detail["room_hub"] = json!(hub);
         }
@@ -222,7 +215,7 @@ fn augment_at(
     .into_iter()
     .filter(|(_, connection)| connection.unreachable_at(monotonic_now))
     .map(|(name, _)| format!("bus_unreachable ({name}): attempts to reach the message bus have failed for 60 s or more"));
-    let delivery_findings: [(Option<String>, &str, fn() -> Cause); 4] = [
+    let delivery_findings: [(Option<String>, &str, fn() -> Cause); 3] = [
         // Say how long shared-room delivery has been unavailable and that posts may still be pending.
         (
             snapshot
@@ -239,12 +232,6 @@ fn augment_at(
             snapshot.room_consumer_finding(now),
             "Room messages aren't being delivered right now.",
             cause::room_messages_stuck,
-        ),
-        // Say that wake notifications are not reaching agents.
-        (
-            snapshot.wake_consumer_finding(now),
-            "Agent wake-ups aren't being delivered right now.",
-            cause::wakeups_stuck,
         ),
         // Say that outgoing events are waiting too long to be delivered.
         (
@@ -448,14 +435,13 @@ mod tests {
             bus.bus_client.clear();
             bus.event_feed.clear();
             bus.room_consumer_down(0, "bind refused");
-            bus.wake_consumer_down(0, "bind refused");
+            bus.peer_readers_down(0, "bind refused");
             bus.store.oldest_unpublished_at = Some(0);
         }
         let delivery = report_at(grace);
         assert_eq!(delivery.status, HealthStatus::Degraded);
         let detail = delivery.detail.unwrap();
         assert!(detail.contains("room consumer not consuming"));
-        assert!(detail.contains("wake consumer not consuming"));
         assert!(detail.contains("unpublished outbox older than five minutes"));
         assert!(!detail.contains("room_hub: down"));
     }
@@ -529,17 +515,18 @@ mod tests {
         let health: SharedHealth = Arc::new(Mutex::new(BusHealth::default()));
         let now = 10_000_000;
         store
-            .bus_quarantine_wake(
-                "old-wake",
+            .bus_quarantine_peer(
+                "old-peer",
+                "agent",
                 None,
                 "digest_mismatch",
-                None,
-                None,
+                "",
+                "",
                 now - BUS_QUARANTINE_HEALTH_WINDOW_MS,
             )
             .unwrap();
         store
-            .bus_quarantine_wake("recent-wake", None, "digest_mismatch", None, None, now)
+            .bus_quarantine_peer("recent-peer", "agent", None, "digest_mismatch", "", "", now)
             .unwrap();
         health.lock().unwrap().store = store.bus_health_at(now).unwrap();
         let recent = report_at(&health, now);
@@ -565,32 +552,30 @@ mod tests {
         assert_eq!(bus["quarantine_window_ms"], BUS_QUARANTINE_HEALTH_WINDOW_MS);
     }
     #[test]
-    fn bus_wake_outage_degrades_after_five_minutes_without_resetting_on_retry() {
+    fn a_peer_reader_outage_is_recorded_but_is_no_health_finding() {
         let health: SharedHealth = Arc::new(Mutex::new(Default::default()));
-        health
-            .lock()
-            .unwrap()
-            .wake_consumer_down(1000, "bind refused");
-        health
-            .lock()
-            .unwrap()
-            .wake_consumer_down(2000, "ckbus unavailable");
+        for (at, reason) in [(1000, "bind refused"), (2000, "ckbus unavailable")] {
+            health.lock().unwrap().peer_readers_down(at, reason);
+        }
+        let report = report_at(&health, 3_600_000);
+        assert_eq!(report.status, subc_client_rs::HealthStatus::Ok);
+        assert!(report.detail.is_none());
         assert_eq!(
-            report_at(&health, 301000).status,
-            subc_client_rs::HealthStatus::Ok
+            report.metrics.unwrap()["bus"]["peer_readers"],
+            json!({"consuming":false,"down_since":1000,"reason":"ckbus unavailable"}),
+            "a retry with a new reason keeps the start"
         );
-        assert_eq!(
-            report_at(&health, 301001).status,
-            subc_client_rs::HealthStatus::Degraded
-        );
-        health.lock().unwrap().wake_consumer_up();
-        assert_eq!(
-            report_at(&health, 301002).status,
-            subc_client_rs::HealthStatus::Ok
-        );
+    }
+    #[test]
+    fn updates_that_wait_longer_than_five_minutes_degrade_health() {
+        let health: SharedHealth = Arc::new(Mutex::new(Default::default()));
         health.lock().unwrap().store.oldest_unpublished_at = Some(1000);
         assert_eq!(
-            report_at(&health, 301003).status,
+            report_at(&health, 301_000).status,
+            subc_client_rs::HealthStatus::Ok
+        );
+        assert_eq!(
+            report_at(&health, 301_001).status,
             subc_client_rs::HealthStatus::Degraded
         );
     }

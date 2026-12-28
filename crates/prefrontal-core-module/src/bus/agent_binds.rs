@@ -1,7 +1,7 @@
 //! Binding the readers of several agents at the same time.
 //!
-//! Binding one agent's readers is three round trips of up to two seconds each,
-//! and after a reconnect every agent needs it. The connection loop starts the
+//! Binding an agent can take more than one round trip, and after reconnecting
+//! each live agent needs a bind result. The connection loop starts the
 //! binds here and goes on sending messages, renewing its login and handing
 //! messages off to other computers. It alone takes the results, so each reader
 //! has one owner.

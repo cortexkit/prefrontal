@@ -243,82 +243,25 @@ fn replay_once() -> ReplaySummary {
         produce_room_posts_for_replay(&store, &outcome.snapshot).unwrap();
     }
 
-    let before_rows = fixture
-        .members
-        .iter()
-        .map(|member| {
-            let agent_id = &generated_agents[&member.session_id];
-            let rows = store
-                .list_wake_fires(agent_id, None)
-                .unwrap()
-                .into_iter()
-                .map(|fire| {
-                    (
-                        fire.fire_id,
-                        fire.input_key,
-                        fire.delivery_action.as_str().to_owned(),
-                    )
-                })
-                .collect::<Vec<_>>();
-            (member.session_id.clone(), rows)
-        })
-        .collect::<BTreeMap<_, _>>();
-    let before_folds = fixture
-        .members
-        .iter()
-        .map(|member| {
-            let agent_id = &generated_agents[&member.session_id];
-            (
-                member.session_id.clone(),
+    let pending = || {
+        fixture
+            .members
+            .iter()
+            .map(|member| {
+                let agent = generated_agents[&member.session_id].clone();
                 store
-                    .live_fold_generations(agent_id)
+                    .inbox_pending_items(&prefrontal_core_store::inbox::InboxTarget::Head(agent))
                     .unwrap()
                     .into_iter()
-                    .map(|generation| generation.digest_folded_seqs)
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
-
+                    .map(|item| (item.item_id, item.source))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = pending();
     let snapshot = store.get_room(room_id).unwrap().unwrap();
     produce_room_posts_for_replay(&store, &snapshot).unwrap();
-
-    let after_rows = fixture
-        .members
-        .iter()
-        .map(|member| {
-            let agent_id = &generated_agents[&member.session_id];
-            let rows = store
-                .list_wake_fires(agent_id, None)
-                .unwrap()
-                .into_iter()
-                .map(|fire| {
-                    (
-                        fire.fire_id,
-                        fire.input_key,
-                        fire.delivery_action.as_str().to_owned(),
-                    )
-                })
-                .collect::<Vec<_>>();
-            (member.session_id.clone(), rows)
-        })
-        .collect::<BTreeMap<_, _>>();
-    let after_folds = fixture
-        .members
-        .iter()
-        .map(|member| {
-            let agent_id = &generated_agents[&member.session_id];
-            (
-                member.session_id.clone(),
-                store
-                    .live_fold_generations(agent_id)
-                    .unwrap()
-                    .into_iter()
-                    .map(|generation| generation.digest_folded_seqs)
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect::<BTreeMap<_, _>>();
+    let replay_was_noop = before == pending();
 
     let live_to_original: BTreeMap<i64, i64> =
         original_to_live.iter().map(|(o, l)| (*l, *o)).collect();
@@ -389,7 +332,7 @@ fn replay_once() -> ReplaySummary {
 
     ReplaySummary {
         members: summaries,
-        replay_was_noop: before_rows == after_rows && before_folds == after_folds,
+        replay_was_noop,
     }
 }
 
@@ -504,7 +447,7 @@ fn audit_committed_post_retry_must_recover_missing_wake_production() {
         .unwrap();
     // The post produces the member's inbox item without queuing a wake fire.
     assert!(store
-        .list_wake_fires(&member.agent_id, None)
+        .list_wake_fires_for_test(&member.agent_id, None)
         .unwrap()
         .is_empty());
     let item = |store: &prefrontal_core_store::AlfonsoCoreStore| {

@@ -756,10 +756,6 @@ pub struct DisposeAgentResult {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BeginDelivery {
-    Prepared {
-        agent: AgentRow,
-        delivery: AgentDeliveryRow,
-    },
     Queued {
         committed_order: i64,
     },
@@ -2392,6 +2388,19 @@ fn write_delivery_bounce(
                 ],
             )?;
             if inserted == 1 {
+                crate::inbox::try_admit_peer_unit(
+                    transaction,
+                    &bounce.sender_agent_id,
+                    &bounce.bounce_id,
+                    || {
+                        crate::inbox::record_delivery_conn(
+                            transaction,
+                            &bounce.sender_agent_id,
+                            &bounce.bounce_id,
+                            now_ms,
+                        )
+                    },
+                )?;
                 inserted_bounce = Some(bounce.bounce_id.clone());
             }
         }
@@ -3015,36 +3024,6 @@ impl AlfonsoCoreStore {
         .map_err(storage_error)?
     }
 
-    /// List live agents with delivery work: wake fires that are due, OR routed
-    /// external events their residence session has not yet seen (those become
-    /// fires inside the delivery pass, so an agent with no fire backlog must still
-    /// be visited or its new events never fire; the first cut of this query
-    /// visited fire-holders only and silently stopped new-issue wakes for every
-    /// seat with an empty backlog). Ordered by the oldest delivery opportunity:
-    /// a stored skip time moves a blocked agent behind agents that have waited
-    /// longer; never-attempted work wins time ties.
-    pub fn list_agents_with_pending_wake_fires(
-        &self,
-        now_ms: i64,
-        limit: usize,
-    ) -> Result<Vec<AgentRow>, AgentRegistryError> {
-        if now_ms < 0 {
-            return Err(invalid_shape(InvalidAgentShapeReason::InvalidTimestamp));
-        }
-        if limit == 0 || limit > 200 {
-            return Err(invalid_shape(InvalidAgentShapeReason::InvalidVersion));
-        }
-
-        self.with_conn(|connection| {
-            let sql = pending_wake_agents_sql();
-            let mut statement = connection.prepare(&sql)?;
-            let rows = statement
-                .query_map(params![now_ms, limit as i64], row_to_agent)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(crate::residence_session::readable_agents(connection, rows))
-        })
-        .map_err(storage_error)?
-    }
     // The test setters below write `agent_identity_replica_agent`, not the
     // read-only `agent` view over it, and bump `generation` only when the
     // stored value changes, as a registry mutation does.
@@ -3513,14 +3492,27 @@ impl AlfonsoCoreStore {
         now_ms: i64,
     ) -> Result<bool, AgentRegistryError> {
         self.with_read(|connection| {
-            let delivery = connection.query_row(
-                &format!("{EXPIRED_DELIVERIES_SQL} AND delivery.agent_id=?2 AND delivery.delivery_id=?3"),
-                params![now_ms, agent_id, delivery_id],
-                row_to_delivery,
-            ).optional()?;
-            delivery.map_or(Ok(false), |delivery| self.peer_delivery_expired(connection, &delivery, now_ms))
+            self.agent_delivery_due_for_expiry_conn(connection, agent_id, delivery_id, now_ms)
         })
         .map_err(storage_error)
+    }
+
+    pub(crate) fn agent_delivery_due_for_expiry_conn(
+        &self,
+        connection: &Connection,
+        agent_id: &str,
+        delivery_id: &str,
+        now_ms: i64,
+    ) -> rusqlite::Result<bool> {
+        let delivery = connection
+            .prepare_cached(&format!(
+                "{EXPIRED_DELIVERIES_SQL} AND delivery.agent_id=?2 AND delivery.delivery_id=?3"
+            ))?
+            .query_row(params![now_ms, agent_id, delivery_id], row_to_delivery)
+            .optional()?;
+        delivery.map_or(Ok(false), |delivery| {
+            self.peer_delivery_expired(connection, &delivery, now_ms)
+        })
     }
 
     /// Request hash and any recorded acceptance receipt, without the body.
@@ -3747,171 +3739,22 @@ impl AlfonsoCoreStore {
         .map_err(storage_error)?
     }
 
-    pub fn begin_agent_delivery(
+    #[cfg(feature = "test-support")]
+    pub fn seed_prepared_delivery_for_test(
         &self,
-        agent_id: &str,
-        delivery_id: &str,
-        canonical_request_hash: &str,
-        canonical_body_bytes: &[u8],
-        urgency: &str,
-        expected_residence_epoch: Option<i64>,
-        sender_agent_id: Option<&str>,
-    ) -> Result<BeginDelivery, AgentRegistryError> {
-        if !matches!(urgency, "low" | "normal" | "high")
-            || expected_residence_epoch.is_some_and(|epoch| epoch < 0)
-            || sender_agent_id.is_some_and(str::is_empty)
-        {
-            return Err(invalid_shape(InvalidAgentShapeReason::InvalidVersion));
-        }
-        let peer_stamp =
-            registry_peer_inbox_stamp(self, agent_id, canonical_body_bytes, sender_agent_id)?;
-        self.with_conn(|connection| {
-            let transaction = crate::board_generations::transaction(connection)?;
-            let existing = transaction
-                .query_row(
-                    "SELECT agent_id,delivery_id,canonical_request_hash,canonical_body_bytes,urgency,expected_residence_epoch,state,accepted_disposition,committed_order,sender_agent_id,queued_at_ms,expires_at_ms,attempts,bounced_at_ms,failure_reason FROM agent_delivery WHERE agent_id=?1 AND delivery_id=?2",
-                    params![agent_id, delivery_id],
-                    row_to_delivery,
-                )
-                .optional()?;
-            if let Some(existing) = &existing {
-                if existing.canonical_request_hash != canonical_request_hash
-                    || matches!(
-                        (existing.sender_agent_id.as_deref(), sender_agent_id),
-                        (Some(recorded), Some(requested)) if recorded != requested
-                    )
-                {
-                    return Ok(Err(AgentRegistryError::IdempotencyConflict));
-                }
-                if let (Some(disposition), Some(committed_order)) =
-                    (&existing.accepted_disposition, existing.committed_order)
-                {
-                    // A terminal replay must not recreate a pruned mirror.
-                    if existing.state == "accepted_queued" && existing.bounced_at_ms.is_none() {
-                        insert_registry_peer_inbox(
-                            &transaction,
-                            delivery_id,
-                            None,
-                            peer_stamp.as_ref(),
-                            urgency,
-                            existing.queued_at_ms.unwrap_or_else(crate::now_ms),
-                        )?;
-                    }
-                    transaction.commit_input()?;
-                    return Ok(Ok(BeginDelivery::Recorded {
-                        disposition: disposition.clone(),
-                        committed_order,
-                    }));
-                }
-            }
-
-            let agent = match live_agent_for_update(&transaction, agent_id)? {
-                Ok(agent) => agent,
-                Err(error) => return Ok(Err(error)),
-            };
-            // A dormant agent has no residence to contact, but its inbox
-            // delivery still needs to survive until a residence is bound.
-            if agent.residence.is_none() {
-                let committed_order = next_delivery_order(&transaction, agent_id)?;
-                let queued_at_ms = crate::now_ms();
-                let expires_at_ms = queued_at_ms.saturating_add(PEER_DELIVERY_TTL_MS);
-                if existing.is_some() {
-                    transaction.execute(
-                        "UPDATE agent_delivery
-                            SET state='accepted_queued',accepted_disposition='queued',committed_order=?3,
-                                sender_agent_id=COALESCE(sender_agent_id,?4),queued_at_ms=?5,expires_at_ms=?6
-                          WHERE agent_id=?1 AND delivery_id=?2 AND state='prepared'",
-                        params![
-                            agent_id,
-                            delivery_id,
-                            committed_order,
-                            sender_agent_id,
-                            queued_at_ms,
-                            expires_at_ms,
-                        ],
-                    )?;
-                } else {
-                    transaction.execute(
-                        "INSERT INTO agent_delivery(
-                            agent_id,delivery_id,canonical_request_hash,canonical_body_bytes,urgency,
-                            expected_residence_epoch,state,accepted_disposition,committed_order,
-                            sender_agent_id,queued_at_ms,expires_at_ms,attempts
-                         ) VALUES (?1,?2,?3,?4,?5,?6,'accepted_queued','queued',?7,?8,?9,?10,0)",
-                        params![
-                            agent_id,
-                            delivery_id,
-                            canonical_request_hash,
-                            canonical_body_bytes,
-                            urgency,
-                            expected_residence_epoch,
-                            committed_order,
-                            sender_agent_id,
-                            queued_at_ms,
-                            expires_at_ms,
-                        ],
-                    )?;
-                }
-                insert_registry_peer_inbox(
-                    &transaction,
-                    delivery_id,
-                    None,
-                    peer_stamp.as_ref(),
-                    urgency,
-                    queued_at_ms,
-                )?;
-                transaction.commit_input()?;
-                return Ok(Ok(BeginDelivery::Queued { committed_order }));
-            }
-
-            let busy: bool = transaction.query_row(
-                "SELECT EXISTS(SELECT 1 FROM residence_flip WHERE agent_id=?1 AND phase NOT IN ('completed','quarantined','failed'))",
-                params![agent_id],
-                |row| row.get(0),
+        agent: &str,
+        id: &str,
+        hash: &str,
+        body: &[u8],
+    ) -> Result<(), crate::CoreStoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO agent_delivery(agent_id,delivery_id,canonical_request_hash,
+                    canonical_body_bytes,urgency,state) VALUES (?1,?2,?3,?4,'normal','prepared')",
+                params![agent, id, hash, body],
             )?;
-            if busy {
-                return Ok(Err(AgentRegistryError::ResidenceBusy));
-            }
-            let residence = agent
-                .residence
-                .as_ref()
-                .expect("validated live agent carries a residence");
-            if expected_residence_epoch.is_some_and(|expected| expected != residence.epoch) {
-                return Ok(Err(AgentRegistryError::ResidenceChanged));
-            }
-            if existing.is_none() {
-                transaction.execute(
-                    "INSERT INTO agent_delivery(
-                        agent_id,delivery_id,canonical_request_hash,canonical_body_bytes,urgency,
-                        expected_residence_epoch,state,sender_agent_id,attempts
-                     ) VALUES (?1,?2,?3,?4,?5,?6,'prepared',?7,0)",
-                    params![
-                        agent_id,
-                        delivery_id,
-                        canonical_request_hash,
-                        canonical_body_bytes,
-                        urgency,
-                        expected_residence_epoch,
-                        sender_agent_id,
-                    ],
-                )?;
-            }
-            insert_registry_peer_inbox(
-                &transaction,
-                delivery_id,
-                None,
-                peer_stamp.as_ref(),
-                urgency,
-                crate::now_ms(),
-            )?;
-            let delivery = transaction.query_row(
-                "SELECT agent_id,delivery_id,canonical_request_hash,canonical_body_bytes,urgency,expected_residence_epoch,state,accepted_disposition,committed_order,sender_agent_id,queued_at_ms,expires_at_ms,attempts,bounced_at_ms,failure_reason FROM agent_delivery WHERE agent_id=?1 AND delivery_id=?2",
-                params![agent_id, delivery_id],
-                row_to_delivery,
-            )?;
-            transaction.commit_input()?;
-            Ok(Ok(BeginDelivery::Prepared { agent, delivery }))
+            Ok(())
         })
-        .map_err(storage_error)?
     }
 
     pub fn accept_agent_delivery(
@@ -4550,28 +4393,5 @@ mod tests;
 
 #[cfg(test)]
 mod list_cover_tests;
-
-pub(crate) fn pending_wake_agents_sql() -> String {
-    format!(
-        "SELECT agent_row.*
-         FROM ({}) AS agent_row
-         JOIN (
-           SELECT agent_id,
-                  CASE WHEN COUNT(last_delivery_skip_at) < COUNT(*) THEN 0 ELSE 1 END
-                    AS all_attempted,
-                  MIN(COALESCE(last_delivery_skip_at,due_at)) AS oldest_attempt_at,
-                  MIN(due_at) AS oldest_due_at
-           FROM wake_fire
-           WHERE delivered_at IS NULL AND acked_at IS NULL
-             AND superseded_at IS NULL AND due_at <= ?1
-           GROUP BY agent_id
-         ) AS pending ON pending.agent_id=agent_row.agent_id
-         WHERE agent_row.terminal_reason IS NULL
-         ORDER BY pending.oldest_attempt_at, pending.all_attempted,
-                  pending.oldest_due_at,agent_row.agent_id
-         LIMIT ?2",
-        SELECT_AGENT
-    )
-}
 
 pub(crate) const REGISTRY_PEER_INBOX_RESIDENCE_SQL: &str = "SELECT directory,origin_dir,project_id,project_id_provisional,project_id_provisional_since FROM primary_session_evidence WHERE session_id=?1";

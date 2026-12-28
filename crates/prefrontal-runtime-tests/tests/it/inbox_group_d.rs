@@ -808,12 +808,13 @@ fn adoption_covers_each_legacy_room_unit_once_and_settles_through_the_intent() {
     // Open fold posts stay readable through the snapshot; fires are superseded
     // except the claimed one, which stays for legacy settlement.
     assert!(f
-        .store
-        .bus_wake_fire("wf_0000000000000001")
-        .unwrap()
-        .unwrap()
-        .superseded_at
-        .is_some());
+        .conn
+        .query_row(
+            "SELECT superseded_at IS NOT NULL FROM wake_fire WHERE fire_id='wf_0000000000000001'",
+            [],
+            |row| row.get::<_, bool>(0)
+        )
+        .unwrap());
     let items = f.items("room_post");
     assert_eq!(
         items.len(),
@@ -836,6 +837,38 @@ fn adoption_covers_each_legacy_room_unit_once_and_settles_through_the_intent() {
     let settled = f.store.inbox_get(&items[1].item_id).unwrap().unwrap();
     assert_eq!(settled.state, ItemState::Landed);
     assert_eq!(settled.notice_state, "named");
+}
+
+#[test]
+fn legacy_room_wake_adoption_renders_the_post_through_the_inbox() {
+    let f = Fixture::new();
+    f.head("head-a", "opencode", "session-a");
+    f.room_member("room-a", "head-a", "opencode", "session-a");
+    f.room_post("room-a", 7, "The legacy post still needs delivery.");
+    f.conn.execute("INSERT INTO wake_fire(fire_id,agent_id,source_kind,source_key,input_key,user_prose,machine_value_json,delivery_action,due_at,created_at)
+        VALUES('wf_0000000000000001','head-a','room_post','room-a','room-a:7','old renderer text','{}','wake',1,1)", []).unwrap();
+    assert_eq!(f.store.inbox_adopt_group_d(NOW).unwrap().adopted, 1);
+    let items = f.items("room_post");
+    assert_eq!(items.len(), 1);
+    let claim = f.claim(
+        InboxTarget::Head("head-a".into()),
+        vec![items[0].item_id.clone()],
+        NOW,
+    );
+    let text = prefrontal_core_module::inbox::render::render_item(
+        &claim.items[0],
+        Some(&claim.folds[0]),
+        prefrontal_core_module::inbox::render::RenderMode::Idle,
+        &prefrontal_core_module::inbox::family_a::CoreTemplates::without_store(),
+    )
+    .unwrap();
+    assert_eq!(
+        text.matches("The legacy post still needs delivery.")
+            .count(),
+        1,
+        "{text}"
+    );
+    assert!(!text.contains("old renderer text"), "{text}");
 }
 
 #[test]
@@ -1205,12 +1238,13 @@ fn adoption_over_thousands_of_delivered_room_fires_is_fast_and_adopts_nothing() 
     assert_eq!(report.adopted, 1, "only the undelivered fire is adopted");
     assert_eq!(f.items("room_post").len(), 1);
     assert!(f
-        .store
-        .bus_wake_fire("wf_ffffffffffffffff")
-        .unwrap()
-        .unwrap()
-        .superseded_at
-        .is_some());
+        .conn
+        .query_row(
+            "SELECT superseded_at IS NOT NULL FROM wake_fire WHERE fire_id='wf_ffffffffffffffff'",
+            [],
+            |row| row.get::<_, bool>(0)
+        )
+        .unwrap());
     assert_eq!(
         f.conn
             .query_row::<i64, _, _>(

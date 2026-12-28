@@ -50996,7 +50996,7 @@ mod athena_v2_driver_tests {
             .agent_id;
         let enqueue = |key: &str, created_at: i64| {
             rt.store
-                .enqueue_wake_fire(&CreateWakeFireInput {
+                .seed_legacy_wake_for_test(&CreateWakeFireInput {
                     episode_key: None,
                     origin_flow_id: None,
                     origin_flow_version: None,
@@ -51019,7 +51019,7 @@ mod athena_v2_driver_tests {
         let delivered = enqueue("cadence-delivered", now - 31 * DAY_MS);
         let pending = enqueue("cadence-undelivered", now - 90 * DAY_MS);
         rt.store
-            .mark_wake_fires_delivered(
+            .stamp_legacy_wakes_for_test(
                 std::slice::from_ref(&delivered.fire_id),
                 "cadence-effect",
                 &"c".repeat(64),
@@ -51031,7 +51031,7 @@ mod athena_v2_driver_tests {
 
         assert!(rt
             .store
-            .get_wake_fire_by_input(
+            .legacy_wake_by_input_for_test(
                 &agent_id,
                 WakeSourceKind::ExternalEvent,
                 "cadence-delivered",
@@ -51040,7 +51040,7 @@ mod athena_v2_driver_tests {
             .is_none());
         assert_eq!(
             rt.store
-                .get_wake_fire_by_input(
+                .legacy_wake_by_input_for_test(
                     &agent_id,
                     WakeSourceKind::ExternalEvent,
                     "cadence-undelivered",

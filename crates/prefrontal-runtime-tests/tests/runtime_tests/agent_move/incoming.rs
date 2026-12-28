@@ -395,7 +395,7 @@ async fn accepted_peer_delivery_replays_its_original_receipt_after_a_move() {
         rusqlite::params![hash, body.as_slice()]).unwrap();
     conn.execute("INSERT INTO agent_delivery(agent_id,delivery_id,canonical_request_hash,
            canonical_body_bytes,urgency,state,accepted_disposition,committed_order,queued_at_ms,expires_at_ms)
-           VALUES('head','still-queued',?1,?2,'normal','accepted_queued','queued',8,3,200)",
+           VALUES('head','still-queued',?1,?2,'normal','accepted_queued','queued',8,3,4000000000000)",
         rusqlite::params![hash, body.as_slice()]).unwrap();
     let (_, door) = export(&a, CUT).await;
     let receiver = Receiver::new(&b);
@@ -450,6 +450,14 @@ async fn accepted_peer_delivery_replays_its_original_receipt_after_a_move() {
     };
     assert_eq!(announcements(&a), 0);
     assert_eq!(announcements(&b), 1);
+    let inbox_items = |rig: &Rig| {
+        rig.conn().query_row("SELECT count(*) FROM inbox_peer_message WHERE recipient_agent_id='head' AND message_id='still-queued'", [], |row| row.get::<_, i64>(0)).unwrap()
+    };
+    assert_eq!(
+        inbox_items(&b),
+        1,
+        "move installs a legacy delivery and its item together"
+    );
 
     let (_, back) = export(&b, OTHER_CUT).await;
     let receiver = Receiver::new(&a);
@@ -460,6 +468,11 @@ async fn accepted_peer_delivery_replays_its_original_receipt_after_a_move() {
         .await
         .unwrap();
     assert_eq!(announcements(&a), 1);
+    assert_eq!(
+        inbox_items(&a),
+        1,
+        "moving the item again does not duplicate it"
+    );
 }
 
 #[tokio::test]

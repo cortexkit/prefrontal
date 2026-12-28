@@ -214,21 +214,6 @@ fn ask_completion_and_pending_predicates_use_materialized_indexes() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// The per-fire cooldown lookup must seek the source index rather than walk
-/// the agent's delivery history.
-#[test]
-fn wake_cooldown_lookup_uses_the_source_delivery_index() {
-    let (dir, db) = migrated_db("wake-source-max");
-    // The explain helper binds no parameters; the plan is the same for any
-    // bound values, so the placeholders are replaced with literals here.
-    let sql = prefrontal_core_store::wake_delivery::LAST_WAKE_DELIVERY_FOR_SOURCE_SQL
-        .replace("?1", "'agent'")
-        .replace("?2", "'schedule'")
-        .replace("?3", "'key'");
-    assert_plan_mentions(&db, &sql, "idx_wake_fire_source_delivery");
-    let _ = std::fs::remove_dir_all(dir);
-}
-
 /// A fresh store without planner statistics must seek repairable tasks first
 /// and probe their execution by owner, not scan the execution history.
 #[test]
@@ -421,19 +406,6 @@ fn next_delivery_order_seeks_the_partial_order_index() {
     let sql =
         prefrontal_core_store::agent_registry::NEXT_DELIVERY_ORDER_SQL.replace("?1", "'agent'");
     assert_plan_mentions(&db, &sql, "uq_agent_delivery_order");
-    let _ = std::fs::remove_dir_all(dir);
-}
-
-/// Fold discovery for wake delivery runs once per eligible agent per pass; it
-/// must seek the agent-led partial index instead of scanning every membership
-/// and sorting the answer.
-#[test]
-fn live_fold_discovery_seeks_the_agent_fold_index() {
-    let (dir, db) = migrated_db("live-fold-agent");
-    let sql = prefrontal_core_store::wake_delivery::LIVE_FOLD_ROOMS_FOR_AGENT_SQL
-        .replace("?1", "'agent'");
-    assert_plan_mentions(&db, &sql, "room_members_live_fold_agent_idx");
-    assert_plan_does_not_sort_with_temp_btree(&db, &sql);
     let _ = std::fs::remove_dir_all(dir);
 }
 

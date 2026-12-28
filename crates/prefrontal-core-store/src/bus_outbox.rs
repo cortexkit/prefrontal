@@ -61,32 +61,6 @@ pub const WAKE_STREAM_MAX_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// indicates a current bus integrity problem.
 pub const BUS_QUARANTINE_HEALTH_WINDOW_MS: i64 = 60 * 60 * 1000;
 
-/// Every wake announcement row carries object_kind 'wake_fire'; naming it lets
-/// the existence check seek all three columns of bus_outbox_object(family,
-/// object_kind, object_key) rather than only its family prefix. `?1` is now and
-/// `?2` is the oldest publish time still inside the WAKE stream.
-/// Use the pending index and sort the qualifying fires instead of visiting
-/// every historical fire in fire-id order.
-pub(crate) const BACKFILL_WAKE_SQL: &str =
-    "INSERT INTO bus_outbox(outbox_seq,msg_id,family,object_kind,object_key,object_key2,created_at)
-     SELECT base.seq + ROW_NUMBER() OVER (ORDER BY f.fire_id),
-            'wake:' || f.fire_id || ':p' || (base.seq + ROW_NUMBER() OVER (ORDER BY f.fire_id)),
-            'wake','wake_fire',f.fire_id,f.agent_id,?1
-     FROM wake_fire f INDEXED BY idx_wake_fire_pending
-     CROSS JOIN (SELECT COALESCE(MAX(outbox_seq),0) seq FROM bus_outbox) base
-     WHERE f.delivered_at IS NULL AND f.acked_at IS NULL AND f.superseded_at IS NULL
-       AND NOT EXISTS (SELECT 1 FROM bus_outbox b WHERE b.family='wake' AND b.object_kind='wake_fire'
-         AND b.object_key=f.fire_id AND (b.published_at IS NULL OR b.published_at >= ?2))";
-
-/// Re-announce pending fires whose last announcement expired while core was down.
-/// A fresh sequence-derived id also makes repeated boots in one millisecond safe.
-pub(crate) fn backfill_wake_announcements(conn: &Connection, now: i64) -> rusqlite::Result<usize> {
-    conn.execute(
-        BACKFILL_WAKE_SQL,
-        params![now, now.saturating_sub(WAKE_STREAM_MAX_AGE_MS)],
-    )
-}
-
 /// Who caused a room event and from which directory, recorded with the event's
 /// announcement because invite notices need both and the event row has neither.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -492,17 +466,6 @@ pub(crate) fn subject_token_value(kind: &str, raw_id: &str) -> rusqlite::Result<
 fn parse_json(text: String) -> rusqlite::Result<Value> {
     serde_json::from_str(&text).map_err(|_| rusqlite::Error::InvalidQuery)
 }
-/// Hash only announcement identity/provenance for wakes. No wake update path
-/// changes fire_id, agent_id, source_kind, source_key or created_at.
-/// Exclude input_key: fold_room_post_conn in wake_delivery.rs:830 rewrites it
-/// when an earlier post lowers the fold's low seq. Exclude machine_value_json:
-/// folding rewrites the digest and closure adds foldSnapshot/original payload.
-/// delivery_directory may be filled on replay; delivery_action changes with
-/// policy. delivered_at, acked_at, effect_id, payload_hash, superseded_at and
-/// last_delivery_skip_reason/at are mutable delivery bookkeeping. user_prose
-/// and due_at describe content/scheduling, not the retry clock's identity, and
-/// are excluded too. The remaining flow/episode metadata is not needed to
-/// identify the source; the planner reads all content from SQLite, not the bus.
 fn record_digest(conn: &Connection, row: &OutboxRow) -> rusqlite::Result<String> {
     if payload_family(&row.family) {
         let payload = row
@@ -535,13 +498,6 @@ fn record_digest(conn: &Connection, row: &OutboxRow) -> rusqlite::Result<String>
                     "payload":payload,"created_at":r.get::<_,i64>(5)?
                 }))
             })?,
-        ("wake", "wake_fire") => conn.query_row(
-            "SELECT fire_id,agent_id,source_kind,source_key,created_at FROM wake_fire WHERE fire_id=?1",
-            [&row.object_key], |r| Ok(json!({
-                "fire_id":r.get::<_,String>(0)?,"agent_id":r.get::<_,String>(1)?,
-                "source_kind":r.get::<_,String>(2)?,"source_key":r.get::<_,String>(3)?,
-                "created_at":r.get::<_,i64>(4)?
-            })))?,
         ("peer", "agent_delivery") => return conn.query_row(
             "SELECT canonical_request_hash FROM agent_delivery WHERE agent_id=?1 AND delivery_id=?2",
             params![row.object_key,row.object_key2], |r| r.get(0)),
@@ -596,68 +552,6 @@ pub enum OutboxDigest {
     },
 }
 impl AlfonsoCoreStore {
-    pub fn bus_backfill_wake_announcements(&self, now: i64) -> Result<usize, CoreStoreError> {
-        self.with_conn(|c| {
-            let tx = c.unchecked_transaction()?;
-            let count = backfill_wake_announcements(&tx, now)?;
-            tx.commit()?;
-            Ok(count)
-        })
-    }
-
-    pub fn bus_wake_fire(
-        &self,
-        fire_id: &str,
-    ) -> Result<Option<crate::wake_delivery::WakeFireRow>, CoreStoreError> {
-        self.with_read(|c| {
-            c.query_row(
-                &format!(
-                    "SELECT {} FROM wake_fire WHERE fire_id=?1",
-                    crate::wake_delivery::FIRE_COLUMNS
-                ),
-                [fire_id],
-                crate::wake_delivery::read_fire,
-            )
-            .optional()
-        })
-    }
-
-    /// Absence alone is not evidence of a legitimate deletion. Only the store's
-    /// obligation-retirement transactions may record a reason here.
-    pub fn bus_wake_deletion_reason(
-        &self,
-        fire_id: &str,
-    ) -> Result<Option<String>, CoreStoreError> {
-        self.with_read(|c| {
-            c.query_row(
-                "SELECT reason FROM wake_fire_tombstone WHERE fire_id=?1",
-                [fire_id],
-                |r| r.get(0),
-            )
-            .optional()
-        })
-    }
-
-    /// Quarantine also supersedes the fire: another agent announcement must not
-    /// pick up a body that failed authentication as a rider.
-    pub fn bus_quarantine_wake(
-        &self,
-        msg_id: &str,
-        fire_id: Option<&str>,
-        reason: &str,
-        expected: Option<&str>,
-        observed: Option<&str>,
-        now: i64,
-    ) -> Result<(), CoreStoreError> {
-        self.with_conn(|c| {
-            let tx = c.unchecked_transaction()?;
-            tx.execute("INSERT INTO bus_quarantine(msg_id,family,reason,expected_digest,observed_digest,created_at) VALUES (?1,'wake',?2,?3,?4,?5)", params![msg_id,reason,expected,observed,now])?;
-            if let Some(id) = fire_id {
-                tx.execute("UPDATE wake_fire SET superseded_at=?2 WHERE fire_id=?1 AND delivered_at IS NULL AND acked_at IS NULL", params![id,now])?;
-            }
-            tx.commit()
-        })
-    }
     pub fn bus_pending(&self) -> Result<Option<OutboxRow>, CoreStoreError> {
         self.bus_pending_excluding(&[])
     }
@@ -764,6 +658,18 @@ impl AlfonsoCoreStore {
         now: i64,
     ) -> Result<(), CoreStoreError> {
         self.bus_stamp_result(seq, Some(family), stream_seq, now, 1)
+    }
+
+    pub fn bus_retire_local_wake(&self, seq: i64, now: i64) -> Result<(), CoreStoreError> {
+        self.with_conn(|c| {
+            // JetStream sequences start at one. Use zero for a retired row so
+            // older stores' published-row constraints still hold without a send.
+            c.prepare_cached("UPDATE bus_outbox SET published_at=?2,stream_seq=0,
+                subject=COALESCE(subject,'local.wake.retired'),last_error=NULL
+                WHERE outbox_seq=?1 AND family='wake' AND published_at IS NULL AND quarantined_at IS NULL")?
+                .execute(params![seq, now])?;
+            Ok(())
+        })
     }
     fn bus_stamp_result(
         &self,

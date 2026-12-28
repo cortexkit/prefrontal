@@ -384,41 +384,6 @@ pub const ROWS: &[FamilyRow] = &[
         carries: "Nudge to a worker that went idle without declaring a result",
     },
     FamilyRow {
-        family: "wake_planner",
-        group: Some(Group::F),
-        status: Status::Moved,
-        producers: &[
-            "wake_external_events::runtime::plan_agent_wakes_labelled",
-            "prefrontal_core_store::wake_delivery::claim_wake_delivery_inner",
-        ],
-        #[cfg(any(test, feature = "test-support"))]
-        sites: &[
-            site(
-                "crates/prefrontal-ground/src/wake_external_events/runtime.rs",
-                "plan_agent_wakes_labelled",
-                "\"prompt_session\"",
-            ),
-            site(
-                "crates/prefrontal-core-store/src/wake_delivery.rs",
-                "AlfonsoCoreStore::claim_wake_delivery_inner",
-                "'prompt_session'",
-            ),
-        ],
-        identity: "none: the shared legacy planner composes other families' fires",
-        currentness: "none",
-        principal: "core",
-        delegated_source: "wake_planner",
-        dnd: Dnd::NotApplicable,
-        target: Target::Head,
-        attention: Attention::Wake,
-        replace_key: "none",
-        idempotency_key: "none",
-        residences: HEADS,
-        templates: &[],
-        peer: &[],
-        carries: "Shared delivery (plan_agent_wakes_labelled and its claim)",
-    },
-    FamilyRow {
         family: "undelivered_notice_followup",
         group: Some(Group::F),
         status: Status::Moved,

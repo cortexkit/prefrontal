@@ -1968,12 +1968,6 @@ impl ManagerRuntime {
     }
 
     pub fn rearm_recovery(&self, site: RecoveryRearmSite) {
-        if matches!(
-            site,
-            RecoveryRearmSite::WakePolicyChange | RecoveryRearmSite::WakeSnoozeChange
-        ) {
-            self.wake_external_events.replan_all();
-        }
         self.mark_product_recovery_due(site.owner());
     }
 
@@ -7872,7 +7866,6 @@ pub(crate) mod tests {
 
     super::wake_runtime_tests::wake_external_events_manager_tests_items!();
     crate::bus::room_consumer::room_consumer_manager_tests_items!();
-    crate::bus::wake_consumer::wake_consumer_manager_tests_items!();
     crate::bus::peer_consumer::peer_consumer_manager_tests_items!();
 
     fn census_effect_intent(task_id: Option<&str>, target_session: Option<&str>) -> EffectIntent {

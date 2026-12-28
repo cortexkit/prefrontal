@@ -1,41 +1,30 @@
-//! Room post production and wake-delivery composition.
+//! Room post production into the inbox.
 //!
 //! The room stream is the source of truth. This module translates each new post
-//! into exactly one wake-plane representation per eligible member and renders
-//! persisted fold state only when the shared wake arm is ready to deliver it.
+//! into a durable inbox obligation per eligible member.
 
-use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::collections::HashSet;
 
+#[cfg(test)]
+use super::commands::quiet_window_contains;
 #[cfg(test)]
 use chrono::{TimeZone, Utc};
 #[cfg(test)]
 use prefrontal_core::rooms::store::RoomStore;
-use prefrontal_core::rooms::{
-    RoomEventKind, RoomEventRecord, RoomIdentity, RoomMemberRecord, RoomSnapshot, SignalKind,
-};
-use prefrontal_core::wakes::render::{
-    render_addressed_room_notice_group, AddressedRoomNoticeGroup, AddressedRoomPost, RenderMode,
-    RoomDigest, RoomDigestPost,
-};
-use prefrontal_core_store::agent_registry::AgentRow;
-use prefrontal_core_store::wake_delivery::{RoomPostFoldGeneration, WakeFireRow};
-use prefrontal_core_store::wake_policy::WakeSourceKind;
-use prefrontal_core_store::RoomWakeContext;
-use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
-use serde_json::{json, Value};
-
-use super::commands::compose_wake_digest;
+#[cfg(any(test, feature = "test-support"))]
+use prefrontal_core::rooms::{RoomEventKind, RoomIdentity};
+use prefrontal_core::rooms::{RoomEventRecord, RoomSnapshot};
 #[cfg(test)]
-use super::commands::quiet_window_contains;
+use prefrontal_core::rooms::{RoomMemberRecord, SignalKind};
+#[cfg(any(test, feature = "test-support"))]
+use prefrontal_core_store::agent_registry::AgentRow;
+#[cfg(test)]
+use prefrontal_core_store::wake_policy::WakeSourceKind;
+use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RoomPostProductionReport {
     pub wakes: usize,
-}
-
-fn storage_error(context: &str, error: impl std::fmt::Display) -> CoreStoreError {
-    CoreStoreError::new(format!("{context}: {error}"))
 }
 
 fn event_reply_to_seq(event: &RoomEventRecord) -> Option<i64> {
@@ -47,6 +36,7 @@ fn event_reply_to_seq(event: &RoomEventRecord) -> Option<i64> {
 
 /// The root of a reply chain, walked one parent at a time through `lookup`:
 /// a missing parent is the root, and a cycle ends at the first repeated seq.
+#[cfg(test)]
 fn post_thread_root<E>(
     event: &RoomEventRecord,
     lookup: impl FnMut(i64) -> Result<Option<RoomEventRecord>, E>,
@@ -80,6 +70,7 @@ pub fn post_thread_chain<E>(
     Ok((Some(parent), ancestors))
 }
 
+#[cfg(test)]
 fn meeting_hand_raiser(event: &RoomEventRecord) -> Option<RoomIdentity> {
     if event.kind == RoomEventKind::Signal
         && event.body.get("kind").and_then(serde_json::Value::as_str)
@@ -105,6 +96,7 @@ fn meeting_hand_raiser(event: &RoomEventRecord) -> Option<RoomIdentity> {
     ))
 }
 
+#[cfg(test)]
 fn is_meeting_hand(event: &RoomEventRecord) -> bool {
     meeting_hand_raiser(event).is_some()
 }
@@ -127,6 +119,7 @@ fn drain_room_delivery(
     })
 }
 
+#[cfg(test)]
 fn member_for_agent<'a>(
     members: &'a [RoomMemberRecord],
     agent_id: &str,
@@ -136,598 +129,12 @@ fn member_for_agent<'a>(
         .find(|member| member.agent_id.as_deref() == Some(agent_id))
 }
 
-fn display_name(members: &[RoomMemberRecord], identity: &RoomIdentity) -> String {
-    members
-        .iter()
-        .find(|member| member.identity == *identity)
-        .and_then(|member| member.display_name.clone())
-        .unwrap_or_else(|| identity.session_id.clone())
-}
-
-fn render_meeting_hand(snapshot: &RoomWakeContext, event: &RoomEventRecord) -> Option<String> {
-    let raiser = meeting_hand_raiser(event)?;
-    Some(format!(
-        "<system-reminder>\n{} raised a hand in meeting \"{}\" ({}). Grant the stage with meeting(action=\"grant_stage\", room_id=\"{}\", target_agent=\"{}\").\n</system-reminder>",
-        display_name(&snapshot.members, &raiser),
-        snapshot.room.title,
-        snapshot.room.room_id,
-        snapshot.room.room_id,
-        raiser.session_id,
-    ))
-}
-
-/// What one addressed room-post fire contributes to a delivery.
-enum AddressedFire {
-    /// A meeting hand keeps its own directed notice.
-    MeetingHand(String),
-    /// A post, rendered later together with every other post the same
-    /// delivery carries for its room and thread.
-    Post(AddressedPostLine),
-}
-
-#[derive(Clone)]
-struct AddressedPostLine {
-    room_id: String,
-    room_name: String,
-    thread_root: Option<i64>,
-    reply_to_seq: Option<i64>,
-    seq: i64,
-    unread: i64,
-    mention: bool,
-    author: String,
-    text: String,
-    verified_words: Vec<prefrontal_core::attestation::VerifiedWords>,
-}
-
-impl AddressedPostLine {
-    fn as_post(&self) -> AddressedRoomPost<'_> {
-        AddressedRoomPost {
-            seq: self.seq,
-            reply_to_seq: self.reply_to_seq,
-            author: &self.author,
-            text: &self.text,
-            verified_words: &self.verified_words,
-        }
-    }
-}
-
-struct LoadedRoomFold {
-    generation: RoomPostFoldGeneration,
-    room_name: String,
-    authors: Vec<(i64, String)>,
-    urgent_seqs: Vec<String>,
-}
-
-#[derive(Default)]
-struct RoomWakeReadPass {
-    rooms: HashMap<String, Option<Arc<RoomWakeContext>>>,
-    #[cfg(test)]
-    legacy: bool,
-}
-
-impl RoomWakeReadPass {
-    fn room(
-        &mut self,
-        store: &AlfonsoCoreStore,
-        room_id: &str,
-    ) -> Result<Option<Arc<RoomWakeContext>>, CoreStoreError> {
-        #[cfg(test)]
-        if self.legacy {
-            return store
-                .get_room(room_id)
-                .map(|room| room.map(|room| Arc::new(room.into())))
-                .map_err(|error| storage_error("load legacy room notice", error));
-        }
-        if !self.rooms.contains_key(room_id) {
-            let room = store
-                .room_wake_context(room_id)
-                .map_err(|error| storage_error("load room notice", error))?;
-            self.rooms.insert(room_id.to_owned(), room.map(Arc::new));
-        }
-        Ok(self.rooms[room_id].clone())
-    }
-
-    fn events(
-        &self,
-        store: &AlfonsoCoreStore,
-        room_id: &str,
-        seqs: &[i64],
-    ) -> Result<Vec<Arc<RoomEventRecord>>, CoreStoreError> {
-        #[cfg(test)]
-        if self.legacy {
-            return match (seqs.iter().min(), seqs.iter().max()) {
-                (Some(low), Some(high)) => store
-                    .list_room_events_in_seq_range(room_id, *low, *high)
-                    .map(|events| events.into_iter().map(Arc::new).collect())
-                    .map_err(|error| storage_error("load legacy room posts", error)),
-                _ => Ok(Vec::new()),
-            };
-        }
-        store.room_wake_events(room_id, seqs)
-    }
-
-    fn event(
-        &self,
-        store: &AlfonsoCoreStore,
-        room_id: &str,
-        seq: i64,
-    ) -> Result<Option<Arc<RoomEventRecord>>, CoreStoreError> {
-        #[cfg(test)]
-        if self.legacy {
-            return store
-                .room_event(room_id, seq)
-                .map(|event| event.map(Arc::new))
-                .map_err(|error| storage_error("load legacy room event", error));
-        }
-        Ok(store.room_wake_events(room_id, &[seq])?.pop())
-    }
-}
-
-fn render_addressed_fire_in_pass(
-    store: &AlfonsoCoreStore,
-    agent_id: &str,
-    fire: &WakeFireRow,
-    pass: &mut RoomWakeReadPass,
-) -> Result<Option<AddressedFire>, CoreStoreError> {
-    let Some(snapshot) = pass.room(store, &fire.source_key)? else {
-        return Ok(None);
-    };
-    let Some(seq) = fire
-        .input_key
-        .rsplit(':')
-        .next()
-        .and_then(|value| value.parse::<i64>().ok())
-    else {
-        return Ok(None);
-    };
-    // One notice needs one event plus its reply ancestry, not the whole room
-    // history once per recipient per fire.
-    let Some(event) = pass.event(store, &fire.source_key, seq)? else {
-        return Ok(None);
-    };
-    let event = &event;
-    if is_meeting_hand(event) {
-        return Ok(render_meeting_hand(&snapshot, event).map(AddressedFire::MeetingHand));
-    }
-    if event.kind != RoomEventKind::Post {
-        return Ok(None);
-    }
-    let Some(member) = member_for_agent(&snapshot.members, agent_id) else {
-        return Ok(None);
-    };
-    // A queued wake is only a prompt to look at the room. Once the member has
-    // acknowledged this post, replaying its old addressed line is misleading.
-    if seq <= member.ack_cursor {
-        return Ok(None);
-    }
-    let text = event
-        .body
-        .get("text")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default();
-    let facts = fire.machine_value()?;
-    let mention = facts
-        .get("mention")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false);
-    let thread_root = post_thread_root(event, |parent| {
-        pass.event(store, &fire.source_key, parent)
-            .map(|event| event.map(|event| (*event).clone()))
-    })
-    .map_err(|error| storage_error("load addressed room thread", error))?;
-    let author = event
-        .author
-        .as_member_key()
-        .map(|author| display_name(&snapshot.members, &author))
-        .unwrap_or_else(|| "unknown".to_owned());
-    Ok(Some(AddressedFire::Post(AddressedPostLine {
-        room_id: fire.source_key.clone(),
-        room_name: snapshot.room.title.clone(),
-        thread_root,
-        reply_to_seq: event_reply_to_seq(event),
-        seq,
-        unread: snapshot.head_seq.saturating_sub(member.ack_cursor),
-        mention,
-        author,
-        text: text.to_owned(),
-        verified_words: event
-            .body
-            .get("verifiedWords")
-            .cloned()
-            .map(serde_json::from_value)
-            .transpose()
-            .map_err(|error| storage_error("decode room attestation", error))?
-            .unwrap_or_default(),
-    })))
-}
-
-/// Coalesce addressed posts into one notice per room, in the order
-/// each room first appears among the delivery's fires. Inside a group posts
-/// run in seq order, `mention` is true when any post mentions the member, and
-/// `unread` comes from the latest post. Meeting hands stay separate notices at
-/// their own position.
-fn render_addressed_notices(
-    fires: Vec<AddressedFire>,
-    folds: &[LoadedRoomFold],
-    mode: RenderMode,
-) -> Vec<String> {
-    enum Slot {
-        Hand(String),
-        Group(Vec<AddressedPostLine>),
-    }
-    let mut slots: Vec<Slot> = Vec::new();
-    for fire in fires {
-        match fire {
-            AddressedFire::MeetingHand(text) => slots.push(Slot::Hand(text)),
-            AddressedFire::Post(post) => {
-                let existing = slots.iter_mut().find_map(|slot| match slot {
-                    Slot::Group(group) if group[0].room_id == post.room_id => Some(group),
-                    _ => None,
-                });
-                match existing {
-                    Some(group) => group.push(post),
-                    None => slots.push(Slot::Group(vec![post])),
-                }
-            }
-        }
-    }
-    slots
-        .into_iter()
-        .map(|slot| match slot {
-            Slot::Hand(text) => text,
-            Slot::Group(mut group) => {
-                let fold = folds
-                    .iter()
-                    .find(|fold| fold.generation.room_id == group[0].room_id);
-                let live_count = group.len() as i64;
-                let mut seqs = group.iter().map(|post| post.seq).collect::<Vec<_>>();
-                if let Some(fold) = fold {
-                    seqs.extend(&fold.generation.digest_folded_seqs);
-                }
-                seqs.sort_unstable();
-                seqs.dedup();
-                group.sort_by_key(|post| post.seq);
-                group.dedup_by_key(|post| post.seq);
-                let latest = &group[group.len() - 1];
-                let posts = group
-                    .iter()
-                    .map(AddressedPostLine::as_post)
-                    .collect::<Vec<_>>();
-                let mut authors = group
-                    .iter()
-                    .map(|post| RoomDigestPost {
-                        seq: post.seq,
-                        author: &post.author,
-                    })
-                    .collect::<Vec<_>>();
-                if let Some(fold) = fold {
-                    authors.extend(
-                        fold.authors
-                            .iter()
-                            .map(|(seq, author)| RoomDigestPost { seq: *seq, author }),
-                    );
-                }
-                let mut count_line =
-                    prefrontal_core::wakes::render::render_room_digest_line(&RoomDigest {
-                        room_name: &latest.room_name,
-                        digest_folded_seqs: &seqs,
-                        digest_low_seq: seqs[0],
-                        digest_high_seq: *seqs.last().expect("a notice contains a post"),
-                        digest_addressed_count: live_count,
-                        posts: &authors,
-                    });
-                if let Some(fold) = fold.filter(|fold| !fold.urgent_seqs.is_empty()) {
-                    count_line
-                        .push_str(&format!(", urgent posts: {}", fold.urgent_seqs.join(", ")));
-                }
-                render_addressed_room_notice_group(
-                    &AddressedRoomNoticeGroup {
-                        room_id: &latest.room_id,
-                        unread: latest.unread,
-                        mention: group.iter().any(|post| post.mention),
-                        thread_root: latest.thread_root.filter(|root| {
-                            group.iter().all(|post| post.thread_root == Some(*root))
-                        }),
-                        count_line: &count_line,
-                        posts: &posts,
-                    },
-                    mode,
-                )
-            }
-        })
-        .collect()
-}
-
-fn load_room_folds_in_pass(
-    store: &AlfonsoCoreStore,
-    agent: &AgentRow,
-    generations: &[RoomPostFoldGeneration],
-    pass: &mut RoomWakeReadPass,
-) -> Result<Vec<LoadedRoomFold>, CoreStoreError> {
-    let mut loaded = Vec::new();
-    for generation in generations {
-        let Some(snapshot) = pass.room(store, &generation.room_id)? else {
-            continue;
-        };
-        let Some(member) = member_for_agent(&snapshot.members, &agent.agent_id) else {
-            continue;
-        };
-        let ack_cursor = member.ack_cursor;
-        let mut generation = generation.clone();
-        generation
-            .digest_folded_seqs
-            .retain(|seq| *seq > ack_cursor);
-        if let (Some(low), Some(high)) = (
-            generation.digest_folded_seqs.first().copied(),
-            generation.digest_folded_seqs.last().copied(),
-        ) {
-            generation.digest_low_seq = low;
-            generation.digest_high_seq = high;
-        }
-        // The acknowledgement cursor excludes already-read posts; exact folded
-        // sequences also exclude gaps occupied by other wakes or room signals.
-        let events = pass.events(store, &generation.room_id, &generation.digest_folded_seqs)?;
-        let folded = generation
-            .digest_folded_seqs
-            .iter()
-            .copied()
-            .collect::<HashSet<_>>();
-        let owned_posts = events
-            .iter()
-            .filter(|event| folded.contains(&event.seq))
-            .filter_map(|event| {
-                event
-                    .author
-                    .as_member_key()
-                    .map(|author| (event.seq, display_name(&snapshot.members, &author)))
-            })
-            .collect::<Vec<_>>();
-        loaded.push(LoadedRoomFold {
-            generation,
-            room_name: snapshot.room.title.clone(),
-            authors: owned_posts,
-            urgent_seqs: events
-                .iter()
-                .filter(|event| {
-                    folded.contains(&event.seq)
-                        && event.seq > ack_cursor
-                        && event
-                            .body
-                            .get("urgent")
-                            .and_then(serde_json::Value::as_bool)
-                            == Some(true)
-                })
-                .map(|event| format!("[#{}]", event.seq))
-                .collect(),
-        });
-    }
-    Ok(loaded)
-}
-
-fn render_fold_block(folds: &[LoadedRoomFold], noticed_rooms: &HashSet<String>) -> Option<String> {
-    let rendered = folds
-        .iter()
-        .filter(|fold| {
-            !noticed_rooms.contains(&fold.generation.room_id)
-                && !fold.generation.digest_folded_seqs.is_empty()
-        })
-        .map(|fold| {
-            let generation = &fold.generation;
-            let posts = fold
-                .authors
-                .iter()
-                .map(|(seq, author)| RoomDigestPost { seq: *seq, author })
-                .collect::<Vec<_>>();
-            let mut line = prefrontal_core::wakes::render::render_room_digest_line(&RoomDigest {
-                room_name: &fold.room_name,
-                digest_folded_seqs: &generation.digest_folded_seqs,
-                digest_low_seq: generation.digest_low_seq,
-                digest_high_seq: generation.digest_high_seq,
-                // Legacy fold generations don't carry per-post addressing facts.
-                digest_addressed_count: 0,
-                posts: &posts,
-            });
-            if !fold.urgent_seqs.is_empty() {
-                line.push_str(&format!(", urgent posts: {}", fold.urgent_seqs.join(", ")));
-            }
-            line
-        })
-        .collect::<Vec<_>>();
-    (!rendered.is_empty()).then(|| format!("Room posts\n{}", rendered.join("\n")))
-}
-
-/// Rebuild queued room notices and board-hygiene digests at the final delivery
-/// boundary. Acknowledged posts and obsolete board claims are removed; unread
-/// counts come from the member cursor in the current room snapshot.
-pub fn render_room_notice_payload(
-    store: &AlfonsoCoreStore,
-    payload: &mut Value,
-    now: i64,
-) -> Result<bool, String> {
-    let Some(metadata) = payload.get("room_notice").cloned() else {
-        return Ok(true);
-    };
-    let agent_id = metadata
-        .get("agent_id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| "room notice render context has no agent id".to_owned())?;
-    let fire_ids = metadata
-        .get("fire_ids")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "room notice render context has no fire ids".to_owned())?
-        .iter()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    let fold_fire_ids = metadata
-        .get("fold_fire_ids")
-        .and_then(Value::as_array)
-        .ok_or_else(|| "room notice render context has no fold fire ids".to_owned())?
-        .iter()
-        .filter_map(Value::as_str)
-        .map(str::to_owned)
-        .collect::<HashSet<_>>();
-    let mode = match metadata.get("mode").and_then(Value::as_str) {
-        Some("idle") => RenderMode::Idle,
-        Some("busy") => RenderMode::Busy,
-        _ => return Err("room notice render context has an invalid mode".to_owned()),
-    };
-    let Some(agent) = store
-        .get_agent_row(agent_id)
-        .map_err(|error| error.to_string())?
-        // Retirement retains the identity row but removes its live recipient.
-        // Do not resolve wake policy or render a queued notice for that row.
-        .filter(|agent| agent.terminal.is_none())
-    else {
-        if let Some(object) = payload.as_object_mut() {
-            object.remove("room_notice");
-        }
-        payload["parts"][0]["text"] = json!("");
-        return Ok(false);
-    };
-    let mut items = Vec::with_capacity(fire_ids.len());
-    for fire_id in fire_ids {
-        if let Some(fire) = store
-            .bus_wake_fire(&fire_id)
-            .map_err(|error| error.to_string())?
-        {
-            items.push(fire);
-        }
-    }
-    let mut folds = store
-        .live_fold_generations(agent_id)
-        .map_err(|error| error.to_string())?
-        .into_iter()
-        .filter(|fold| fold_fire_ids.contains(&fold.fire.fire_id))
-        .collect::<Vec<_>>();
-    // Claiming a wake closes its folds before executor handoff. Rebuild those
-    // exact generations from their durable claim snapshots, then apply the live
-    // read cursor; a new fold opened while queued does not belong to this wake.
-    let mut fold_effects = HashSet::new();
-    for fire_id in &fold_fire_ids {
-        if let Some(effect_id) = store
-            .bus_wake_fire(fire_id)
-            .map_err(|error| error.to_string())?
-            .and_then(|fire| fire.effect_id)
-        {
-            fold_effects.insert(effect_id);
-        }
-    }
-    for effect_id in fold_effects {
-        folds.extend(
-            store
-                .attached_room_prompt_folds(&effect_id)
-                .map_err(|error| error.to_string())?
-                .into_iter()
-                .filter(|fold| {
-                    fold.agent_id == agent_id && fold_fire_ids.contains(&fold.fire.fire_id)
-                }),
-        );
-    }
-    folds.sort_by(|a, b| {
-        (a.fold_opened_at, &a.room_id, &a.fire.fire_id).cmp(&(
-            b.fold_opened_at,
-            &b.room_id,
-            &b.fire.fire_id,
-        ))
-    });
-    folds.dedup_by(|a, b| a.fire.fire_id == b.fire.fire_id);
-    let rendered = render_delivery(store, &agent, &items, &folds, now, mode)
-        .map_err(|error| error.to_string())?;
-    let Some(object) = payload.as_object_mut() else {
-        return Err("room notice payload is not an object".to_owned());
-    };
-    object.remove("room_notice");
-    payload["parts"][0]["text"] = json!(rendered);
-    Ok(!payload["parts"][0]["text"]
-        .as_str()
-        .is_some_and(str::is_empty))
-}
-
 pub fn append_inside_system_reminder(base: &str, addition: &str) -> String {
     match base.strip_suffix("</system-reminder>") {
         Some(prefix) => format!("{}\n{}\n</system-reminder>", prefix.trim_end(), addition),
         // Preserve user-authored prompt text while framing the core-added material.
         None => format!("{base}\n<system-reminder>\n{addition}\n</system-reminder>"),
     }
-}
-
-fn render_delivery(
-    store: &AlfonsoCoreStore,
-    agent: &AgentRow,
-    items: &[WakeFireRow],
-    folds: &[RoomPostFoldGeneration],
-    now: i64,
-    mode: RenderMode,
-) -> Result<String, CoreStoreError> {
-    render_delivery_in_pass(
-        store,
-        agent,
-        items,
-        folds,
-        now,
-        mode,
-        &mut RoomWakeReadPass::default(),
-    )
-}
-
-fn render_delivery_in_pass(
-    store: &AlfonsoCoreStore,
-    agent: &AgentRow,
-    items: &[WakeFireRow],
-    folds: &[RoomPostFoldGeneration],
-    now: i64,
-    mode: RenderMode,
-    pass: &mut RoomWakeReadPass,
-) -> Result<String, CoreStoreError> {
-    let items = super::commands::refresh_board_hygiene_items(store, agent, items, now)?;
-    let items = items.as_slice();
-    let mut addressed = Vec::new();
-    for fire in items.iter().filter(|fire| {
-        fire.source_kind == WakeSourceKind::RoomPost
-            && fire.delivery_action == prefrontal_core_store::wake_policy::UrgencyAction::Wake
-    }) {
-        if let Some(fire) = render_addressed_fire_in_pass(store, &agent.agent_id, fire, pass)? {
-            addressed.push(fire);
-        }
-    }
-    // One room may carry both queued wakes and a held fold. Merge them before
-    // applying the five-post cap so neither the count nor the body is duplicated.
-    let noticed_rooms = addressed
-        .iter()
-        .filter_map(|fire| match fire {
-            AddressedFire::Post(post) => Some(post.room_id.clone()),
-            AddressedFire::MeetingHand(_) => None,
-        })
-        .collect::<HashSet<_>>();
-    let loaded_folds = load_room_folds_in_pass(store, agent, folds, pass)?;
-    let mut room_notices = render_addressed_notices(addressed, &loaded_folds, mode);
-    let fold_block = render_fold_block(&loaded_folds, &noticed_rooms);
-    let has_non_room = items
-        .iter()
-        .any(|fire| fire.source_kind != WakeSourceKind::RoomPost);
-    // Test the actual rendered contributions, not their markup: meeting hands
-    // have directed text rather than channel-notice or digest tags. A mixed wake
-    // must retain its non-room content even when every room post has been read.
-    if !has_non_room && room_notices.is_empty() && fold_block.is_none() {
-        return Ok(String::new());
-    }
-    if !has_non_room && room_notices.len() == 1 && fold_block.is_none() {
-        return Ok(room_notices.remove(0));
-    }
-
-    let mut digest = compose_wake_digest(items, mode);
-    for notice in room_notices {
-        let body = notice
-            .strip_prefix("<system-reminder>\n")
-            .and_then(|text| text.strip_suffix("\n</system-reminder>"))
-            .unwrap_or(&notice);
-        digest = append_inside_system_reminder(&digest, body);
-    }
-    if let Some(block) = fold_block {
-        digest = append_inside_system_reminder(&digest, &block);
-    }
-    Ok(digest)
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -761,7 +168,6 @@ mod tests {
         ActivityObservation, ClaimReply, ClaimTrigger, ClaimedInbox, InboxClaim, InboxItem,
         InboxTarget,
     };
-    use prefrontal_core_store::wake_delivery::CreateWakeFireInput;
     use prefrontal_core_store::wake_policy::{UpsertWakePolicyInput, UrgencyAction, WakeScopeKind};
     use serde_json::json;
 
@@ -1026,7 +432,7 @@ mod tests {
     }
 
     #[test]
-    fn unrelated_wake_outside_quiet_piggybacks_the_live_room_fold() {
+    fn addressed_follow_up_carries_the_live_room_fold() {
         let test = test_store("c12-piggyback");
         let base = at(10, 0);
         let chair = add_agent(&test, "CHAIR", "chair", base - 10);
@@ -1047,27 +453,6 @@ mod tests {
             false,
             base,
         );
-        test.store
-            .enqueue_wake_fire(&CreateWakeFireInput {
-                episode_key: None,
-                origin_flow_id: None,
-                origin_flow_version: None,
-                claimed_kind: None,
-                requested_action: None,
-                action_cap: None,
-                agent_id: member.agent_id.clone(),
-                source_kind: WakeSourceKind::Schedule,
-                source_key: "daily".to_owned(),
-                input_key: "daily:one".to_owned(),
-                user_prose: "Scheduled reminder".to_owned(),
-                machine_value: json!({}),
-                delivery_directory: None,
-                delivery_action: UrgencyAction::Wake,
-                due_at: base + 1_000,
-                created_at: base + 1_000,
-            })
-            .unwrap();
-
         assert_eq!(inbox_items(&test, &member.agent_id).len(), 1);
         // The rider cannot anchor its own claim; the member's next wake
         // carries it. An addressed follow-up starts that wake.
@@ -1387,7 +772,7 @@ mod tests {
     }
 
     #[test]
-    fn unaddressed_channel_fold_rides_any_other_wake_after_its_deadline() {
+    fn unaddressed_channel_fold_rides_an_addressed_post_after_its_deadline() {
         let test = test_store("channel-unaddressed-rides");
         let base = at(10, 0);
         let chair = add_agent(&test, "CHAIR", "chair", base - 10);
@@ -1413,27 +798,6 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].notice.attention, Attention::Ride);
         let later = base + 2 * 60 * 60_000;
-        test.store
-            .enqueue_wake_fire(&CreateWakeFireInput {
-                episode_key: None,
-                origin_flow_id: None,
-                origin_flow_version: None,
-                claimed_kind: None,
-                requested_action: None,
-                action_cap: None,
-                agent_id: member.agent_id.clone(),
-                source_kind: WakeSourceKind::Schedule,
-                source_key: "daily".to_owned(),
-                input_key: "daily:later".to_owned(),
-                user_prose: "Scheduled reminder".to_owned(),
-                machine_value: json!({}),
-                delivery_directory: None,
-                delivery_action: UrgencyAction::Wake,
-                due_at: later,
-                created_at: later,
-            })
-            .unwrap();
-
         // An addressed post starts the wake that carries the held rider: the
         // Wake edition replaces the Ride one, and one claim delivers both.
         let addressed = post(
@@ -2513,37 +1877,6 @@ mod tests {
     }
 
     #[test]
-    fn audit_punctuated_registry_name_must_not_wake_prefix_member() {
-        let test = test_store("punctuated-name");
-        let chair = add_agent(&test, "CHAIR", "chair", at(9, 0));
-        let short = add_agent(&test, "ALF", "short", at(9, 0));
-        let long = add_agent(&test, "ALF-OPS", "long", at(9, 0));
-        create_channel(
-            &test,
-            "names",
-            (&chair, "chair"),
-            &[(&short, "short"), (&long, "long")],
-            at(9, 1),
-        );
-        let event = post(
-            &test,
-            "names",
-            "chair",
-            "@ALF-OPS please review",
-            None,
-            false,
-            at(10, 0),
-        );
-        let rows = test.store.list_wake_fires(&short.agent_id, None).unwrap();
-        assert!(
-            !rows
-                .iter()
-                .any(|f| f.input_key == format!("names:{}", event.seq)),
-            "@ALF-OPS minted immediate fire for ALF"
-        );
-    }
-
-    #[test]
     fn audit_thread_notice_must_not_claim_prefix_mention() {
         let test = test_store("render-prefix");
         let chair = add_agent(&test, "CHAIR", "chair", at(9, 0));
@@ -2686,72 +2019,6 @@ mod tests {
         assert_eq!(post_thread_root(&event(5, Some(4)), cycle), Ok(Some(4)));
         let failing = |_: i64| -> Result<Option<RoomEventRecord>, ()> { Err(()) };
         assert_eq!(post_thread_root(&event(5, Some(4)), failing), Err(()));
-    }
-
-    #[test]
-    fn audit_min_interval_must_apply_across_rooms() {
-        let (test, chair, member) = audit_fixture("cross-room-floor");
-        create_channel(
-            &test,
-            "other-room",
-            (&chair, "chair"),
-            &[(&member, "member")],
-            at(9, 59),
-        );
-        test.store
-            .upsert_wake_policy(&UpsertWakePolicyInput {
-                scope_kind: WakeScopeKind::Agent,
-                scope_key: member.agent_id.clone(),
-                source_kind: WakeSourceKind::RoomPost,
-                source_key: String::new(),
-                urgency_action: None,
-                min_interval_ms: Some(10 * 60_000),
-                coalesce_window_ms: None,
-                debounce_ms: None,
-                debounce_cap_ms: None,
-                quiet_start_local: None,
-                quiet_end_local: None,
-                quiet_zone: None,
-                break_through: None,
-                created_by: "audit".into(),
-                now: at(9, 59),
-            })
-            .unwrap();
-        post(
-            &test,
-            "audit-room",
-            "chair",
-            "@MEMBER first",
-            None,
-            false,
-            at(10, 0),
-        );
-        let ids = test
-            .store
-            .list_wake_fires(&member.agent_id, None)
-            .unwrap()
-            .into_iter()
-            .map(|f| f.fire_id)
-            .collect::<Vec<_>>();
-        test.store
-            .mark_wake_fires_delivered(&ids, "audit-delivery", &"a".repeat(64), at(10, 0))
-            .unwrap();
-        let second = post(
-            &test,
-            "other-room",
-            "chair",
-            "@MEMBER second",
-            None,
-            false,
-            at(10, 1),
-        );
-        let rows = test.store.list_wake_fires(&member.agent_id, None).unwrap();
-        assert!(
-            !rows
-                .iter()
-                .any(|f| f.input_key == format!("other-room:{}", second.seq)),
-            "same agent received a second room_post wake inside min_interval_ms"
-        );
     }
 
     #[test]
@@ -3062,61 +2329,6 @@ mod tests {
     }
 
     #[test]
-    fn review4_non_post_fire_cannot_be_converted_to_a_post_fold() {
-        let test = test_store("non-post-conversion");
-        let base = at(10, 0);
-        let chair = add_agent(&test, "CHAIR", "chair", base - 10);
-        let raiser = add_agent(&test, "RAISER", "raiser", base - 9);
-        create_active_meeting(
-            &test,
-            "meeting-hand",
-            (&chair, "chair"),
-            (&raiser, "raiser"),
-            base,
-        );
-        let outcome = test
-            .store
-            .signal_with_events(
-                "meeting-hand",
-                &identity("raiser"),
-                &RoomSignalInput {
-                    seq: None,
-                    kind: SignalKind::RequestStage,
-                    note: None,
-                    send_id: Some("conversion-hand".into()),
-                    now: Some(base + 10_000),
-                },
-            )
-            .unwrap();
-        let seq = outcome
-            .events
-            .iter()
-            .find(|event| is_meeting_hand(event))
-            .unwrap()
-            .seq;
-        // Untyped historical fires must also be protected by the event-kind guard.
-        let fire = test
-            .store
-            .mint_room_post_wake(&chair.agent_id, "meeting-hand", seq, base + 10_000)
-            .unwrap();
-        assert!(!test
-            .store
-            .fold_held_room_post(&fire, base + 10_001)
-            .unwrap());
-        assert!(test
-            .store
-            .live_fold_generations(&chair.agent_id)
-            .unwrap()
-            .is_empty());
-        assert!(test
-            .store
-            .list_wake_fires(&chair.agent_id, None)
-            .unwrap()
-            .iter()
-            .any(|row| row.fire_id == fire.fire_id));
-    }
-
-    #[test]
     fn meeting_chair_gets_a_directed_wake_for_a_raised_hand() {
         let test = test_store("meeting-chair-hand");
         let base = at(10, 0);
@@ -3307,16 +2519,6 @@ mod tests {
                 .unwrap();
         }
         drain_room_delivery(&test.store, Some(room_id)).unwrap();
-        for agent in &agents {
-            for fold in test.store.live_fold_generations(&agent.agent_id).unwrap() {
-                test.store
-                    .close_live_fold_for_test(
-                        &fold,
-                        base + history as i64 * CHANNEL_POST_SPACING_MS,
-                    )
-                    .unwrap();
-            }
-        }
         agents
     }
 
@@ -3372,6 +2574,43 @@ mod tests {
         }
     }
 
+    /// Land one claimed inbox delivery through the store's receipt path.
+    fn land_claim(test: &TestStore, claim: &ClaimedInbox, now: i64) {
+        use prefrontal_core_store::inbox::{
+            BytesCommit, BytesReply, ReceiptOutcome, RenderedMember,
+        };
+        let reply = test
+            .store
+            .inbox_commit_bytes(&BytesCommit {
+                attempt_id: claim.attempt.attempt_id.clone(),
+                members: claim
+                    .items
+                    .iter()
+                    .map(|item| RenderedMember {
+                        item_id: item.item_id.clone(),
+                        kept: true,
+                        render_failed: false,
+                        counted_only: false,
+                    })
+                    .collect(),
+                bytes: b"room bytes".to_vec(),
+                bytes_hash: "hash".into(),
+                wire_request: json!({}),
+                named_unconfirmed: vec![],
+                ride_only_ids: vec![],
+                now_ms: now,
+            })
+            .unwrap();
+        assert_eq!(reply, BytesReply::Ready);
+        assert!(test
+            .store
+            .inbox_mark_sending(&claim.attempt.attempt_id, now)
+            .unwrap());
+        test.store
+            .inbox_receipt(&claim.attempt.attempt_id, &ReceiptOutcome::Landed, now)
+            .unwrap();
+    }
+
     fn long_wake_room(label: &str, recipients: usize) -> (TestStore, Vec<AgentRow>, i64) {
         let test = test_store(label);
         let base = at(9, 0);
@@ -3418,96 +2657,6 @@ mod tests {
         .unwrap();
         tx.commit().unwrap();
         (test, members, base + 4_000 * CHANNEL_POST_SPACING_MS)
-    }
-
-    fn render_member_pass(test: &TestStore, member: &AgentRow, now: i64, legacy: bool) -> String {
-        let items = test
-            .store
-            .list_pending_wake_fires(&member.agent_id)
-            .unwrap();
-        let folds = test.store.live_fold_generations(&member.agent_id).unwrap();
-        render_delivery_in_pass(
-            &test.store,
-            member,
-            &items,
-            &folds,
-            now,
-            RenderMode::Idle,
-            &mut RoomWakeReadPass {
-                legacy,
-                ..Default::default()
-            },
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn room_wake_pass_matches_legacy_reads_with_many_events_and_members() {
-        let (test, members, mut now) = long_wake_room("wake-read-parity", 29);
-        for member in &members {
-            assert!(test
-                .store
-                .live_fold_generations(&member.agent_id)
-                .unwrap()
-                .is_empty());
-        }
-        for text in [
-            "broadcast @all",
-            "named @MEMBER0 @MEMBER1",
-            "count only",
-            "another @MEMBER0 @MEMBER1",
-        ] {
-            now += CHANNEL_POST_SPACING_MS;
-            post(&test, "long-room", "chair", text, None, false, now);
-        }
-        let connection = rusqlite::Connection::open(test.root.join("core.sqlite")).unwrap();
-        for phase in 0..3 {
-            for member in &members {
-                let old = render_member_pass(&test, member, now, true);
-                let new = render_member_pass(&test, member, now, false);
-                assert_eq!(new, old, "phase {phase}, member {}", member.name);
-            }
-            // Acknowledgements and names may change without a new event; neither
-            // belongs in the immutable-input cache.
-            connection.execute("UPDATE room_members SET ack_cursor=ack_cursor+1,display_name=display_name || ' renamed' WHERE room_id='long-room'", []).unwrap();
-        }
-    }
-
-    /// Land one claimed inbox delivery through the store's receipt path.
-    fn land_claim(test: &TestStore, claim: &ClaimedInbox, now: i64) {
-        use prefrontal_core_store::inbox::{
-            BytesCommit, BytesReply, ReceiptOutcome, RenderedMember,
-        };
-        let reply = test
-            .store
-            .inbox_commit_bytes(&BytesCommit {
-                attempt_id: claim.attempt.attempt_id.clone(),
-                members: claim
-                    .items
-                    .iter()
-                    .map(|item| RenderedMember {
-                        item_id: item.item_id.clone(),
-                        kept: true,
-                        render_failed: false,
-                        counted_only: false,
-                    })
-                    .collect(),
-                bytes: b"room bytes".to_vec(),
-                bytes_hash: "hash".into(),
-                wire_request: json!({}),
-                named_unconfirmed: vec![],
-                ride_only_ids: vec![],
-                now_ms: now,
-            })
-            .unwrap();
-        assert_eq!(reply, BytesReply::Ready);
-        assert!(test
-            .store
-            .inbox_mark_sending(&claim.attempt.attempt_id, now)
-            .unwrap());
-        test.store
-            .inbox_receipt(&claim.attempt.attempt_id, &ReceiptOutcome::Landed, now)
-            .unwrap();
     }
 
     #[test]

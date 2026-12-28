@@ -418,14 +418,14 @@ fn peer_adoption_rows<T>(
     Ok(units)
 }
 
-fn adopt_peer_unit(
+pub(crate) fn try_admit_peer_unit<T: Default>(
     tx: &Connection,
     agent: &str,
     key: &str,
-    adopt: impl FnOnce() -> rusqlite::Result<usize>,
-) -> rusqlite::Result<usize> {
-    // Admission may write before it fails. Isolate that unit without losing
-    // other rows in the batch or changing the live admission path.
+    adopt: impl FnOnce() -> rusqlite::Result<T>,
+) -> rusqlite::Result<T> {
+    // Admission may write before it fails. Roll back those writes without
+    // undoing other deliveries or the settlement that created a return.
     tx.execute_batch("SAVEPOINT peer_adoption_unit")?;
     match adopt() {
         Ok(adopted) => {
@@ -433,8 +433,8 @@ fn adopt_peer_unit(
             Ok(adopted)
         }
         Err(error) => {
-            // A storage fault is not a bad peer row. Let boot retry rather
-            // than reporting recovery over a broken store.
+            // A storage fault is not a refusal of one delivery. Fail the
+            // outer transaction rather than committing over a broken store.
             if let rusqlite::Error::SqliteFailure(code, detail) = &error {
                 let row_error = matches!(
                     code.code,
@@ -447,8 +447,8 @@ fn adopt_peer_unit(
                 }
             }
             tx.execute_batch("ROLLBACK TO peer_adoption_unit; RELEASE peer_adoption_unit")?;
-            tracing::warn!(agent, key, %error, "skipping unadmittable peer adoption unit");
-            Ok(0)
+            tracing::warn!(agent, key, %error, "deferred peer inbox admission");
+            Ok(T::default())
         }
     }
 }
@@ -505,7 +505,7 @@ impl AlfonsoCoreStore {
                     if !still_undiscarded {
                         continue;
                     }
-                    adopted += adopt_peer_unit(tx, agent, id, || {
+                    adopted += try_admit_peer_unit(tx, agent, id, || {
                         insert_unit(
                             tx,
                             agent,
@@ -532,7 +532,7 @@ impl AlfonsoCoreStore {
                 let mut adopted = 0;
                 for (agent, id) in chunk {
                     if existing(tx, agent, id)?.is_none() {
-                        adopted += adopt_peer_unit(tx, agent, id, || {
+                        adopted += try_admit_peer_unit(tx, agent, id, || {
                             record_delivery_conn(tx, agent, id, now)
                                 .map(|id| usize::from(id.is_some()))
                         })?;

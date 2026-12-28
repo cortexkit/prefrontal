@@ -1,14 +1,17 @@
 //! PEER cursors validate announcements and replay inbox admission. Acceptance
 //! already owns the durable item; neither cursor delivery nor ACK presents it.
-use super::{
-    subject_filter::{CheckedCursor, SubjectFilter},
-    wake_consumer::backoff,
-};
+use super::subject_filter::{CheckedCursor, SubjectFilter};
 use crate::manager_runtime::ManagerRuntime;
 use cortexkit_bus_naming::AccountNames;
 use cortexkit_bus_trait::{BusError, StreamCursor};
 use prefrontal_core_store::bus_outbox::OutboxDigest;
 use std::{sync::Arc, time::Duration};
+
+pub(super) fn backoff(count: u64) -> Duration {
+    Duration::from_secs(5)
+        .saturating_mul(2u32.saturating_pow(count.saturating_sub(1).min(16) as u32))
+        .min(Duration::from_secs(300))
+}
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
@@ -122,8 +125,17 @@ pub(crate) async fn consume_one_at<C: StreamCursor>(
         Err(_) => return call(cursor.nak(backoff(count))).await,
         Ok(false) => {}
     }
-    if store.bus_produce_peer(agent, delivery).is_err() {
-        return call(cursor.nak(backoff(count))).await;
+    match store.bus_produce_peer(agent, delivery) {
+        Ok(true) => {
+            manager
+                .bus_maintenance
+                .lock()
+                .unwrap()
+                .note_peer_admission();
+            tracing::warn!(delivery_id = %delivery, "peer reader admitted a missing inbox item");
+        }
+        Ok(false) => {}
+        Err(_) => return call(cursor.nak(backoff(count))).await,
     }
     #[cfg(any(test, feature = "test-support"))]
     if CRASH_AFTER_PRODUCE.with(|flag| flag.replace(false)) {
@@ -169,10 +181,68 @@ pub async fn run<C: StreamCursor>(
 macro_rules! peer_consumer_manager_tests_items {
     () => {
         mod peer_consumer_tests {
-            use super::wake_consumer_tests::{fixture,intents};
+            use super::runtime;
+            use crate::manager_runtime::ManagerRuntime;
+            use cortexkit_bus_inmemory::{InMemoryBus, InMemoryConfig};
+            use prefrontal_core_store::agent_registry::{
+                AgentResidence, AgentRole, CreateAgentRow, ResidenceHarness, ResidenceState,
+            };
+            use std::sync::Arc;
             use crate::bus::peer_consumer::{checked_cursor,consume_one,consume_one_at,CRASH_AFTER_PRODUCE,CRASH_BEFORE_PRODUCE};
             use cortexkit_bus_trait::{Stream,StreamCursor,DurableOwner,Headers};
             use serde_json::json;
+            fn fixture() -> (Arc<ManagerRuntime>, String, InMemoryBus) {
+                let runtime = runtime();
+                let binding = runtime.store.ensure_local_machine_binding().unwrap();
+                let session = "bus-wake-session";
+                let agent = runtime
+                    .store
+                    .create_agent_row(&CreateAgentRow {
+                        name: "Bus wake head".into(),
+                        tag: "bus-wake".into(),
+                        role: AgentRole::WorkspaceHead,
+                        project_id: None,
+                        workspace_id: Some("workspace-bus-wake".into()),
+                        persona_ref: None,
+                        residence: AgentResidence {
+                            machine_id: binding.machine_id,
+                            harness: ResidenceHarness::Pi,
+                                address_json: prefrontal_core::rfc8785::canonical_json(&json!({
+                                     "v":1,"route":"runner","session":session,
+                                     "registration_id":format!("runner:thalamus-harness:{session}"),
+                                    "project_root":runtime.core_ctx.project_root.to_string_lossy(),
+                                    "project_id":"project-bus-wake","connection_epoch":1,"generation":1
+                                })).unwrap(),
+                            epoch: 0,
+                            state: ResidenceState::Live,
+                        },
+                        created_at_ms: 1,
+                    })
+                    .unwrap()
+                    .agent_id;
+                runtime.store.record_runner_head_plan(&prefrontal_core_store::runner_head::RunnerHeadBinding {
+                    agent_id:agent.clone(),runner_module:"thalamus-harness".into(),harness:"pi".into(),native_session:session.into(),
+                    project_root:runtime.core_ctx.project_root.to_string_lossy().into_owned(),model:json!({"provider":"test","model":"test"}),
+                    plan:json!({"items":[]}),plan_identity:"bus-wake-plan".into(),host_started_at_ms:None,adopted_at_ms:None,
+                },1).unwrap();
+                assert!(runtime.store.mark_runner_head_host_started(&agent,"bus-wake-plan",1).unwrap());
+                assert!(runtime.store.mark_runner_head_adopted(&agent,"bus-wake-plan",1).unwrap());
+                let bus = InMemoryBus::new(
+                    InMemoryConfig::default().with_durable(DurableOwner::Agent(&agent)),
+                );
+                (runtime, agent, bus)
+            }
+
+            fn intents(runtime: &ManagerRuntime) -> i64 {
+                rusqlite::Connection::open(&runtime.core_ctx.sqlite_path)
+                    .unwrap()
+                    .query_row(
+                        "SELECT COUNT(*) FROM effect_intent WHERE effect_type='prompt_session'",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap()
+            }
             fn queue(rt:&crate::manager_runtime::ManagerRuntime,agent:&str,id:&str,urgency:&str,body:&str)->prefrontal_core_store::bus_outbox::OutboxRow {
                 let body=json!({"kind":"peer_message","from_agent":"Sender","from_session_id":"sender","from_harness":"opencode","content":body});
                 rt.store.queue_agent_delivery(agent,Some(id),&"a".repeat(64),body.to_string().as_bytes(),urgency,None,None,None,false).unwrap();
@@ -274,6 +344,7 @@ macro_rules! peer_consumer_manager_tests_items {
                     let mut cursor = bus.consumer(DurableOwner::Agent(&agent)).await.unwrap();
                     consume_one_at(&rt, &agent, &mut cursor, || now).await.unwrap();
                     assert_eq!(count(&rt), 1, "the nominal expiry must not prevent inbox admission under {hold:?}");
+                    assert_eq!(rt.bus_maintenance.lock().unwrap().peer_admissions, 1);
                     assert!(cursor.next().await.unwrap().is_none());
                     let item_id: String = conn.query_row("SELECT item_id FROM inbox_peer_message WHERE recipient_agent_id=?1 AND message_id=?2",
                         rusqlite::params![agent, delivery], |r| r.get(0)).unwrap();
@@ -356,6 +427,7 @@ macro_rules! peer_consumer_manager_tests_items {
                     drop(cursor);let mut cursor=bus.consumer(DurableOwner::Agent(&agent)).await.unwrap();
                     consume_one(&rt,&agent,&mut cursor).await.unwrap();
                     assert_eq!(count(&rt),1);assert!(rt.store.list_pending_wake_fires(&agent).unwrap().is_empty());
+                    assert_eq!(rt.bus_maintenance.lock().unwrap().peer_admissions, 0);
                     // Delivery to the runner and the rendered text's sanitizing are
                     // covered by the runner-head queue and wake render tests; here a
                     // crash and replay, then repeated sweeps, must leave one item.

@@ -575,7 +575,7 @@ Prefrontal adds no `ck` commands of its own. Its program, `ck-prefrontal`, has o
 - "Prefrontal needs a restart to recover.": an internal lock couldn't be recovered. Restart the module.
 - "Can't reach the message bus, so other computers and the apps get no updates.": the CortexKit message bus is down or unreachable.
 - "Shared rooms can't reach the other computers, so room posts wait until the link is back.": shared-room posts wait until the link to your other computers is back.
-- "Room messages aren't being delivered right now." or "Agent wake-ups aren't being delivered right now.": the part that receives room posts or wake-ups from other computers isn't running.
+- "Room messages aren't being delivered right now.": the part that receives room posts from other computers isn't running.
 - "Outgoing updates are queued and sending slowly.": updates for your other computers and the apps have waited more than five minutes to be sent.
 - "Permission requests are being handled slowly.": permission requests are taking long to reach you; see Approvals.
 - "Some coordination records are invalid and were skipped.": some records received from elsewhere were invalid and set aside.

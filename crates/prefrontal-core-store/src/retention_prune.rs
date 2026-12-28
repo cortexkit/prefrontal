@@ -1404,7 +1404,7 @@ mod tests {
         let now = 100 * DAY_MS;
         let enqueue = |key: &str, created_at: i64| {
             store
-                .enqueue_wake_fire(&CreateWakeFireInput {
+                .seed_legacy_wake_for_test(&CreateWakeFireInput {
                     episode_key: None,
                     origin_flow_id: None,
                     origin_flow_version: None,
@@ -1428,7 +1428,7 @@ mod tests {
         let pending = enqueue("old-undelivered", now - 90 * DAY_MS);
         let young = enqueue("young-delivered", now - 29 * DAY_MS);
         store
-            .mark_wake_fires_delivered(
+            .stamp_legacy_wakes_for_test(
                 std::slice::from_ref(&old.fire_id),
                 "old-effect",
                 &"a".repeat(64),
@@ -1436,7 +1436,7 @@ mod tests {
             )
             .unwrap();
         store
-            .mark_wake_fires_delivered(
+            .stamp_legacy_wakes_for_test(
                 std::slice::from_ref(&young.fire_id),
                 "young-effect",
                 &"b".repeat(64),
@@ -1446,12 +1446,20 @@ mod tests {
 
         assert_eq!(store.prune_wake_fire_history(now, 30, 20).unwrap(), 1);
         assert!(store
-            .get_wake_fire_by_input(&agent_id, WakeSourceKind::ExternalEvent, "old-delivered")
+            .legacy_wake_by_input_for_test(
+                &agent_id,
+                WakeSourceKind::ExternalEvent,
+                "old-delivered"
+            )
             .unwrap()
             .is_none());
         assert_eq!(
             store
-                .get_wake_fire_by_input(&agent_id, WakeSourceKind::ExternalEvent, "old-undelivered")
+                .legacy_wake_by_input_for_test(
+                    &agent_id,
+                    WakeSourceKind::ExternalEvent,
+                    "old-undelivered"
+                )
                 .unwrap()
                 .unwrap()
                 .fire_id,
@@ -1459,7 +1467,11 @@ mod tests {
             "undelivered obligations are never history"
         );
         assert!(store
-            .get_wake_fire_by_input(&agent_id, WakeSourceKind::ExternalEvent, "young-delivered")
+            .legacy_wake_by_input_for_test(
+                &agent_id,
+                WakeSourceKind::ExternalEvent,
+                "young-delivered"
+            )
             .unwrap()
             .is_some());
 

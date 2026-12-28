@@ -178,7 +178,6 @@ const NOTICE_FAMILIES: &[&str] = &[
     "worktree_include_copy_notice",
     "broca_worker_notice",
     "worker_finalize_nudge",
-    "wake_planner",
     "undelivered_notice_followup",
     "board_correction_nudge",
     "reasoning_stop_nudge",
@@ -825,5 +824,16 @@ fn record_local_samples() {
         std::fs::write(directory.join(&name), &bytes).unwrap();
         sums.push_str(&format!("{:x}  {name}\n", Sha256::digest(&bytes)));
     }
-    std::fs::write(directory.join("SHA256SUMS"), sums).unwrap();
+    // Keep the published sample for readers that still support the old planner.
+    let sums_path = directory.join("SHA256SUMS");
+    if let Ok(previous) = std::fs::read_to_string(&sums_path) {
+        for line in previous
+            .lines()
+            .filter(|line| line.ends_with("  wake_planner.json"))
+        {
+            sums.push_str(line);
+            sums.push('\n');
+        }
+    }
+    std::fs::write(sums_path, sums).unwrap();
 }

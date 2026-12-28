@@ -138,7 +138,6 @@ impl AlfonsoCoreStore {
             board_work_scope_query_calls: _,
             board_work_scope_rows_read: _,
             room_event_rows_read: _,
-            room_wake_read_cache,
             retained_inbox_attachment_ids,
             attribution_walk: _,
         } = self;
@@ -165,7 +164,6 @@ impl AlfonsoCoreStore {
         report.collection("store.revival_verdicts", entorhinal_revival_verdicts);
         report.collection("store.agent_lists", reconciliation_agents);
         fleet_board_waits.held_memory(report);
-        report.collection("store.room_wake_events", room_wake_read_cache);
         retained_inbox_attachment_ids.held_memory(report);
     }
 }

@@ -149,27 +149,22 @@ fn old_settled_bodies_are_cleared_in_pages_without_recreating_mirrors_on_replay(
             "{id} still needs its body or has not aged out"
         );
     }
-    for replay in [
-        queue(&store, old_delivered),
-        store
-            .begin_agent_delivery(AGENT, old_delivered, HASH, BODY, "normal", None, None)
-            .unwrap(),
-    ] {
-        assert!(
-            matches!(replay, BeginDelivery::Recorded { disposition, committed_order }
-            if disposition == "delivered" && committed_order == committed)
-        );
-    }
+    assert!(
+        matches!(queue(&store, old_delivered), BeginDelivery::Recorded { disposition, committed_order }
+        if disposition == "delivered" && committed_order == committed)
+    );
     assert_eq!(store.count_peer_inbox_for_agent(AGENT, "all").unwrap(), 2);
     assert!(store
-        .begin_agent_delivery(
+        .queue_agent_delivery(
             AGENT,
-            old_delivered,
+            Some(old_delivered),
             &"b".repeat(64),
             BODY,
             "normal",
             None,
-            None
+            None,
+            None,
+            false,
         )
         .is_err());
 }

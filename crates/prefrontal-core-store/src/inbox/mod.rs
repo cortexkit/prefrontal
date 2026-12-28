@@ -18,6 +18,7 @@ pub mod chat_direct;
 mod chat_sleep;
 pub(crate) mod claim;
 pub(crate) mod delivery_retention;
+mod peer_repair;
 pub(crate) mod stale_user_asks;
 pub(crate) use claim::move_as_text;
 #[cfg(test)]
@@ -103,6 +104,7 @@ pub use adopt_e::{
 pub use adopt_f::{
     spec_failure_notice_key, GROUP_F_FAMILIES, GROUP_F_HOLDS_SQL, GROUP_F_TEMPLATES,
 };
+pub use peer_repair::PeerRepair;
 
 pub use attempt::*;
 pub use claim::*;

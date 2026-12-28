@@ -1,5 +1,5 @@
 //! One serial drain: retry availability failures in order, but retire poison
-//! announcements so they cannot starve unrelated room, wake and peer traffic.
+//! announcements so they cannot starve unrelated room and peer traffic.
 use async_trait::async_trait;
 use cortexkit_bus_naming::AccountNames;
 use cortexkit_bus_trait::PublishReceipt;
@@ -32,7 +32,6 @@ impl PrepareError {
 pub fn kind(family: &str) -> Result<&'static str, String> {
     match family {
         "room" => Ok("room.event.committed"),
-        "wake" => Ok("wake.fire"),
         "peer" => Ok("peer.delivery"),
         "event" => Ok("digest_delivered"),
         "board" => Ok("board_changed.v1"),
@@ -125,14 +124,6 @@ fn address(
                 })?;
             account.room_post(&token).map_err(PrepareError::address)?
         }
-        "wake" => {
-            let agent = row
-                .object_key2
-                .as_deref()
-                .ok_or_else(|| PrepareError::address("wake announcement has no agent"))?;
-            super::tokens::validate_agent(agent).map_err(PrepareError::address)?;
-            account.wake_fire(agent).map_err(PrepareError::address)?
-        }
         "peer" => {
             super::tokens::validate_agent(&row.object_key).map_err(PrepareError::address)?;
             // A malformed context is durable bad data, unlike a failed token
@@ -190,6 +181,7 @@ fn address(
 enum HeadOutcome {
     Empty,
     Quarantined,
+    Retired,
     Deferred,
     Published {
         seq: i64,
@@ -255,7 +247,10 @@ pub async fn publish_head(
         HeadOutcome::Published {
             seq, stream_seq, ..
         } => Ok(Some((seq, stream_seq))),
-        HeadOutcome::Empty | HeadOutcome::Quarantined | HeadOutcome::Deferred => Ok(None),
+        HeadOutcome::Empty
+        | HeadOutcome::Quarantined
+        | HeadOutcome::Retired
+        | HeadOutcome::Deferred => Ok(None),
     }
 }
 
@@ -317,6 +312,7 @@ async fn publish_one(
     /// Why the head row was not published this time.
     enum NotReady {
         Quarantined,
+        Retired,
         Retry { family: String, error: String },
     }
     let pending = tokio::task::spawn_blocking(move || {
@@ -328,6 +324,14 @@ async fn publish_one(
             else {
                 return Ok::<_, String>(None);
             };
+            if row.family == "wake" {
+                // Startup files any legacy wake in the inbox from SQLite. An
+                // announcement left by an older version need not go to the hub.
+                read_store
+                    .bus_retire_local_wake(row.outbox_seq, now)
+                    .map_err(|e| e.to_string())?;
+                return Ok(Some(Err(NotReady::Retired)));
+            }
             // Each preparation read can see its own committed snapshot. The
             // outbox row and its body were committed together, and token mappings are immutable.
             let prepared = address(&read_store, &account, &row).and_then(|subject| {
@@ -374,6 +378,7 @@ async fn publish_one(
     let (row, digest) = match pending {
         None => return Ok(HeadOutcome::Empty),
         Some(Err(NotReady::Quarantined)) => return Ok(HeadOutcome::Quarantined),
+        Some(Err(NotReady::Retired)) => return Ok(HeadOutcome::Retired),
         // A payload family whose row can't be prepared backs off on its own,
         // as after a failed publish, so it can't hold up every other family.
         Some(Err(NotReady::Retry { family, error })) => {
@@ -456,7 +461,9 @@ pub async fn drain_one_with_retries(
     let (seq, stream_seq, family) =
         match publish_one(store.clone(), account, publisher, now, retries).await? {
             HeadOutcome::Empty => return Ok(false),
-            HeadOutcome::Quarantined | HeadOutcome::Deferred => return Ok(true),
+            HeadOutcome::Quarantined | HeadOutcome::Retired | HeadOutcome::Deferred => {
+                return Ok(true)
+            }
             HeadOutcome::Published {
                 seq,
                 stream_seq,
@@ -630,12 +637,6 @@ pub mod tests {
         );
         assert!(f.store.bus_room_event("r", 1).unwrap().is_some());
         assert_eq!(f.store.bus_room_announcements("r").unwrap().len(), 2);
-        assert!(f.store.bus_wake_fire("absent").unwrap().is_none());
-        assert!(f
-            .store
-            .bus_wake_deletion_reason("absent")
-            .unwrap()
-            .is_none());
         assert_eq!(f.store.bus_peer_session_token(None).unwrap(), "agent");
         assert_eq!(
             f.store
@@ -786,6 +787,36 @@ pub mod tests {
     }
     #[cfg(test)]
     #[tokio::test]
+    async fn bus_publisher_stamps_a_legacy_wake_without_sending_it() {
+        struct NoSend;
+        #[async_trait]
+        impl Publish for NoSend {
+            async fn publish(&self, _: &OutboxRow, _: &str) -> Result<PublishReceipt, String> {
+                panic!("a legacy local wake must not reach the hub")
+            }
+        }
+        let f = Fixture::new();
+        let conn = Connection::open(f._root.path().join("store.db")).unwrap();
+        conn.execute_batch(
+            "DELETE FROM bus_outbox;
+            INSERT INTO bus_outbox(msg_id,family,object_kind,object_key,object_key2,created_at)
+            VALUES('wake:wf_legacy','wake','wake_fire','wf_legacy','agent',1)",
+        )
+        .unwrap();
+        assert!(drain_one(f.store.clone(), &account(), &NoSend, 100)
+            .await
+            .unwrap());
+        let retired = f.store.bus_lookup("wake:wf_legacy").unwrap().unwrap();
+        assert_eq!(retired.published_at, Some(100));
+        assert_eq!(retired.stream_seq, Some(0));
+        assert_eq!(f.store.bus_health_at(100).unwrap().quarantined, 0);
+        assert!(!drain_one(f.store.clone(), &account(), &NoSend, 101)
+            .await
+            .unwrap());
+    }
+
+    #[cfg(test)]
+    #[tokio::test]
     async fn bus_down_leaves_rows_waiting_in_order() {
         struct Down;
         #[async_trait]
@@ -810,27 +841,53 @@ pub mod tests {
     #[tokio::test]
     async fn poison_outbox_heads_are_quarantined_and_later_rows_publish() {
         for (poison, reason) in [
-            ("UPDATE bus_outbox SET subject=NULL WHERE msg_id='room:r:1'", "outbox_invalid_address"),
-            ("UPDATE bus_outbox SET subject=NULL,family='wake',object_kind='wake_fire',object_key2='bad.agent' WHERE msg_id='room:r:1'", "outbox_invalid_address"),
-            ("UPDATE room_events SET body_json='not json' WHERE room_id='r' AND seq=1", "outbox_invalid_body"),
-            ("DELETE FROM room_events WHERE room_id='r' AND seq=1", "outbox_body_absent"),
+            (
+                "UPDATE bus_outbox SET subject=NULL WHERE msg_id='room:r:1'",
+                "outbox_invalid_address",
+            ),
+            (
+                "UPDATE room_events SET body_json='not json' WHERE room_id='r' AND seq=1",
+                "outbox_invalid_body",
+            ),
+            (
+                "DELETE FROM room_events WHERE room_id='r' AND seq=1",
+                "outbox_body_absent",
+            ),
         ] {
             let f = Fixture::new();
             let conn = Connection::open(f._root.path().join("store.db")).unwrap();
             conn.execute_batch(poison).unwrap();
             let p = MemoryPublisher::new(Default::default());
-            assert!(drain_one(f.store.clone(), &account(), &p, 100).await.unwrap());
+            assert!(drain_one(f.store.clone(), &account(), &p, 100)
+                .await
+                .unwrap());
             let retired = f.store.bus_lookup("room:r:1").unwrap().unwrap();
             assert_eq!(retired.published_at, None);
             assert_eq!(retired.stream_seq, None);
             assert_eq!(retired.attempts, 1);
-            assert!(retired.last_error.unwrap().starts_with(&format!("quarantined:{reason}:")));
-            let label: String = conn.query_row("SELECT reason FROM bus_quarantine WHERE msg_id='room:r:1'", [], |r| r.get(0)).unwrap();
+            assert!(retired
+                .last_error
+                .unwrap()
+                .starts_with(&format!("quarantined:{reason}:")));
+            let label: String = conn
+                .query_row(
+                    "SELECT reason FROM bus_quarantine WHERE msg_id='room:r:1'",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
             assert_eq!(label, reason);
             assert_eq!(f.store.bus_pending().unwrap().unwrap().msg_id, "room:r:2");
-            assert!(drain_one(f.store.clone(), &account(), &p, 101).await.unwrap());
-            assert_eq!(f.store.bus_lookup("room:r:2").unwrap().unwrap().stream_seq, Some(1));
-            assert!(!drain_one(f.store.clone(), &account(), &p, 102).await.unwrap());
+            assert!(drain_one(f.store.clone(), &account(), &p, 101)
+                .await
+                .unwrap());
+            assert_eq!(
+                f.store.bus_lookup("room:r:2").unwrap().unwrap().stream_seq,
+                Some(1)
+            );
+            assert!(!drain_one(f.store.clone(), &account(), &p, 102)
+                .await
+                .unwrap());
             let health = f.store.bus_health_at(102).unwrap();
             assert_eq!(health.unpublished, 0);
             assert_eq!(health.quarantined, 1);

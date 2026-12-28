@@ -40,14 +40,6 @@ impl ManagerRuntime {
             .map_err(|e| e.to_string())
     }
 
-    pub fn wake_replan_notify(&self, agent: &str) -> Arc<tokio::sync::Notify> {
-        self.wake_external_events.replan_notify(agent)
-    }
-
-    pub fn forget_wake_replan(&self, agent: &str) {
-        self.wake_external_events.forget_replan(agent)
-    }
-
     /// Entry point for invoking the private wake recovery driver.
     pub(super) async fn wake_external_events_runtime_run_wake_external_events_recovery(
         self: &Arc<Self>,

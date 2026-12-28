@@ -1237,22 +1237,10 @@ fn legacy_prepared_delivery_requires_acceptance_before_bus_production() {
     let fixture = fixture("delivery-legacy-prepared", true);
     let agent = create_agent(&fixture, "Recipient", "opencode");
     let body = br#"{"value":1}"#;
-    let begin = fixture
+    fixture
         .store
-        .begin_agent_delivery(
-            &agent,
-            "prepared-1",
-            &"a".repeat(64),
-            body,
-            "normal",
-            None,
-            None,
-        )
+        .seed_prepared_delivery_for_test(&agent, "prepared-1", &"a".repeat(64), body)
         .unwrap();
-    assert!(matches!(
-        begin,
-        prefrontal_core_store::agent_registry::BeginDelivery::Prepared { .. }
-    ));
     let target = prefrontal_core_store::inbox::InboxTarget::Head(agent.clone());
     assert!(fixture
         .store

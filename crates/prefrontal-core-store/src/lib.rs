@@ -435,8 +435,8 @@ pub use project_identity::{IdentityIntegrityError, ProjectIdentitySnapshot};
 pub use provisional_identity::{ProvisionalIdentityRole, ProvisionalIdentityRow};
 pub use rooms::{
     operator_identity, FleetBoardStatus, OperatorRoomCaller, OperatorRoomMutationAction,
-    RemoveRoomMemberInput, RoomMemberTarget, RoomPermissions, RoomWakeContext,
-    REMOVED_BY_OPERATOR_REASON, REMOVE_PERSON_REFUSAL,
+    RemoveRoomMemberInput, RoomMemberTarget, RoomPermissions, REMOVED_BY_OPERATOR_REASON,
+    REMOVE_PERSON_REFUSAL,
 };
 pub use spec_decision::{
     spec_decision_edition, InsertSpecDecisionInput, SpecDecisionKind, SpecDecisionRecord,
@@ -1435,7 +1435,6 @@ pub struct AlfonsoCoreStore {
     /// `room_wake_events`. Tests use it to bound the database reads and JSON
     /// decoding performed by one room-post delivery check.
     room_event_rows_read: AtomicUsize,
-    room_wake_read_cache: Mutex<wake_delivery::RoomWakeReadCache>,
     /// What the retained user inbox items named at the last delivery-pin
     /// sweep; see `releasable_attachment_pins`.
     retained_inbox_attachment_ids: attachments::RetainedInboxAttachmentIds,
@@ -1573,13 +1572,7 @@ impl AlfonsoCoreStore {
                     .map(|elapsed| elapsed.as_millis() as i64)
                     .unwrap_or_default();
                 let count = bus_outbox::backfill_room_announcements(&tx, now)?;
-                let wakes = bus_outbox::backfill_wake_announcements(&tx, now)?;
                 bus_peer::backfill(&tx, now)?;
-                if wakes > 0 {
-                    eprintln!(
-                        "[prefrontal-core-store] INFO: re-announced {wakes} pending wake fire(s)"
-                    );
-                }
                 tx.commit()?;
                 Ok(count)
             })
@@ -1870,7 +1863,6 @@ impl AlfonsoCoreStore {
             board_work_scope_query_calls: AtomicUsize::new(0),
             board_work_scope_rows_read: AtomicUsize::new(0),
             room_event_rows_read: AtomicUsize::new(0),
-            room_wake_read_cache: Mutex::new(wake_delivery::RoomWakeReadCache::default()),
             retained_inbox_attachment_ids: Default::default(),
             attribution_walk: Mutex::default(),
         }

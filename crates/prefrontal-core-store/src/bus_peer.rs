@@ -165,14 +165,23 @@ impl AlfonsoCoreStore {
         }
         Ok(stored)
     }
-    pub fn bus_produce_peer(&self, agent: &str, delivery: &str) -> Result<(), CoreStoreError> {
+    /// Returns true only for the transaction that creates inbox membership.
+    pub fn bus_produce_peer(&self, agent: &str, delivery: &str) -> Result<bool, CoreStoreError> {
         if self.bus_close_settled_peer(agent, delivery, crate::now_ms())? {
-            return Ok(());
+            return Ok(false);
         }
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
-            crate::inbox::record_delivery_conn(&tx, agent, delivery, crate::now_ms())?;
-            tx.commit()
+            let mut item = tx.prepare_cached(crate::inbox::PEER_EXISTING_SQL)?;
+            let key = params![agent, delivery];
+            let already_present = item.exists(key)?;
+            let admitted = !already_present
+                && crate::inbox::record_delivery_conn(&tx, agent, delivery, crate::now_ms())?
+                    .is_some()
+                && item.exists(key)?;
+            drop(item);
+            tx.commit()?;
+            Ok(admitted)
         })
     }
 
@@ -574,7 +583,7 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        store.enqueue_wake_fire(&crate::wake_delivery::CreateWakeFireInput {
+        store.seed_legacy_wake_for_test(&crate::wake_delivery::CreateWakeFireInput {
             agent_id:agent.into(),source_kind:crate::wake_policy::WakeSourceKind::PeerMessage,
             source_key:"MAPLE".into(),input_key:id.into(),user_prose:"Peer delivery".into(),
             machine_value:json!({"sender":"MAPLE","pmid":id,"body":content,"urgency":"normal"}),
@@ -757,12 +766,12 @@ mod tests {
         Ok(details)
     }
 
-    /// The peer and wake outbox lookups name object_kind, so SQLite seeks all
+    /// The peer outbox lookups name object_kind, so SQLite seeks all
     /// three columns of bus_outbox_object; and because every producer writes the
     /// one fixed kind per family, the lookups still match exactly the rows they
     /// matched without it.
     #[test]
-    fn peer_and_wake_outbox_lookups_seek_the_whole_object_index() {
+    fn peer_outbox_lookups_seek_the_whole_object_index() {
         const FULL_SEEK: &str = "bus_outbox_object (family=? AND object_kind=? AND object_key=?)";
         let (store, agent) = fixture();
         store
@@ -786,10 +795,6 @@ mod tests {
             .with_conn(|c| {
                 for (sql, details) in [
                     ("peer backfill", plan(c, BACKFILL_PEER_SQL, [1_i64])?),
-                    (
-                        "wake backfill",
-                        plan(c, crate::bus_outbox::BACKFILL_WAKE_SQL, [1_i64, 1_i64])?,
-                    ),
                     (
                         "peer context",
                         plan(
