@@ -853,6 +853,16 @@ mod tests {
     }
 
     #[test]
+    fn refusal_names_another_open_prompt() {
+        let message = assert_refusal(
+            subc_client_rs::OperatorConfirmError::PresenceBusy,
+            "operator_presence_unavailable",
+            "another prompt of Agent Coordination is still open",
+        );
+        assert!(!message.contains("phone"), "{message}");
+    }
+
+    #[test]
     fn refusal_names_an_unanswered_prompt_with_the_time_waited() {
         use subc_client_rs::OperatorConfirmError;
         for error in [
@@ -860,7 +870,6 @@ mod tests {
             OperatorConfirmError::PresenceUnsupportedPlatform,
             OperatorConfirmError::PresenceTimedOut,
             OperatorConfirmError::PresenceSetupRequired,
-            OperatorConfirmError::PresenceBusy,
             OperatorConfirmError::PresenceAppOnly,
             OperatorConfirmError::ConnectionLost,
         ] {
@@ -1761,7 +1770,6 @@ pub(super) fn refusal(
         | OperatorConfirmError::PresenceUnsupportedPlatform
         | OperatorConfirmError::PresenceTimedOut
         | OperatorConfirmError::PresenceSetupRequired
-        | OperatorConfirmError::PresenceBusy
         | OperatorConfirmError::PresenceAppOnly
         | OperatorConfirmError::ConnectionLost => error_outcome(
             "operator_presence_unavailable",
@@ -1769,6 +1777,12 @@ pub(super) fn refusal(
                 "this needs \"Verify it's you\", and the daemon returned no answer after {} s: the prompt could not be shown (another one may still be waiting, or this computer has no prompt), nobody answered it in time, or the connection to the daemon dropped. Nothing was changed; retry when the person can answer the prompt, or run it from the phone.",
                 waited.as_secs()
             ),
+        ),
+        // The service shows one prompt of a module at a time, on every device alike, so
+        // another device doesn't help here.
+        OperatorConfirmError::PresenceBusy => error_outcome(
+            "operator_presence_unavailable",
+            "this needs \"Verify it's you\", but another prompt of Agent Coordination is still open, so this one wasn't shown; nothing was changed. Try again when the open one is answered.",
         ),
         // The client's error enum is non-exhaustive: a newer reason still
         // refuses, and its own text is the best description available.
