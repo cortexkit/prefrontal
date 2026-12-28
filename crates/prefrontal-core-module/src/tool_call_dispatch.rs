@@ -54,6 +54,26 @@ pub(super) fn open_to_plain_programs(tool: &str) -> bool {
     matches!(tool, "role.describe" | "tool.catalog" | "tool.views")
 }
 
+/// Every tool and call control that some caller can use here.
+fn serves(name: &str) -> bool {
+    use prefrontal_core_module::{forwarding_provider::ForwardingTool, inbox, runner_head_tools};
+    runner_head_tools::is_core_tool(name)
+        || inbox::tools::is_inbox_tool(name)
+        || held_worker_asks::handles(name)
+        || ForwardingTool::from_name(name).is_some()
+        || matches!(
+            name,
+            "sidekick"
+                | "knowhow"
+                | "submit"
+                | "emit_section"
+                | "record_claim"
+                | "record_finding"
+                | "tool.yield"
+                | "tool.stop_session"
+        )
+}
+
 pub(super) async fn handle_tool_call(
     ctx: RequestCtx,
     mut call: ToolCallEnvelope,
@@ -80,6 +100,11 @@ pub(super) async fn handle_tool_call(
     // nothing checks that name. Without a scope it speaks for no Fonso and no
     // worker, so it gets only what describes the module.
     if runner_head_maintenance::terminal_route(&route) && !open_to_plain_programs(&call.name) {
+        if !serves(&call.name) {
+            return error_body_outcome(prefrontal_core_module::tool_provider_errors::unknown_tool(
+                &call.name,
+            ));
+        }
         return error_body_outcome(subc_protocol::ErrorBody::new(
             "session_scope_required",
             "This tool runs only for a Fonso or a worker, inside its own session.",
