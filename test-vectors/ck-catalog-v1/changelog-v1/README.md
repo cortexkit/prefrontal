@@ -39,5 +39,14 @@ directory, run `sha256sum -c SHA256SUMS`.
 
 ## Example packages
 
-One archive pair per kind, without and with the file, follows under its own tag
-once every module that installs a kind has opened its pair.
+`archives/` holds one pair per kind: version 1.0.0 without a changelog and 1.0.1
+with one, otherwise the same package. Its `SHA256SUMS` covers the pairs. The
+module that installs a kind has opened its pair with its real reader: Agent
+Coordination (persona, role, skill), Automations (flow), Service Connections
+(plugin), Browser and Computer Use (ability), Context and Memory Manager
+(memory profile). The Catalog's side was simulated in these checks.
+
+- The installed prompt, text, code and access are the same with and without the
+  file; only the version differs.
+- A memory profile with the file lists `cap/memory.changelog@1`, because its
+  older readers refuse a file that they don't know.
