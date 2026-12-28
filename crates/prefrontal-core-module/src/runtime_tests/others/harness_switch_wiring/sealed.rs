@@ -515,7 +515,7 @@ async fn a_restart_at_any_call_from_model_runner_sends_the_same_bytes() {
 /// A final refusal ends the switch before anything moved: the new session is
 /// dropped, the old chat thawed, each on its own route.
 #[tokio::test]
-async fn a_refused_import_drops_the_new_session_and_thaws_the_old_chat() {
+async fn a_refused_import_thaws_the_old_chat_and_asks_the_new_program_nothing() {
     let rig = Rig::new("opencode2", false).await;
     rig.owners.script(|call| {
         if call.method == ops::HARNESS_MOVE_IMPORT {
@@ -543,10 +543,6 @@ async fn a_refused_import_drops_the_new_session_and_thaws_the_old_chat() {
     assert!(calls
         .iter()
         .all(|call| call.method != ops::HARNESS_MOVE_RELEASE_PACKAGE));
-    let import = calls
-        .iter()
-        .find(|call| call.method == ops::HARNESS_MOVE_IMPORT)
-        .unwrap();
     let aborts: Vec<_> = calls
         .iter()
         .filter(|call| call.method == ops::HARNESS_MOVE_ABORT)
@@ -561,18 +557,11 @@ async fn a_refused_import_drops_the_new_session_and_thaws_the_old_chat() {
         .collect();
     assert_eq!(
         aborts,
-        [
-            (
-                BROCA,
-                import.route["identity"].clone(),
-                json!({"move_id":ID, "request_key":format!("{ID}:abort_destination")})
-            ),
-            (
-                THALAMUS,
-                json!(BindIdentity::new("opencode2", app::tests::OLD)),
-                json!({"move_id":ID, "request_key":format!("{ID}:abort_source")})
-            ),
-        ]
+        [(
+            THALAMUS,
+            json!(BindIdentity::new("opencode2", app::tests::OLD)),
+            json!({"move_id":ID, "request_key":format!("{ID}:abort_source")})
+        )]
     );
     run.stop().await;
     rig.close().await;

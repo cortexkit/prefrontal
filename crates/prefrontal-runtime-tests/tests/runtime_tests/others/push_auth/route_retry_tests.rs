@@ -27,7 +27,8 @@ pub(super) async fn assert_established_route_retry(code: &str) {
         key: vec![7; 32],
         daemon_id: [8; 16],
         pid: std::process::id(),
-        daemon_ver: "test".into(),
+        // The SDK opens no route at a service older than 0.39.
+        daemon_ver: "0.41.0".into(),
     };
     connection_file::write_atomic(&path, &info).unwrap();
 
@@ -78,9 +79,23 @@ pub(super) async fn assert_established_route_retry(code: &str) {
 async fn next_request(wire: &mut TcpStream) -> Frame {
     loop {
         let frame = read_frame(wire).await.unwrap().unwrap();
-        if frame.header.ty == FrameType::Request {
+        if frame.header.ty != FrameType::Request {
+            continue;
+        }
+        let body: Value = serde_json::from_slice(&frame.body).unwrap();
+        if body["op"] != "server.describe" {
             return frame;
         }
+        reply(
+            wire,
+            &frame,
+            FrameType::Response,
+            json!({
+                "op": "server.describe", "protocol_ver": 2, "subc_ops": [],
+                "capabilities": [], "connected_clients": 1,
+            }),
+        )
+        .await;
     }
 }
 
