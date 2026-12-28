@@ -570,3 +570,47 @@ fn read_display_completion_and_reasoning_summaries_are_additive() {
         matches!(&message.parts[..], [LlmRunnerReadPagePart::Canonical(CanonicalPart::Text {text})] if text == "answer")
     );
 }
+
+/// A chat that changed its program is read from its sealed file from then on.
+/// Its messages must stay the same ones, in the same places, with the same answer.
+#[test]
+fn sealed_and_open_reads_of_one_chat_agree() {
+    use crate::llm_runner_consumer::service_items::latest_assistant_text;
+    for (harness, open, sealed) in [
+        (
+            "pi",
+            include_str!("../../../../../test-vectors/thalamus-sealed-pairs-v1.5/pi/session-read.harness.json"),
+            include_str!("../../../../../test-vectors/thalamus-sealed-pairs-v1.5/pi/session-read.sealed.json"),
+        ),
+        (
+            "claude-code",
+            include_str!("../../../../../test-vectors/thalamus-sealed-pairs-v1.5/claude-code/session-read.harness.json"),
+            include_str!("../../../../../test-vectors/thalamus-sealed-pairs-v1.5/claude-code/session-read.sealed.json"),
+        ),
+        (
+            "opencode2",
+            include_str!("../../../../../test-vectors/thalamus-sealed-pairs-v1.5/opencode2/session-read.harness.json"),
+            include_str!("../../../../../test-vectors/thalamus-sealed-pairs-v1.5/opencode2/session-read.sealed.json"),
+        ),
+        (
+            "antigravity",
+            include_str!("../../../../../test-vectors/thalamus-sealed-pairs-v1.5/antigravity/session-read.harness.json"),
+            include_str!("../../../../../test-vectors/thalamus-sealed-pairs-v1.5/antigravity/session-read.sealed.json"),
+        ),
+    ] {
+        let read = |raw: &str| {
+            let page = decode_read_page(serde_json::from_str(raw).unwrap())
+                .unwrap_or_else(|error| panic!("{harness}: {error:?}"));
+            let places = page
+                .messages
+                .iter()
+                .map(|message| (message.mid.clone(), message.ordinal))
+                .collect::<Vec<_>>();
+            let answer = latest_assistant_text(&read_snapshot_from_page(page).messages);
+            (places, answer)
+        };
+        let (open, sealed) = (read(open), read(sealed));
+        assert!(!open.0.is_empty() && open.1.is_some(), "{harness}: {open:?}");
+        assert_eq!(open, sealed, "{harness}");
+    }
+}
