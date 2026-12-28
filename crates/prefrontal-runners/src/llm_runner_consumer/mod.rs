@@ -5938,7 +5938,7 @@ pub fn send_request(
                 // and a shared key; keep ordinary oneshots free of cache writes.
                 request["cache"] = json!({"mode": "none"});
             }
-            apply_keep_warm_for_purpose(&mut request, "llm.oneshot");
+            apply_keep_warm_for_purpose(&mut request, "");
         }
     }
     for field in [
@@ -10984,7 +10984,6 @@ pub mod credential_refusal;
 mod ephemeral_routes;
 pub mod full_message;
 mod held_memory;
-pub mod oneshot;
 pub mod provider_message;
 pub use provider_message::{is_account_changed, is_previous_process_ended_unsealed};
 mod quota;

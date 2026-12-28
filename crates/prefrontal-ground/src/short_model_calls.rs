@@ -19,12 +19,7 @@ pub const SIDEKICK_READER: ShortModelCall = ShortModelCall {
     lane: "sidekick.reader",
     variant: None,
 };
-pub const ONESHOT: ShortModelCall = ShortModelCall {
-    lane: "llm.oneshot",
-    variant: Some("low"),
-};
-
-pub const LANES: &[ShortModelCall] = &[ATHENA_CLASSIFY, SIDEKICK_READER, ONESHOT];
+pub const LANES: &[ShortModelCall] = &[ATHENA_CLASSIFY, SIDEKICK_READER];
 
 pub fn for_lane(lane: &str) -> Option<ShortModelCall> {
     LANES.iter().copied().find(|entry| entry.lane == lane)

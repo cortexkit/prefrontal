@@ -275,7 +275,7 @@ impl WaitingCapture {
             lineage_state: Default::default(),
         };
         assert!(
-            service_items::llm_oneshot_status_outcome("probe", &read, status).is_none(),
+            service_items::short_call_status_outcome("probe", &read, status).is_none(),
             "{label}: one-shot and Sidekick readers must keep waiting for the reply"
         );
     }
@@ -566,7 +566,7 @@ async fn account_sign_in_run_readers_settle_the_error_without_retrying_it() {
                 lineage_state: Default::default(),
             };
             assert!(
-                service_items::llm_oneshot_status_outcome("probe", &read, &status).is_some(),
+                service_items::short_call_status_outcome("probe", &read, &status).is_some(),
                 "{label}: one-shot readers must surface the terminal error, not wait"
             );
             assert!(

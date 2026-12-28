@@ -89,9 +89,6 @@ fn params_before_the_gate(operation: &str) -> Value {
         "ask.attachment_content" => {
             json!({"requestID": "ask_private", "index": 0})
         }
-        "llm.oneshot" => {
-            json!({"prompt": "Hello", "model": {"provider": "example", "model": "fast"}})
-        }
         "manager.cancel" | "manager.discard" => json!({"backgroundTaskId": "bg_broca"}),
         "peer.enqueue_message" => json!({"fromHarness": "opencode"}),
         "session.user_command" => json!({"session": COMMAND_SESSION, "command": "compact",
@@ -377,6 +374,9 @@ async fn the_wire_serves_exactly_the_declared_operations() {
         "declared, but the request never reaches a handler:\n{}",
         lost.join("\n")
     );
+
+    let removed = call_within(&mut module, desktop, "llm.oneshot", &json!({}), 1).await;
+    assert_eq!(refusal_code(&removed), Some("unknown_method"), "{removed}");
 
     let declared: std::collections::BTreeSet<_> =
         served_operations().into_iter().map(|op| op.name).collect();

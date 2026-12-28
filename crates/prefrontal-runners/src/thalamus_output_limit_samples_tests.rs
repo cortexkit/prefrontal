@@ -81,7 +81,7 @@ mod tests {
 
     #[tokio::test]
     async fn thalamus_run_result_enriches_terminal_status_missing_its_error() {
-        use crate::llm_runner_consumer::service_items::llm_oneshot_status_outcome;
+        use crate::llm_runner_consumer::service_items::short_call_status_outcome;
         use crate::test_support::runner::ScriptedBroca;
         use std::{path::Path, sync::Arc};
 
@@ -111,7 +111,7 @@ mod tests {
                 .unwrap();
             for status in [unscoped, scoped] {
                 assert_eq!(status.error.as_ref(), answer(bytes).get("error"));
-                let failure = llm_oneshot_status_outcome("test", &page, &status)
+                let failure = short_call_status_outcome("test", &page, &status)
                     .unwrap()
                     .unwrap_err();
                 assert_eq!(failure.code, code);

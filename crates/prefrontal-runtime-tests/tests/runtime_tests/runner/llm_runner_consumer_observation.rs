@@ -45,7 +45,7 @@ async fn shared_run_view_production_readers_report_each_read_and_reuse_by_purpos
     use crate::bus::broca_run_events::session_ref_for;
     use prefrontal_core::manager::store::ManagerTaskStore;
     let transport = Arc::new(Transport::default());
-    let rt = crate::runtime_tests::runner::llm_runner_consumer::one_shot_runtime_with_transport(
+    let rt = crate::runtime_tests::runner::llm_runner_consumer::runner_runtime_with_transport(
         transport.clone(),
     );
     let store = Arc::clone(&rt.store);

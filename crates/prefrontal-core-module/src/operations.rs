@@ -309,7 +309,6 @@ operations! {
     PolicyResolve => other::POLICY_RESOLVE,
     PolicySet => other::POLICY_SET,
     PolicyList => other::POLICY_LIST,
-    LlmOneshot => other::LLM_ONESHOT,
     StoreVacuum => other::STORE_VACUUM,
     WindowCheck => other::WINDOW_CHECK,
     FleetStatus => fleet::FLEET_STATUS,

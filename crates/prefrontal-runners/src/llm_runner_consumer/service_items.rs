@@ -1,5 +1,4 @@
 use crate::clock::now_ms;
-use crate::llm_runner_consumer::oneshot::LlmOneshotOutcome;
 use crate::llm_runner_consumer::LlmRunnerCancelOutcome;
 use crate::llm_runner_consumer::LlmRunnerConsumer;
 use crate::llm_runner_consumer::LlmRunnerConsumerError;
@@ -42,7 +41,7 @@ use std::time::Instant;
 pub const TRANSCRIPT_ACTIVITY_STATUS_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LlmOneshotError {
+pub struct ShortCallError {
     pub code: String,
     pub message: String,
 }
@@ -1074,30 +1073,6 @@ pub fn selected_model_json(selected: &SelectedRoute) -> String {
     }
 }
 
-pub fn mint_oneshot_session_id() -> String {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let nanos = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
-    let counter = COUNTER.fetch_add(1, Ordering::Relaxed) as u128;
-    let pid = std::process::id() as u128;
-    let mut value = nanos ^ (counter << 64) ^ (pid << 32);
-    value &= !(0xf_u128 << 76);
-    value |= 0x4_u128 << 76;
-    value &= !(0b11_u128 << 62);
-    value |= 0b10_u128 << 62;
-    format!(
-        "oneshot-{:#010x}-{:#06x}-{:#06x}-{:#06x}-{:#014x}",
-        (value >> 96) as u32,
-        ((value >> 80) & 0xffff) as u16,
-        ((value >> 64) & 0xffff) as u16,
-        ((value >> 48) & 0xffff) as u16,
-        value & 0xffff_ffff_ffff
-    )
-    .replace("0x", "")
-}
-
 /// Owns cleanup while a short-call waiter owns the send. If the caller stops
 /// waiting, dropping this guard still cancels the run or retracts its send.
 pub struct AbandonedSendGuard {
@@ -1282,7 +1257,7 @@ impl AbandonedSendGuard {
         Some(tokio::spawn(async move {
             let cleanup = tokio::time::timeout(cleanup_timeout, async {
                 send_fence.wait().await;
-                abort_llm_oneshot(
+                abort_short_call(
                     &consumer,
                     &root,
                     &session,
@@ -1329,24 +1304,6 @@ impl AbandonedSendGuard {
         let _ = self.spawn_abort(reason, None);
     }
 
-    pub async fn cancelled_outcome(&mut self, provider: &str) -> LlmOneshotOutcome {
-        if self.active_run.is_some() {
-            // Once Broca has named a run, cancellation is best-effort cleanup:
-            // its reply or refusal must not delay or replace the caller's outcome.
-            // Cleanup does not need to discover a run id, so one call budget is enough.
-            let _ = self.spawn_abort("caller cancellation", Some(Duration::from_secs(10)));
-            return LlmOneshotOutcome::Cancelled;
-        }
-        if let Err(error) = self.abort().await {
-            if crate::llm_runner_consumer::is_scope_owner_mismatch_error(&error) {
-                return LlmOneshotOutcome::Emit(llm_oneshot_error_value(
-                    llm_oneshot_scope_owner_mismatch_error(provider, &error),
-                ));
-            }
-        }
-        LlmOneshotOutcome::Cancelled
-    }
-
     // Cancellation before admission still reports ownership refusals to its
     // caller. The spawned cleanup survives if that caller also stops waiting.
     pub async fn abort(&mut self) -> Result<(), LlmRunnerConsumerError> {
@@ -1372,7 +1329,7 @@ impl Drop for AbandonedSendGuard {
     }
 }
 
-pub async fn abort_llm_oneshot(
+pub async fn abort_short_call(
     consumer: &Arc<LlmRunnerConsumer>,
     project_root: &Path,
     session_id: &str,
@@ -1585,20 +1542,20 @@ pub fn record_mason_submission(
     true
 }
 
-pub fn llm_oneshot_pause_outcome(
+pub fn short_call_pause_outcome(
     provider: &str,
     reason: Option<&str>,
     error: Option<&Value>,
-) -> LlmOneshotError {
-    let reason_label = llm_oneshot_pause_reason_label(reason);
-    let detail = llm_oneshot_pause_detail(reason, error);
-    LlmOneshotError {
-        code: "oneshot_paused".to_string(),
+) -> ShortCallError {
+    let reason_label = short_call_pause_reason_label(reason);
+    let detail = short_call_pause_detail(reason, error);
+    ShortCallError {
+        code: "model_call_paused".to_string(),
         message: format!("run paused ({reason_label}) on provider {provider}: {detail}"),
     }
 }
 
-pub fn llm_oneshot_pause_reason_label(reason: Option<&str>) -> String {
+pub fn short_call_pause_reason_label(reason: Option<&str>) -> String {
     let Some(reason) = reason.map(str::trim).filter(|reason| !reason.is_empty()) else {
         return "Unknown".to_string();
     };
@@ -1628,7 +1585,7 @@ pub fn llm_oneshot_pause_reason_label(reason: Option<&str>) -> String {
     }
 }
 
-pub fn llm_oneshot_pause_detail(reason: Option<&str>, error: Option<&Value>) -> String {
+pub fn short_call_pause_detail(reason: Option<&str>, error: Option<&Value>) -> String {
     if let Some(message) = error.and_then(|error| match error {
         Value::String(message) => Some(message.clone()),
         Value::Object(map) => map
@@ -1651,20 +1608,10 @@ pub fn llm_oneshot_pause_detail(reason: Option<&str>, error: Option<&Value>) -> 
     }
 }
 
-pub fn llm_oneshot_scope_owner_mismatch_error(
-    provider: &str,
-    error: &crate::llm_runner_consumer::LlmRunnerConsumerError,
-) -> LlmOneshotError {
-    LlmOneshotError {
-        code: "scope_owner_mismatch".to_string(),
-        message: with_provider(provider, &error.to_string()),
-    }
-}
-
-pub fn llm_oneshot_cancelled_error(provider: &str) -> LlmOneshotError {
-    LlmOneshotError {
+pub fn short_call_cancelled_error(provider: &str) -> ShortCallError {
+    ShortCallError {
         code: "aborted".to_string(),
-        message: with_provider(provider, "llm.oneshot was cancelled before completion"),
+        message: with_provider(provider, "the model call was cancelled before completion"),
     }
 }
 
@@ -1672,7 +1619,7 @@ pub fn llm_oneshot_cancelled_error(provider: &str) -> LlmOneshotError {
 /// ended the run in flight. Either way it is distinct from a cancel (`aborted`), and the
 /// caller decides whether to resend. The message names any calls whose side effects may
 /// have happened, so a person knows what to check.
-pub fn llm_oneshot_interrupted_error(provider: &str, calls: Option<&[String]>) -> LlmOneshotError {
+pub fn short_call_interrupted_error(provider: &str, calls: Option<&[String]>) -> ShortCallError {
     let calls = match calls {
         Some([]) => "no tool call was in doubt".to_string(),
         Some(calls) => format!(
@@ -1681,60 +1628,51 @@ pub fn llm_oneshot_interrupted_error(provider: &str, calls: Option<&[String]>) -
         ),
         None => "Broca did not list the tool calls in doubt".to_string(),
     };
-    LlmOneshotError {
+    ShortCallError {
         code: "interrupted".to_string(),
         message: with_provider(
             provider,
             &format!(
-                "llm.oneshot was interrupted by Broca before completion (a Broca restart or an ambiguous tool dispatch); {calls}"
+                "the model call was interrupted by Broca before completion (a Broca restart or an ambiguous tool dispatch); {calls}"
             ),
         ),
     }
 }
 
-pub fn llm_oneshot_unknown_run_error(provider: &str) -> LlmOneshotError {
-    LlmOneshotError {
+pub fn short_call_unknown_run_error(provider: &str) -> ShortCallError {
+    ShortCallError {
         code: "run_state_unknown".to_string(),
         message: with_provider(
             provider,
-            "Broca reported no known state for the llm.oneshot run; its outcome is unknown",
+            "Broca reported no known state for the model call; its outcome is unknown",
         ),
     }
 }
 
-pub fn llm_finished_send_error(provider: &str, reason: &str) -> LlmOneshotError {
-    LlmOneshotError {
+pub fn llm_finished_send_error(provider: &str, reason: &str) -> ShortCallError {
+    ShortCallError {
         code: "finished_run_status".to_string(),
         message: with_provider(provider, &format!("Broca finished the run with reason {reason}, but its status did not provide a recognized terminal outcome")),
     }
 }
 
-pub fn llm_send_outcome_unknown() -> LlmOneshotError {
-    LlmOneshotError {
-        code: "outcome_unknown".into(),
-        message:
-            "Broca accepted the send but cannot confirm delivery; the send will not be repeated"
-                .into(),
-    }
-}
-
-pub fn llm_oneshot_no_output(provider: &str) -> LlmOneshotError {
-    LlmOneshotError {
+pub fn short_call_no_output(provider: &str) -> ShortCallError {
+    ShortCallError {
         code: "no_output".to_string(),
-        message: with_provider(provider, "llm.oneshot finished without assistant text"),
+        message: with_provider(provider, "the model call finished without assistant text"),
     }
 }
 
-pub fn llm_oneshot_status_outcome(
+pub fn short_call_status_outcome(
     provider: &str,
     read: &LlmRunnerReadSnapshot,
     status: &LlmRunnerStatusSnapshot,
-) -> Option<Result<String, LlmOneshotError>> {
+) -> Option<Result<String, ShortCallError>> {
     if status.runner_wait() || status.state == Some(LlmRunnerLineageRunState::Unrecognized) {
         return None;
     }
     if let Some(code) = status.resource_limit_end() {
-        return Some(Err(LlmOneshotError {
+        return Some(Err(ShortCallError {
             code: code.into(),
             message: status.resource_limit_report().unwrap_or_default(),
         }));
@@ -1755,7 +1693,7 @@ pub fn llm_oneshot_status_outcome(
         ) {
             return None;
         }
-        return Some(Err(llm_oneshot_pause_outcome(
+        return Some(Err(short_call_pause_outcome(
             provider,
             status
                 .reason
@@ -1765,7 +1703,7 @@ pub fn llm_oneshot_status_outcome(
         )));
     }
     if let Some(error) = status.error.as_ref() {
-        return Some(Err(llm_oneshot_error_from_value(provider, error)));
+        return Some(Err(short_call_error_from_value(provider, error)));
     }
     // A refused run finished cleanly at Broca and may have left the model's reasoning;
     // that reasoning is not an answer.
@@ -1779,35 +1717,35 @@ pub fn llm_oneshot_status_outcome(
             )
         )
     {
-        return Some(Err(llm_oneshot_provider_refused_error(provider)));
+        return Some(Err(short_call_provider_refused_error(provider)));
     }
     match status.state {
         Some(LlmRunnerLineageRunState::Idle | LlmRunnerLineageRunState::Completed) => Some(
-            latest_assistant_text(&read.messages).ok_or_else(|| llm_oneshot_no_output(provider)),
+            latest_assistant_text(&read.messages).ok_or_else(|| short_call_no_output(provider)),
         ),
         // A run ends `max_steps` only when the step that reached the limit asked for
         // another tool call; a text-only step at the limit ends `completed`. Any text
         // the run left is therefore an unfinished turn, never the answer.
-        Some(LlmRunnerLineageRunState::MaxSteps) => Some(Err(LlmOneshotError {
+        Some(LlmRunnerLineageRunState::MaxSteps) => Some(Err(ShortCallError {
             code: "max_steps".to_string(),
             message: with_provider(
                 provider,
-                "llm.oneshot ended at the model step limit: the model asked for another tool call instead of answering.",
+                "the model call ended at its step limit: the model asked for another tool call instead of answering.",
             ),
         })),
         Some(LlmRunnerLineageRunState::BudgetExhausted | LlmRunnerLineageRunState::ContextCeiling) => unreachable!("resource limits handled above"),
-        Some(LlmRunnerLineageRunState::Cancelled) => Some(Err(llm_oneshot_cancelled_error(provider))),
-        Some(LlmRunnerLineageRunState::Interrupted) => Some(Err(llm_oneshot_interrupted_error(
+        Some(LlmRunnerLineageRunState::Cancelled) => Some(Err(short_call_cancelled_error(provider))),
+        Some(LlmRunnerLineageRunState::Interrupted) => Some(Err(short_call_interrupted_error(
             provider,
             status.indeterminate_tool_calls.as_deref(),
         ))),
-        Some(LlmRunnerLineageRunState::Error) => Some(Err(LlmOneshotError {
+        Some(LlmRunnerLineageRunState::Error) => Some(Err(ShortCallError {
             code: "llm_runner_error".to_string(),
             message: with_provider(provider, "Broca reported a terminal error"),
         })),
         // Broca holds no record of the run it just accepted: never a success.
-        Some(LlmRunnerLineageRunState::Unknown) => Some(Err(llm_oneshot_unknown_run_error(provider))),
-        Some(LlmRunnerLineageRunState::TransformUnavailable) => Some(Err(LlmOneshotError {
+        Some(LlmRunnerLineageRunState::Unknown) => Some(Err(short_call_unknown_run_error(provider))),
+        Some(LlmRunnerLineageRunState::TransformUnavailable) => Some(Err(ShortCallError {
             code: "transform_unavailable".into(),
             message: with_provider(provider, "Broca ended the run because its transform is unavailable"),
         })),
@@ -1884,8 +1822,8 @@ pub fn latest_assistant_reply(messages: &[CanonicalMessage]) -> Option<Assistant
 }
 
 /// The error a oneshot-shaped call reports when the provider refused its input.
-pub fn llm_oneshot_provider_refused_error(provider: &str) -> LlmOneshotError {
-    LlmOneshotError {
+pub fn short_call_provider_refused_error(provider: &str) -> ShortCallError {
+    ShortCallError {
         code: crate::llm_runner_consumer::PROVIDER_REFUSED.to_string(),
         message: format!(
             "{} (Broca reported the final step's finish reason as content_filter); the same model refuses the same input again, so it was not retried on it",
@@ -1894,56 +1832,7 @@ pub fn llm_oneshot_provider_refused_error(provider: &str) -> LlmOneshotError {
     }
 }
 
-pub fn llm_oneshot_error_from_consumer(
-    provider: &str,
-    error: LlmRunnerConsumerError,
-) -> LlmOneshotError {
-    match error {
-        LlmRunnerConsumerError::RunPaused(paused) => LlmOneshotError {
-            code: "run_paused".into(),
-            message: with_provider(
-                provider,
-                &format!(
-                    "run_paused: run {} is paused ({})",
-                    paused.run_id, paused.reason
-                ),
-            ),
-        },
-        LlmRunnerConsumerError::Module {
-            code,
-            message,
-            detail,
-            ..
-        } => {
-            if let Some(reason) =
-                crate::llm_runner_consumer::wal_newer_writer_reason(&code, detail.as_ref())
-            {
-                return LlmOneshotError {
-                    code,
-                    message: reason,
-                };
-            }
-            if let Some(reason) =
-                crate::llm_runner_consumer::scope_refusal_reason(&code, detail.as_ref())
-            {
-                return LlmOneshotError {
-                    code,
-                    message: reason,
-                };
-            }
-            LlmOneshotError {
-                code,
-                message: with_provider(provider, &message),
-            }
-        }
-        other => LlmOneshotError {
-            code: "llm_runner_error".to_string(),
-            message: with_provider(provider, &other.to_string()),
-        },
-    }
-}
-
-pub fn llm_oneshot_error_from_value(provider: &str, error: &Value) -> LlmOneshotError {
+pub fn short_call_error_from_value(provider: &str, error: &Value) -> ShortCallError {
     let provider_code = error
         .get("provider_code")
         .or_else(|| error.get("providerCode"))
@@ -1960,7 +1849,7 @@ pub fn llm_oneshot_error_from_value(provider: &str, error: &Value) -> LlmOneshot
     } else {
         message
     };
-    LlmOneshotError {
+    ShortCallError {
         code,
         message: with_provider(provider, &message),
     }
@@ -1975,10 +1864,6 @@ pub fn with_provider(provider: &str, message: &str) -> String {
     } else {
         format!("provider {provider}: {message}")
     }
-}
-
-pub fn llm_oneshot_error_value(error: LlmOneshotError) -> Value {
-    json!({ "error": { "code": error.code, "message": error.message } })
 }
 
 use super::{hold_worker_send, parse_run_state, LlmRunnerEffectExecutor};
@@ -2351,31 +2236,6 @@ pub fn spec_merge_checkout(registry_context_json: Option<&str>) -> Option<PathBu
 #[cfg(test)]
 mod oneshot_error_tests {
     use super::*;
-    use crate::llm_runner_consumer::{mapped_module_error, OP_SESSION_SEND};
-
-    #[test]
-    fn oneshot_admission_error_keeps_the_refusal_code_when_wording_changes() {
-        let mut refusal: subc_protocol::ErrorBody = serde_json::from_str(include_str!(
-            "../../../../test-vectors/broca-refusal-class-v1/core-plan-send/credentials_unavailable.after.json"
-        ))
-        .unwrap();
-        let read = |body| {
-            llm_oneshot_error_from_consumer("anthropic", mapped_module_error(OP_SESSION_SEND, body))
-        };
-        assert_eq!(read(refusal.clone()).code, "transient");
-        refusal.message = "There is no credential listing yet.".into();
-        assert_eq!(read(refusal).code, "transient");
-        let permanent = read(subc_protocol::ErrorBody {
-            code: "open_failed".into(),
-            message: "No credential matches this provider.".into(),
-            detail: Some(json!({"class":"permanent"})),
-        });
-        assert_eq!(permanent.code, "open_failed");
-        assert_eq!(
-            permanent.message,
-            "provider anthropic: No credential matches this provider."
-        );
-    }
 
     #[test]
     fn oneshot_run_error_uses_only_the_provider_code() {
@@ -2384,7 +2244,7 @@ mod oneshot_error_tests {
         ))
         .unwrap();
         let mut error = sample["result"]["error"].clone();
-        let read = |error: &Value| llm_oneshot_error_from_value("opencode", error).code;
+        let read = |error: &Value| short_call_error_from_value("opencode", error).code;
         assert_eq!(read(&error), "output_limit");
         error["message"] = json!("No credential matches this provider.");
         assert_eq!(read(&error), "output_limit");

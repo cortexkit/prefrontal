@@ -63,10 +63,10 @@ use crate::manager_runtime::{
     PROVIDER_UNREADABLE_DEADLINE_MS, SETTLED_INTENT_RETENTION_MS,
 };
 use crate::manager_runtime::{
-    llm_oneshot_error_from_consumer, llm_oneshot_status_outcome, run_declaration_block,
-    uncarried_files_retain_checkout, worker_nudge_payload, worktree_cleanup_completed,
-    worktree_cleanup_started, AssistantCheckpoint, HarnessIngressSource,
-    LIVENESS_TRANSCRIPT_TEST_GATES, SESSION_ERROR_CONTINUATION_PROMPT,
+    run_declaration_block, short_call_status_outcome, uncarried_files_retain_checkout,
+    worker_nudge_payload, worktree_cleanup_completed, worktree_cleanup_started,
+    AssistantCheckpoint, HarnessIngressSource, LIVENESS_TRANSCRIPT_TEST_GATES,
+    SESSION_ERROR_CONTINUATION_PROMPT,
 };
 use crate::module_config::SUBSTRATE_SCOPE_ORIGIN_PARAM;
 use crate::op_error::ManagerOpError;
@@ -53136,19 +53136,6 @@ async fn broca_wal_newer_writer_golden_poll_is_permanent() {
     );
     let body: subc_protocol::ErrorBody = serde_json::from_slice(bytes).unwrap();
     let reason = "Broca can't open this session: it was written by a newer Broca that needs probe-unknown/v1; the session can't continue on this Broca build";
-    for method in ["session.send", "session.read"] {
-        let head = llm_oneshot_error_from_consumer(
-            "mock",
-            crate::llm_runner_consumer::LlmRunnerConsumerError::Module {
-                method: method.into(),
-                code: body.code.clone(),
-                message: body.message.clone(),
-                detail: body.detail.clone(),
-            },
-        );
-        assert_eq!(head.code, "wal_newer_writer");
-        assert_eq!(head.message, reason);
-    }
     assert!(crate::llm_runner_consumer::wal_newer_writer_reason(
         "open_failed",
         body.detail.as_ref()
@@ -53223,23 +53210,6 @@ async fn broca_scope_adoption_refused_transition(index: usize) {
     }
     bodies.push(json!({"code": "scope_adoption_refused", "message": "needs_reauth no credential", "detail": {"kind": "future_kind"}}));
     for body in bodies.into_iter().skip(index).take(1) {
-        let head = llm_oneshot_error_from_consumer(
-            "openai",
-            crate::llm_runner_consumer::LlmRunnerConsumerError::Module {
-                method: "session.send".into(),
-                code: body["code"].as_str().unwrap().into(),
-                message: body["message"].as_str().unwrap().into(),
-                detail: Some(body["detail"].clone()),
-            },
-        );
-        assert_eq!(head.code, "scope_adoption_refused");
-        assert_eq!(
-            head.message,
-            format!(
-                "Broca refused to adopt this session: {}; relaunch with work run",
-                body["detail"]["kind"].as_str().unwrap()
-            )
-        );
         for cancel_fails in [false, true] {
             let rt = runtime();
             let (task_id, session_id) = ("bg_scope_refused", "ses_scope_refused");
@@ -62633,7 +62603,7 @@ async fn account_limit_pause_waits_without_revival_or_notice_then_reports_overdu
         messages: Vec::new(),
         lineage_state: Default::default(),
     };
-    assert!(llm_oneshot_status_outcome("fake", &read, &snapshot).is_none());
+    assert!(short_call_status_outcome("fake", &read, &snapshot).is_none());
     *rt.work.dispatch_outcome_override.lock().unwrap() = Some(DispatchOutcome::Result {
         result_json: "{}".into(),
     });
@@ -62728,7 +62698,7 @@ async fn account_limit_pause_waits_without_revival_or_notice_then_reports_overdu
         )
         .await;
     assert!(shown["executions"][0].get("runnerWait").is_none());
-    assert!(llm_oneshot_status_outcome("fake", &read, &resumed).is_none());
+    assert!(short_call_status_outcome("fake", &read, &resumed).is_none());
     assert!(worker_prompts(&rt, "account-reprobe-").is_empty());
 }
 

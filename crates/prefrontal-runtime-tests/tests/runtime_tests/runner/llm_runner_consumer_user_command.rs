@@ -1,6 +1,6 @@
 use crate::llm_runner_consumer::{build_send_payload, RawCallTransport};
 use crate::runtime_tests::runner::llm_runner_consumer::{
-    consumer_with_raw_call_transport, one_shot_runtime_with_transport,
+    consumer_with_raw_call_transport, runner_runtime_with_transport,
 };
 use crate::user_commands::{INVOKE, STATUS};
 use prefrontal_core::manager::ManagerTaskStore;
@@ -201,7 +201,7 @@ fn request(session: &str) -> Value {
 #[tokio::test]
 async fn app_retry_preserves_runner_call_key_and_callers_do_not_collide() {
     let runner = Runner::new(true);
-    let runtime = one_shot_runtime_with_transport(runner.clone());
+    let runtime = runner_runtime_with_transport(runner.clone());
     head(&runtime, "lin_head");
     let first = runtime
         .work
@@ -248,7 +248,7 @@ async fn app_retry_preserves_runner_call_key_and_callers_do_not_collide() {
 async fn worker_target_is_refused_before_any_runner_relay() {
     use prefrontal_core::manager::task_record::RecordTaskInput;
     let runner = Runner::new(true);
-    let runtime = one_shot_runtime_with_transport(runner.clone());
+    let runtime = runner_runtime_with_transport(runner.clone());
     let task = runtime
         .store
         .record_task(
@@ -293,7 +293,7 @@ async fn worker_target_is_refused_before_any_runner_relay() {
 #[tokio::test]
 async fn a_folder_based_reference_finds_the_same_head_as_the_runner_based_one() {
     let runner = Runner::new(true);
-    let runtime = one_shot_runtime_with_transport(runner.clone());
+    let runtime = runner_runtime_with_transport(runner.clone());
     head(&runtime, "lin_v1");
     let current = crate::session_ref::broca("broca", "lin_v1");
     // The reference the head carried before the runner replaced the folder,
@@ -353,7 +353,7 @@ async fn a_folder_based_reference_finds_the_same_head_as_the_runner_based_one() 
 #[tokio::test]
 async fn status_is_a_person_only_read_and_preserves_runner_refusals() {
     let runner = Runner::new(true);
-    let runtime = one_shot_runtime_with_transport(runner.clone());
+    let runtime = runner_runtime_with_transport(runner.clone());
     head(&runtime, "lin_status");
     let answer = runtime
         .work
@@ -389,7 +389,7 @@ async fn status_is_a_person_only_read_and_preserves_runner_refusals() {
 #[tokio::test]
 async fn every_published_status_row_is_returned_unchanged() {
     let runner = Runner::new(true);
-    let runtime = one_shot_runtime_with_transport(runner.clone());
+    let runtime = runner_runtime_with_transport(runner.clone());
     head(&runtime, "lin_rows");
     let answer = runtime
         .work
@@ -416,7 +416,7 @@ async fn every_published_status_row_is_returned_unchanged() {
 #[tokio::test]
 async fn unsupported_targets_and_runner_groups_are_typed_and_never_invoke() {
     let runner = Runner::new(false);
-    let runtime = one_shot_runtime_with_transport(runner.clone());
+    let runtime = runner_runtime_with_transport(runner.clone());
     for method in [INVOKE, STATUS] {
         let error = runtime
             .work

@@ -1,6 +1,5 @@
 //! Runtime-bound tests for the runner consumer and worker liveness.
 
-mod attribution_oneshot;
 mod broca_runaway_loop;
 pub(crate) mod llm_runner_consumer;
 mod llm_runner_consumer_broca_app_readers;
@@ -23,7 +22,6 @@ pub(crate) mod llm_runner_consumer_host_parts_0846;
 mod llm_runner_consumer_inbox_send;
 mod llm_runner_consumer_mode3_contract;
 mod llm_runner_consumer_notice_restart;
-mod llm_runner_consumer_oneshot_terminal;
 mod llm_runner_consumer_routing_usage;
 mod llm_runner_consumer_send_early;
 mod llm_runner_consumer_send_follow;

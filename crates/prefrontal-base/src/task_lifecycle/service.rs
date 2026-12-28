@@ -132,7 +132,7 @@ pub struct WorkService {
     pub pause_safe_stop_probe: Arc<Mutex<Option<Arc<crate::worker_pause::SafeStopProbe>>>>,
     #[cfg(any(test, feature = "test-support"))]
     pub pause_ingress_probe: Arc<crate::worker_pause::PauseIngressProbe>,
-    /// Test-only override for scripted model-runner replies through ManagerRuntime::llm_oneshot.
+    /// Test-only override for scripted model-runner replies.
     #[cfg(any(test, feature = "test-support"))]
     pub llm_runner_consumer_override:
         Arc<Mutex<Option<Arc<crate::llm_runner_consumer::LlmRunnerConsumer>>>>,

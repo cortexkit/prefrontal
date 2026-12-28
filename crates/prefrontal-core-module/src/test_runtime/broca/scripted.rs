@@ -91,7 +91,7 @@ impl EventBroca {
     /// applied another session's event, as a live core's has.
     pub fn runtime(self: &Arc<Self>) -> Arc<crate::manager_runtime::ManagerRuntime> {
         let runtime =
-            crate::test_runtime::broca::consumer::one_shot_runtime_with_transport(self.clone());
+            crate::test_runtime::broca::consumer::runner_runtime_with_transport(self.clone());
         self.serve(&runtime);
         runtime
     }
@@ -522,7 +522,7 @@ pub trait ScriptedBrocaRuntime {
 
 impl ScriptedBrocaRuntime for ScriptedBroca {
     fn runtime(self: &Arc<Self>) -> Arc<crate::manager_runtime::ManagerRuntime> {
-        crate::test_runtime::broca::consumer::one_shot_runtime_with_transport(self.clone())
+        crate::test_runtime::broca::consumer::runner_runtime_with_transport(self.clone())
     }
 }
 

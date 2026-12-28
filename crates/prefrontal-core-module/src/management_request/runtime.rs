@@ -2,21 +2,6 @@
 
 use super::*;
 
-pub(super) async fn oneshot(mut request: Request<'_>) -> HandlerOutcome {
-    if let Err(refusal) = prepare_data(&mut request).await {
-        return refusal;
-    }
-    let Request {
-        state,
-        route_context,
-        ctx,
-        envelope,
-        ..
-    } = request;
-    let project = route_context.as_ref().and_then(oneshot_caller_project);
-    handle_llm_oneshot(ctx, envelope.params, Arc::clone(&state.manager), project).await
-}
-
 // Persona flow changes need the bound session or attested operator route.
 pub(super) async fn persona_flows(mut request: Request<'_>) -> HandlerOutcome {
     if let Err(refusal) = prepare_data(&mut request).await {

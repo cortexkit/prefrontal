@@ -205,7 +205,23 @@ async fn move_back_replaces_every_leftover_row_including_secondary_key_clashes()
         .await
         .unwrap();
 
-    assert_eq!(agent_rows(&b), expected);
+    // The seeded messages have no inbox item at the holder, so arriving gives
+    // each of them one. Everything else is the holder's copy.
+    let mut arrived = agent_rows(&b);
+    let mut taken = Vec::new();
+    for table in ["inbox_receipt", "inbox_item"] {
+        let (kept, new): (Vec<_>, Vec<_>) = std::mem::take(arrived.get_mut(table).unwrap())
+            .into_iter()
+            .partition(|row| expected[table].contains(row));
+        arrived.insert(table, kept);
+        taken.push(new);
+    }
+    assert_eq!(arrived, expected);
+    assert_eq!(
+        taken[0],
+        ["peer_message:carried-1", "peer_message:carried-2"]
+    );
+    assert_eq!(taken[1].len(), 2);
     assert_eq!(leftover_rows(&b), [0, 0, 0, 0]);
     assert_eq!(count(&b, leftover_announcements), 0);
     refcounts(&a, &b);

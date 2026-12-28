@@ -85,13 +85,6 @@ pub(super) static POLICY_LIST: Row = Row {
     ..query(prefrontal_base::policy_ops::OP_LIST)
 };
 
-pub(super) static LLM_ONESHOT: Row = Row {
-    stream: true,
-    confirm: Confirm::Routine(3),
-    terminal: Terminal::Served,
-    ..mutate(crate::OP_LLM_ONESHOT)
-};
-
 pub(super) static STORE_VACUUM: Row = Row {
     terminal: Terminal::Served,
     ..mutate("store.vacuum")

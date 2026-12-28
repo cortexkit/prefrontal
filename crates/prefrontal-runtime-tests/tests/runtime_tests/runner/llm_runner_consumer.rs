@@ -70,7 +70,7 @@ use crate::test_runtime::broca::consumer::{
     consumer_with_capturing_abort_transport, CapturedAbortCall, CapturingAbortTransport,
 };
 pub(crate) use crate::test_runtime::broca::consumer::{
-    one_shot_runtime_with_transport, BROCA_REQUEST_INVALID_GOLDEN, BROCA_ROLE_DESCRIBE_0_3_214,
+    runner_runtime_with_transport, BROCA_REQUEST_INVALID_GOLDEN, BROCA_ROLE_DESCRIBE_0_3_214,
 };
 use prefrontal_core::manager::canonical::{CanonicalEvent, CanonicalPart};
 
@@ -1318,16 +1318,6 @@ fn comment_review_shared_prefix_cache_matches_broca_golden() {
             "blocks must not be flattened: {sent}"
         );
     }
-}
-
-#[test]
-fn comment_review_workload_alone_does_not_enable_shared_prefix_cache() {
-    let params = crate::llm_runner_consumer::oneshot::LlmOneshotParams::parse(&json!({
-        "prompt":"one turn", "model":{"provider":"openai","model":"gpt-test"},
-        "workload":"sidekick.comments", "comment_review_prefix":"not admitted", "cache":{"ttl":"5m"}
-    }))
-    .unwrap();
-    assert!(params.comment_review_prefix.is_none());
 }
 
 #[test]
@@ -3263,48 +3253,12 @@ async fn account_changed_abort_sends_cancel_for_the_pinned_run() {
     );
 }
 
-#[derive(Debug, Clone, Copy)]
-enum OneShotOwnerMismatchScenario {
-    CancelDuringSend,
-    CancelActiveRun,
-    CancelActiveRunNotActive,
-    InitialAccountRefusal,
-    ReprobeAccountRefusal,
-    CancelDuringReprobe,
-}
-
-struct OneShotOwnerMismatchTransport {
-    scenario: OneShotOwnerMismatchScenario,
+#[derive(Default)]
+struct RegistrationTransport {
     calls: std::sync::Mutex<Vec<String>>,
-    send_calls: std::sync::atomic::AtomicUsize,
-    read_started: std::sync::Arc<tokio::sync::Notify>,
 }
 
-impl OneShotOwnerMismatchTransport {
-    fn new(scenario: OneShotOwnerMismatchScenario) -> Self {
-        Self {
-            scenario,
-            calls: std::sync::Mutex::new(Vec::new()),
-            send_calls: std::sync::atomic::AtomicUsize::new(0),
-            read_started: std::sync::Arc::new(tokio::sync::Notify::new()),
-        }
-    }
-
-    fn calls(&self) -> Vec<String> {
-        self.calls.lock().unwrap().clone()
-    }
-
-    fn owner_mismatch(&self) -> CallError {
-        CallError::Module(
-            serde_json::from_slice(include_bytes!(
-                "../../../../prefrontal-core-module/tests/fixtures/broca/scope_owner_mismatch.cancel.json"
-            ))
-            .expect("the Broca owner-mismatch fixture is an error body"),
-        )
-    }
-}
-
-impl RawCallTransport for OneShotOwnerMismatchTransport {
+impl RawCallTransport for RegistrationTransport {
     fn call<'a>(
         &'a self,
         _target: RouteTarget,
@@ -3315,90 +3269,26 @@ impl RawCallTransport for OneShotOwnerMismatchTransport {
     {
         Box::pin(async move {
             let request: Value = serde_json::from_slice(&body).expect("valid raw call body");
-            let method = request["method"].as_str().expect("method").to_string();
-            self.calls.lock().unwrap().push(method.clone());
-            let account_refused = || {
-                let mut error =
-                    subc_protocol::ErrorBody::new("account_limit_exhausted", "account limit");
-                error.detail =
-                    Some(json!({"resets_at_ms": crate::routing_wait::now_ms() + 3_600_000}));
-                Err(CallError::Module(error))
-            };
-            match method.as_str() {
+            let method = request["method"].as_str().expect("method");
+            self.calls.lock().unwrap().push(method.to_owned());
+            match method {
                 "role.describe" => {
                     let mut description: Value =
                         serde_json::from_slice(BROCA_ROLE_DESCRIBE_0_3_214).unwrap();
-                    description["capabilities"].as_array_mut().unwrap()
-                        .extend([json!("send_status"), json!("retract"), json!("run_cancel")]);
-                    description["majors"][0]["ops"].as_array_mut().unwrap()
+                    description["capabilities"].as_array_mut().unwrap().extend([
+                        json!("send_status"),
+                        json!("retract"),
+                        json!("run_cancel"),
+                    ]);
+                    description["majors"][0]["ops"]
+                        .as_array_mut()
+                        .unwrap()
                         .extend([json!("session.send_status"), json!("send.status")]);
                     Ok(serde_json::to_vec(&json!({"result": description})).unwrap())
                 }
-                OP_SESSION_SEND => match self.scenario {
-                    OneShotOwnerMismatchScenario::CancelDuringSend => {
-                        self.read_started.notify_one();
-                        tokio::time::sleep(Duration::from_millis(10)).await;
-                        Err(CallError::OutcomeUnknown("lost send reply".into()))
-                    }
-                    OneShotOwnerMismatchScenario::InitialAccountRefusal => account_refused(),
-                    OneShotOwnerMismatchScenario::ReprobeAccountRefusal
-                    | OneShotOwnerMismatchScenario::CancelDuringReprobe
-                        if self.send_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-                            > 0 =>
-                    {
-                        if matches!(self.scenario, OneShotOwnerMismatchScenario::CancelDuringReprobe) {
-                            self.read_started.notify_one();
-                            tokio::time::sleep(Duration::from_millis(10)).await;
-                            return Err(CallError::OutcomeUnknown("lost reprobe reply".into()));
-                        }
-                        account_refused()
-                    }
-                    OneShotOwnerMismatchScenario::ReprobeAccountRefusal
-                    | OneShotOwnerMismatchScenario::CancelDuringReprobe => {
-                        Ok(br#"{"result":{"state":"finished","run_id":"run-reprobe","reason":"error"}}"#.to_vec())
-                    }
-                    _ => Ok(br#"{"result":{"state":"active","run_id":"run-owner-mismatch"}}"#.to_vec()),
-                },
-                OP_SESSION_READ => match self.scenario {
-                    OneShotOwnerMismatchScenario::CancelActiveRun
-                    | OneShotOwnerMismatchScenario::CancelActiveRunNotActive => {
-                        self.read_started.notify_one();
-                        std::future::pending().await
-                    }
-                    OneShotOwnerMismatchScenario::ReprobeAccountRefusal
-                    | OneShotOwnerMismatchScenario::CancelDuringReprobe => {
-                        Ok(br#"{"result":{"history_version":1,"incarnation":"record-test","messages":[],"lineage_state":{}}}"#.to_vec())
-                    }
-                    _ => panic!("unexpected {method} for {:?}", self.scenario),
-                },
-                OP_RUN_STATUS if matches!(self.scenario,
-                    OneShotOwnerMismatchScenario::ReprobeAccountRefusal
-                    | OneShotOwnerMismatchScenario::CancelDuringReprobe) => {
-                    Ok(br#"{"result":{"run_id":"run-reprobe","state":"running","error":{"class":"permanent","provider_code":"billing_exhausted","account_ref":"acct-x","credential_id":"apikey:xai","message":"credits exhausted"}}}"#.to_vec())
+                OP_SESSION_SEND => {
+                    Ok(br#"{"result":{"state":"active","run_id":"run-owner-mismatch"}}"#.to_vec())
                 }
-                // The one-shot reads its run's status before the page; the run is still
-                // working, so the call goes on to the page read these scenarios hold.
-                OP_RUN_STATUS if matches!(self.scenario,
-                    OneShotOwnerMismatchScenario::CancelActiveRun
-                    | OneShotOwnerMismatchScenario::CancelActiveRunNotActive) => {
-                    Ok(br#"{"result":{"run_id":"run-owner-mismatch","state":"running"}}"#.to_vec())
-                }
-                "session.send_status" => Ok(br#"{"result":{"state":"pending","submission_id":"acknowledged-pending"}}"#.to_vec()),
-                OP_SESSION_RETRACT => {
-                    assert_eq!(request["params"], json!({"submission_id":"acknowledged-pending"}));
-                    Err(self.owner_mismatch())
-                }
-                OP_RUN_CANCEL => match self.scenario {
-                    OneShotOwnerMismatchScenario::CancelActiveRun => {
-                        self.read_started.notify_one();
-                        Err(self.owner_mismatch())
-                    },
-                    OneShotOwnerMismatchScenario::CancelActiveRunNotActive => {
-                        self.read_started.notify_one();
-                        Ok(br#"{"result":"not_active"}"#.to_vec())
-                    },
-                    _ => Ok(br#"{"result":"ack"}"#.to_vec()),
-                },
                 other => panic!("unexpected fake Broca call {other}"),
             }
         })
@@ -3480,9 +3370,7 @@ async fn broca_send_still_launches_when_entorhinal_registration_is_unavailable()
         ))
         .unwrap(),
     );
-    let transport = Arc::new(OneShotOwnerMismatchTransport::new(
-        OneShotOwnerMismatchScenario::CancelActiveRun,
-    ));
+    let transport = Arc::new(RegistrationTransport::default());
     let mut consumer = consumer_with_raw_call_transport(transport.clone()).with_worker_store(store);
     consumer.session_registrations = crate::entorhinal_sessions::BrocaRegistrations::new(
         scratch.path().join("missing-entorhinal-connection.json"),
@@ -3502,7 +3390,10 @@ async fn broca_send_still_launches_when_entorhinal_registration_is_unavailable()
         serde_json::from_slice::<Value>(&reply).unwrap()["result"]["state"],
         "active"
     );
-    assert_eq!(transport.calls(), vec!["role.describe", OP_SESSION_SEND]);
+    assert_eq!(
+        *transport.calls.lock().unwrap(),
+        vec!["role.describe", OP_SESSION_SEND]
+    );
     assert!(crate::entorhinal_sessions::broca_registration_failures() > before);
 }
 
@@ -6353,510 +6244,6 @@ fn a_labelled_platform_key_always_sends_its_account() {
         pinned_credential_for_run(&state, None).as_deref(),
         Some("apikey:anthropic:example"),
         "the wall falls back to the full labelled id"
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn llm_oneshot_runtime_cancellation_during_send_surfaces_retract_owner_mismatch() {
-    let transport = Arc::new(OneShotOwnerMismatchTransport::new(
-        OneShotOwnerMismatchScenario::CancelDuringSend,
-    ));
-    let runtime = one_shot_runtime_with_transport(transport.clone());
-
-    let outcome = runtime
-        .llm_oneshot(oneshot_params(), transport.read_started.notified())
-        .await;
-
-    assert_oneshot_owner_mismatch(outcome);
-    let calls = transport.calls();
-    assert!(
-        calls.ends_with(&[
-            OP_SESSION_SEND.into(),
-            "session.send_status".into(),
-            OP_SESSION_RETRACT.into()
-        ]),
-        "{calls:?}"
-    );
-    assert!(!calls.contains(&OP_RUN_CANCEL.to_string()), "{calls:?}");
-}
-
-#[tokio::test]
-async fn llm_oneshot_runtime_cancellation_of_active_run_ignores_cancel_refusals() {
-    for scenario in [
-        OneShotOwnerMismatchScenario::CancelActiveRun,
-        OneShotOwnerMismatchScenario::CancelActiveRunNotActive,
-    ] {
-        let transport = Arc::new(OneShotOwnerMismatchTransport::new(scenario));
-        let runtime = one_shot_runtime_with_transport(transport.clone());
-        let read_started = Arc::clone(&transport.read_started);
-
-        let outcome = runtime
-            .llm_oneshot(oneshot_params(), async move {
-                read_started.notified().await;
-            })
-            .await;
-
-        assert!(matches!(
-            outcome,
-            crate::llm_runner_consumer::oneshot::LlmOneshotOutcome::Cancelled
-        ));
-        // The reply does not wait for cleanup; wait until the scripted cancel
-        // has arrived before inspecting the detached attempt.
-        transport.read_started.notified().await;
-        let calls = transport.calls();
-        assert_eq!(
-            calls
-                .iter()
-                .filter(|method| method.as_str() == OP_RUN_CANCEL)
-                .count(),
-            1,
-            "{calls:?}"
-        );
-        assert!(
-            !calls.contains(&OP_SESSION_RETRACT.to_string()),
-            "{calls:?}"
-        );
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn llm_oneshot_awaits_active_run_past_former_default_cap() {
-    let transport = Arc::new(
-        crate::runtime_tests::runner::llm_runner_consumer_ephemeral_route::RecordingRoutes::waiting(
-        ),
-    );
-    let runtime = transport.runtime();
-    let params = crate::llm_runner_consumer::oneshot::LlmOneshotParams::parse(&json!({
-        "prompt": "wait for the runner", "model": {"provider":"xai", "model":"grok-test"},
-    }))
-    .unwrap();
-    let mut run = Box::pin(runtime.llm_oneshot(params, std::future::pending::<()>()));
-    tokio::select! {
-        _ = transport.reading.notified() => {},
-        _ = &mut run => panic!("the runner reported an active run"),
-    }
-    tokio::select! {
-        _ = tokio::time::sleep(Duration::from_secs(6 * 60)) => {},
-        _ = &mut run => panic!("the runner is active; the old cap does not end its run"),
-    }
-    assert!(!transport
-        .requests
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|request| request["method"] == OP_RUN_CANCEL));
-    drop(run);
-    transport.cancelling.notified().await;
-    transport.drained().await;
-    let requests = transport.requests.lock().unwrap();
-    let cancels: Vec<_> = requests
-        .iter()
-        .filter(|request| request["method"] == OP_RUN_CANCEL)
-        .collect();
-    assert_eq!(cancels.len(), 1, "{requests:?}");
-    assert_eq!(cancels[0]["params"]["run_id"], "run-routes");
-}
-
-#[tokio::test(start_paused = true)]
-async fn llm_oneshot_ends_when_status_read_says_runner_is_gone() {
-    let transport =
-        crate::runtime_tests::worker_outage_tests::DrainingRunner::gone(Some(OP_RUN_STATUS));
-    let runtime = one_shot_runtime_with_transport(transport.clone());
-    let outcome = runtime
-        .llm_oneshot(oneshot_params(), std::future::pending::<()>())
-        .await;
-    assert!(
-        matches!(outcome, crate::llm_runner_consumer::oneshot::LlmOneshotOutcome::Emit(ref value)
-        if value["error"]["code"] == "target_unavailable"),
-        "{outcome:?}"
-    );
-    assert_eq!(*transport.refused.lock().unwrap(), [OP_RUN_STATUS]);
-}
-
-#[tokio::test]
-async fn llm_oneshot_runtime_caller_cancellation_does_not_wait_for_cancel() {
-    let transport =
-        Arc::new(crate::runtime_tests::runner::llm_runner_consumer_ephemeral_route::RecordingRoutes::waiting_with_hanging_cancel());
-    let runtime = transport.runtime();
-
-    let outcome = tokio::time::timeout(
-        Duration::from_secs(1),
-        runtime.llm_oneshot(oneshot_params(), transport.reading.notified()),
-    )
-    .await
-    .expect("a stuck run.cancel must not delay caller cancellation");
-
-    assert!(matches!(
-        outcome,
-        crate::llm_runner_consumer::oneshot::LlmOneshotOutcome::Cancelled
-    ));
-    tokio::time::timeout(Duration::from_secs(2), transport.cancelling.notified())
-        .await
-        .expect("caller cancellation must cancel the admitted run");
-    let requests = transport.requests.lock().unwrap();
-    let cancels = requests
-        .iter()
-        .filter(|request| request["method"] == OP_RUN_CANCEL)
-        .collect::<Vec<_>>();
-    assert_eq!(cancels.len(), 1, "{requests:?}");
-    assert_eq!(cancels[0]["params"]["run_id"], "run-routes");
-}
-
-#[tokio::test]
-async fn llm_oneshot_runtime_completed_run_is_not_cancelled() {
-    let transport = Arc::new(
-        crate::runtime_tests::runner::llm_runner_consumer_ephemeral_route::RecordingRoutes::default(
-        ),
-    );
-    *transport.reply.lock().unwrap() = "answer".into();
-    let runtime = transport.runtime();
-
-    let outcome = runtime
-        .llm_oneshot(oneshot_params(), std::future::pending::<()>())
-        .await;
-
-    assert!(matches!(
-        outcome,
-        crate::llm_runner_consumer::oneshot::LlmOneshotOutcome::Emit(ref value)
-            if value["text"] == "answer"
-    ));
-    assert!(!transport
-        .requests
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|request| request["method"] == OP_RUN_CANCEL));
-}
-
-#[tokio::test]
-async fn llm_oneshot_runtime_unstarted_refusal_is_not_cancelled() {
-    let transport = Arc::new(crate::runtime_tests::runner::llm_runner_consumer_ephemeral_route::RecordingRoutes::refusing_send());
-    let runtime = transport.runtime();
-
-    let outcome = runtime
-        .llm_oneshot(oneshot_params(), std::future::pending::<()>())
-        .await;
-
-    assert!(matches!(
-        outcome,
-        crate::llm_runner_consumer::oneshot::LlmOneshotOutcome::Emit(ref value)
-            if value["error"].is_object()
-    ));
-    let requests = transport.requests.lock().unwrap();
-    assert!(!requests
-        .iter()
-        .any(|request| request["method"] == OP_RUN_CANCEL));
-    assert!(!requests
-        .iter()
-        .any(|request| request["method"] == OP_SESSION_RETRACT));
-}
-
-#[tokio::test(start_paused = true)]
-async fn llm_oneshot_runtime_account_refusal_cleanup_surfaces_retract_owner_mismatch() {
-    let transport = Arc::new(OneShotOwnerMismatchTransport::new(
-        OneShotOwnerMismatchScenario::InitialAccountRefusal,
-    ));
-    let runtime = one_shot_runtime_with_transport(transport.clone());
-
-    let outcome = runtime
-        .llm_oneshot(oneshot_params(), std::future::pending::<()>())
-        .await;
-
-    assert_oneshot_owner_mismatch(outcome);
-    let calls = transport.calls();
-    assert!(
-        calls.ends_with(&["session.send_status".into(), OP_SESSION_RETRACT.into()]),
-        "{calls:?}"
-    );
-    assert!(!calls.contains(&OP_RUN_CANCEL.to_string()), "{calls:?}");
-}
-
-#[tokio::test(start_paused = true)]
-async fn llm_oneshot_runtime_reprobe_refusal_cleanup_surfaces_retract_owner_mismatch() {
-    let transport = Arc::new(OneShotOwnerMismatchTransport::new(
-        OneShotOwnerMismatchScenario::ReprobeAccountRefusal,
-    ));
-    let runtime = one_shot_runtime_with_transport(transport.clone());
-
-    let outcome = runtime
-        .llm_oneshot(oneshot_params(), std::future::pending::<()>())
-        .await;
-
-    assert_oneshot_owner_mismatch(outcome);
-    assert_eq!(
-        transport
-            .send_calls
-            .load(std::sync::atomic::Ordering::SeqCst),
-        2
-    );
-    let calls = transport.calls();
-    assert!(
-        calls.ends_with(&["session.send_status".into(), OP_SESSION_RETRACT.into()]),
-        "{calls:?}"
-    );
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|method| method.as_str() == OP_SESSION_RETRACT)
-            .count(),
-        1
-    );
-    assert!(!calls.contains(&OP_RUN_CANCEL.to_string()), "{calls:?}");
-}
-
-/// A Broca that runs one one-shot and counts every transcript and status read.
-#[derive(Default)]
-struct RunEventWaitTransport {
-    reads: std::sync::atomic::AtomicUsize,
-    statuses: std::sync::atomic::AtomicUsize,
-    ended: std::sync::atomic::AtomicBool,
-    bind: std::sync::Mutex<Option<BindIdentity>>,
-    sent: tokio::sync::Notify,
-}
-
-impl RawCallTransport for RunEventWaitTransport {
-    fn call<'a>(
-        &'a self,
-        _target: RouteTarget,
-        bind: BindIdentity,
-        body: Vec<u8>,
-        _options: CallOptions,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Vec<u8>, CallError>> + Send + 'a>>
-    {
-        use std::sync::atomic::Ordering::SeqCst;
-        Box::pin(async move {
-            let request: Value = serde_json::from_slice(&body).expect("valid raw call body");
-            let ended = self.ended.load(SeqCst);
-            match request["method"].as_str().expect("method") {
-                "role.describe" => {
-                    let description: Value =
-                        serde_json::from_slice(BROCA_ROLE_DESCRIBE_0_3_214).unwrap();
-                    Ok(serde_json::to_vec(&json!({"result": description})).unwrap())
-                }
-                OP_SESSION_SEND => {
-                    *self.bind.lock().unwrap() = Some(bind);
-                    self.sent.notify_one();
-                    Ok(br#"{"result":{"state":"active","run_id":"run-1"}}"#.to_vec())
-                }
-                OP_SESSION_READ => {
-                    self.reads.fetch_add(1, SeqCst);
-                    Ok(serde_json::to_vec(&json!({"result": if ended {
-                        json!({"history_version":1,"incarnation":"record-test","messages": [{"ordinal": 1, "mid":"m1", "message": {"role": "assistant",
-                            "content": [{"type": "text", "text": "the answer"}]}}],
-                            "lineage_state": {"state": "completed"}})
-                    } else {
-                        json!({"history_version":1,"incarnation":"record-test","messages": [], "lineage_state": {"state": "active"}})
-                    }}))
-                    .unwrap())
-                }
-                OP_RUN_STATUS => {
-                    self.statuses.fetch_add(1, SeqCst);
-                    Ok(serde_json::to_vec(&json!({"result": {"run_id": "run-1",
-                        "state": if ended { "completed" } else { "running" }}}))
-                    .unwrap())
-                }
-                other => panic!("unexpected fake Broca call {other}"),
-            }
-        })
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn llm_oneshot_waits_on_run_ended_with_no_transcript_reads_in_between() {
-    use crate::bus::broca_run_events::{RunEventKind, RunEventNotice};
-    use std::sync::atomic::Ordering::SeqCst;
-    let transport = Arc::new(RunEventWaitTransport::default());
-    let runtime = one_shot_runtime_with_transport(transport.clone());
-    let events = &runtime.core_ctx.broca_run_events;
-    events.attached();
-    let call = tokio::spawn({
-        let runtime = Arc::clone(&runtime);
-        async move {
-            runtime
-                .llm_oneshot(oneshot_params(), std::future::pending::<()>())
-                .await
-        }
-    });
-    transport.sent.notified().await;
-    let bind = transport.bind.lock().unwrap().clone().unwrap();
-    let session_ref = crate::session_ref::broca(&bind.harness, &bind.session);
-    let event = |kind, seq| RunEventNotice {
-        kind,
-        run_id: "run-1".into(),
-        session_ref: session_ref.clone(),
-        epoch: "lineage-1".into(),
-        seq,
-        event_key: format!("{seq:064x}"),
-    };
-    assert!(events.apply(&event(RunEventKind::Started, 1)));
-    // Five minutes of a working run: two-second polling would have read ~150 times.
-    // A lost end event must not hide the answer, so the waiter still probes the
-    // run's status every 30 s, but a probe of a working run reads no transcript.
-    tokio::time::sleep(Duration::from_secs(300)).await;
-    assert_eq!(
-        transport.reads.load(SeqCst),
-        0,
-        "no transcript read while waiting"
-    );
-    let probes = transport.statuses.load(SeqCst);
-    assert!(
-        probes <= 10,
-        "at most one status probe per 30 s while waiting, got {probes}"
-    );
-    transport.ended.store(true, SeqCst);
-    assert!(events.apply(&event(RunEventKind::Ended, 9)));
-    let crate::llm_runner_consumer::oneshot::LlmOneshotOutcome::Emit(value) = call.await.unwrap()
-    else {
-        panic!("the one-shot was not cancelled")
-    };
-    assert_eq!(value["text"], "the answer", "{value}");
-    // Woken, the call reads its run's status (terminal) and then one page, which
-    // postdates that status and so holds the answer.
-    assert_eq!(
-        transport.reads.load(SeqCst),
-        1,
-        "one page read after the terminal status"
-    );
-    assert_eq!(
-        transport.statuses.load(SeqCst),
-        probes + 1,
-        "one terminal run.status read"
-    );
-}
-
-/// With run events flowing, a one-shot is one send, then one `run.status` and one
-/// `session.read` once its run ends, even though its own run's events land well
-/// after the three-second grace: other sessions' events show the publisher is live,
-/// so the call waits for its events instead of polling every two seconds.
-#[tokio::test(start_paused = true)]
-async fn llm_oneshot_with_late_run_events_is_one_send_one_status_one_read() {
-    let broca = crate::runtime_tests::runner::llm_runner_consumer_ephemeral_route::EventBroca::new(
-        Duration::from_secs(8),
-        Duration::from_secs(20),
-        "the answer",
-    );
-    let runtime = broca.runtime();
-    let start = tokio::time::Instant::now();
-    let crate::llm_runner_consumer::oneshot::LlmOneshotOutcome::Emit(value) = runtime
-        .llm_oneshot(oneshot_params(), std::future::pending::<()>())
-        .await
-    else {
-        panic!("the one-shot was not cancelled")
-    };
-    assert_eq!(value["text"], "the answer", "{value}");
-    // The run ends 28 s after the send; the call answers then, on the run.ended
-    // event, not at a later backstop poll.
-    assert_eq!(start.elapsed(), Duration::from_secs(28));
-    assert_eq!(
-        (
-            broca.count(OP_SESSION_SEND),
-            broca.count(OP_RUN_STATUS),
-            broca.count(OP_SESSION_READ),
-        ),
-        (1, 1, 1),
-        "sends, statuses, reads"
-    );
-    assert_eq!(
-        runtime.core_ctx.broca_run_events.health()["silent_fallback_calls"],
-        0
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn llm_oneshot_with_no_run_event_falls_back_to_the_status_poll() {
-    use std::sync::atomic::Ordering::SeqCst;
-    let transport = Arc::new(RunEventWaitTransport::default());
-    let runtime = one_shot_runtime_with_transport(transport.clone());
-    // Attached, but Broca's publisher is silent: no event ever arrives.
-    runtime.core_ctx.broca_run_events.attached();
-    let start = tokio::time::Instant::now();
-    let call = tokio::spawn({
-        let runtime = Arc::clone(&runtime);
-        async move {
-            runtime
-                .llm_oneshot(oneshot_params(), std::future::pending::<()>())
-                .await
-        }
-    });
-    transport.sent.notified().await;
-    tokio::time::sleep(Duration::from_secs(10)).await;
-    assert!(
-        transport.statuses.load(SeqCst) >= 3,
-        "the call polls after the grace"
-    );
-    transport.ended.store(true, SeqCst);
-    let crate::llm_runner_consumer::oneshot::LlmOneshotOutcome::Emit(value) = call.await.unwrap()
-    else {
-        panic!("the one-shot was not cancelled")
-    };
-    assert_eq!(value["text"], "the answer", "{value}");
-    assert!(
-        start.elapsed() < Duration::from_secs(13),
-        "{:?}",
-        start.elapsed()
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn llm_oneshot_runtime_reprobe_cancellation_surfaces_retract_owner_mismatch() {
-    let transport = Arc::new(OneShotOwnerMismatchTransport::new(
-        OneShotOwnerMismatchScenario::CancelDuringReprobe,
-    ));
-    let runtime = one_shot_runtime_with_transport(transport.clone());
-    let reprobe_started = transport.read_started.clone();
-    let outcome = runtime
-        .llm_oneshot(
-            oneshot_params(),
-            async move { reprobe_started.notified().await },
-        )
-        .await;
-    assert_oneshot_owner_mismatch(outcome);
-    assert_eq!(
-        transport
-            .send_calls
-            .load(std::sync::atomic::Ordering::SeqCst),
-        2
-    );
-    let calls = transport.calls();
-    assert!(
-        calls.ends_with(&["session.send_status".into(), OP_SESSION_RETRACT.into()]),
-        "{calls:?}"
-    );
-    assert_eq!(
-        calls
-            .iter()
-            .filter(|method| method.as_str() == OP_SESSION_RETRACT)
-            .count(),
-        1
-    );
-    assert!(!calls.contains(&OP_RUN_CANCEL.to_string()), "{calls:?}");
-}
-
-pub(super) fn oneshot_params() -> crate::llm_runner_consumer::oneshot::LlmOneshotParams {
-    crate::llm_runner_consumer::oneshot::LlmOneshotParams {
-        prompt: "test owner refusal cleanup".to_string(),
-        comment_review_prefix: None,
-        provider: "xai".to_string(),
-        model: "grok-test".to_string(),
-        variant: None,
-        workload: None,
-        directory: None,
-    }
-}
-
-fn assert_oneshot_owner_mismatch(outcome: crate::llm_runner_consumer::oneshot::LlmOneshotOutcome) {
-    let crate::llm_runner_consumer::oneshot::LlmOneshotOutcome::Emit(value) = outcome else {
-        panic!("a Broca owner mismatch must not become a cancelled one-shot")
-    };
-    assert_eq!(value["error"]["code"], "scope_owner_mismatch");
-    let message = value["error"]["message"].as_str().unwrap();
-    assert!(
-        message.contains("reserved:broca-e2e-other-carrier"),
-        "{message}"
-    );
-    assert!(
-        message.contains(prefrontal_core::module_name!("reserved:", "")),
-        "{message}"
     );
 }
 

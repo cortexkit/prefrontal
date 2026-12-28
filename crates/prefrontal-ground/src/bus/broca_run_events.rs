@@ -13,7 +13,7 @@
 //! is fetched here.
 //!
 //! Two kinds of waiter register here:
-//! - a short call (`llm.oneshot`, a sidekick research stage) registers its session
+//! - a short call (such as a sidekick research stage) registers its session
 //!   before `session.send` and waits on a [`RunWaiter`] instead of reading the
 //!   transcript every two seconds;
 //! - a Broca-backed worker session is noted by the status sweep, which then reads

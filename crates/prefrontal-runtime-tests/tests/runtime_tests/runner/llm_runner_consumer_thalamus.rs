@@ -445,7 +445,7 @@ async fn cache_policy_short_planless_send_negotiates_before_journaling() {
                 "prompt":"hello", "model":{"provider":"anthropic","model":"m"},
                 "one_shot":true,
             }),
-            crate::short_model_calls::ONESHOT,
+            crate::short_model_calls::ATHENA_CLASSIFY,
         )
         .await
         .unwrap();

@@ -37,11 +37,11 @@ use crate::work_view_render;
 use crate::worktree::task_checkout::parse_worktree;
 use prefrontal_base::clock::now_ms;
 use prefrontal_base::llm_runner_consumer::service_items::{
-    latest_assistant_reply, latest_assistant_text, llm_oneshot_status_outcome,
-    record_mason_submission, route_identity_for_task, route_outcome_for_terminal,
-    routing_select_input, runner_transcript_page, runner_transcript_part,
-    silent_provider_hang_duration_ms, structured_rate_limit_signal, LlmOneshotError,
-    RunnerToolOutcome,
+    latest_assistant_reply, latest_assistant_text, record_mason_submission,
+    route_identity_for_task, route_outcome_for_terminal, routing_select_input,
+    runner_transcript_page, runner_transcript_part, short_call_status_outcome,
+    silent_provider_hang_duration_ms, structured_rate_limit_signal, RunnerToolOutcome,
+    ShortCallError,
 };
 use prefrontal_base::task_lifecycle::broca_provider_retry::*;
 use prefrontal_base::task_lifecycle::broca_resume::*;
@@ -361,36 +361,6 @@ fn model_key_reduces_the_launch_object_form_to_provider_slash_model() {
         "openai/gpt-5.6-sol"
     );
     assert_eq!(model_key_from_json(None), "");
-}
-
-#[tokio::test]
-async fn oneshot_failures_are_recorded_best_effort() {
-    let runtime = runtime();
-    let project_root = runtime.core_ctx.project_root.clone();
-    let outcome = runtime
-        .llm_oneshot(
-            crate::llm_runner_consumer::oneshot::LlmOneshotParams {
-                prompt: "review comments".to_string(),
-                comment_review_prefix: None,
-                provider: "openai".to_string(),
-                model: "gpt-test".to_string(),
-                variant: None,
-                workload: None,
-                directory: Some(project_root.clone()),
-            },
-            std::future::pending(),
-        )
-        .await;
-    assert!(matches!(
-        outcome,
-        crate::llm_runner_consumer::oneshot::LlmOneshotOutcome::Emit(_)
-    ));
-    let rows = runtime.store.list_observe_runs(None, 10, None).unwrap();
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].kind, "oneshot");
-    assert_eq!(rows[0].project_root, project_root.to_string_lossy());
-    assert_eq!(rows[0].state, "failed");
-    assert!(rows[0].detail_json.contains("llm_runner_unavailable"));
 }
 
 #[test]
@@ -730,9 +700,9 @@ fn llm_oneshot_status_outcome_fails_fast_for_paused_runs() {
     };
 
     assert_eq!(
-        llm_oneshot_status_outcome("openai", &read, &status),
-        Some(Err(LlmOneshotError {
-            code: "oneshot_paused".to_string(),
+        short_call_status_outcome("openai", &read, &status),
+        Some(Err(ShortCallError {
+            code: "model_call_paused".to_string(),
             message: "run paused (AuthRequired) on provider openai: credential needs re-auth"
                 .to_string(),
         }))
@@ -753,7 +723,7 @@ fn llm_oneshot_restart_and_unknown_pauses_wait_in_status() {
             json!({"state": "paused", "pause_reason": reason}),
         );
         assert_eq!(
-            llm_oneshot_status_outcome("openai", &read, &status),
+            short_call_status_outcome("openai", &read, &status),
             None,
             "{reason}"
         );
@@ -789,7 +759,7 @@ fn llm_oneshot_provider_refusal_is_a_typed_failure_not_the_reasoning() {
         final_step_finish_reason: Some("content_filter".to_string()),
         ..Default::default()
     };
-    let outcome = llm_oneshot_status_outcome("anthropic", &read, &status);
+    let outcome = short_call_status_outcome("anthropic", &read, &status);
     let Some(Err(error)) = outcome else {
         panic!("a refusal is a failure: {outcome:?}");
     };
@@ -806,13 +776,13 @@ fn llm_oneshot_provider_refusal_is_a_typed_failure_not_the_reasoning() {
         ..status
     };
     assert!(matches!(
-        llm_oneshot_status_outcome("anthropic", &read, &stopped),
+        short_call_status_outcome("anthropic", &read, &stopped),
         Some(Ok(_))
     ));
 }
 
 /// A run ends `max_steps` only when its last step asked for another tool call, so
-/// the text on the page is an unfinished turn: llm.oneshot refuses it by code
+/// the text on the page is an unfinished turn: the short-call reader returns an error instead
 /// rather than returning it. The same page under a completed run is the answer.
 #[test]
 fn llm_oneshot_max_steps_is_refused_even_with_text() {
@@ -840,14 +810,14 @@ fn llm_oneshot_max_steps_is_refused_even_with_text() {
         final_step_finish_reason: Some("tool_calls".to_string()),
         ..Default::default()
     };
-    let outcome = llm_oneshot_status_outcome("openai", &read, &limited);
+    let outcome = short_call_status_outcome("openai", &read, &limited);
     let Some(Err(error)) = outcome else {
         panic!("a max_steps end is never the answer: {outcome:?}");
     };
     assert_eq!(error.code, "max_steps");
     assert_eq!(
             error.message,
-            "provider openai: llm.oneshot ended at the model step limit: the model asked for another tool call instead of answering."
+            "provider openai: the model call ended at its step limit: the model asked for another tool call instead of answering."
         );
     let completed = LlmRunnerStatusSnapshot {
         state: Some(LlmRunnerLineageRunState::Completed),
@@ -855,7 +825,7 @@ fn llm_oneshot_max_steps_is_refused_even_with_text() {
         ..Default::default()
     };
     assert_eq!(
-        llm_oneshot_status_outcome("openai", &read, &completed),
+        short_call_status_outcome("openai", &read, &completed),
         Some(Ok("Let me read one more file first.".to_string()))
     );
 }
@@ -889,7 +859,7 @@ fn broca_request_invalid_golden_is_a_request_error_with_subcode_and_no_route_ret
         messages: vec![],
         lineage_state: lineage,
     };
-    for outcome in [llm_oneshot_status_outcome("openai", &read, &status)] {
+    for outcome in [short_call_status_outcome("openai", &read, &status)] {
         let error = outcome.unwrap().unwrap_err();
         assert_eq!(error.code, "request_invalid");
         assert!(
@@ -918,7 +888,7 @@ fn llm_oneshot_status_outcome_names_interrupted_calls_and_never_succeeds_on_unkn
         indeterminate_tool_calls: Some(vec!["call-9".to_string()]),
         ..Default::default()
     };
-    let outcome = llm_oneshot_status_outcome("openai", &read, &interrupted)
+    let outcome = short_call_status_outcome("openai", &read, &interrupted)
         .expect("interrupted is terminal")
         .expect_err("interrupted is not success");
     assert_eq!(outcome.code, "interrupted");
@@ -929,7 +899,7 @@ fn llm_oneshot_status_outcome_names_interrupted_calls_and_never_succeeds_on_unkn
         state: Some(LlmRunnerLineageRunState::Unknown),
         ..Default::default()
     };
-    let outcome = llm_oneshot_status_outcome("openai", &read, &unknown)
+    let outcome = short_call_status_outcome("openai", &read, &unknown)
         .expect("unknown is terminal")
         .expect_err("unknown is not success");
     assert_eq!(outcome.code, "run_state_unknown");
@@ -939,7 +909,7 @@ fn llm_oneshot_status_outcome_names_interrupted_calls_and_never_succeeds_on_unkn
         ..Default::default()
     };
     assert_eq!(
-        llm_oneshot_status_outcome("openai", &read, &cancelled)
+        short_call_status_outcome("openai", &read, &cancelled)
             .unwrap()
             .unwrap_err()
             .code,

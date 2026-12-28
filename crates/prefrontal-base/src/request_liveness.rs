@@ -356,12 +356,6 @@ const LONG_HELD_OPS: &[LongHeldOp] = &[
         method: "rooms.posts_watch",
         bound_ms: open_ended_bound_ms,
     },
-    // llm.oneshot takes an early dispatcher path before generic request-liveness
-    // registration and has no declared end-to-end health bound.
-    LongHeldOp {
-        method: "llm.oneshot",
-        bound_ms: open_ended_bound_ms,
-    },
     // Resolving a plain ask's head agent follows linked parent scopes, issuing
     // one bounded remote read at a time.
     LongHeldOp {
@@ -838,7 +832,7 @@ mod tests {
         for body in [
             br#"{"method":"role.lookup"}"#.as_slice(),
             br#"{"method":"work.show","params":{"name":"research"}}"#,
-            br#"{"name":"record_learning","arguments":{"method":"llm.oneshot"}}"#,
+            br#"{"name":"record_learning","arguments":{"method":"rooms.watch_for_user"}}"#,
             br#"{"name":"research"}"#,
             br#"{"name":"resea\u0072ch"}"#,
             br#"{"name":"unknown"}"#,
@@ -861,7 +855,7 @@ mod tests {
             RequestPool::LongHeld
         );
         assert_eq!(
-            classify_request(br#"{"method":"llm.oneshot","name":7}"#).pool,
+            classify_request(br#"{"method":"rooms.watch_for_user","name":7}"#).pool,
             RequestPool::LongHeld
         );
     }

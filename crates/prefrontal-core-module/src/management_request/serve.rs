@@ -161,7 +161,6 @@ pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
         | ReviewWatch | ReviewDiff => heap_future(|| people::reviews(request, op)).await,
 
         // Operations served by the running manager.
-        LlmOneshot => heap_future(|| runtime::oneshot(request)).await,
         PersonaFlowsList | PersonaFlowsOverride => {
             heap_future(|| runtime::persona_flows(request)).await
         }

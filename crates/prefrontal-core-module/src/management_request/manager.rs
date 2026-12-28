@@ -202,7 +202,6 @@ pub(crate) async fn serve(
         | PolicyResolve
         | PolicySet
         | PolicyList
-        | LlmOneshot
         | WindowCheck
         | FleetStatus
         | AwaitedWorkApprovals

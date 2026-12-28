@@ -318,7 +318,6 @@ pub(crate) fn call(
         | PolicyResolve
         | PolicySet
         | PolicyList
-        | LlmOneshot
         | StoreVacuum
         | WindowCheck
         | FleetStatus

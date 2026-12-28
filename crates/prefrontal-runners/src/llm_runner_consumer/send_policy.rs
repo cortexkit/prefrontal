@@ -624,12 +624,11 @@ pub fn apply_restart_for_purpose(payload: &mut Value, purpose: &str) {
 }
 
 pub fn apply_keep_warm_for_purpose(payload: &mut Value, purpose: &str) {
-    let purpose = if payload["one_shot"].as_bool() == Some(true) {
-        "llm.oneshot"
+    let (keep_warm, on_restart) = if payload["one_shot"].as_bool() == Some(true) {
+        (None, None)
     } else {
-        purpose
+        send_policy_for_purpose(purpose)
     };
-    let (keep_warm, on_restart) = send_policy_for_purpose(purpose);
     for (field, policy) in [("keep_warm", keep_warm), ("on_restart", on_restart)] {
         match policy {
             Some(policy) => payload[field] = json!(policy),
@@ -663,7 +662,6 @@ mod tests {
             ("sidekick.explore", None),
             ("sidekick.gather", None),
             ("knowhow.search", None),
-            ("llm.oneshot", None),
             ("unknown-purpose", None),
             ("", None),
         ] {

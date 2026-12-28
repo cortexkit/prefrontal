@@ -6,7 +6,7 @@ use crate::llm_runner_consumer::{
     LlmRunnerSendFollow, LlmRunnerSendReply, LlmRunnerSendResponse, OpenedSessions, PendingSteer,
     QueuedSendPoll, RawCallTransport, RawSendRequest, RecordedSend, SendDelivery, SendRefusal,
     MAX_INBOX_STEP_RECEIPTS, MAX_OPENED_SESSIONS, OP_RUN_CANCEL, OP_RUN_STATUS, OP_SESSION_READ,
-    OP_SESSION_RETRACT, OP_SESSION_SEND, RAW_OPENS_SESSION_KEY,
+    OP_SESSION_RETRACT, OP_SESSION_SEND,
 };
 use prefrontal_base::runner_restart_resume_samples as restart_samples;
 use prefrontal_core::effects::DispatchOutcome;
@@ -877,7 +877,7 @@ async fn short_call_abort_on_send_status_only_runner_skips_pending_without_submi
     runner
         .no_retract
         .store(true, std::sync::atomic::Ordering::SeqCst);
-    crate::manager_runtime::abort_llm_oneshot(
+    crate::manager_runtime::abort_short_call(
         &non_broca_consumer(&runner),
         Path::new("/short"),
         "oneshot",
@@ -913,7 +913,7 @@ async fn short_call_abort_on_retract_only_runner_requires_the_pending_receipt() 
         .lock()
         .unwrap()
         .push_back(json!("retracted"));
-    crate::manager_runtime::abort_llm_oneshot(
+    crate::manager_runtime::abort_short_call(
         &consumer,
         root,
         "oneshot",
@@ -956,7 +956,7 @@ async fn short_call_abort_follows_late_admission_without_resending() {
         true,
     );
     let consumer = runner.consumer();
-    crate::manager_runtime::abort_llm_oneshot(
+    crate::manager_runtime::abort_short_call(
         &consumer,
         Path::new("/short"),
         "oneshot",
@@ -978,7 +978,7 @@ async fn short_call_abort_follows_late_admission_without_resending() {
 #[tokio::test]
 async fn short_call_abort_deadline_reports_cancel_unconfirmed() {
     let runner = ScriptedRunner::new([], true);
-    let error = crate::manager_runtime::abort_llm_oneshot(
+    let error = crate::manager_runtime::abort_short_call(
         &runner.consumer(),
         Path::new("/short"),
         "oneshot",
@@ -1002,7 +1002,7 @@ async fn short_call_abort_stops_reading_unknown_or_refused_sends() {
         json!({"error":{"code":"session_closed","message":"session is closed"}}),
     ] {
         let runner = ScriptedRunner::new(std::iter::repeat_n(reply.clone(), 100), true);
-        let outcome = crate::manager_runtime::abort_llm_oneshot(
+        let outcome = crate::manager_runtime::abort_short_call(
             &runner.consumer(),
             Path::new("/short"),
             "oneshot",
@@ -1034,7 +1034,7 @@ async fn short_call_abort_stops_reading_unknown_or_refused_sends() {
 #[tokio::test]
 async fn short_call_abort_pending_reads_have_exponential_delay() {
     let runner = ScriptedRunner::new(std::iter::repeat_n(pending(), 100), true);
-    let error = crate::manager_runtime::abort_llm_oneshot(
+    let error = crate::manager_runtime::abort_short_call(
         &runner.consumer(),
         Path::new("/short"),
         "oneshot",
@@ -1063,7 +1063,7 @@ async fn short_call_abort_retracts_the_submission_named_by_send_status() {
         .lock()
         .unwrap()
         .push_back(json!("retracted"));
-    crate::manager_runtime::abort_llm_oneshot(
+    crate::manager_runtime::abort_short_call(
         &runner.consumer(),
         Path::new("/short"),
         "oneshot",
@@ -1453,7 +1453,7 @@ async fn queued_refusal_attached_abort_stops_following_without_resending() {
         true,
     );
     let consumer = runner.consumer();
-    crate::manager_runtime::abort_llm_oneshot(
+    crate::manager_runtime::abort_short_call(
         &consumer,
         Path::new("/short"),
         "oneshot",
@@ -3367,31 +3367,6 @@ fn pinned_broca_provisional_and_ordered_resend_goldens_decode() {
 }
 
 #[tokio::test]
-async fn oneshot_unknown_delivery_with_run_records_unknown_without_following() {
-    let runner = ScriptedRunner::new(
-        [json!({"state":"active", "run_id":"run-X", "delivered":{"as":"unknown"}})],
-        false,
-    );
-    let runtime =
-        crate::runtime_tests::runner::llm_runner_consumer::one_shot_runtime_with_transport(
-            runner.clone(),
-        );
-    let outcome = runtime
-        .llm_oneshot(
-            crate::runtime_tests::runner::llm_runner_consumer::oneshot_params(),
-            std::future::pending::<()>(),
-        )
-        .await;
-    let crate::llm_runner_consumer::oneshot::LlmOneshotOutcome::Emit(value) = outcome else {
-        panic!("unexpected cancellation");
-    };
-    assert_eq!(value["error"]["code"], "outcome_unknown");
-    assert_eq!(runner.sends.lock().unwrap().len(), 1);
-    assert!(runner.run_reads.lock().unwrap().is_empty());
-    assert!(runner.statuses.lock().unwrap().is_empty());
-}
-
-#[tokio::test]
 async fn worker_steer_unknown_delivery_is_durable_and_never_resent() {
     use crate::effect_dispatch::EffectExecutor;
     let runner = ScriptedRunner::new(
@@ -3580,35 +3555,6 @@ async fn repeated_raw_sends_query_session_baseline_at_most_once() {
         assert_eq!(runner.baseline_reads.load(std::sync::atomic::Ordering::SeqCst), 1,
             "a baseline or delivered send proves this session stays opened; already_open={already_open}");
     }
-}
-
-#[tokio::test]
-async fn fresh_oneshot_skips_baseline_and_strips_opening_metadata() {
-    let runner = ScriptedRunner::new([delivered("turn", "run-R")], false);
-    let runtime =
-        crate::runtime_tests::runner::llm_runner_consumer::one_shot_runtime_with_transport(
-            runner.clone(),
-        );
-    let outcome = runtime
-        .llm_oneshot(
-            crate::runtime_tests::runner::llm_runner_consumer::oneshot_params(),
-            std::future::pending::<()>(),
-        )
-        .await;
-    let crate::llm_runner_consumer::oneshot::LlmOneshotOutcome::Emit(value) = outcome else {
-        panic!("unexpected cancellation");
-    };
-    assert_eq!(value["text"], "answer");
-    assert_eq!(
-        runner
-            .baseline_reads
-            .load(std::sync::atomic::Ordering::SeqCst),
-        0
-    );
-    let sends = runner.sends.lock().unwrap();
-    assert_eq!(sends.len(), 1);
-    assert!(sends[0].get("delivery").is_none());
-    assert!(sends[0].get(RAW_OPENS_SESSION_KEY).is_none());
 }
 
 #[test]

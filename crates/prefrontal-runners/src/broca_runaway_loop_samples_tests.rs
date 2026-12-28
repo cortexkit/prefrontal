@@ -160,7 +160,7 @@ impl StatusSample {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::llm_runner_consumer::service_items::llm_oneshot_status_outcome;
+    use crate::llm_runner_consumer::service_items::short_call_status_outcome;
     use crate::llm_runner_consumer::{
         map_status_snapshot, read_snapshot_from_wire_value, LlmRunnerLineageRunState,
         LlmRunnerSendResponse,
@@ -289,7 +289,7 @@ mod tests {
                 "lineage_state": {"state":sample.status_answer()["state"],"last_run_id":sample.run_id}
             }))
             .unwrap();
-            let outcome = llm_oneshot_status_outcome("fake", &read, &sample.status());
+            let outcome = short_call_status_outcome("fake", &read, &sample.status());
             match sample.case {
                 Case::OutputLimit | Case::ToolLoop => {
                     let error = outcome.unwrap().unwrap_err();

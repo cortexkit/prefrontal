@@ -1,7 +1,6 @@
 use crate::llm_runner_consumer::{
     bind_identity, EphemeralRoutes, EphemeralSessionRoutes, LlmRunnerConsumer, RawCallTransport,
-    WorkerNeeds, OP_RUN_CANCEL, OP_RUN_STATUS, OP_SESSION_READ, OP_SESSION_RETRACT,
-    OP_SESSION_SEND,
+    WorkerNeeds, OP_RUN_STATUS, OP_SESSION_READ, OP_SESSION_SEND,
 };
 pub(crate) use crate::test_runtime::broca::scripted::{EventBroca, ScriptedBrocaRuntime};
 use serde_json::{json, Value};
@@ -16,60 +15,13 @@ use subc_protocol::{BindIdentity, RouteTarget};
 type Route = (PathBuf, String, bool, Option<String>);
 
 #[derive(Default)]
-struct SendRace {
-    started: tokio::sync::Notify,
-    finish: tokio::sync::Notify,
-    admitted: std::sync::atomic::AtomicBool,
-}
-
-#[derive(Default)]
 pub(crate) struct RecordingRoutes {
     live: Mutex<BTreeSet<Route>>,
     pub(crate) calls: Mutex<Vec<(String, String)>>,
-    pub(crate) requests: Mutex<Vec<Value>>,
-    pub(crate) reply: Mutex<String>,
-    pub(crate) reading: tokio::sync::Notify,
-    pub(crate) cancelling: tokio::sync::Notify,
-    hang_cancel: bool,
     hang_close: bool,
-    fail_cancel: bool,
-    pending_read: bool,
-    fail_send: bool,
-    fail_poll: Option<&'static str>,
-    panic_read: bool,
-    /// When set, `role.describe` answers this instead of `{}`.
-    pub(crate) describe: Mutex<Option<Value>>,
-    /// When set, `session.read` pages these wire messages (each with its `ordinal`) by
-    /// `from_ordinal` and `limit` instead of answering the fixed two-message reply. A read
-    /// without `from_ordinal` gets only the newest message, as from a session longer than
-    /// one page, so anything older must come from reads that name where to start.
-    pub(crate) transcript: Mutex<Option<Vec<Value>>>,
-    send_race: Option<Arc<SendRace>>,
 }
 
 impl RecordingRoutes {
-    pub(crate) fn waiting() -> Self {
-        Self {
-            pending_read: true,
-            ..Default::default()
-        }
-    }
-
-    pub(crate) fn waiting_with_hanging_cancel() -> Self {
-        Self {
-            pending_read: true,
-            hang_cancel: true,
-            ..Default::default()
-        }
-    }
-
-    pub(crate) fn refusing_send() -> Self {
-        Self {
-            fail_send: true,
-            ..Default::default()
-        }
-    }
-
     pub(crate) fn live_sessions(&self) -> Vec<String> {
         self.live
             .lock()
@@ -78,12 +30,6 @@ impl RecordingRoutes {
             .filter(|(_, session, _, _)| session != "test-describe")
             .map(|(_, session, _, _)| session.clone())
             .collect()
-    }
-
-    pub(crate) fn runtime(self: &Arc<Self>) -> Arc<crate::manager_runtime::ManagerRuntime> {
-        crate::runtime_tests::runner::llm_runner_consumer::one_shot_runtime_with_transport(
-            self.clone(),
-        )
     }
 
     fn consumer(self: &Arc<Self>) -> Arc<LlmRunnerConsumer> {
@@ -105,16 +51,6 @@ impl RecordingRoutes {
             subscription,
             module.map(|identity| identity.module_id.clone()),
         )
-    }
-
-    pub(crate) async fn drained(&self) {
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while !self.live_sessions().is_empty() {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("ephemeral routes must close after caller drop");
     }
 }
 
@@ -167,108 +103,12 @@ impl RawCallTransport for RecordingRoutes {
                 .lock()
                 .unwrap()
                 .push((identity.session.clone(), method.into()));
-            self.requests.lock().unwrap().push(request.clone());
-            if self.fail_poll == Some(method) {
-                return Err(CallError::Module(
-                    serde_json::from_value(json!({"code":"internal", "message":"poll failed"}))
-                        .unwrap(),
-                ));
-            }
             let result = match method {
-                "role.describe" => self.describe.lock().unwrap().clone().unwrap_or(json!({
+                "role.describe" => json!({
                     "majors":[{"version":"llm-runner/v1", "ops":["session.send_status", "send.status", "session.retract", "run.cancel"]}],
                     "capabilities":["send_status", "retract", "run_cancel"],
-                })),
-                OP_SESSION_SEND if self.fail_send => {
-                    return Err(CallError::Module(
-                        serde_json::from_value(
-                            json!({"code":"invalid_request", "message":"refused"}),
-                        )
-                        .unwrap(),
-                    ))
-                }
-                OP_SESSION_SEND => {
-                    if let Some(race) = &self.send_race {
-                        race.started.notify_one();
-                        race.finish.notified().await;
-                        race.admitted.store(true, std::sync::atomic::Ordering::SeqCst);
-                        return Err(CallError::OutcomeUnknown("runner admitted the send but the reply was lost".into()));
-                    }
-                    json!({"state":"active", "run_id":"run-routes"})
-                }
-                "session.send_status" if self.send_race.is_some() => {
-                    let race = self.send_race.as_ref().unwrap();
-                    if !race.admitted.load(std::sync::atomic::Ordering::SeqCst) {
-                        return Err(CallError::Module(subc_protocol::ErrorBody::new("unknown_send", "not admitted yet")));
-                    }
-                    json!({"state":"active", "run_id":"run-routes", "delivered":{"as":"turn", "ref":"run-routes"}})
-                }
-                OP_SESSION_READ => {
-                    self.reading.notify_one();
-                    assert!(!self.panic_read, "injected reader panic");
-                    if self.pending_read {
-                        std::future::pending::<()>().await;
-                    }
-                    if let Some(transcript) = self.transcript.lock().unwrap().as_ref() {
-                        let params = &request["params"];
-                        let limit = params["limit"].as_u64().unwrap() as usize;
-                        let (messages, next) = match params["from_ordinal"].as_u64() {
-                            Some(from) => {
-                                let rest: Vec<_> = transcript
-                                    .iter()
-                                    .filter(|message| message["ordinal"].as_u64().unwrap() >= from)
-                                    .collect();
-                                let next =
-                                    rest.get(limit).map(|message| message["ordinal"].clone());
-                                (rest.into_iter().take(limit).cloned().collect(), next)
-                            }
-                            None => (
-                                transcript.last().cloned().into_iter().collect::<Vec<_>>(),
-                                None,
-                            ),
-                        };
-                        let messages = messages
-                            .into_iter()
-                            .map(|mut message| {
-                                let mid = format!("m{}", message["ordinal"]);
-                                message
-                                    .as_object_mut()
-                                    .unwrap()
-                                    .entry("mid")
-                                    .or_insert(json!(mid));
-                                message
-                            })
-                            .collect::<Vec<_>>();
-                        let mut page = json!({"messages": messages, "history_version":1,"incarnation":"record-routes", "lineage_state":{"state":"completed", "last_run_id":"run-routes"}});
-                        if let Some(next) = next {
-                            page["next_from_ordinal"] = next;
-                        }
-                        return Ok(serde_json::to_vec(&json!({"result": page})).unwrap());
-                    }
-                    json!({"history_version":1,"incarnation":"record-routes","messages":[
-                        {"ordinal":1, "mid":"m1","message":{"role":"user", "content":[{"type":"text","text":"prompt"}]}, "created_at_ms":1},
-                        {"ordinal":2, "mid":"m2","message":{"role":"assistant", "content":[{"type":"text","text":self.reply.lock().unwrap().clone()}]}, "created_at_ms":2}
-                    ], "lineage_state":{"state":"completed", "last_run_id":"run-routes"}})
-                }
-                OP_RUN_STATUS => {
-                    json!({"run_id":"run-routes", "state":"completed", "final_step_finish_reason":"stop", "undelivered_steers":[]})
-                }
-                OP_SESSION_RETRACT => json!("retracted"),
-                OP_RUN_CANCEL => {
-                    self.cancelling.notify_one();
-                    if self.hang_cancel {
-                        std::future::pending::<()>().await;
-                    }
-                    if self.fail_cancel {
-                        return Err(CallError::Module(
-                            serde_json::from_value(json!({
-                                "code": "internal", "message": "cancel unavailable"
-                            }))
-                            .unwrap(),
-                        ));
-                    }
-                    json!("ack")
-                }
+                }),
+                OP_SESSION_SEND => json!({"state":"active", "run_id":"run-routes"}),
                 other => panic!("unexpected fake call {other}"),
             };
             Ok(serde_json::to_vec(&json!({"result":result})).unwrap())
@@ -305,87 +145,6 @@ impl RawCallTransport for RecordingRoutes {
             ));
         })
     }
-}
-
-#[tokio::test]
-async fn ephemeral_routes_oneshots_return_to_zero_and_leave_worker_open() {
-    let transport = Arc::new(RecordingRoutes {
-        reply: Mutex::new("answer".into()),
-        ..Default::default()
-    });
-    let runtime = transport.runtime();
-    let consumer = transport.consumer();
-    runtime
-        .work
-        .set_llm_runner_consumer_for_test(consumer.clone());
-    consumer
-        .send_worker_turn(
-            Path::new("/work/repo"),
-            "worker-lived-on",
-            "worker-send",
-            json!({"prompt":"work", "model":{"provider":"xai", "model":"grok-test"}}),
-        )
-        .await
-        .unwrap();
-    for _ in 0..5 {
-        let outcome = runtime
-            .llm_oneshot(
-                crate::runtime_tests::runner::llm_runner_consumer::oneshot_params(),
-                std::future::pending(),
-            )
-            .await;
-        assert!(
-            matches!(outcome, crate::llm_runner_consumer::oneshot::LlmOneshotOutcome::Emit(ref value) if value["text"] == "answer")
-        );
-        assert_eq!(transport.live_sessions(), vec!["alfonso:worker-lived-on"]);
-    }
-    assert!(!transport
-        .calls
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|(session, op)| session == "alfonso:worker-lived-on" && op.starts_with("close-")));
-}
-
-async fn assert_poll_error_cancels_run(method: &'static str) {
-    let transport = Arc::new(RecordingRoutes {
-        fail_poll: Some(method),
-        ..Default::default()
-    });
-    let runtime = transport.runtime();
-    let outcome = runtime
-        .llm_oneshot(
-            crate::runtime_tests::runner::llm_runner_consumer::oneshot_params(),
-            std::future::pending(),
-        )
-        .await;
-    assert!(
-        matches!(outcome, crate::llm_runner_consumer::oneshot::LlmOneshotOutcome::Emit(ref value)
-        if value["error"]["code"] == "internal"),
-        "{outcome:?}"
-    );
-    transport.drained().await;
-    let requests = transport.requests.lock().unwrap();
-    assert!(requests.iter().any(|request| request["method"] == method));
-    let cancels: Vec<_> = requests
-        .iter()
-        .filter(|request| request["method"] == OP_RUN_CANCEL)
-        .collect();
-    assert_eq!(cancels.len(), 1, "{requests:?}");
-    assert_eq!(cancels[0]["params"]["run_id"], "run-routes");
-    assert!(!requests
-        .iter()
-        .any(|request| request["method"] == OP_SESSION_RETRACT));
-}
-
-#[tokio::test]
-async fn oneshot_read_error_cancels_admitted_run_on_drop() {
-    assert_poll_error_cancels_run(OP_SESSION_READ).await;
-}
-
-#[tokio::test]
-async fn oneshot_status_error_cancels_admitted_run_on_drop() {
-    assert_poll_error_cancels_run(OP_RUN_STATUS).await;
 }
 
 #[tokio::test]
@@ -465,163 +224,6 @@ async fn ephemeral_routes_do_not_wait_forever_for_a_stalled_close_transport() {
         .unwrap()
         .iter()
         .any(|(_, op)| op == "blocked-close"));
-}
-
-#[tokio::test]
-async fn ephemeral_routes_cancelled_oneshot_closes_abort_and_call_routes() {
-    let transport = Arc::new(RecordingRoutes {
-        pending_read: true,
-        ..Default::default()
-    });
-    let runtime = transport.runtime();
-    let outcome = runtime
-        .llm_oneshot(
-            crate::runtime_tests::runner::llm_runner_consumer::oneshot_params(),
-            transport.reading.notified(),
-        )
-        .await;
-    assert!(matches!(
-        outcome,
-        crate::llm_runner_consumer::oneshot::LlmOneshotOutcome::Cancelled
-    ));
-    tokio::time::timeout(Duration::from_secs(2), transport.cancelling.notified())
-        .await
-        .unwrap();
-    transport.drained().await;
-    assert!(transport
-        .calls
-        .lock()
-        .unwrap()
-        .iter()
-        .any(|(_, op)| op == OP_RUN_CANCEL));
-    assert!(
-        transport.live_sessions().is_empty(),
-        "{:?}",
-        transport.live_sessions()
-    );
-}
-
-#[tokio::test]
-async fn ephemeral_routes_close_after_definitive_oneshot_send_error() {
-    let transport = Arc::new(RecordingRoutes {
-        fail_send: true,
-        ..Default::default()
-    });
-    let runtime = transport.runtime();
-    let outcome = runtime
-        .llm_oneshot(
-            crate::runtime_tests::runner::llm_runner_consumer::oneshot_params(),
-            std::future::pending(),
-        )
-        .await;
-    assert!(
-        matches!(outcome, crate::llm_runner_consumer::oneshot::LlmOneshotOutcome::Emit(ref value) if value["error"].is_object())
-    );
-    transport.drained().await;
-    assert!(transport.live_sessions().is_empty());
-}
-
-#[tokio::test]
-async fn ephemeral_routes_dropped_and_panicking_oneshots_close() {
-    for panic_read in [false, true] {
-        let transport = Arc::new(RecordingRoutes {
-            pending_read: !panic_read,
-            panic_read,
-            ..Default::default()
-        });
-        let runtime = transport.runtime();
-        let task = tokio::spawn(async move {
-            runtime
-                .llm_oneshot(
-                    crate::runtime_tests::runner::llm_runner_consumer::oneshot_params(),
-                    std::future::pending(),
-                )
-                .await
-        });
-        transport.reading.notified().await;
-        if !panic_read {
-            task.abort();
-        }
-        let failure = task.await.err().expect("task was aborted or panicked");
-        assert_eq!(failure.is_panic(), panic_read);
-        transport.drained().await;
-    }
-}
-
-#[tokio::test]
-async fn cancellation_waits_for_a_send_that_lands_after_the_oneshot_waiter_drops() {
-    let race = Arc::new(SendRace::default());
-    let transport = Arc::new(RecordingRoutes {
-        send_race: Some(race.clone()),
-        ..Default::default()
-    });
-    let runtime = transport.runtime();
-    let mut call = Box::pin(runtime.llm_oneshot(
-        crate::runtime_tests::runner::llm_runner_consumer::oneshot_params(),
-        std::future::pending(),
-    ));
-    tokio::select! {
-        _ = race.started.notified() => {},
-        _ = &mut call => panic!("the send is still on its route"),
-    }
-    drop(call);
-    tokio::task::yield_now().await;
-    assert_eq!(
-        transport.requests.lock().unwrap().last().unwrap()["method"],
-        OP_SESSION_SEND
-    );
-    race.finish.notify_one();
-    tokio::time::timeout(Duration::from_secs(2), transport.cancelling.notified())
-        .await
-        .unwrap();
-    transport.drained().await;
-    let requests = transport.requests.lock().unwrap();
-    let operations: Vec<_> = requests
-        .iter()
-        .map(|r| r["method"].as_str().unwrap())
-        .filter(|op| *op != "role.describe")
-        .collect();
-    assert_eq!(
-        operations,
-        [OP_SESSION_SEND, "session.send_status", OP_RUN_CANCEL]
-    );
-    assert_eq!(
-        requests[requests.len() - 2]["params"]["send_id"],
-        requests[requests.len() - 3]["params"]["send_id"]
-    );
-    assert_eq!(
-        requests.last().unwrap()["params"],
-        json!({"run_id":"run-routes"})
-    );
-}
-
-#[tokio::test]
-async fn abandoned_oneshot_outer_deadline_cancels_exactly_its_run_once() {
-    let transport = Arc::new(RecordingRoutes::waiting());
-    let runtime = transport.runtime();
-    let params = crate::runtime_tests::runner::llm_runner_consumer::oneshot_params();
-    let mut call = Box::pin(runtime.llm_oneshot(params, std::future::pending()));
-    tokio::select! {
-        _ = transport.reading.notified() => {},
-        _ = &mut call => panic!("the mock run must still be active"),
-    }
-    assert!(tokio::time::timeout(Duration::from_millis(10), call)
-        .await
-        .is_err());
-    tokio::time::timeout(Duration::from_secs(2), transport.cancelling.notified())
-        .await
-        .unwrap();
-    transport.drained().await;
-    let requests = transport.requests.lock().unwrap();
-    let cancels = requests
-        .iter()
-        .filter(|request| request["method"] == OP_RUN_CANCEL)
-        .collect::<Vec<_>>();
-    assert_eq!(cancels.len(), 1, "{requests:?}");
-    assert_eq!(cancels[0]["params"]["run_id"], "run-routes");
-    assert!(!requests
-        .iter()
-        .any(|request| request["method"] == OP_SESSION_RETRACT));
 }
 
 #[tokio::test]

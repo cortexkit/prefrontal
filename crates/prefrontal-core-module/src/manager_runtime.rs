@@ -247,9 +247,6 @@ use crate::routing_cooldown::LazyRoutingCooldownRecorder;
 use crate::routing_cooldown::RouteCooldownRecorder;
 use crate::routing_cooldown::RouteModelFact;
 use crate::routing_cooldown::SelectedRoute;
-#[path = "manager_oneshot.rs"]
-mod oneshot;
-
 #[path = "repository_session.rs"]
 pub mod repository_session;
 use crate::consult::repository_session_error::RepositorySessionPayloadError;
@@ -335,9 +332,9 @@ const _: () = {
 };
 pub use crate::attachments::{HarnessIngressSource, PinnedHarnessSession};
 pub use crate::llm_runner_consumer::service_items::{
-    abort_llm_oneshot, latest_assistant_reply, llm_oneshot_error_from_consumer,
-    llm_oneshot_status_outcome, route_outcome_for_terminal, routing_select_input,
-    runner_transcript_page, selected_model_json, AssistantReply, LlmOneshotError,
+    abort_short_call, latest_assistant_reply, route_outcome_for_terminal, routing_select_input,
+    runner_transcript_page, selected_model_json, short_call_status_outcome, AssistantReply,
+    ShortCallError,
 };
 use crate::llm_runner_consumer::service_items::{llm_finished_send_error, AbandonedSendGuard};
 use crate::worker_liveness::service_items::silent_stall_state;

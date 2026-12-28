@@ -3062,7 +3062,7 @@ fn ended_run_status_is_not_hidden_by_additive_wait_metadata() {
         );
         assert!(!status.runner_wait(), "{state}");
         assert!(
-            llm_oneshot_status_outcome("openai", &read, &status).is_some(),
+            short_call_status_outcome("openai", &read, &status).is_some(),
             "{state}"
         );
     }

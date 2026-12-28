@@ -19,7 +19,5 @@ crates/prefrontal-ground/src/worktree.rs ignored_paths_no_index 1
 # Attached files are staged in a throwaway folder before a worker's checkout exists; tests use scratch_root().
 crates/prefrontal-base/src/task_lifecycle/work_attachments/commit_destination.rs validate 1
 # Assertions about the production manager placeholder, not scratch construction.
-crates/prefrontal-core-module/tests/e2e/manager_llm_runner_substrate_e2e.rs llm_oneshot_directory_param_never_becomes_the_bind_root 1
-crates/prefrontal-core-module/tests/e2e/manager_llm_runner_substrate_e2e.rs llm_oneshot_without_directory_param_uses_placeholder 1
 # A merge probe's scratch Git object directory lives in the OS temp directory in production; tests build it under scratch_root().
 crates/prefrontal-ground/src/worktree/git_commands.rs merge_scratch 1

@@ -178,7 +178,6 @@ use prefrontal_core::{
     },
     manager::{store::ManagerTaskStore, BROCA_SUBSTRATE_OWNER},
 };
-use prefrontal_core_module::llm_runner_consumer::oneshot::{LlmOneshotOutcome, LlmOneshotParams};
 use prefrontal_core_module::manager_runtime::ManagerRuntime;
 use prefrontal_core_module::persona;
 use prefrontal_core_module::projects_consumer::{
@@ -213,7 +212,6 @@ use subc_protocol::{
 const DEFAULT_MODULE_ID: &str = prefrontal_core::MODULE_ID;
 const OVERSIZED_REPLY_WARN_BYTES: usize = 3_670_016;
 const MAX_REPLY_BODY_BYTES: usize = 4_194_304 - 65_536;
-const OP_LLM_ONESHOT: &str = "llm.oneshot";
 const OP_GATHER_WAIT_STATUS: &str = "gather.wait_status";
 const OP_GATHER_CANCEL: &str = "gather.cancel";
 /// The tool result of an accepted sidekick `submit`.
@@ -1282,18 +1280,6 @@ fn stamped_project_id(scope: Option<&subc_protocol::scope::ScopeStamp>) -> Optio
     scope
         .and_then(|scope| scope.project_id.as_deref())
         .filter(|project_id| !project_id.is_empty())
-}
-
-fn oneshot_caller_project(route: &RouteContext) -> Option<&str> {
-    stamped_project_id(route.scope.as_ref()).or_else(|| {
-        (!route.provisional)
-            .then(|| {
-                route
-                    .caller_project_from_stamp_or_unstamped_route()
-                    .project_id
-            })
-            .flatten()
-    })
 }
 
 /// The caller folder is supplied only by the daemon's session scope stamp.
@@ -4344,25 +4330,6 @@ fn tool_result(
     }
 }
 
-async fn handle_llm_oneshot(
-    ctx: RequestCtx,
-    params: Value,
-    manager: Arc<ManagerRuntime>,
-    caller_project_id: Option<&str>,
-) -> HandlerOutcome {
-    let params = match LlmOneshotParams::parse(&params) {
-        Ok(params) => params,
-        Err(message) => return error_outcome("invalid_request", message),
-    };
-    match manager
-        .llm_oneshot_from_caller(params, ctx.cancelled(), caller_project_id)
-        .await
-    {
-        LlmOneshotOutcome::Emit(value) => emit_json_and_end(&ctx, value).await,
-        LlmOneshotOutcome::Cancelled => HandlerOutcome::Streamed,
-    }
-}
-
 /// The caller-chosen id of one sidekick request, as `gather.wait_status` and
 /// `gather.cancel` accept it when it is not a `work` handle.
 fn decode_gather_request_id(params: &Value) -> Result<Option<String>, String> {
@@ -4431,17 +4398,6 @@ mod sidekick_handle_resolution_tests {
             Some("sk_worker_request".to_string()),
         );
     }
-}
-
-async fn emit_json_and_end(ctx: &RequestCtx, value: Value) -> HandlerOutcome {
-    let body = match serde_json::to_vec(&value) {
-        Ok(body) => body,
-        Err(error) => return error_outcome("encode_failed", error.to_string()),
-    };
-    if let Err(error) = ctx.emit(body).await {
-        return error_outcome("emit_failed", error.to_string());
-    }
-    HandlerOutcome::Streamed
 }
 
 fn route_project_scope_applies(method: &str) -> bool {

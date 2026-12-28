@@ -18,8 +18,8 @@ use super::sidekick_tool::{
     module_call::ModuleResearch, SidekickCall, SidekickEngine, SidekickProgress,
 };
 use super::{
-    gather_wire_session, llm_finished_send_error, llm_oneshot_status_outcome, mint_uuid_like,
-    now_ms, AbandonedSendGuard, ManagerOpError, ManagerRuntime,
+    gather_wire_session, llm_finished_send_error, mint_uuid_like, now_ms,
+    short_call_status_outcome, AbandonedSendGuard, ManagerOpError, ManagerRuntime,
 };
 use crate::changed_text::CaptureLimits;
 use crate::llm_runner_consumer::{
@@ -2485,7 +2485,7 @@ impl SidekickReadWindow {
 #[path = "sidekick_lanes_runtime/session_progress_tests.rs"]
 mod session_progress_tests;
 
-fn stage_error(error: super::LlmOneshotError) -> StageError {
+fn stage_error(error: super::ShortCallError) -> StageError {
     StageError {
         detail: None,
         code: error.code,
@@ -3704,7 +3704,7 @@ impl BrocaSession {
                     uses_submit_tool && status.state == Some(LlmRunnerLineageRunState::Completed)
                 });
             let settled = if !queued {
-                llm_oneshot_status_outcome(&self.model.provider, &read, &status).map(|result| {
+                short_call_status_outcome(&self.model.provider, &read, &status).map(|result| {
                     match result {
                         // The runner ends at a tool call, so there need not be assistant text.
                         Err(error) if submit_run.is_some() && error.code == "no_output" => {

@@ -111,7 +111,7 @@ pub fn plan_consumer_for_test(available: bool) -> LlmRunnerConsumer {
     consumer_with_capturing_abort_transport(transport)
 }
 
-pub fn one_shot_runtime_with_transport(
+pub fn runner_runtime_with_transport(
     transport: Arc<dyn RawCallTransport>,
 ) -> Arc<crate::manager_runtime::ManagerRuntime> {
     let scratch = prefrontal_test_support::ScratchDir::new("oneshot-owner-mismatch");

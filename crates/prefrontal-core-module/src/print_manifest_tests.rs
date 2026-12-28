@@ -124,7 +124,7 @@ fn print_manifest_carries_the_whole_manifest_and_the_operation_kinds() {
     assert_eq!(names, sorted);
     assert!(kinds
         .iter()
-        .any(|kind| kind["name"] == "llm.oneshot" && kind["kind"] == "stream"));
+        .any(|kind| kind["name"] == "rooms.watch_for_user" && kind["kind"] == "stream"));
 }
 
 #[test]

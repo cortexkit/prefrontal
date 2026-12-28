@@ -170,8 +170,7 @@ impl LlmRunnerConsumer {
         body: Vec<u8>,
         options: CallOptions,
     ) -> impl std::future::Future<Output = Result<Vec<u8>, CallError>> + Send + '_ {
-        // Management dispatch can await an llm.oneshot inline. Build the
-        // runner's transport and resend future outside that shared stack frame.
+        // Keep the runner's transport and resend future off the caller's stack.
         crate::heap_future::heap_future(move || {
             self.managed_call_with_resend(target, identity, body, options)
         })
@@ -756,8 +755,8 @@ mod tests {
         let start = tokio::time::Instant::now();
         let mut call = Box::pin(runner.managed_call(
             runner.target.clone(),
-            BindIdentity::new("core", "oneshot"),
-            br#"{"method":"llm.oneshot","params":{}}"#.to_vec(),
+            BindIdentity::new("core", "session"),
+            br#"{"method":"session.status","params":{}}"#.to_vec(),
             CallOptions {
                 timeout: Duration::from_millis(1100),
                 ..CallOptions::default()

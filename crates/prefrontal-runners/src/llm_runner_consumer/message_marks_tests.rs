@@ -177,7 +177,7 @@ async fn session_send_model_projects_routed_worker_and_short_calls() {
             "oneshot",
             "first",
             payload.clone(),
-            crate::short_model_calls::ONESHOT,
+            crate::short_model_calls::ATHENA_CLASSIFY,
         )
         .await
         .unwrap();

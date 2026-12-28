@@ -499,7 +499,7 @@ async fn exhausted_review_group_names_the_last_no_output() {
     let repo = Repo::new();
     repo.write("a.rs", "// A.\n");
     repo.write("b.rs", "// B.\n");
-    let message = "provider opencode-go: llm.oneshot finished without assistant text";
+    let message = "provider opencode-go: the model call finished without assistant text";
     let backend = ScriptBackend::new(vec![
         vec![clear()],
         vec![failed()],

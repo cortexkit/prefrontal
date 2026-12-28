@@ -865,11 +865,6 @@ pub const EXCLUDED_ROWS: &[FamilyRow] = &[
                 "worker_send_request",
                 "OP_SESSION_SEND",
             ),
-            site(
-                "crates/prefrontal-base/src/task_lifecycle/runner_calls.rs",
-                "WorkService::llm_oneshot_on_consumer",
-                "send_short_without_tools",
-            ),
             // The status read before a revival prompt is labelled with the
             // caller that asked for it, for Broca's per-caller read counters; it
             // sends nothing.

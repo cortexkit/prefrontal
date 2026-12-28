@@ -15,9 +15,8 @@ pub(super) fn named_operation(method: &str) -> Option<&'static str> {
 }
 
 /// What the person is asked to allow, or `None` when the request needs no
-/// confirmation. A session command and a model request are read first, and one
-/// that can't run as sent is refused here: the person must see whose chat or
-/// which model it is about, and never a card for a request that does nothing.
+/// confirmation. A session command that can't run as sent is refused here, so
+/// the person sees whose chat it concerns and never a card for a request that does nothing.
 pub(super) fn card(
     route: Option<&RouteContext>,
     state: &CoreState,
@@ -38,15 +37,6 @@ pub(super) fn card(
                 "Agent Coordination: run the command {} in {}'s chat",
                 bounded_fact(&command),
                 bounded_fact(&fonso)
-            )))
-        }
-        OP_LLM_ONESHOT if from_terminal => {
-            let request = LlmOneshotParams::parse(params)
-                .map_err(|message| error_outcome("invalid_request", message))?;
-            Ok(Some(format!(
-                "Agent Coordination: send one request to the model {}/{}",
-                bounded_fact(&request.provider),
-                bounded_fact(&request.model)
             )))
         }
         _ => Ok(summary(route, &state.store, operation, params)),
@@ -430,7 +420,6 @@ mod tests {
         let command = |session: &str| json!({"session":session, "command":"compact now", "input":"", "invocation_id":"one"});
         let mut without_input = command("ses_caller");
         without_input.as_object_mut().unwrap().remove("input");
-        let model = json!({"provider":"example", "model":"fast\nmodel"});
         for (operation, params, code) in [
             ("session.user_command", json!({}), "invalid_request"),
             ("session.user_command", without_input, "invalid_request"),
@@ -439,8 +428,6 @@ mod tests {
                 command("ses_unknown"),
                 "user_commands_unsupported",
             ),
-            ("llm.oneshot", json!({}), "invalid_request"),
-            ("llm.oneshot", json!({"model":model}), "invalid_request"),
         ] {
             for route in [direct, mislabeled, desktop] {
                 let reply = call(&mut module, route, operation, params.clone()).await;
@@ -451,7 +438,7 @@ mod tests {
 
         for (operation, params) in [
             ("session.user_command", command("ses_caller")),
-            ("llm.oneshot", json!({"prompt":"Hello", "model":model})),
+            ("persona.flush", json!({})),
         ] {
             for route in [direct, mislabeled] {
                 let refused = call(&mut module, route, operation, params.clone()).await;
@@ -462,7 +449,6 @@ mod tests {
             }
         }
         let command_card = "Agent Coordination: run the command compact in Caller's chat";
-        let model_card = "Agent Coordination: send one request to the model example/fast_model";
         let expected = [
             (
                 direct,
@@ -481,8 +467,16 @@ mod tests {
             ),
             (direct, "session.user_command", command_card),
             (mislabeled, "session.user_command", command_card),
-            (direct, "llm.oneshot", model_card),
-            (mislabeled, "llm.oneshot", model_card),
+            (
+                direct,
+                "persona.flush",
+                "Agent Coordination: activate persona changes",
+            ),
+            (
+                mislabeled,
+                "persona.flush",
+                "Agent Coordination: activate persona changes",
+            ),
         ];
         let requests: Vec<_> = module
             .confirm_requests()
@@ -1262,7 +1256,6 @@ mod tests {
             OP_FLUSH.to_owned(),
             "dnd.set".into(),
             "dnd.clear".into(),
-            "llm.oneshot".into(),
             prefrontal_core_module::runner_head_refresh::OP_REFETCH_ALL.into(),
         ];
         let mut confirm = routine.clone();
