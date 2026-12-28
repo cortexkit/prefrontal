@@ -1472,6 +1472,42 @@ async fn ask_update_reports_the_changed_kind_in_a_six_question_open_form() {
     assert_eq!(after.revision, before.revision + 1);
     assert_eq!(after.round, before.round);
     assert_eq!(json!(after.rounds[0].questions), update["questions"]);
+
+    // Two of the six, one of them new: the others stay as they are, in their places.
+    let mut changed = update["questions"][2].clone();
+    changed["title"] = json!("Which channel?");
+    let added = json!({"id": "when", "kind": "text", "title": "When?", "recommended": "Now"});
+    let mut expected = update["questions"].clone();
+    expected[2] = changed.clone();
+    expected.as_array_mut().unwrap().remove(5);
+    let mut shorter = update.clone();
+    shorter["questions"] = expected.clone();
+    let (_, shorter) = call(&mut module, route, "ask", shorter).await;
+    assert_eq!(shorter["isError"], false, "{shorter}");
+    changed["title"] = json!("Which channel, then?");
+    expected[2] = changed.clone();
+    expected.as_array_mut().unwrap().push(added.clone());
+    let (_, kept) = call(
+        &mut module,
+        route,
+        "ask",
+        json!({"action": "update", "id": id, "keep_others": true, "questions": [added, changed]}),
+    )
+    .await;
+    assert_eq!(kept["isError"], false, "{kept}");
+    let form = f.state.store.get_ask_form(id).unwrap().unwrap();
+    assert_eq!(json!(form.rounds[0].questions), expected);
+    assert_eq!(form.title, "Updated release plan");
+
+    let (_, refused) = call(
+        &mut module,
+        route,
+        "ask",
+        json!({"action": "update", "id": id, "keep_others": true, "follow_up": true, "questions": [expected[0]]}),
+    )
+    .await;
+    assert_eq!(refused["errorCode"], "invalid_argument", "{refused}");
+    assert_eq!(f.state.store.get_ask_form(id).unwrap(), Some(form));
     module.shutdown().await;
 }
 

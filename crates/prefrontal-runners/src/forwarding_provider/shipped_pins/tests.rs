@@ -178,13 +178,14 @@ fn tool_catalog_admits_a_shipped_tp1_digest_but_keeps_unmapped_refusals() {
 #[test]
 fn existing_head_ask_pins_still_admit_reads_after_optional_selectors_are_added() {
     let head = crate::runner_head_tools::catalog_tool("ask").unwrap();
-    assert_eq!(head.version, Some(ToolVersion::new(1, 6, 0)));
+    assert_eq!(head.version, Some(ToolVersion::new(1, 7, 0)));
     for pin in [
         "tp1:ask:030bdd05068eadd2413204dcfc5498dd5ce6350a4bd6098cb2cda7a20bbbdd39:1",
         "tp2:ask:030bdd05068eadd2413204dcfc5498dd5ce6350a4bd6098cb2cda7a20bbbdd39:1",
         "tp2:ask:9de1cd9fe6983522685b17060de8ec70f227eafd3cbdb4237191f498f3a673fc:1",
         "tp2:ask:7a2244dbcff350adf2dabad9f354f7cba5b9e5633477317c448810a0dc4526cb:1",
         "tp2:ask:59f71404a7805c902437657336bf911f29c4be7efff0deff9e182bb45788a29d:1",
+        "tp2:ask:95fbf787b28a290b7244d6b17f37b5c30ba45b401a2f604f57c589417ab2b2eb:1",
     ] {
         forwarding::check_owned_call_pin(&json!(pin), &head).unwrap();
     }

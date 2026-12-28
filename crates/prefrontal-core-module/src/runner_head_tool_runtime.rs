@@ -662,6 +662,49 @@ fn caller_directory(route: &RouteContext) -> String {
         .unwrap_or_default()
 }
 
+/// `keep_others`: the questions sent change the open round one by one, by their id, and
+/// the round's other questions stay. Whose form it is, the update itself checks.
+fn keep_other_questions(
+    state: &CoreState,
+    id: &str,
+    args: &Value,
+    params: &mut Value,
+) -> Result<(), ErrorBody> {
+    if args["follow_up"] == true {
+        return Err(invalid_argument(
+            "keep_others changes the questions that are open. follow_up asks new ones, so leave keep_others out.",
+        ));
+    }
+    let Some(sent) = params["questions"].as_array().cloned() else {
+        return Ok(());
+    };
+    let form = state
+        .store
+        .get_ask_form(id)
+        .map_err(|error| ErrorBody::new("store_error", error.to_string()))?;
+    // A single question has no others: the update refuses the form fields itself.
+    let Some((form, round)) = form
+        .as_ref()
+        .and_then(|form| Some((form, form.rounds.last()?)))
+    else {
+        return Ok(());
+    };
+    let mut questions: Vec<Value> = round.questions.iter().map(|q| q.0.clone()).collect();
+    for question in sent {
+        match questions
+            .iter_mut()
+            .find(|kept| kept["id"].is_string() && kept["id"] == question["id"])
+        {
+            Some(kept) => *kept = question,
+            None => questions.push(question),
+        }
+    }
+    params["questions"] = json!(questions);
+    // Another change since this read would otherwise be undone.
+    params["expectedRevision"] = json!(form.revision);
+    Ok(())
+}
+
 fn invalid_form_message(errors: &Value) -> String {
     use std::fmt::Write as _;
 
@@ -1216,6 +1259,9 @@ async fn ask_inner(
                 params["follow_up"] = follow_up.clone();
             }
             ask_fields(args, &mut params, true);
+            if args["keep_others"] == true {
+                keep_other_questions(state, id, args, &mut params)?;
+            }
             // Omitted attachments keep the stored ones; a list, even one that
             // materializes to nothing, replaces them. Read the current titles
             // first, so the reply can name what a replacement removed.
