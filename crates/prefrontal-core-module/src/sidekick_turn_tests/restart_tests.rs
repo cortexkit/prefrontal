@@ -140,13 +140,6 @@ async fn reboot(probe: &Probe) -> Arc<Backend> {
 
 fn shutdown(probe: &Probe) -> super::super::super::sidekick_detach::SidekickInflightGuard {
     let manager = &probe.shared.manager;
-    rusqlite::Connection::open(&manager.core_ctx.sqlite_path)
-        .unwrap()
-        .execute_batch(
-            "INSERT INTO session_scope(scope_ref,kind,scope_epoch,harness,agent_id,bound_session,created_at,updated_at)
-             VALUES ('cccccccccccccccccccccccccccccccc','head',1,'opencode','poll-agent','opencode:poll-probe-caller',1,1)",
-        )
-        .unwrap();
     let guard = manager
         .sidekick_inflight_begin_call("sk_poll_probe", "poll-probe-caller", None, None)
         .unwrap();
@@ -316,6 +309,62 @@ async fn restart_case(finish_during_restart: bool, gone: bool) {
 #[tokio::test(start_paused = true)]
 async fn restart_reattaches_a_running_lane_without_a_second_run() {
     restart_case(false, false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn sidekick_review_reopens_on_its_journaled_route() {
+    let probe = probe(Replies {
+        answer_after_status: true,
+        ..Replies::default()
+    })
+    .await;
+    let backend = BrocaLanesBackend {
+        routing_root: None,
+        shared: probe.shared.clone(),
+    };
+    let _pin = crate::sidekick::task_role_pin::CallPinGuard::new(probe.shared.call_id.clone());
+    let kind = SessionKind {
+        slot: Slot {
+            task: 1,
+            lane: Lane::Review,
+            group: Some(1),
+        },
+        attempt: 1,
+    };
+    let root = probe.shared.caller_directory.clone();
+    let mut review = backend.open(kind, &route(), root.clone()).await.unwrap();
+    let scope = review.scope.as_ref().expect("a new review has a scope");
+    let store = &probe.shared.manager.store;
+    let row = store
+        .session_scope_for_ref(&scope.selector.scope_ref)
+        .unwrap()
+        .unwrap();
+    let parent = store
+        .session_scope_for_ref(&row.parent.unwrap().scope_ref)
+        .unwrap()
+        .unwrap();
+    assert_eq!(parent.agent_id.as_deref(), Some("poll-agent"));
+    assert_eq!(
+        store
+            .session_scope_workdir(&row.scope_ref)
+            .unwrap()
+            .as_deref(),
+        root.to_str()
+    );
+    assert!(review.plan.is_none());
+    assert!(review.tools.is_empty());
+
+    // Record a first send as an older Core would, without a scope or plan.
+    drop(review.scope.take());
+    let session = review.session_id.clone();
+    review.send("Review the change.".into()).await.unwrap();
+    drop(review);
+    let resumed = reboot(&probe).await;
+    let _pin = crate::sidekick::task_role_pin::CallPinGuard::new(resumed.0.shared.call_id.clone());
+    let review = resumed.0.open(kind, &route(), root).await.unwrap();
+    assert_eq!(review.session_id, session);
+    assert!(review.scope.is_none());
+    assert!(review.plan.is_none());
 }
 
 #[tokio::test(start_paused = true)]

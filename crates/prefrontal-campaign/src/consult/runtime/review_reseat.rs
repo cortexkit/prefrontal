@@ -487,6 +487,11 @@ impl CampaignService {
         let mut context = repository_session::context(refused);
         // Keep the session's prompt and tools, but not the credential.
         forget_send(&mut context);
+        context[repository_session::SESSION_SCOPE] = if repository_session::needs_scope(refused) {
+            json!("continued")
+        } else {
+            json!(false)
+        };
         if let Some(payload) = payload.as_object_mut() {
             payload.remove("auth");
         }

@@ -8,6 +8,7 @@ mod module_hooks;
 mod pictures;
 mod prepared_send;
 mod runner_outage;
+mod scoping;
 mod send_block;
 use prepared_send::prepared_consult_body;
 use runner_outage::store_attempt_outage_refusal;
@@ -987,16 +988,23 @@ impl CampaignService {
         true
     }
 
-    /// Repository readers run as children of the owning agent's primary session.
-    /// They wait for its live scope and the daemon's acknowledgement before
-    /// any send, including recovery.
+    /// Scoped seats wait for the owning agent's scope and the daemon's
+    /// acknowledgement before sending, including after recovery.
     pub async fn consult_attempt_scope_ready(
         &self,
         ports: &dyn CampaignPorts,
         root: &Path,
         attempt: &LlmAttemptRecord,
     ) -> Result<Option<subc_client_rs::ScopeSelector>, LlmRunnerConsumerError> {
-        if !consult_attempt_needs_repository_scope(attempt) {
+        if !repository_session::needs_scope(attempt) {
+            return Ok(None);
+        }
+        if !repository_session::scope_marked(&repository_session::context(attempt))
+            && !ports
+                .store()
+                .attempt_has_scope_owner(&attempt.attempt_id)
+                .map_err(|error| LlmRunnerConsumerError::Message(error.to_string()))?
+        {
             return Ok(None);
         }
         let row = ports
@@ -1062,16 +1070,11 @@ impl CampaignService {
             None
         };
         let pending = pending.map(|mut pending| {
-            if let Some(row) = ports
-                .store()
-                .session_scope_for_attempt_session(&attempt.session_id)
-                .ok()
-                .flatten()
+            if let Ok(Some(scope)) =
+                repository_session::stored_selector(ports.store(), &attempt.session_id)
             {
-                pending.scope = Some(prefrontal_base::llm_runner_consumer::RecordedScope {
-                    scope_ref: row.scope_ref,
-                    scope_epoch: row.scope_epoch,
-                });
+                pending.scope =
+                    Some(prefrontal_base::llm_runner_consumer::RecordedScope::capture(&scope));
             }
             pending
         });
@@ -1209,9 +1212,11 @@ impl CampaignService {
                     // During runner recovery run.status can be unavailable while
                     // session history already records the interrupted run. Require
                     // the delivered run's identity before trusting that history.
+                    let scope =
+                        repository_session::stored_selector(ports.store(), &attempt.session_id)?;
                     if let Ok(read) = prefrontal_base::bus::broca_run_events::read_as(
                         "consult_poll",
-                        consumer.read_snapshot(root, &attempt.session_id),
+                        consumer.read_snapshot_in(root, &attempt.session_id, scope.as_ref()),
                     )
                     .await
                     {
@@ -2368,6 +2373,9 @@ impl CampaignService {
                         Err(error) => {
                             // Only fail on the scope registration timeout if the runner could not have received a send.
                             if repository_session::setup_pending(attempt)
+                                && !repository_session::scope_marked(&repository_session::context(
+                                    attempt,
+                                ))
                                 && now
                                     >= review_reseat::first_send_at(attempt)
                                         .saturating_add(REPOSITORY_SCOPE_SETUP_WAIT_MS)
@@ -2607,8 +2615,44 @@ impl CampaignService {
                     }
                 };
                 let consumer = &opened;
+                match self
+                    .prepare_first_send_scope(
+                        ports.as_ref(),
+                        &root,
+                        consumer,
+                        &mut attempt_for_send,
+                    )
+                    .await
+                {
+                    Ok(scoping::Decision::Keep) => {}
+                    Ok(scoping::Decision::Refresh(ready)) => scope = ready,
+                    Ok(scoping::Decision::Retry) => return,
+                    Err(error) => {
+                        self.defer_blocked_prepared_send(
+                            ports.as_ref(),
+                            attempt,
+                            "send_scope_unavailable",
+                            error.to_string(),
+                            now,
+                        );
+                        return;
+                    }
+                }
                 let inline_send_payload = &send_payload_json;
-                let send_payload_json = match ports.repository_session_payload(&root, consumer, &attempt_for_send, &send_payload_json).await {
+                let planned = if scope.is_some() && repository_session::required(&attempt_for_send)
+                {
+                    ports
+                        .repository_session_payload(
+                            &root,
+                            consumer,
+                            &attempt_for_send,
+                            &send_payload_json,
+                        )
+                        .await
+                } else {
+                    Ok(send_payload_json.clone())
+                };
+                let send_payload_json = match planned {
                     Ok(payload) => payload,
                     Err(crate::consult::repository_session_error::RepositorySessionPayloadError::RunnerUnavailable(_)) => {
                         if self.defer_unsent_runner_outage(ports.as_ref(), attempt, now) { return; }
@@ -3166,10 +3210,6 @@ pub fn consult_attempt_is_gather_like(
         || crate::spec::is_spec_evidence_regather(kind, phase, subject_key)
 }
 
-pub fn consult_attempt_needs_repository_scope(attempt: &LlmAttemptRecord) -> bool {
-    repository_session::required(attempt)
-}
-
 pub(super) fn repaired_prepared_consult_body(
     attempt: &LlmAttemptRecord,
     kind: ConsultKind,
@@ -3465,9 +3505,10 @@ pub async fn cancel_consult_attempt_run(
     }
     // Keep the run checkpoint for the grace probe: cancellation must not erase
     // the identity of a run that could have completed just before it stopped.
+    let scope = stop.scope(attempt)?;
     let outcome = tokio::time::timeout(
         Duration::from_secs(10),
-        consumer.cancel(root, &attempt.session_id, &run_id),
+        consumer.cancel_in(root, &attempt.session_id, &run_id, scope.as_ref()),
     )
     .await
     .map_err(|_| unresolved())??;

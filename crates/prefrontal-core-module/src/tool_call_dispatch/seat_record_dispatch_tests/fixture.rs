@@ -233,6 +233,55 @@ impl Seats {
             .unwrap()
     }
 
+    pub(super) async fn plan_scope(
+        &self,
+        attempt: &LlmAttemptRecord,
+    ) -> subc_protocol::scope::ScopeStamp {
+        let manager = &self.state.manager;
+        let store = &self.state.store;
+        store
+            .register_inbox_test_head("seat-owner", "opencode", "seat-owner-session")
+            .unwrap();
+        rusqlite::Connection::open(&manager.core_ctx.sqlite_path).unwrap().execute(
+            "INSERT INTO work_owner(kind,id,agent_id,created_at) VALUES('consult',?1,'seat-owner',?2)",
+            rusqlite::params![attempt.consult_id, now()],
+        ).unwrap();
+        store
+            .mark_attempt_for_session_scope(&attempt.attempt_id, true)
+            .unwrap()
+            .unwrap();
+        let row = store
+            .register_attempt_session_scope_at(
+                &attempt.attempt_id,
+                self.root.to_str().unwrap(),
+                now(),
+            )
+            .unwrap()
+            .unwrap();
+        let broca = prefrontal_core_module::test_runtime::consults::repository_scope_broca(false);
+        let attempt = self.reload(attempt);
+        manager
+            .repository_session_payload(
+                &self.root,
+                &broca.consumer(),
+                &attempt,
+                &attempt.send_payload_json,
+            )
+            .await
+            .unwrap();
+        let record = prefrontal_base::scope_owner::scope_record(&row, prefrontal_core::MODULE_ID);
+        let mut stamp = prefrontal_core_module::outbound_scope::test_stamp(None);
+        stamp.kind = record.kind;
+        stamp.owner = subc_protocol::Principal::Reserved {
+            module_id: prefrontal_core::MODULE_ID.into(),
+        };
+        stamp.attributes = record.attributes;
+        stamp.scope_ref = row.scope_ref;
+        stamp.scope_epoch = row.scope_epoch;
+        stamp.workdir = Some(self.root.to_string_lossy().into_owned());
+        stamp
+    }
+
     pub(super) fn payload_bytes(&self, attempt: &LlmAttemptRecord) -> String {
         self.state
             .store

@@ -40,10 +40,23 @@ impl LlmRunnerConsumer {
         submission_id: &str,
         send_id: Option<&str>,
     ) -> Result<LlmRunnerRetractOutcome, LlmRunnerConsumerError> {
+        self.retract_in(project_root, session, submission_id, send_id, None)
+            .await
+    }
+
+    pub async fn retract_in(
+        &self,
+        project_root: &Path,
+        session: &str,
+        submission_id: &str,
+        send_id: Option<&str>,
+        scope: Option<&subc_client_rs::ScopeSelector>,
+    ) -> Result<LlmRunnerRetractOutcome, LlmRunnerConsumerError> {
         let response = self
-            .call_typed::<Value>(
+            .call_typed_in::<Value>(
                 project_root,
                 session,
+                scope,
                 OP_SESSION_RETRACT,
                 json!({ "submission_id": submission_id }),
             )
@@ -84,9 +97,31 @@ impl LlmRunnerConsumer {
         session: &str,
         params: Value,
     ) -> Result<LlmRunnerCancelOutcome, LlmRunnerConsumerError> {
+        self.cancel_with_params_in(project_root, session, params, None)
+            .await
+    }
+
+    pub async fn cancel_in(
+        &self,
+        root: &Path,
+        session: &str,
+        run_id: &str,
+        scope: Option<&subc_client_rs::ScopeSelector>,
+    ) -> Result<LlmRunnerCancelOutcome, LlmRunnerConsumerError> {
+        self.cancel_with_params_in(root, session, json!({"run_id": run_id}), scope)
+            .await
+    }
+
+    async fn cancel_with_params_in(
+        &self,
+        project_root: &Path,
+        session: &str,
+        params: Value,
+        scope: Option<&subc_client_rs::ScopeSelector>,
+    ) -> Result<LlmRunnerCancelOutcome, LlmRunnerConsumerError> {
         let run_id = params["run_id"].as_str().unwrap_or_default();
         let reply = self
-            .call_typed::<Value>(project_root, session, OP_RUN_CANCEL, params.clone())
+            .call_typed_in::<Value>(project_root, session, scope, OP_RUN_CANCEL, params.clone())
             .await;
         if let Err(LlmRunnerConsumerError::Module { code, detail, .. }) = &reply {
             log_scope_owner_mismatch(OP_RUN_CANCEL, code, detail.as_ref());
@@ -98,7 +133,7 @@ impl LlmRunnerConsumer {
                     Ok(LlmRunnerCancelOutcome::Stopped)
                 }
                 CancelReply::NotActive => {
-                    self.confirm_cancel_target_ended(project_root, session, run_id)
+                    self.confirm_cancel_target_ended_in(project_root, session, run_id, scope)
                         .await
                 }
             },
@@ -117,9 +152,20 @@ impl LlmRunnerConsumer {
         session: &str,
         run_id: &str,
     ) -> Result<LlmRunnerCancelOutcome, LlmRunnerConsumerError> {
+        self.confirm_cancel_target_ended_in(project_root, session, run_id, None)
+            .await
+    }
+
+    async fn confirm_cancel_target_ended_in(
+        &self,
+        project_root: &Path,
+        session: &str,
+        run_id: &str,
+        scope: Option<&subc_client_rs::ScopeSelector>,
+    ) -> Result<LlmRunnerCancelOutcome, LlmRunnerConsumerError> {
         let status = match crate::bus::broca_run_events::read_as(
             "cancel_confirm",
-            self.status_snapshot(project_root, session, Some(run_id)),
+            self.status_snapshot_in(project_root, session, Some(run_id), scope),
         )
         .await
         {

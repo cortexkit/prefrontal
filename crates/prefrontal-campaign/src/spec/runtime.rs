@@ -61,7 +61,6 @@ use crate::consult::runtime::caller_context_prompt;
 use crate::consult::runtime::classify_drive_failure_for_kind;
 use crate::consult::runtime::consult_active_turn_marker;
 use crate::consult::runtime::consult_attempt_id;
-use crate::consult::runtime::consult_attempt_needs_repository_scope;
 use crate::consult::runtime::consult_output_directory;
 use crate::consult::runtime::consult_request_prose;
 use crate::consult::runtime::consult_synthesizer_pin;

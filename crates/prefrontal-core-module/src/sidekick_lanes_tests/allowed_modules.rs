@@ -125,7 +125,7 @@ async fn without_a_yes_a_sidekick_lane_is_opened_as_without_the_module() {
                 .open()
                 .await
                 .unwrap_or_else(|error| panic!("{}", message(&error)));
-            assert_eq!(session.scope.is_some(), kind != Lane::Review);
+            assert!(session.scope.is_some());
             plans.push(session.plan.as_ref().map(|plan| plan.value.to_string()));
         }
         assert_eq!(plans[0], plans[1], "{kind:?}");
@@ -156,7 +156,7 @@ async fn a_sidekick_does_not_start_without_an_allowed_module_that_chats_wait_for
             .open()
             .await
             .unwrap_or_else(|error| panic!("{}", message(&error)));
-        assert_eq!(session.scope.is_some(), kind != Lane::Review);
+        assert!(session.scope.is_some());
     }
 }
 

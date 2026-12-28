@@ -1,4 +1,5 @@
 use prefrontal_core::consult::types::{ConsultKind, ConsultPhase, LlmAttemptRecord};
+use prefrontal_core::consult::ConsultStore;
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::{json, Value};
 
@@ -13,6 +14,9 @@ pub const PICTURE_SEAT_ORIGIN: &str = "pictureSeatOrigin";
 /// The attempt has a plan, and goes nowhere without it, because the service
 /// listed a module that the person allowed in their chats when it was first sent.
 pub const MODULE_HOOKS: &str = "moduleHooks";
+pub const CORE_TOOLS: &str = "coreTools";
+pub const SESSION_SCOPE: &str = "sessionScope";
+const PLAN_ORIGIN: &str = "planOrigin";
 
 pub const READS: &[&str] = &[
     "read",
@@ -29,9 +33,42 @@ pub fn required(attempt: &LlmAttemptRecord) -> bool {
     let context = context(attempt);
     context.get(KEY).is_some()
         && (context[KEY][MODULE_HOOKS] == true
+            || scope_marked(&context)
             || !(context[KEY][PICTURE_SEAT] == true
                 && context["pictureDelivery"]["abandoned"] == true
                 && context["pictureDelivery"]["opened"] == false))
+}
+
+pub fn scope_marked(context: &Value) -> bool {
+    context[SESSION_SCOPE] == true || context[SESSION_SCOPE] == "continued"
+}
+
+pub fn needs_scope(attempt: &LlmAttemptRecord) -> bool {
+    scope_marked(&context(attempt)) || required(attempt)
+}
+
+pub fn plan_origin(context: &Value) -> Option<&str> {
+    context[KEY][PLAN_ORIGIN]
+        .as_str()
+        .or_else(|| context[KEY][PICTURE_SEAT_ORIGIN].as_str())
+}
+
+/// A continued turn must use the route and tool surface of its open session.
+pub fn inherit_session(context: &mut Value, prior: &LlmAttemptRecord) {
+    let previous = self::context(prior);
+    if !needs_scope(prior) {
+        context[SESSION_SCOPE] = json!(false);
+        return;
+    }
+    context[SESSION_SCOPE] = json!("continued");
+    if required(prior) {
+        context[KEY] = previous[KEY].clone();
+        let origin = plan_origin(&previous).unwrap_or(&prior.attempt_id);
+        context[KEY][PLAN_ORIGIN] = json!(origin);
+        if previous[KEY][PICTURE_SEAT] == true {
+            context[KEY][PICTURE_SEAT_ORIGIN] = json!(origin);
+        }
+    }
 }
 
 pub fn setup_pending(attempt: &LlmAttemptRecord) -> bool {
@@ -50,6 +87,12 @@ pub fn stored_selector(
     store: &AlfonsoCoreStore,
     session: &str,
 ) -> Result<Option<subc_client_rs::ScopeSelector>, LlmRunnerConsumerError> {
+    let attempt = store
+        .get_llm_attempt_by_session(session)
+        .map_err(|error| LlmRunnerConsumerError::Message(error.to_string()))?;
+    let Some(attempt) = attempt.filter(needs_scope) else {
+        return Ok(None);
+    };
     let row = store
         .session_scope_for_attempt_session(session)
         .map_err(|error| LlmRunnerConsumerError::Message(error.to_string()))?;
@@ -59,7 +102,7 @@ pub fn stored_selector(
             row.scope_epoch,
             &prefrontal_base::scope_owner::scope_record(&row, prefrontal_core::MODULE_ID)
                 .attributes,
-            prefrontal_base::llm_runner_consumer::MODULE_ID,
+            &crate::campaign::CampaignService::consult_worker_placement(&attempt).module,
         )
         .map_err(|error| LlmRunnerConsumerError::Message(error.message()))
     })
@@ -69,7 +112,9 @@ pub fn stored_selector(
 /// Whether the attempt's tools are all core's own, so that its plan names no
 /// repository provider.
 pub fn has_only_core_tools(context: &Value) -> bool {
-    context[KEY][PICTURE_SEAT] == true || context[KEY][MODULE_HOOKS] == true
+    context[KEY][PICTURE_SEAT] == true
+        || context[KEY][MODULE_HOOKS] == true
+        || context[KEY][CORE_TOOLS] == true
 }
 
 /// Let an attempt that opens a session of its own, or moves to another runner,
@@ -82,6 +127,18 @@ pub fn forget_module_hooks(context: &mut Value) {
         context[KEY] = json!({"version":1, (PICTURE_SEAT):true});
     } else if let Some(context) = context.as_object_mut() {
         context.remove(KEY);
+    }
+}
+
+pub fn forget_session_scope(context: &mut Value) {
+    let core_only = context[KEY][CORE_TOOLS] == true;
+    if let Some(context) = context.as_object_mut() {
+        context.remove(SESSION_SCOPE);
+        if core_only {
+            context.remove(KEY);
+        } else if let Some(repository) = context.get_mut(KEY).and_then(Value::as_object_mut) {
+            repository.remove(PLAN_ORIGIN);
+        }
     }
 }
 
@@ -107,9 +164,11 @@ pub fn mark_new(
 ) -> Result<Option<String>, ManagerOpError> {
     let raw = raw.map(|raw| match serde_json::from_str::<Value>(&raw) {
         Ok(mut context) => {
+            let session_route = context.get(SESSION_SCOPE).is_some();
             let hooks = context[KEY][MODULE_HOOKS] == true;
             forget_module_hooks(&mut context);
-            if forget_pictures(&mut context) || hooks {
+            forget_session_scope(&mut context);
+            if forget_pictures(&mut context) || hooks || session_route {
                 context.to_string()
             } else {
                 raw

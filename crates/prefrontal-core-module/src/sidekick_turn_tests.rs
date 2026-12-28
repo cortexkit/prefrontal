@@ -533,12 +533,6 @@ async fn spend_pause_probe(run_status: Value, run_status_prefix: Vec<Value>) -> 
     .await;
     let store = &probe.shared.manager.store;
     store
-        .register_inbox_test_head("poll-agent", "opencode", "poll-probe-caller")
-        .unwrap();
-    store
-        .register_head_session_scope("poll-agent", now_ms())
-        .unwrap();
-    store
         .open_sidekick_item("sk_poll_probe", "poll-probe-caller", None, now_ms())
         .unwrap()
         .unwrap();
@@ -1459,6 +1453,7 @@ async fn probe_with_decision(
     let saw_run_status = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let run_events = manager.core_ctx.broca_run_events.clone();
     let event_root = root.clone();
+    let event_store = manager.store.clone();
     let handler: BrocaHandler = Arc::new(move |session, request| {
         let mut replies = replies.clone();
         let seen = seen.clone();
@@ -1469,6 +1464,7 @@ async fn probe_with_decision(
         let saw_run_status = saw_run_status.clone();
         let run_events = run_events.clone();
         let event_root = event_root.clone();
+        let event_store = event_store.clone();
         Box::pin(async move {
             let method = request["method"].as_str().unwrap();
             seen.lock().unwrap().push(method.into());
@@ -1504,8 +1500,17 @@ async fn probe_with_decision(
                     }
                 }
             }
+            let workdir = event_store
+                .list_live_session_scopes()
+                .unwrap()
+                .into_iter()
+                .find(|row| {
+                    row.bound_session.as_deref()
+                        == Some(crate::llm_runner_consumer::unwrap_broca_session(&session))
+                })
+                .and_then(|row| event_store.session_scope_workdir(&row.scope_ref).unwrap());
             let expected = crate::llm_runner_consumer::deterministic_run_id_for_send(
-                None, // The probe opens an unscoped review lane.
+                workdir.as_deref().map(Path::new),
                 &session,
                 &if replies.restart.is_some() {
                     format!(
@@ -1671,15 +1676,15 @@ async fn probe_with_decision(
     let thalamus_drain = thalamus_wait_on_send.map(|wait_on_send| {
         drain::DrainTransport::new(transport.clone(), wait_on_send, !wait_on_send)
     });
+    manager
+        .store
+        .register_inbox_test_head("poll-agent", "opencode", "poll-probe-caller")
+        .unwrap();
+    manager
+        .store
+        .register_head_session_scope("poll-agent", now_ms())
+        .unwrap();
     let consumer = if let Some(runner) = &thalamus_drain {
-        manager
-            .store
-            .register_inbox_test_head("poll-probe-head", "opencode", "poll-probe-caller")
-            .unwrap();
-        manager
-            .store
-            .register_head_session_scope("poll-probe-head", now_ms())
-            .unwrap();
         runner.consumer(manager.store.clone())
     } else {
         transport.consumer()
@@ -3488,13 +3493,6 @@ fn recorded_host_frames_sidekick_counts_each_person_message_once() {
 /// for one abandoned turn whose run is still active.
 async fn abandoned_scoped_turn(probe: &Probe, session: &str) -> AbandonedSendGuard {
     let shared = &probe.shared;
-    rusqlite::Connection::open(&shared.manager.core_ctx.sqlite_path)
-        .unwrap()
-        .execute_batch(
-            "INSERT OR IGNORE INTO session_scope(scope_ref,kind,scope_epoch,harness,agent_id,bound_session,created_at,updated_at)
-             VALUES ('cccccccccccccccccccccccccccccccc','head',1,'opencode','agent_cancel_order','opencode:poll-probe-caller',1,1)",
-        )
-        .unwrap();
     let root = shared.caller_directory.clone();
     let tools = [json!({"name":"read","module":"aft"})];
     let scope = session_scope::register(

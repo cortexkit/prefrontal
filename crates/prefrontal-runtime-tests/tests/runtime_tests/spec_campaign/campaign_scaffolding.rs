@@ -33780,6 +33780,9 @@ Read the following references.
         use crate::runtime_tests::worker_outage_tests::DrainingRunner;
 
         let rt = runtime();
+        rt.store
+            .register_inbox_test_head("consult-owner", "opencode", "parent")
+            .unwrap();
         let id = "ct_seat_drain";
         let now = now_ms();
         let attempt_id = seed_two_seat_fanout_round_for_kind(

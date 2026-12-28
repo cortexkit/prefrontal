@@ -20,6 +20,7 @@ fn decision(attempt: &LlmAttemptRecord) -> Decision {
     let marker = &context[repository_session::KEY];
     if attempt.sent_at.is_some()
         || !context["brocaSend"]["sendId"].is_null()
+        || context[repository_session::SESSION_SCOPE] == false
         || marker[repository_session::MODULE_HOOKS] == true
     {
         return Decision::Made;

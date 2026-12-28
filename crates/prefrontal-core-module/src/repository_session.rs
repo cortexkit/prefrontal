@@ -112,10 +112,7 @@ impl ManagerRuntime {
             let body = self
                 .store
                 .get_llm_attempt_payload(
-                    context(&attempt)[KEY]
-                        [prefrontal_campaign::consult::repository_session::PICTURE_SEAT_ORIGIN]
-                        .as_str()
-                        .unwrap_or(&attempt.attempt_id),
+                    plan_origin(&context(&attempt)).unwrap_or(&attempt.attempt_id),
                 )
                 .map_err(|error| error.to_string())?
                 .ok_or("repository_session_attempt_body_missing")?;
@@ -144,10 +141,7 @@ impl ManagerRuntime {
         if !required(attempt) {
             return Ok(frozen.into());
         }
-        if context(attempt)[KEY]
-            [prefrontal_campaign::consult::repository_session::PICTURE_SEAT_ORIGIN]
-            .is_string()
-        {
+        if plan_origin(&context(attempt)).is_some() {
             return Ok(frozen.into());
         }
         consumer
@@ -577,5 +571,5 @@ async fn aft_catalog_tp2_reader_lane_keeps_all_eight_repository_tools() {
 }
 
 use prefrontal_campaign::consult::repository_session::{
-    context, has_only_core_tools, required, KEY, READS,
+    context, has_only_core_tools, plan_origin, required, KEY, READS,
 };

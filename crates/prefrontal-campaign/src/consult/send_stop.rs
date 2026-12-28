@@ -8,10 +8,7 @@ use prefrontal_core::consult::LlmAttemptRecord;
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::Value;
 
-use super::{
-    repository_session,
-    runtime::{consult_active_turn_marker, consult_attempt_needs_repository_scope},
-};
+use super::{repository_session, runtime::consult_active_turn_marker};
 
 pub(super) struct ConsultSendStop<'a> {
     pub(super) consumer: &'a LlmRunnerConsumer,
@@ -102,12 +99,7 @@ impl ConsultSendStop<'_> {
                 }
             }
         }
-        let scope = repository_session::stored_selector(self.store, &current.session_id)?
-            .as_ref()
-            .map(RecordedScope::capture);
-        if consult_attempt_needs_repository_scope(&current) && scope.is_none() {
-            return Err(unresolved());
-        }
+        let scope = self.scope(&current)?.as_ref().map(RecordedScope::capture);
         let observed = prefrontal_base::bus::broca_run_events::read_as(
             self.read_as,
             self.consumer.read_settled_send_stop_target(
@@ -123,6 +115,23 @@ impl ConsultSendStop<'_> {
         Ok(target)
     }
 
+    pub(super) fn scope(
+        &self,
+        attempt: &LlmAttemptRecord,
+    ) -> Result<Option<subc_client_rs::ScopeSelector>, LlmRunnerConsumerError> {
+        let scope = repository_session::stored_selector(self.store, &attempt.session_id)?;
+        if repository_session::needs_scope(attempt)
+            && scope.is_none()
+            && self
+                .store
+                .attempt_has_scope_owner(&attempt.attempt_id)
+                .map_err(|error| LlmRunnerConsumerError::Message(error.to_string()))?
+        {
+            return Err(unresolved());
+        }
+        Ok(scope)
+    }
+
     pub(super) async fn stop_queue(&self) -> Result<SendStopTarget, LlmRunnerConsumerError> {
         let target = self.observe(false).await?;
         let SendStopTarget::Pending(submission) = target else {
@@ -135,13 +144,15 @@ impl ConsultSendStop<'_> {
         if self.current()?.is_none() {
             return Err(unresolved());
         }
+        let scope = self.scope(self.attempt)?;
         let retract = tokio::time::timeout(
             Duration::from_secs(10),
-            self.consumer.retract(
+            self.consumer.retract_in(
                 self.root,
                 &self.attempt.session_id,
                 &submission,
                 Some(&send_id),
+                scope.as_ref(),
             ),
         )
         .await

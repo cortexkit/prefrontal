@@ -2812,22 +2812,29 @@ impl LlmRunnerConsumer {
         let lane = params
             .as_object_mut()
             .and_then(|object| object.remove(crate::short_model_calls::FROZEN_LANE_KEY));
-        let params = self
-            .prepare_raw_send_in(project_root, session, Some(scope), params)
+        let (admission, newly_journaled) = self
+            .prepare_admission_send_with_journal(project_root, session, Some(scope), params)
             .await
             .map_err(|error| msg(format!("{OP_SESSION_SEND}: {error}")))?;
+        let params = Arc::unwrap_or_clone(admission.recorded.request);
+        let send = |params| {
+            self.call_typed_in_after_journal(
+                project_root,
+                session,
+                Some(scope),
+                OP_SESSION_SEND,
+                params,
+                newly_journaled,
+            )
+        };
         if let Some(policy) = lane
             .as_ref()
             .and_then(Value::as_str)
             .and_then(crate::short_model_calls::for_lane)
         {
-            send_short_with(params, policy, |params| {
-                self.call_typed_in(project_root, session, Some(scope), OP_SESSION_SEND, params)
-            })
-            .await
+            send_short_with(params, policy, send).await
         } else {
-            self.call_typed_in(project_root, session, Some(scope), OP_SESSION_SEND, params)
-                .await
+            send(params).await
         }
     }
 
@@ -3093,6 +3100,7 @@ impl LlmRunnerConsumer {
                             OP_SESSION_SEND,
                             params,
                             true,
+                            false,
                         )
                     },
                 )
@@ -3642,8 +3650,20 @@ impl LlmRunnerConsumer {
         root: &Path,
         session: &str,
         scope: Option<&subc_client_rs::ScopeSelector>,
-        mut params: Value,
+        params: Value,
     ) -> Result<AdmissionSend, CallError> {
+        self.prepare_admission_send_with_journal(root, session, scope, params)
+            .await
+            .map(|(admission, _)| admission)
+    }
+
+    async fn prepare_admission_send_with_journal(
+        &self,
+        root: &Path,
+        session: &str,
+        scope: Option<&subc_client_rs::ScopeSelector>,
+        mut params: Value,
+    ) -> Result<(AdmissionSend, bool), CallError> {
         // A saved retry or a raw send may still carry routing's selected model
         // and credential pin together. Project them just as a new send does.
         if params.get("model").is_some() {
@@ -3742,16 +3762,18 @@ impl LlmRunnerConsumer {
                 scope: scope.map(RecordedScope::capture),
             },
         };
-        if let Some(store) = &self.worker_store {
+        let newly_journaled = if let Some(store) = &self.worker_store {
             store
                 .record_attempt_pending_broca_request(
                     session,
                     &admission.recorded.send_id,
                     &serde_json::to_string(&admission).expect("admission send serializes"),
                 )
-                .map_err(|error| CallError::NotSent(Box::new(msg(error.to_string()))))?;
-        }
-        Ok(admission)
+                .map_err(|error| CallError::NotSent(Box::new(msg(error.to_string()))))?
+        } else {
+            false
+        };
+        Ok((admission, newly_journaled))
     }
 
     fn note_opened_send(&self, root: &Path, session: &str, response: &LlmRunnerSendResponse) {
@@ -4409,138 +4431,6 @@ impl LlmRunnerConsumer {
                 .map(|description| advertised(&description))
         })
         .await
-    }
-
-    /// [`Self::call_typed`] on a route opened under `scope` when there is
-    /// one, through the scoped [`Self::send_call`] path.
-    async fn call_typed_in<T: serde::de::DeserializeOwned>(
-        &self,
-        project_root: &Path,
-        session: &str,
-        scope: Option<&subc_client_rs::ScopeSelector>,
-        method: &str,
-        mut params: Value,
-    ) -> Result<T, LlmRunnerConsumerError> {
-        let Some(scope) = scope else {
-            return self.call_typed(project_root, session, method, params).await;
-        };
-        let input = params.clone();
-        let send_id = params
-            .get("send_id")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        if method == OP_SESSION_SEND {
-            let durable = self
-                .worker_store
-                .as_ref()
-                .map(|store| store.pending_attempt_broca_request(session, &send_id))
-                .transpose()
-                .map_err(|error| msg(error.to_string()))?
-                .flatten()
-                .and_then(|raw| serde_json::from_str::<RecordedSend>(&raw).ok());
-            let cached = self
-                .raw_send_requests
-                .lock()
-                .await
-                .get(&(project_root.to_owned(), session.to_owned()))
-                .and_then(|sends| sends.get(&send_id))
-                .filter(|recorded| recorded.input == input)
-                .cloned();
-            if let Some(recorded) = durable {
-                params = Arc::unwrap_or_clone(recorded.request);
-            } else if let Some(recorded) = cached {
-                params = recorded.wire;
-            } else {
-                let description = self.role_description(self.connection_epoch()).await;
-                service_tier::project(&mut params, description.as_deref());
-                account_routing::project(&mut params, description.as_deref());
-                self.raw_send_requests
-                    .lock()
-                    .await
-                    .entry((project_root.to_owned(), session.to_owned()))
-                    .or_default()
-                    .insert(
-                        send_id.clone(),
-                        RawSendRequest {
-                            input: input.clone(),
-                            wire: params.clone(),
-                        },
-                    );
-                if let Some(store) = &self.worker_store {
-                    let recorded = RecordedSend {
-                        send_id: send_id.clone(),
-                        request: params.clone().into(),
-                        project_root: Some(project_root.to_owned()),
-                        scope: Some(RecordedScope::capture(scope)),
-                    };
-                    store
-                        .record_attempt_pending_broca_request(
-                            session,
-                            &send_id,
-                            &serde_json::to_string(&recorded).expect("recorded send serializes"),
-                        )
-                        .map_err(|error| msg(error.to_string()))?;
-                }
-            }
-        }
-        let (sent, result) = service_tier::send_with_fallback(params, |params| {
-            // Keep the scoped retry's large future off nested readers' stacks.
-            crate::heap_future::heap_future(|| {
-                self.send_call_inner(project_root, session, Some(scope), method, params, true)
-            })
-        })
-        .await;
-        if method == OP_SESSION_SEND && sent != input {
-            self.raw_send_requests
-                .lock()
-                .await
-                .entry((project_root.to_owned(), session.to_owned()))
-                .or_default()
-                .insert(
-                    send_id.clone(),
-                    RawSendRequest {
-                        input,
-                        wire: sent.clone(),
-                    },
-                );
-            if let Some(store) = self.worker_store.as_ref() {
-                let recorded = RecordedSend {
-                    send_id: send_id.clone(),
-                    request: sent.into(),
-                    project_root: Some(project_root.to_owned()),
-                    scope: Some(RecordedScope::capture(scope)),
-                };
-                store
-                    .record_attempt_pending_broca_request(
-                        session,
-                        &recorded.send_id,
-                        &serde_json::to_string(&recorded).expect("recorded send serializes"),
-                    )
-                    .map_err(|error| msg(error.to_string()))?;
-            }
-        }
-        if method == OP_SESSION_SEND {
-            // A known receipt or refusal needs no replay of the cached wire request.
-            // Keep it for ambiguous outcomes, when an older runner may need a resend.
-            let resolved = match &result {
-                Ok(bytes) => self
-                    .decode_live_reply::<LlmRunnerSendResponse>(method, bytes)
-                    .await
-                    .is_ok_and(|response| {
-                        !matches!(response, LlmRunnerSendResponse::Pending { .. })
-                    }),
-                Err(
-                    CallError::Module(_) | CallError::NotSent(_) | CallError::StaleRouteHandle(_),
-                ) => true,
-                Err(_) => false,
-            };
-            if resolved {
-                self.forget_raw_send(project_root, session, &send_id).await;
-            }
-        }
-        let bytes = result.map_err(|error| mapped_read_call_error(method, error))?;
-        self.decode_live_reply(method, &bytes).await
     }
 
     pub async fn call_typed<T: serde::de::DeserializeOwned>(
@@ -10377,6 +10267,7 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                         OP_SESSION_SEND,
                         request.clone(),
                         owner_waits_for_outage,
+                        false,
                     )
                 })
                 .await;
@@ -10396,6 +10287,7 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                             OP_SESSION_SEND,
                             request,
                             owner_waits_for_outage,
+                            false,
                         )
                     })
                     .await;

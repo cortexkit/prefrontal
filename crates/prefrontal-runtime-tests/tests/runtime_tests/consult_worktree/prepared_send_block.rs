@@ -171,6 +171,26 @@ async fn prepared_send_proceeds_when_owner_scope_returns() {
 }
 
 #[tokio::test]
+async fn consult_scope_without_tools_waits_for_the_owning_head() {
+    let (rt, attempt, broca) =
+        super::seat_module_hooks::seat(ConsultKind::Verdict, ConsultPhase::Classify, "");
+    set_owner_online(&rt, false);
+    let waiting = drive(&rt, &attempt).await;
+    assert_eq!(waiting.state, LlmAttemptState::Prepared);
+    assert!(super::seat_module_hooks::sends(&broca).is_empty());
+    assert!(prefrontal_campaign::consult::repository_session::needs_scope(&waiting));
+    set_owner_online(&rt, true);
+    let sent = drive(&rt, &waiting).await;
+    assert_eq!(sent.state, LlmAttemptState::Sent, "{:?}", sent.error_json);
+    let calls = broca.scoped_calls.lock().unwrap();
+    let (_, request, _) = calls
+        .iter()
+        .find(|(_, request, _)| request["method"] == "session.send")
+        .unwrap();
+    assert!(request["params"].get("plan").is_none());
+}
+
+#[tokio::test]
 async fn prepared_send_uses_receipt_written_while_registering_scope_without_reading_body() {
     let (rt, attempt, _) = repository_scope_fixture(ConsultKind::Verdict, ConsultPhase::Gather, "");
     rusqlite::Connection::open(&rt.core_ctx.sqlite_path)

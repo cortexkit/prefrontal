@@ -1282,9 +1282,8 @@ impl BrocaLanesBackend {
                 .await?
             }
             (None, Lane::Review) => {
-                let scoped = placement.module != crate::llm_runner_consumer::MODULE_ID
-                    || allowed.is_some()
-                    || resumed.scoped;
+                // The journal fixes the route once the first send is recorded.
+                let scoped = journal.turns.is_empty() || resumed.scoped;
                 let scope = if scoped {
                     Some(
                         self.session_scope(&session_id, kind, &root, &[], &placement)
