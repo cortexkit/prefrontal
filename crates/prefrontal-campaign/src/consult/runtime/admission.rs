@@ -283,9 +283,12 @@ impl CampaignService {
             if let Some(waits_for) = holding.get("waitsFor") {
                 row["waitsFor"] = waits_for.clone();
             } else if candidate.review_model_wait {
-                row["waitsFor"] = json!(format!(
-                    "Spec campaign {} is waiting for a free model.",
-                    candidate.id
+                let stored = store
+                    .consult_routing_wait(&candidate.id)
+                    .map_err(ManagerOpError::store)?;
+                row["waitsFor"] = json!(super::drive::model_wait::review_model_wait_line(
+                    &candidate.id,
+                    stored.as_deref()
                 ));
             }
             rows.push(row);

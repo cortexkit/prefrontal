@@ -8,7 +8,7 @@ use prefrontal_core_store::MergeDriveWork;
 mod partial;
 pub(super) use partial::partial_attempts;
 #[path = "model_wait.rs"]
-mod model_wait;
+pub(super) mod model_wait;
 
 const FRESH_SELECTION_WAIT: &str = "fresh_selection_wait";
 

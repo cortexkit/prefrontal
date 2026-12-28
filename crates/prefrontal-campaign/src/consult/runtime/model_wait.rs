@@ -26,6 +26,45 @@ fn wait_reason(wait: &RoutingWait, hold: &ReviewModelHold) -> String {
     }
 }
 
+fn utc_time(at_ms: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(at_ms)
+        .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+        .unwrap_or_else(|| at_ms.to_string())
+}
+
+/// What `work list` says about a campaign whose review waits for a model. The
+/// next try is always in the future while the campaign is alive, so a head can
+/// tell a long wait from one that got stuck.
+pub(in crate::consult::runtime) fn review_model_wait_line(
+    id: &str,
+    stored: Option<&str>,
+) -> String {
+    let wait = RoutingWait::from_error_json(stored);
+    let Some((wait, hold)) = wait
+        .as_ref()
+        .and_then(|wait| Some((wait, wait.review_hold.as_ref()?)))
+    else {
+        return format!("Spec campaign {id} is waiting for a free model.");
+    };
+    let why = match wait.reason.as_str() {
+        CATALOG_WITHDRAWN | ROUTING_NOT_READY | PROJECT_SETTINGS => {
+            format!(": {}", wait_reason(wait, hold))
+        }
+        _ if hold.blocked_models.is_empty() => " for a free model".into(),
+        _ => format!(" for a free model ({})", hold.blocked_models.join(", ")),
+    };
+    let expected = hold
+        .routing_expected_at_ms
+        .filter(|&at| at > wait.retry_at)
+        .map_or_else(String::new, |at| {
+            format!("; Routing expects the first one at {}", utc_time(at))
+        });
+    format!(
+        "Spec campaign {id} is waiting{why}. It asks again by itself, next at {}{expected}.",
+        utc_time(wait.retry_at)
+    )
+}
+
 pub(super) fn review_model_wait_text(
     consult: &ConsultRecord,
     wait: &RoutingWait,
@@ -40,10 +79,7 @@ pub(super) fn review_model_wait_text(
     let expected = hold
         .routing_expected_at_ms
         .map_or_else(String::new, |time| {
-            let time = chrono::DateTime::from_timestamp_millis(time)
-                .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
-                .unwrap_or_else(|| time.to_string());
-            format!("Routing expects the first one at {time}. ")
+            format!("Routing expects the first one at {}. ", utc_time(time))
         });
     let cancel = if consult.kind == ConsultKind::Spec {
         format!("work(action=\"cancel\", id=\"{id}\")")
@@ -213,5 +249,37 @@ fn a_short_panel_says_which_models_it_waits_for() {
     assert_eq!(
         reason(&["lab/one".into(), "lab/two".into()]),
         "too few models for its panel are free right now. These would do, but their accounts have reached a usage limit or the share that's kept in reserve: lab/one, lab/two"
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn the_list_line_names_the_model_and_the_next_try() {
+    let stored = |reason: &str, models: &[&str], expected: Option<i64>| {
+        json!({"message": "long text", "routingWait": {
+            "deadline": i64::MAX, "provider_gave_no_reset": false, "reason": reason,
+            "refused_probes": 55, "retry_at": 1_798_473_183_412_i64,
+            "review_hold": {"blocked_models": models, "owner_notified": true,
+                "routing_expected_at_ms": expected, "started_at_ms": 1_798_427_180_753_i64},
+        }})
+        .to_string()
+    };
+    let line = |stored: &str| review_model_wait_line("ct_a", Some(stored));
+    assert_eq!(
+        line(&stored("no_route", &["anthropic/claude-opus-5-6"], Some(1_798_480_800_000))),
+        "Spec campaign ct_a is waiting for a free model (anthropic/claude-opus-5-6). It asks again by itself, next at 2026-12-28T15:53:03Z; Routing expects the first one at 2026-12-28T18:00:00Z."
+    );
+    // An expected time that has passed says nothing about the next try.
+    assert_eq!(
+        line(&stored("no_route", &[], Some(1))),
+        "Spec campaign ct_a is waiting for a free model. It asks again by itself, next at 2026-12-28T15:53:03Z."
+    );
+    assert_eq!(
+        line(&stored(CATALOG_WITHDRAWN, &["lab/one"], None)),
+        "Spec campaign ct_a is waiting: the model list isn't trusted right now, so no model can be chosen. It asks again by itself, next at 2026-12-28T15:53:03Z."
+    );
+    assert_eq!(
+        review_model_wait_line("ct_a", Some("{}")),
+        "Spec campaign ct_a is waiting for a free model."
     );
 }
