@@ -1383,6 +1383,41 @@ async fn a_waiting_message_refused_at_its_start_for_any_reason_is_sent_again() {
     }
 }
 
+/// The same code ends a run that never started and one that did, and `run.status` counts no
+/// step in either. Only the delivery that `session.send_status` names tells them apart.
+#[tokio::test]
+async fn a_queued_open_failure_is_sent_again_only_without_a_delivery() {
+    let sample = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).unwrap();
+    for (status, run, expected) in [
+        (
+            sample(include_bytes!(
+                "../../../../../../test-vectors/broca-queue-errors-v1/refused.session.send_status.result.json"
+            )),
+            sample(include_bytes!(
+                "../../../../../../test-vectors/broca-queue-errors-v1/refused.run.status.result.json"
+            )),
+            ItemState::Pending,
+        ),
+        (
+            sample(include_bytes!(
+                "../../../../../../test-vectors/broca-queue-errors-v1/started.session.send_status.result.json"
+            )),
+            sample(include_bytes!(
+                "../../../../../../test-vectors/broca-queue-errors-v1/started.run.status.result.json"
+            )),
+            ItemState::Landed,
+        ),
+    ] {
+        let (f, sender, clock) = setup_on_runner("broca", "broca");
+        let item = f.sibling();
+        *sender.reply.lock().unwrap() = Ok(json!({"state":"pending","submission_id":"sub-run"}));
+        *sender.status.lock().unwrap() = Some(status);
+        *sender.result.lock().unwrap() = Ok(run);
+        send_at(&f, &clock, "head", 10).await.unwrap();
+        assert_eq!(f.item(&item).state, expected);
+    }
+}
+
 #[tokio::test]
 async fn runner_head_inbox_does_not_resend_an_account_error_after_the_run_worked() {
     let (f, sender, clock) = setup_on_runner("broca", "broca");
