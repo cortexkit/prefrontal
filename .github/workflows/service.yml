@@ -1,0 +1,56 @@
+name: Real service
+
+# These tests start the program under a real CortexKit service and beside a real
+# AI Model Routing, which they build from the public repositories. The archive that
+# CI tests has no such neighbours, so its profile of tests leaves this group out.
+on:
+  push:
+    branches: [main, 'next/**']
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || startsWith(github.ref, 'refs/heads/next/') && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/heads/next/') }}
+
+jobs:
+  rust-service:
+    name: rust tests (real service)
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out the service and AI Model Routing beside this repository
+        run: bash scripts/ci/checkout-siblings.sh
+      # Compiling this crate's tests needs up to 10 GB with four jobs.
+      - name: Make sure of free disk and add swap
+        run: |
+          bash scripts/ci/ensure-free-disk.sh 60 languages
+          sudo fallocate -l 8G /ci-swapfile
+          sudo chmod 600 /ci-swapfile
+          sudo mkswap /ci-swapfile >/dev/null
+          sudo swapon /ci-swapfile
+      - name: Read shared tool versions
+        id: inputs
+        run: bash scripts/ci/read-tool-versions.sh
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: ${{ steps.inputs.outputs.rust-toolchain }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: public-rust-v2
+          shared-key: public-rust
+          # The CI workflow's build saves this cache.
+          save-if: false
+      - run: bash scripts/ci/install-nextest.sh
+      - name: Run the tests that start the real programs
+        run: |
+          cargo nextest run --locked --no-fail-fast -p prefrontal-core-module \
+            --features prefrontal-core-module/fault-seams,prefrontal-core-module/test-support --test e2e
