@@ -2755,7 +2755,7 @@ const SPEC_REFIRE_SUCCESSORS_SQL: &str = "
             CASE WHEN json_valid(q.prompt_json) THEN q.prompt_json ELSE '{}' END, '$.refiredFrom') AS source
         FROM (SELECT consult_id AS id FROM consult INDEXED BY board_version_consult_owner_idx
               WHERE phase!='done' EXCEPT SELECT campaign_id FROM campaign) alone
-        CROSS JOIN consult q ON q.consult_id=alone.id),
+        CROSS JOIN consult q ON q.consult_id=alone.id AND q.consult_kind='spec'),
     links AS (
         SELECT c.refired_from AS source, q.consult_id, q.created_at
         FROM wanted JOIN campaign c ON c.refired_from=wanted.source
