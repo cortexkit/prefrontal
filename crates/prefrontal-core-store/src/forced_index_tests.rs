@@ -123,6 +123,12 @@ fn plan(
                 steps.iter().all(|step| !step.contains("TEMP B-TREE")),
                 "the tombstone seek must supply consult ID order: {steps:?}"
             );
+            let at = |wanted: &str| steps.iter().position(|step| step.contains(wanted)).unwrap();
+            let consult = at("SEARCH c USING INDEX sqlite_autoindex_consult_1");
+            assert!(
+                at("SEARCH a USING COVERING INDEX") < consult && at("SEARCH successor") < consult,
+                "the large consult row must be read after the two index probes: {steps:?}"
+            );
         }
         Ok(())
     };
