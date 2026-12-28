@@ -180,6 +180,13 @@ fn production_sources_use_launch_nonce_accessor() {
             panic!("{}: cannot parse Rust source: {error}", file.display())
         });
         visited += 1;
+        // This constructor shows the vault the launch nonce. See `vault_connection`.
+        if source.contains("ClaustrumCredentialResolver::new(") {
+            failures.push(format!(
+                "{}: open the vault with VaultConnection or ClaustrumCredentialResolver::with_consumer",
+                file.display()
+            ));
+        }
         for (line, message) in violations {
             failures.push(format!("{}:{line}: {message}", file.display()));
         }

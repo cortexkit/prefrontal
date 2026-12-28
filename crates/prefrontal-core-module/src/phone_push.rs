@@ -5,7 +5,7 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use cortexkit_claustrum_client::ClaustrumCredentialResolver;
+use cortexkit_claustrum_client::CredentialResolver;
 use prefrontal_core_store::AlfonsoCoreStore;
 
 use crate::callosum_consumer::LazyCallosumPushDeviceConsumer;
@@ -18,29 +18,24 @@ use crate::push_sender::{PushSender, SharedPushTransport};
 pub(crate) type PhonePushSender = PushSender<SharedPushTransport>;
 
 /// The sealing authority and the sender for the daemon behind
-/// `connection_file`. `catalog` is the catalog the whole process follows.
+/// `connection_file`. `catalog` is the catalog the whole process follows, and
+/// `vault` reads the sender keys and seals with them.
 pub(crate) fn connect(
     connection_file: &Path,
     store: &Arc<AlfonsoCoreStore>,
     catalog: CatalogSlot,
+    vault: Arc<dyn CredentialResolver>,
 ) -> (Arc<PushAuth>, Arc<PhonePushSender>) {
     let connection_file = connection_file.to_path_buf();
     let devices = Arc::new(LazyCallosumPushDeviceConsumer::new(
         connection_file.clone(),
         Arc::clone(store),
     ));
-    // Sender keys are read and used under core's own launch-nonce consumer
-    // identity, which holds exact read and seal grants on them.
-    let vault =
-        ClaustrumCredentialResolver::new(connection_file.clone(), prefrontal_core::MODULE_ID);
-    let auth = PushAuth::new(
-        Arc::clone(store),
-        Arc::new(ResolverSenderKeyVault(Arc::new(vault))),
-    )
-    .with_announcements(Arc::new(CatalogAnnouncements::new(
-        connection_file,
-        catalog,
-    )));
+    let auth = PushAuth::new(Arc::clone(store), Arc::new(ResolverSenderKeyVault(vault)))
+        .with_announcements(Arc::new(CatalogAnnouncements::new(
+            connection_file,
+            catalog,
+        )));
     let auth = Arc::new(auth);
     let sender = PushSender::with_authority(
         SharedPushTransport::new(devices.clone()),

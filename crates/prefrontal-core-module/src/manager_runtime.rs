@@ -2384,12 +2384,8 @@ impl ManagerRuntime {
         })) {
             tracing::warn!(%error, "Cannot install presence delivery projection");
         }
-        let credential_resolver: Arc<dyn cortexkit_claustrum_client::CredentialResolver> = Arc::new(
-            cortexkit_claustrum_client::ClaustrumCredentialResolver::new(
-                connection_file.clone(),
-                prefrontal_core::MODULE_ID,
-            ),
-        );
+        let credential_resolver =
+            prefrontal_base::vault_connection::resolver(connection_file.clone());
         let module_config = Arc::new(Mutex::new(ModuleConfig::default()));
         let shared_ctx = SharedCtx::new(
             Arc::clone(&route_cooldown_recorder),
@@ -2427,8 +2423,12 @@ impl ManagerRuntime {
             crate::head_tools::SubcPort::new(connection_file.clone())
                 .with_plugin_grants(crate::plugin_access::granted_tags),
         );
-        let (push_auth, push_sender) =
-            crate::phone_push::connect(&connection_file, &store, head_tools_port.consumer_slot());
+        let (push_auth, push_sender) = crate::phone_push::connect(
+            &connection_file,
+            &store,
+            head_tools_port.consumer_slot(),
+            Arc::clone(&credential_resolver),
+        );
         let flow_presence = prefrontal_base::flow_presence::FlowPresence::new(
             connection_file.clone(),
             head_tools_port.consumer_slot(),

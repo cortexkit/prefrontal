@@ -92,7 +92,6 @@ where
 async fn run_attempt(
     link: &HubLink<'_>,
     path: &std::path::Path,
-    vault: &ClaustrumCredentialResolver,
     connected_at: &OnceLock<i64>,
 ) -> Result<(), HubAttemptError> {
     let store = link.store;
@@ -108,9 +107,11 @@ async fn run_attempt(
     .await
     .map_err(|_| HubAttemptError::unreachable("ckbus route connect timeout".to_owned()))?
     .map_err(|e| HubAttemptError::unreachable(e.to_string()))?;
+    let subc = Arc::new(subc);
+    let vault = ClaustrumCredentialResolver::with_consumer(Arc::clone(&subc));
     let mut opts = BusClientOptions::new(CORE_MODULE_ID)?;
     opts.request_timeout = timeout;
-    let connection = HubClient::connect(Arc::new(subc), opts).await?;
+    let connection = HubClient::connect(subc, opts).await?;
     if connection.box_id().as_ref().map(|id| id.as_str()) != Some(box_id.as_str()) {
         return Err(HubAttemptError::Other(
             "ckbus hub credential scope mismatch".into(),
@@ -156,8 +157,8 @@ async fn run_attempt(
             let sessions =
                 crate::entorhinal_sessions::SubcSessionService::new(path, Default::default());
             tokio::select! {
-                result = run_consumer(store, &hub, vault, &box_id, &deliver, &sessions, inbox_ready) => result.map_err(HubAttemptError::Other),
-                result = run_publisher_reporting(store, &hub, vault, publisher_ready) => result.map_err(HubAttemptError::Other),
+                result = run_consumer(store, &hub, &vault, &box_id, &deliver, &sessions, inbox_ready) => result.map_err(HubAttemptError::Other),
+                result = run_publisher_reporting(store, &hub, &vault, publisher_ready) => result.map_err(HubAttemptError::Other),
             }
         },
     );
@@ -199,10 +200,9 @@ pub(super) async fn run(store: Arc<AlfonsoCoreStore>, path: PathBuf, health: hea
 }
 
 async fn run_generation(link: &HubLink<'_>, path: &std::path::Path) {
-    let vault = ClaustrumCredentialResolver::new(path.to_path_buf(), CORE_MODULE_ID);
     retry_hub(link, || async {
         let connected_at = OnceLock::new();
-        let result = run_attempt(link, path, &vault, &connected_at).await;
+        let result = run_attempt(link, path, &connected_at).await;
         (result, connected_at.get().copied())
     })
     .await;

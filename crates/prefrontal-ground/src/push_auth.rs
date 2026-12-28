@@ -134,8 +134,7 @@ impl PushOpError {
     }
 }
 
-/// The vault calls core makes for sender keys, under core's own launch-nonce
-/// consumer identity.
+/// The vault calls core makes for sender keys, under core's own identity.
 pub trait SenderKeyVault: Send + Sync {
     /// The typed `credential.public_key` result for a KEM record.
     fn public_key<'a>(

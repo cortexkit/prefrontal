@@ -306,6 +306,7 @@ pub use prefrontal_ground::wake_external_events;
 pub use prefrontal_runners::user_commands;
 pub use prefrontal_runners::user_profile;
 pub mod wake_ops;
+pub use prefrontal_ground::vault_connection;
 pub use prefrontal_ground::web_search_relay;
 pub use prefrontal_ground::window_check;
 pub use prefrontal_ground::work_allow_paths;

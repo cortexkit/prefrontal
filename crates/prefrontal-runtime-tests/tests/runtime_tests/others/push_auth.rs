@@ -225,20 +225,14 @@ mod seal_key_tests;
 #[path = "push_auth/secret_id_tests.rs"]
 mod secret_id_tests;
 
-#[test]
-fn published_client_retries_unknown_channel_on_an_established_route() {
-    route_retry_tests::assert_established_route_retry(
-        "unknown_channel",
-        "published_client_retries_unknown_channel_on_an_established_route",
-    );
+#[tokio::test]
+async fn vault_connection_retries_unknown_channel_on_an_established_route() {
+    route_retry_tests::assert_established_route_retry("unknown_channel").await;
 }
 
-#[test]
-fn published_client_retries_stale_route_epoch_on_an_established_route() {
-    route_retry_tests::assert_established_route_retry(
-        "stale_route_epoch",
-        "published_client_retries_stale_route_epoch_on_an_established_route",
-    );
+#[tokio::test]
+async fn vault_connection_retries_stale_route_epoch_on_an_established_route() {
+    route_retry_tests::assert_established_route_retry("stale_route_epoch").await;
 }
 
 #[tokio::test]

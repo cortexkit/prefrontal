@@ -226,6 +226,7 @@ pub mod tool_provider_wire;
 pub mod tool_result_pages;
 pub mod tracked_io;
 pub mod upgrade_readiness;
+pub mod vault_connection;
 pub mod wake_external_events;
 pub mod web_search_relay;
 pub mod window_check;
