@@ -10,14 +10,11 @@ use serde_json::json;
 
 mod start;
 
-/// Five tries within a minute.
-const UNDO_COPY_LIMIT: Duration = Duration::from_secs(60);
-const UNDO_COPY_PAUSES: [Duration; 4] = [
-    Duration::from_secs(5),
-    Duration::from_secs(10),
-    Duration::from_secs(15),
-    Duration::from_secs(20),
-];
+/// Three tries within ten seconds. The Fonso waits meanwhile, and a copy
+/// normally takes a few hundredths of a second. AFT up to 0.77.3 answers `busy`
+/// for good when the two chats happen to share one of its locks.
+const UNDO_COPY_LIMIT: Duration = Duration::from_secs(10);
+const UNDO_COPY_PAUSES: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(2)];
 /// The refusals that would come again: the owner looked at the request and can't
 /// serve it. Every other failure may pass.
 const UNDO_COPY_FINAL: [&str; 4] = [

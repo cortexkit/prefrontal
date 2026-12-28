@@ -22,7 +22,7 @@ async fn code_history_backs_off_and_replays_the_same_copy_after_restart() {
     assert_eq!(request.request_key, format!("{ID}:code_history"));
     assert!(reply.send(Ok(CodeHistoryCopy::Busy)).is_ok());
     tokio::task::yield_now().await;
-    advance(4_999).await;
+    advance(999).await;
     f.no_call();
     advance(1).await;
 
@@ -32,7 +32,7 @@ async fn code_history_backs_off_and_replays_the_same_copy_after_restart() {
     assert_eq!(replay, request);
     assert!(reply.send(Err(transport_lost())).is_ok());
     tokio::task::yield_now().await;
-    advance(9_999).await;
+    advance(1_999).await;
     f.no_call();
     advance(1).await;
 
@@ -62,7 +62,7 @@ async fn code_history_backs_off_and_replays_the_same_copy_after_restart() {
     drop(run);
 }
 
-/// Undo is worth less than a Fonso that waits, so five tries within a minute
+/// Undo is worth less than a Fonso that waits, so three tries within ten seconds
 /// are all it gets. A refusal that would come again ends it at the first try.
 #[tokio::test(start_paused = true)]
 async fn an_undo_history_that_cannot_be_copied_never_stops_the_switch() {
@@ -78,7 +78,7 @@ async fn an_undo_history_that_cannot_be_copied_never_stops_the_switch() {
         Err(CallFailure::UnreadableReply),
         refused("unavailable"),
     ]
-    .map(|answer| (answer, vec![5_000, 10_000, 15_000, 20_000, 0]));
+    .map(|answer| (answer, vec![1_000, 2_000, 0]));
     let last = [
         "invalid_params",
         "not_allowed",
@@ -103,7 +103,7 @@ async fn an_undo_history_that_cannot_be_copied_never_stops_the_switch() {
             }
         }
         let run = f.move_run(&memory).await;
-        assert!(f.now() - started < 60_000, "{answer:?}");
+        assert!(f.now() - started < 10_000, "{answer:?}");
         let app = f.app();
         assert_eq!(f.row().state, SwitchState::Running);
         assert_eq!(app.steps[&SwitchStep::CodeHistory], SwitchStepState::Done);
@@ -115,13 +115,13 @@ async fn an_undo_history_that_cannot_be_copied_never_stops_the_switch() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_owner_that_never_answers_holds_the_switch_for_a_minute_at_most() {
+async fn an_owner_that_never_answers_holds_the_switch_for_ten_seconds_at_most() {
     let mut f = Fixture::new();
     let (task, memory) = f.enter_code_history("claude-code").await;
     let Call::CopySession(_, unanswered) = f.call().await else {
         panic!("expected the copy")
     };
-    advance(59_999).await;
+    advance(9_999).await;
     f.no_call();
     advance(1).await;
     let run = f.move_run(&memory).await;
