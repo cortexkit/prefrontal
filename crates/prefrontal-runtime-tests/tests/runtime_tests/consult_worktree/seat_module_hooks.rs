@@ -304,6 +304,82 @@ async fn consult_scope_uses_the_frozen_inline_surface_for_core_tools() {
     }
 }
 
+/// The scope of a round ends with its attempt. The next round of the same session goes on
+/// under the same scope, live again at the next epoch, with the plan the session has.
+#[tokio::test]
+async fn a_later_round_of_a_scoped_seat_reopens_its_scope() {
+    let (rt, first, broca) = seat(ConsultKind::Spec, ConsultPhase::Fanout, "slot0:mock/model");
+    let sent = drive(&rt, &first).await;
+    assert_eq!(sent.state, LlmAttemptState::Sent, "{:?}", sent.error_json);
+    rt.store
+        .transition_llm_attempt(
+            &first.attempt_id,
+            AttemptTrigger::ReplyRejected,
+            sent.next_action_at,
+        )
+        .unwrap();
+    let ended = rt
+        .store
+        .session_scope_for_attempt_session(&first.session_id)
+        .unwrap()
+        .unwrap();
+    assert!(ended.removed_at.is_some());
+
+    let consult = rt.store.get_consult(&first.consult_id).unwrap().unwrap();
+    let mut input = rt
+        .campaign
+        .consult_attempt_input(
+            rt.campaign_ports(),
+            &consult,
+            ConsultPhase::Fanout,
+            0,
+            "slot0:mock/model",
+            2,
+            "mock/model",
+            &json!({}),
+            "Look again.".into(),
+            None,
+            None,
+            json!([]),
+            None,
+            None,
+        )
+        .unwrap();
+    input.session_id = first.session_id.clone();
+    let mut context: Value =
+        serde_json::from_str(input.registry_context_json.as_deref().unwrap_or("{}")).unwrap();
+    prefrontal_campaign::consult::repository_session::inherit_session(
+        &mut context,
+        &reread(&rt, &first.attempt_id),
+    );
+    input.registry_context_json = Some(context.to_string());
+    rt.store
+        .prepare_llm_attempt(&input, input.next_action_at)
+        .unwrap();
+
+    let again = drive(&rt, &reread(&rt, &input.attempt_id)).await;
+    assert_eq!(again.state, LlmAttemptState::Sent, "{:?}", again.error_json);
+    let live = rt
+        .store
+        .session_scope_for_attempt_session(&first.session_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (live.scope_ref.as_str(), live.scope_epoch, live.removed_at),
+        (ended.scope_ref.as_str(), ended.scope_epoch + 1, None)
+    );
+    let calls = broca.scoped_calls.lock().unwrap();
+    let (_, request, selector) = calls
+        .iter()
+        .filter(|(_, request, _)| request["method"] == "session.send")
+        .last()
+        .unwrap();
+    assert_eq!(selector.scope_epoch, live.scope_epoch);
+    let send = &request["params"];
+    assert_eq!(send["prompt"], "Look again.");
+    assert!(send.get("tools").is_none(), "{send}");
+}
+
 #[tokio::test]
 async fn consult_scope_does_not_change_the_route_of_an_already_sent_attempt() {
     use prefrontal_base::test_support::runner::ScriptedBroca;
