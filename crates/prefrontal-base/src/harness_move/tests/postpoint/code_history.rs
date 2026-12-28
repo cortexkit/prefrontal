@@ -63,7 +63,7 @@ async fn code_history_backs_off_and_replays_the_same_copy_after_restart() {
 }
 
 /// Undo is worth less than a Fonso that waits, so five tries within a minute
-/// are all it gets, whatever the owner answers.
+/// are all it gets. A refusal that would come again ends it at the first try.
 #[tokio::test(start_paused = true)]
 async fn an_undo_history_that_cannot_be_copied_never_stops_the_switch() {
     let refused = |code: &str| {
@@ -72,17 +72,25 @@ async fn an_undo_history_that_cannot_be_copied_never_stops_the_switch() {
             message: "AFT refused the copy".into(),
         })
     };
-    let others = [
+    let passing = [
         Ok(CodeHistoryCopy::Busy),
         Err(transport_lost()),
         Err(CallFailure::UnreadableReply),
-    ];
-    let refusals = ["request_key_conflict", "target_not_empty", "invalid_params"].map(refused);
-    for answer in others.into_iter().chain(refusals) {
+        refused("unavailable"),
+    ]
+    .map(|answer| (answer, vec![5_000, 10_000, 15_000, 20_000, 0]));
+    let last = [
+        "invalid_params",
+        "not_allowed",
+        "request_key_conflict",
+        "target_not_empty",
+    ]
+    .map(|code| (refused(code), vec![0]));
+    for (answer, pauses) in passing.into_iter().chain(last) {
         let mut f = Fixture::new();
         let (task, memory) = f.enter_code_history("claude-code").await;
         let started = f.now();
-        for pause in [5_000, 10_000, 15_000, 20_000, 0] {
+        for pause in pauses {
             let Call::CopySession(_, reply) = f.call().await else {
                 panic!("expected another try of the copy after {answer:?}")
             };

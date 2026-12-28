@@ -19,18 +19,28 @@ pub(super) fn copy_session_body(request: &CodeHistoryRequest) -> CallResult<Vec<
         .map_err(|_| CallFailure::UnreadableReply)
 }
 
+/// How AFT up to 0.77.3 refuses a Fonso without a project folder. Those versions
+/// are published, so the text is fixed; later ones answer that nothing is left
+/// to copy.
+const NO_PROJECT_FOLDER: &str = "Folder is not in a registered project.";
+
 pub(super) fn decode_copy_session(reply: WireReply) -> CallResult<CodeHistoryCopy> {
     match reply {
         WireReply::Error(error) if error["code"] == "busy" => Ok(CodeHistoryCopy::Busy),
         // The undo history belongs to the Fonso and not to one of its chats. Both
         // chats of a switch are the same Fonso's, so there is nothing to copy.
-        WireReply::Error(error) if error["code"] == "agent_boundary" => Ok(CodeHistoryCopy::Done {
-            undo_files: 0,
-            undo_entries: 0,
-            checkpoints: 0,
-            dropped: Default::default(),
-            already_done: true,
-        }),
+        WireReply::Error(error)
+            if error["code"] == "agent_boundary"
+                || (error["code"] == "invalid_params" && error["message"] == NO_PROJECT_FOLDER) =>
+        {
+            Ok(CodeHistoryCopy::Done {
+                undo_files: 0,
+                undo_entries: 0,
+                checkpoints: 0,
+                dropped: Default::default(),
+                already_done: true,
+            })
+        }
         reply => parse(reply.result()?),
     }
 }

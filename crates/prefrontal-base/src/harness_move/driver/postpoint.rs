@@ -3,8 +3,8 @@ use super::{
     *,
 };
 use crate::harness_move::ports::{
-    Answer, CallResult, CodeHistoryCopy, CodeHistoryRequest, InstallViewRequest, MoveCheck,
-    MoveRun, TranslateRefusal, Translation, AFT_MODULE,
+    Answer, CallFailure, CallResult, CodeHistoryCopy, CodeHistoryRequest, InstallViewRequest,
+    MoveCheck, MoveRun, TranslateRefusal, Translation, AFT_MODULE,
 };
 use serde_json::json;
 
@@ -17,6 +17,14 @@ const UNDO_COPY_PAUSES: [Duration; 4] = [
     Duration::from_secs(10),
     Duration::from_secs(15),
     Duration::from_secs(20),
+];
+/// The refusals that would come again: the owner looked at the request and can't
+/// serve it. Every other failure may pass.
+const UNDO_COPY_FINAL: [&str; 4] = [
+    "invalid_params",
+    "not_allowed",
+    "request_key_conflict",
+    "target_not_empty",
 ];
 /// The member of the saved reply that says why the copy was given up.
 const UNDO_LEFT_BEHIND: &str = "left_behind";
@@ -156,7 +164,8 @@ impl Driver<'_> {
     }
 
     /// Copy the old chat's undo history. It isn't worth a stopped switch: after
-    /// a few tries the switch goes on without it and tells the Fonso.
+    /// a few tries, or at once after a final refusal, the switch goes on without
+    /// it and tells the Fonso.
     async fn code_history(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
         let call = SwitchCall::CopySession;
         if reply::<Value>(row, call)?.is_none() {
@@ -175,6 +184,7 @@ impl Driver<'_> {
             loop {
                 let copy =
                     tokio::time::timeout_at(give_up_at, self.shared.aft.copy_session(&request));
+                let mut again = true;
                 // Every failure is an answer here, so none of them stops the switch.
                 let failure = match self.post_rpc(call, async { Ok(copy.await) }).await? {
                     Owner::Answer(Ok(Ok(answer @ CodeHistoryCopy::Done { .. }))) => {
@@ -182,12 +192,19 @@ impl Driver<'_> {
                         break;
                     }
                     Owner::Answer(Ok(Ok(CodeHistoryCopy::Busy))) => "busy".into(),
-                    Owner::Answer(Ok(Err(failure))) => format!("{failure:?}"),
+                    Owner::Answer(Ok(Err(failure))) => {
+                        again = !matches!(&failure, CallFailure::OwnerRefused { code, .. }
+                            if UNDO_COPY_FINAL.contains(&code.as_str()));
+                        format!("{failure:?}")
+                    }
                     Owner::Answer(Err(_)) => "no answer in time".into(),
                     Owner::Retry => continue,
                     Owner::Stop => return Ok(()),
                 };
-                let Some(pause) = pauses.next().filter(|_| Instant::now() < give_up_at) else {
+                let Some(pause) = pauses
+                    .next()
+                    .filter(|_| again && Instant::now() < give_up_at)
+                else {
                     tracing::warn!(
                         switch_id = self.id,
                         agent_id = row.source.agent_id,

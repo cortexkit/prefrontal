@@ -215,19 +215,22 @@ fn aft_copy_session_decodes_real_handler_samples() {
         Ok(CodeHistoryCopy::Busy)
     );
     // The history is the Fonso's own, so it is there in every chat already.
-    let own = CallError::Module(
-        parse(json!({"code":"agent_boundary", "message":"Another agent's session"})).unwrap(),
-    );
-    assert_eq!(
-        aft::decode_copy_session(WireReply::from_call(Err(own)).unwrap()),
-        Ok(CodeHistoryCopy::Done {
-            undo_files: 0,
-            undo_entries: 0,
-            checkpoints: 0,
-            dropped: Default::default(),
-            already_done: true,
-        })
-    );
+    for own in [
+        json!({"code":"agent_boundary", "message":"Another agent's session"}),
+        json!({"code":"invalid_params", "message":"Folder is not in a registered project."}),
+    ] {
+        let own = CallError::Module(parse(own).unwrap());
+        assert_eq!(
+            aft::decode_copy_session(WireReply::from_call(Err(own)).unwrap()),
+            Ok(CodeHistoryCopy::Done {
+                undo_files: 0,
+                undo_entries: 0,
+                checkpoints: 0,
+                dropped: Default::default(),
+                already_done: true,
+            })
+        );
+    }
     assert_eq!(
         aft::decode_copy_session(WireReply::decode(br#"{"done":{}}"#).unwrap()),
         Err(CallFailure::UnreadableReply)
