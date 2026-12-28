@@ -1,8 +1,8 @@
 name: Real service
 
 # These tests start the program under a real CortexKit service and beside a real
-# AI Model Routing, which they build from the public repositories. The archive that
-# CI tests has no such neighbours, so its profile of tests leaves this group out.
+# AI Model Routing, which they build from the public repositories. ci.yml checks out
+# this repository alone, so its test jobs leave this group out.
 on:
   push:
     branches: [main, 'next/**']

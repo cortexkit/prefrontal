@@ -304,8 +304,9 @@ async fn consult_scope_uses_the_frozen_inline_surface_for_core_tools() {
     }
 }
 
-/// The scope of a round ends with its attempt. The next round of the same session goes on
-/// under the same scope, live again at the next epoch, with the plan the session has.
+/// The scope of a round ends with its attempt. The next round of the same session registers
+/// the same scope again with the next epoch number, which is how the service tells a new
+/// life of a scope from the ended one, and keeps the plan that the session has.
 #[tokio::test]
 async fn a_later_round_of_a_scoped_seat_reopens_its_scope() {
     let (rt, first, broca) = seat(ConsultKind::Spec, ConsultPhase::Fanout, "slot0:mock/model");
