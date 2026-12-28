@@ -14,7 +14,13 @@ use crate::work_tool_runtime::{
 const ASK_ID: &str = "ask_work_tool_seen";
 const CALL_KEY: &str = "the-work-prompt-call";
 const RUN: &str = "active-head-run";
-const PROMPT: &str = "Use the safer route";
+/// An offered option sent to the worker answers its question only with proof
+/// that the head had read it.
+const WORKER: &str = "bg_program_starting";
+const PROMPT: &str = "Plan A";
+/// An answer in the head's own words, which needs proof even when it names the
+/// question.
+const FREE_TEXT: &str = "Take the safer route, then report";
 
 struct Wake {
     binding: RunnerHeadSubscriptionBinding,
@@ -234,12 +240,25 @@ impl Wake {
         still_waiting: &(dyn Fn() -> bool + Sync),
         call: ProbeCall<'_>,
     ) -> ProgramReply {
+        self.prompt_to(f, reader, still_waiting, call, WORKER, PROMPT)
+            .await
+    }
+
+    async fn prompt_to(
+        &self,
+        f: &Fixture,
+        reader: &Script,
+        still_waiting: &(dyn Fn() -> bool + Sync),
+        call: ProbeCall<'_>,
+        target: &str,
+        prompt: &str,
+    ) -> ProgramReply {
         let mut route = f.head.clone();
         route.harness.clone_from(&self.binding.harness);
         execute_with_ask_wake_probe(
             &f.state,
             &route,
-            &json!({"action":"prompt","id":ASK_ID,"prompt":PROMPT}),
+            &json!({"action":"prompt","id":target,"prompt":prompt}),
             CALL_KEY,
             self.now + 3,
             Some(Probe {
@@ -403,7 +422,7 @@ async fn work_prompt_refuses_answer_after_count_only_ask_wake_lands() {
     assert!(!text.contains("Which plan?"), "{text}");
     wake.land(&f, &send);
     wake.assert_landing(&f, &send, "summary");
-    assert_refused(&f, wake.prompt_after_receipt(&f, PROMPT).await);
+    assert_refused(&f, wake.prompt_after_receipt(&f, FREE_TEXT).await);
     assert!(work_tool_ask_wire(&f)["ownerSeenAtMs"].is_null());
 }
 
@@ -420,7 +439,7 @@ async fn work_prompt_refuses_answer_after_elided_ask_wake_body_lands() {
             wake.land(&f, &send);
             wake.assert_landing(&f, &send, "body");
             assert!(work_tool_ask_wire(&f)["ownerSeenAtMs"].is_null());
-            wake.prompt_after_receipt(&f, PROMPT).await
+            wake.prompt_after_receipt(&f, FREE_TEXT).await
         } else {
             let script = Script::with_status(
                 &send,
@@ -480,6 +499,40 @@ async fn work_prompt_answers_mid_turn_ask_wake_before_store_receipt() {
         );
         assert_eq!(work_tool_ask_wire(&f)["answer"], PROMPT);
         script.completed();
+    }
+}
+
+/// The runner's receipt can come long after the head read the notice. Free text
+/// that names the question's id is an answer then, without asking the runner. A
+/// notice that hasn't left, or that only counted the question, showed no id.
+#[tokio::test]
+async fn work_prompt_takes_an_answer_that_names_the_question_before_its_receipt() {
+    for (sent, answered) in [(None, false), (Some(true), false), (Some(false), true)] {
+        let f = Fixture::new().await;
+        let wake = Wake::new(&f, "broca", "broca");
+        if let Some(counted_only) = sent {
+            wake.mark_sending_as(&f, counted_only);
+        }
+        let reply = wake
+            .prompt_to(
+                &f,
+                &Script::default(),
+                &|| true,
+                ProbeCall::Direct(CALL_KEY),
+                ASK_ID,
+                FREE_TEXT,
+            )
+            .await;
+        if answered {
+            assert!(
+                reply.text.starts_with("Answered parked ask"),
+                "{}",
+                reply.text
+            );
+            assert_eq!(work_tool_ask_wire(&f)["answer"], FREE_TEXT);
+        } else {
+            assert_refused(&f, reply);
+        }
     }
 }
 

@@ -636,7 +636,9 @@ async fn prompt_parked_ask(
             .and_then(|item| item["id"].as_str().map(str::to_owned))
             .unwrap_or_else(|| target.to_owned());
         if let Some(refusal) = unobserved_question_notice(&ask, &read_target, work.now) {
-            if !super::ask_wake::observed_during_run(work, &ask).await {
+            let read_its_notice =
+                question_id.is_some() && super::ask_wake::notice_on_its_way(work, &ask);
+            if !read_its_notice && !super::ask_wake::observed_during_run(work, &ask).await {
                 return Ok(Some(Parked::Text(refusal)));
             }
         }

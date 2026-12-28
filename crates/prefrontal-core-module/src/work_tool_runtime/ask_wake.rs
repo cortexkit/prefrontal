@@ -119,6 +119,24 @@ pub(super) async fn observe_campaign_ask(work: &Work<'_>, target: &str) -> Optio
         })
 }
 
+/// Whether a notice with this revision's full question went out to the calling
+/// chat and only its receipt is missing. A runner can report the receipt many
+/// seconds after the head read the notice. An answer that names the question's
+/// own id then proves that the head read it, because the id is in that notice.
+/// Words sent to the worker or its item don't, so they need `observed_during_run`.
+pub(super) fn notice_on_its_way(work: &Work<'_>, ask: &Value) -> bool {
+    let (Some(probe), Some(id)) = (&work.ask_wake_probe, ask["requestID"].as_str()) else {
+        return false;
+    };
+    let revision = ask["revision"].as_i64().unwrap_or(1);
+    probe.binding.native_session == work.session()
+        && work
+            .state
+            .store
+            .inbox_runner_head_ask_sends(probe.binding, id, revision, work.now)
+            .is_ok_and(|sends| !sends.is_empty())
+}
+
 pub(super) async fn observed_during_run(work: &Work<'_>, ask: &Value) -> bool {
     let Some(probe) = &work.ask_wake_probe else {
         return false;
