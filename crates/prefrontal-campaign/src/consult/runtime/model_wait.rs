@@ -1,7 +1,7 @@
 use super::*;
 use prefrontal_base::routing_wait::{
-    RoutingWait, ACCOUNT_WAIT_RECHECK_MS, CATALOG_WITHDRAWN, PROJECT_SETTINGS, ROUTING_NOT_READY,
-    ROUTING_OUTAGE,
+    ReviewModelHold, RoutingWait, ACCOUNT_WAIT_RECHECK_MS, CATALOG_WITHDRAWN, PROJECT_SETTINGS,
+    ROUTING_NOT_READY, ROUTING_OUTAGE,
 };
 use prefrontal_core::consult::ConsultRecord;
 use prefrontal_core_store::inbox::{
@@ -16,6 +16,16 @@ fn subject(consult: &ConsultRecord) -> &'static str {
     }
 }
 
+fn wait_reason(wait: &RoutingWait, hold: &ReviewModelHold) -> String {
+    match wait.reason.as_str() {
+        CATALOG_WITHDRAWN => "the model list isn't trusted right now, so no model can be chosen".into(),
+        ROUTING_NOT_READY => "Routing is just starting and can't choose a model yet".into(),
+        PROJECT_SETTINGS => "the project's settings can't be read right now, so no model can be chosen".into(),
+        _ if !hold.blocked_models.is_empty() => format!("too few models for its panel are free right now. These would do, but their accounts have reached a usage limit or the share that's kept in reserve: {}", hold.blocked_models.join(", ")),
+        _ => "no suitable model has quota left right now".into(),
+    }
+}
+
 pub(super) fn review_model_wait_text(
     consult: &ConsultRecord,
     wait: &RoutingWait,
@@ -26,14 +36,7 @@ pub(super) fn review_model_wait_text(
     }
     let id = &consult.consult_id;
     let subject = subject(consult);
-    let reason = match wait.reason.as_str() {
-        CATALOG_WITHDRAWN => "the model list isn't trusted right now, so no model can be chosen",
-        ROUTING_NOT_READY => "Routing is just starting and can't choose a model yet",
-        PROJECT_SETTINGS => {
-            "the project's settings can't be read right now, so no model can be chosen"
-        }
-        _ => "no suitable model has quota left right now",
-    };
+    let reason = wait_reason(wait, hold);
     let expected = hold
         .routing_expected_at_ms
         .map_or_else(String::new, |time| {
@@ -185,4 +188,30 @@ impl CampaignService {
             .owner_notified = delivered;
         Ok(wait.retry_at)
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_short_panel_says_which_models_it_waits_for() {
+    let refusal = cortexkit_role_routing::errors::Refusal::no_route(
+        cortexkit_role_routing::errors::NoRouteReason::QuotaOrCooldown,
+        Some(1_800_000_000_000),
+    );
+    let reason = |models: &[String]| {
+        let error = prefrontal_base::routing_wait::review_panel_shortfall_error(
+            "quota_exhausted",
+            Some(refusal.clone()),
+            Some(1_800_000_000_000),
+            None,
+            models,
+        )
+        .unwrap();
+        let wait = RoutingWait::select_for_review(&error, 0, None).unwrap();
+        wait_reason(&wait, wait.review_hold.as_ref().unwrap())
+    };
+    assert_eq!(reason(&[]), "no suitable model has quota left right now");
+    assert_eq!(
+        reason(&["lab/one".into(), "lab/two".into()]),
+        "too few models for its panel are free right now. These would do, but their accounts have reached a usage limit or the share that's kept in reserve: lab/one, lab/two"
+    );
 }

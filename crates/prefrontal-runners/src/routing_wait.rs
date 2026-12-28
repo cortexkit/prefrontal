@@ -1036,6 +1036,9 @@ pub struct ReviewModelHold {
     pub started_at_ms: i64,
     pub owner_notified: bool,
     pub routing_expected_at_ms: Option<i64>,
+    /// Models that suit an empty panel seat but whose accounts have no room now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked_models: Vec<String>,
 }
 
 /// A routing cause that can clear without changing the model requirements.
@@ -1052,6 +1055,7 @@ pub fn cause_ends_by_itself(reason: &str) -> bool {
 
 const REVIEW_PANEL_SHORTFALL: &str = "review_panel_shortfall";
 const REVIEW_PANEL_ACCOUNT_RESET: &str = "reviewPanelAccountResetAtMs";
+const REVIEW_PANEL_BLOCKED_MODELS: &str = "reviewPanelBlockedModels";
 
 /// Keep an undated panel blocker distinct from an undated selection refusal:
 /// the panel cause need not carry `adequateRoutes` as a no-route refusal does.
@@ -1060,6 +1064,7 @@ pub fn review_panel_shortfall_error(
     refusal: Option<cortexkit_role_routing::errors::Refusal>,
     retry_at_ms: Option<u64>,
     expected_at_ms: Option<u64>,
+    blocked_models: &[String],
 ) -> Option<String> {
     use cortexkit_role_routing::errors::{NoRouteReason, Refusal, RefusalCode};
     let mut refusal = match (refusal, retry_at_ms) {
@@ -1076,6 +1081,11 @@ pub fn review_panel_shortfall_error(
         refusal
             .detail
             .insert(REVIEW_PANEL_ACCOUNT_RESET.into(), json!(at));
+    }
+    if !blocked_models.is_empty() {
+        refusal
+            .detail
+            .insert(REVIEW_PANEL_BLOCKED_MODELS.into(), json!(blocked_models));
     }
     Some(crate::routing_cooldown::v1_select_refusal_error(&refusal))
 }
@@ -1504,8 +1514,14 @@ impl RoutingWait {
             wait.review_hold = previous_hold.cloned();
             return Some(wait);
         }
+        let mut blocked_models = Vec::new();
         let (mut wait, expected) =
             if let Some(refusal) = crate::routing_cooldown::v1_select_refusal(error) {
+                blocked_models = refusal
+                    .detail
+                    .get(REVIEW_PANEL_BLOCKED_MODELS)
+                    .and_then(|models| serde_json::from_value(models.clone()).ok())
+                    .unwrap_or_default();
                 let expected = review_account_reset_at(&refusal)
                     .map(|at| i64::try_from(at).unwrap_or(i64::MAX));
                 if let Some(wait) = Self::v1_select(&refusal, now, i64::MAX, probes) {
@@ -1535,6 +1551,7 @@ impl RoutingWait {
             started_at_ms: previous_hold.map_or(now, |hold| hold.started_at_ms),
             owner_notified: previous_hold.is_some_and(|hold| hold.owner_notified),
             routing_expected_at_ms: expected,
+            blocked_models,
         });
         wait.retry_at = wait.next_recheck_at(now);
         Some(wait)

@@ -19,13 +19,26 @@ pub(crate) fn panel_model_wait_error(shortfall: Option<&Value>) -> Option<String
         .filter_map(panel_blocker)
         .collect::<Vec<_>>();
     let expected = causes.iter().filter_map(|cause| cause.expected_at).min();
+    let mut models = Vec::new();
+    for model in causes.iter().filter_map(|cause| cause.model.as_ref()) {
+        if !models.contains(model) {
+            models.push(model.clone());
+        }
+    }
     let first = causes
         .into_iter()
         .min_by_key(|cause| cause.retry_at.unwrap_or(u64::MAX))?;
-    review_panel_shortfall_error(&first.reason, first.refusal, first.retry_at, expected)
+    review_panel_shortfall_error(
+        &first.reason,
+        first.refusal,
+        first.retry_at,
+        expected,
+        &models,
+    )
 }
 
 struct PanelBlocker {
+    model: Option<String>,
     reason: String,
     refusal: Option<Refusal>,
     retry_at: Option<u64>,
@@ -74,6 +87,13 @@ fn panel_blocker(cause: &Value) -> Option<PanelBlocker> {
             cause_ends_by_itself(reason)
                 .then(|| panel_timestamp("resetAtMs"))
                 .flatten()
+        })
+        .or_else(|| {
+            // For a used-up account this field is the account's reset. For a backoff or a
+            // full model it's only the next try, which would promise too much.
+            matches!(reason, "quota_exhausted" | "subscription_reserve")
+                .then(|| panel_timestamp("reset_at_ms"))
+                .flatten()
         });
     let retry_at = hint
         .or_else(|| refusal.as_ref().and_then(Refusal::wait_until_ms))
@@ -81,6 +101,7 @@ fn panel_blocker(cause: &Value) -> Option<PanelBlocker> {
     let recoverable = retry_at.is_some() || cause_ends_by_itself(reason);
     let reason = reason.to_owned();
     recoverable.then_some(PanelBlocker {
+        model: cause["model"].as_str().map(str::to_owned),
         reason,
         refusal,
         retry_at,
@@ -150,6 +171,44 @@ pub(crate) fn finish_reseat(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn short_panel(reason: &str, reset: i64) -> Value {
+        json!({"code":"floor_unmeetable", "detail":{
+        "message":"only 1 of 4 requested panel slots can be filled", "package_tokens":1018,
+        "causes":[
+            {"model":"lab/painter", "reason":"not_chat_model:image"},
+            {"model":"lab/small", "reason":"below_iq_floor"},
+            {"model":"lab/offline", "reason":"unavailable", "detail":"no runner serves it"},
+            {"model":"lab/reviewer", "reason":reason, "reset_at_ms":reset,
+             "detail":"no live account has weekly quota above its keep-free margin"},
+        ]}})
+    }
+
+    #[test]
+    fn a_short_panel_names_only_the_models_without_quota_and_their_reset() {
+        let now = 1_800_000_000_000_i64;
+        let reset = now + 16 * 3_600_000;
+        let error = panel_model_wait_error(Some(&short_panel("quota_exhausted", reset))).unwrap();
+        let wait = RoutingWait::select_for_review(&error, now, None).unwrap();
+        let hold = wait.review_hold.clone().unwrap();
+        assert_eq!(hold.blocked_models, ["lab/reviewer"]);
+        assert_eq!(hold.routing_expected_at_ms, Some(reset));
+        let stored = RoutingWait::from_error_json(Some(&wait.error_json())).unwrap();
+        assert_eq!(stored, wait);
+    }
+
+    #[test]
+    fn a_backoff_names_its_model_but_promises_no_time() {
+        let now = 1_800_000_000_000_i64;
+        let error =
+            panel_model_wait_error(Some(&short_panel("backoff_active", now + 60_000))).unwrap();
+        let hold = RoutingWait::select_for_review(&error, now, None)
+            .unwrap()
+            .review_hold
+            .unwrap();
+        assert_eq!(hold.blocked_models, ["lab/reviewer"]);
+        assert_eq!(hold.routing_expected_at_ms, None);
+    }
 
     #[test]
     fn panel_uses_decimal_account_reset_when_no_earlier_retry_hint_is_given() {
