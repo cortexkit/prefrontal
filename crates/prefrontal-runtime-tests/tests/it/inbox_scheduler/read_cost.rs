@@ -696,7 +696,8 @@ fn later_passes_reread_only_changed_pending_targets() {
     );
     assert_eq!(pass(19_000), [0, 1, 0]);
 
-    // This connection has no change-feed triggers, so the owner must use data_version.
+    // This connection has no change-feed triggers, so no head is named. The
+    // write is found when a head has been set aside for a minute.
     assert_eq!(
         f.conn
             .execute(
@@ -706,6 +707,7 @@ fn later_passes_reread_only_changed_pending_targets() {
             .unwrap(),
         1,
     );
-    assert_eq!(pass(22_000), [1, 1, 1]);
-    assert_eq!(pass(25_000), [0, 0, 0]);
+    assert_eq!(pass(22_000), [0, 0, 0]);
+    assert_eq!(pass(70_000), [1, 0, 1]);
+    assert_eq!(pass(73_000), [0, 0, 0]);
 }
