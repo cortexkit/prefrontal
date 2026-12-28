@@ -30,6 +30,8 @@ pub(super) struct PathQuery {
 #[cfg(test)]
 thread_local! {
     pub(super) static PATH_QUERIES: std::cell::RefCell<Vec<PathQuery>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Runs once, right after the next index listing on this thread.
+    pub(super) static AFTER_INDEX_LISTING: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     pub(super) static OBJECT_READS: std::cell::RefCell<Vec<Vec<String>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -186,6 +188,10 @@ impl Git<'_> {
         let raw = self
             .listing_bytes(vec!["ls-files", "-s", "-z"], pathspecs)?
             .1;
+        #[cfg(test)]
+        if let Some(hook) = AFTER_INDEX_LISTING.with(|hook| hook.borrow_mut().take()) {
+            hook();
+        }
         let mut rows = Vec::new();
         let mut conflicts = Vec::new();
         for record in raw.split(|b| *b == 0).filter(|r| !r.is_empty()) {

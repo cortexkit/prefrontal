@@ -1,4 +1,4 @@
-use super::super::git::{PathQuery, OBJECT_READS, PATH_QUERIES};
+use super::super::git::{PathQuery, AFTER_INDEX_LISTING, OBJECT_READS, PATH_QUERIES};
 use super::*;
 use prefrontal_test_support::ScratchDir;
 use std::cell::Cell;
@@ -472,4 +472,47 @@ fn a_rename_a_change_and_a_staged_new_file_keep_their_counts() {
             ("src/new.rs", Status::A, 2, 0),
         ]
     );
+}
+
+#[test]
+fn a_file_staged_between_the_listings_is_captured_once() {
+    let staged = |after_index: bool, paths: &[&str]| {
+        let repo = std::rc::Rc::new(Repo::new());
+        repo.write("src/new.rs", "// A new comment.\nfn g() {}\n");
+        if after_index {
+            let stage = repo.clone();
+            AFTER_INDEX_LISTING.with(|hook| {
+                *hook.borrow_mut() = Some(Box::new(move || stage.git(&["add", "src/new.rs"])));
+            });
+        } else {
+            let root = repo.0.path().to_owned();
+            crate::changed_text::after_untracked_listing(repo.0.path(), move |_| {
+                let added = std::process::Command::new("git")
+                    .current_dir(root)
+                    .args(["-c", "core.hooksPath=/dev/null", "add", "src/new.rs"])
+                    .status()
+                    .unwrap();
+                assert!(added.success());
+            });
+        }
+        let capture = repo.capture(Subject::Uncommitted, paths);
+        assert!(
+            capture.unmatched_paths.is_empty(),
+            "{:?}",
+            capture.unmatched_paths
+        );
+        assert_eq!(
+            capture
+                .files
+                .iter()
+                .map(|file| file.path.as_str())
+                .collect::<Vec<_>>(),
+            ["src/new.rs"]
+        );
+    };
+    for after_index in [true, false] {
+        staged(after_index, &["src/new.rs"]);
+        staged(after_index, &["src/"]);
+        staged(after_index, &[]);
+    }
 }

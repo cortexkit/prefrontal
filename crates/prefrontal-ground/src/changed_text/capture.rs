@@ -578,6 +578,31 @@ fn capture_impl(
     let in_scope = |p: &str| capturable_path(p) && selected(&filters, p);
     let select = narrow_review.then_some(&in_scope as &dyn Fn(&str) -> bool);
     let listing_scope = (!filters.is_empty() && plan.worktree).then(|| listing_pathspecs(&filters));
+    let staged = matches!(request.subject, Subject::Staged);
+    // Somebody may stage a file while this runs. Listing the untracked files
+    // before the index shows it in at least one of the two; the other order
+    // can miss it in both.
+    let untracked = if plan.worktree || staged {
+        git.other_paths(
+            false,
+            if named_review {
+                listing_scope.as_ref()
+            } else {
+                None
+            },
+            select,
+        )?
+        .into_iter()
+        .filter(|p| capturable_path(p))
+        .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+    let ignored = if let Some(pathspecs) = &listing_scope {
+        git.other_paths(true, Some(pathspecs), Some(&in_scope))?
+    } else {
+        Vec::new()
+    };
     let index = if matches!(request.subject, Subject::Staged | Subject::Uncommitted) {
         let pathspecs = if narrow_review {
             listing_scope.as_ref()
@@ -604,29 +629,7 @@ fn capture_impl(
             Arc::new(git.tree(plan.tip.as_ref())?),
         )
     };
-    let staged = matches!(request.subject, Subject::Staged);
     let tip_tree = if staged { &index } else { &*revision_tree };
-    let untracked = if plan.worktree || staged {
-        git.other_paths(
-            false,
-            if named_review {
-                listing_scope.as_ref()
-            } else {
-                None
-            },
-            select,
-        )?
-        .into_iter()
-        .filter(|p| capturable_path(p))
-        .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
-    let ignored = if let Some(pathspecs) = &listing_scope {
-        git.other_paths(true, Some(pathspecs), Some(&in_scope))?
-    } else {
-        Vec::new()
-    };
     let mut tip_paths = BTreeSet::new();
     if plan.whole || !filters.is_empty() {
         tip_paths.extend(tip_tree.keys().cloned());
