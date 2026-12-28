@@ -27,10 +27,14 @@ struct Retry {
 
 impl Retries {
     pub(super) fn failed(&mut self, head: &str, now: Instant) {
+        self.failed_with_pause_up_to(head, now, RETRY_MAX);
+    }
+
+    pub(super) fn failed_with_pause_up_to(&mut self, head: &str, now: Instant, max: Duration) {
         let delay = self
             .0
             .get(head)
-            .map_or(RETRY_FIRST, |retry| (retry.delay * 2).min(RETRY_MAX));
+            .map_or(RETRY_FIRST, |retry| (retry.delay * 2).min(max));
         self.0.insert(
             head.to_owned(),
             Retry {

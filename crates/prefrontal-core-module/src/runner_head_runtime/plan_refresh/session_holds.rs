@@ -9,6 +9,12 @@ use std::{
 };
 use tokio::{sync::watch, time::Instant};
 
+/// The longest pause between two tries to lift a hold that the runner still
+/// has. The person pressed Wake and sees a Fonso that is awake but does
+/// nothing. A runner that was listed as ready while it couldn't answer yet
+/// gives no signal when it can.
+const LIFT_RETRY_MAX: Duration = Duration::from_secs(30);
+
 pub(super) async fn watch(
     manager: &ManagerRuntime,
     mut catalog: watch::Receiver<Option<Arc<Snapshot>>>,
@@ -111,7 +117,20 @@ pub(super) async fn watch(
                     Ok(()) => retries.settled(&agent),
                     Err(error) => {
                         tracing::debug!(agent, %error, "Reconciling the runner session hold failed");
-                        retries.failed(&agent, Instant::now());
+                        let lift_waits = roster.get(&agent).is_some_and(|head| {
+                            !head.on_at(now_ms())
+                                && manager
+                                    .store
+                                    .runner_head_hold_evidence(&head.chat)
+                                    .is_ok_and(|evidence| {
+                                        evidence.confirmed.is_some_and(|(on, _)| on)
+                                    })
+                        });
+                        if lift_waits {
+                            retries.failed_with_pause_up_to(&agent, Instant::now(), LIFT_RETRY_MAX);
+                        } else {
+                            retries.failed(&agent, Instant::now());
+                        }
                     }
                 }
             }

@@ -59,3 +59,17 @@ fn a_module_that_restarts_in_a_loop_counts_less_and_less_often() {
         "each module has its own delay"
     );
 }
+
+#[test]
+fn a_shorter_limit_caps_the_pause_and_keeps_it_there() {
+    let mut retries = Retries::default();
+    let mut now = Instant::now();
+    let mut pauses = Vec::new();
+    for _ in 0..4 {
+        retries.failed_with_pause_up_to("elder", now, Duration::from_secs(30));
+        let due = retries.next().unwrap();
+        pauses.push((due - now).as_secs());
+        now = due;
+    }
+    assert_eq!(pauses, [15, 30, 30, 30]);
+}
