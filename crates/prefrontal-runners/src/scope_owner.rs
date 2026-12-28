@@ -2134,14 +2134,9 @@ impl<P: ScopeSyncPort> RunScopeOwner for ScopeOwner<P> {
             .projects_consumer
             .as_ref()
             .ok_or("worker project identity is unavailable")?;
-        let resolved = projects
-            .load()
-            .resolve(&workdir)
+        let project = workdir::folder_project(&*projects.load(), &workdir)
             .await
             .ok_or("worker project identity is unavailable")?;
-        let project = (resolved.via.as_deref() != Some("implicit"))
-            .then_some(resolved.project_id)
-            .filter(|id| subc_protocol::scope::validate_project_id(id).is_ok());
         Ok(Some((workdir.into(), project)))
     }
     async fn routing_operation_record(
@@ -2169,14 +2164,9 @@ impl<P: ScopeSyncPort> RunScopeOwner for ScopeOwner<P> {
             .projects_consumer
             .as_ref()
             .ok_or("routing requires project identity resolution")?;
-        let resolved = projects
-            .load()
-            .resolve(&workdir.to_string_lossy())
+        let project = workdir::folder_project(&*projects.load(), &workdir.to_string_lossy())
             .await
             .ok_or("routing project identity is unavailable")?;
-        let project = (resolved.via.as_deref() != Some("implicit"))
-            .then_some(resolved.project_id)
-            .filter(|id| subc_protocol::scope::validate_project_id(id).is_ok());
         Ok((workdir, project))
     }
     fn synced_view(&self) -> watch::Receiver<SyncedView> {
