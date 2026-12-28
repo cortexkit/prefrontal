@@ -607,7 +607,7 @@ fn unsettled_work_context_conn(
     let blocks = connection
         .prepare_cached(
             "SELECT b.id,b.title FROM work_item_deps d
-               JOIN work_items b ON b.id=d.to_id
+               CROSS JOIN work_items b ON b.id=d.to_id
               WHERE d.from_id=?1 AND d.type='blocks'
                 AND b.campaign_id IS NOT NULL
                 AND b.status NOT IN ('done','cancelled')
@@ -630,21 +630,24 @@ fn settling_unblocks_conn(
     connection: &Connection,
     item_id: &str,
 ) -> rusqlite::Result<(usize, Vec<String>)> {
+    // Walk outward from the item. On an empty branch there is no reason to
+    // scan open items or test their ancestors just to find no match.
     let mut statement = connection.prepare_cached(
         "WITH RECURSIVE downstream(id) AS (
            SELECT root.id FROM work_items root
             WHERE root.id=?1 AND root.campaign_id IS NOT NULL
               AND root.campaign_role GLOB 's[0-9]*' AND root.campaign_role NOT LIKE '%v'
            UNION
-           SELECT d.to_id FROM work_item_deps d JOIN downstream prior ON prior.id=d.from_id
-            JOIN work_items next ON next.id=d.to_id
+           SELECT d.to_id FROM downstream prior
+            CROSS JOIN work_item_deps d ON d.from_id=prior.id
+            CROSS JOIN work_items next ON next.id=d.to_id
             WHERE d.type='blocks'
               AND next.campaign_id=(SELECT campaign_id FROM work_items WHERE id=?1)
          )
          SELECT wi.id,wi.campaign_role,dep.from_id,blocker.status='done'
-           FROM downstream JOIN work_items wi ON wi.id=downstream.id
-           JOIN work_item_deps dep ON dep.to_id=wi.id AND dep.type='blocks'
-           JOIN work_items blocker ON blocker.id=dep.from_id
+           FROM downstream CROSS JOIN work_items wi ON wi.id=downstream.id
+           CROSS JOIN work_item_deps dep ON dep.to_id=wi.id AND dep.type='blocks'
+           CROSS JOIN work_items blocker ON blocker.id=dep.from_id
           WHERE wi.id<>?1
             AND wi.campaign_role GLOB 's[0-9]*' AND wi.campaign_role NOT LIKE '%v'
             AND wi.status='open' AND wi.claimed_by IS NULL

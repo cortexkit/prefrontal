@@ -5,6 +5,26 @@ use super::{
 use prefrontal_core::ask::types::{AskRecipientKind, AskRequest};
 use rusqlite::{Connection, OptionalExtension};
 
+#[cfg(test)]
+mod receipt_tests;
+
+// Look up inbox receipts by question key and legacy receipts by the ask's parent session;
+// unrelated inbox and effect history cannot prove delivery for this ask.
+const NOTICE_DELIVERY_SQL: &str = "SELECT MIN(delivered_at) FROM (
+ SELECT i.terminal_at_ms AS delivered_at FROM inbox_item i INDEXED BY inbox_item_source_key
+  CROSS JOIN inbox_attempt a ON a.attempt_id=i.attempt_id
+  WHERE i.family IN ('ask_wake','parent_question_reminder') AND i.state='landed'
+    AND i.landing_kind='body' AND a.sending_at_ms IS NOT NULL
+    AND json_extract(i.source_json,'$.key')=?1
+    AND json_extract(i.source_json,'$.framing_key')=?3
+    AND json_extract(a.address_json,'$.session')=?2
+    AND ?4<>'' AND instr(json_extract(i.notice_json,'$.content.text'),?4)>0
+  UNION ALL SELECT e.settled_at AS delivered_at FROM effect_intent e INDEXED BY effect_intent_target_type_status_idx
+  WHERE e.status='completed' AND e.target_session=?2
+    AND EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(e.payload_json) THEN e.payload_json ELSE '{}' END,
+        '$.ask_reminder.asks') named WHERE json_extract(named.value,'$.ask_id')=?1
+        AND json_extract(named.value,'$.framing_key')=?3))";
+
 /// The served ask record (`ask_wire_projection`) read on `conn`, so a caller
 /// already inside a read snapshot gets the same bytes in that snapshot.
 /// An ask filed by a worker rather than by a head: a managed task, a worker
@@ -148,21 +168,7 @@ fn ask_wire_projection_with_metadata_in(
         // Delivery is on ask_requests.delivered_at; noticeDeliveredAtMs also counts an addressee
         // read. Earliest proof for the current version (framing key), at the send's frozen
         // address (the runner may host the head elsewhere), carrying the whole question.
-        let delivered: Option<i64> = conn.query_row(
-            "SELECT MIN(delivered_at) FROM (
-             SELECT i.terminal_at_ms AS delivered_at FROM inbox_item i
-              JOIN inbox_attempt a ON a.attempt_id=i.attempt_id
-              WHERE i.family IN ('ask_wake','parent_question_reminder') AND i.state='landed'
-                AND i.landing_kind='body' AND a.sending_at_ms IS NOT NULL
-                AND json_extract(i.source_json,'$.key')=?1
-                AND json_extract(i.source_json,'$.framing_key')=?3
-                AND json_extract(a.address_json,'$.session')=?2
-                AND ?4<>'' AND instr(json_extract(i.notice_json,'$.content.text'),?4)>0
-              UNION ALL SELECT e.settled_at AS delivered_at FROM effect_intent e
-              WHERE e.status='completed' AND e.target_session=?2
-                AND EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(e.payload_json) THEN e.payload_json ELSE '{}' END,
-                    '$.ask_reminder.asks') named WHERE json_extract(named.value,'$.ask_id')=?1
-                    AND json_extract(named.value,'$.framing_key')=?3))",
+        let delivered: Option<i64> = conn.prepare_cached(NOTICE_DELIVERY_SQL)?.query_row(
             rusqlite::params![request.request_id, parent, framing, request.question],
             |row| row.get(0),
         )?;

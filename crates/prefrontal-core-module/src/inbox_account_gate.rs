@@ -1,7 +1,7 @@
-use std::sync::Arc;
+use std::{collections::HashSet, future::Future, pin::Pin, sync::Arc};
 
 use prefrontal_core::write_ledger::{store_labelled, with_store_label};
-use prefrontal_core_store::AlfonsoCoreStore;
+use prefrontal_core_store::{inbox::InboxTarget, AlfonsoCoreStore, CoreStoreError};
 
 use crate::{
     clock::now_ms,
@@ -9,7 +9,7 @@ use crate::{
     inbox::{
         account_check::{AccountPoolReader, RoutingPoolReader},
         release::ReleaseDriver,
-        scheduler::{InboxScheduler, SchedulerState},
+        scheduler::{InboxScheduler, SchedulerState, SplitSelection},
     },
     inbox_service::InboxService,
     manager_runtime::ManagerRuntime,
@@ -50,6 +50,12 @@ fn compose_with_reader(
     inbox
 }
 
+type ReceiptResult = Result<(), CoreStoreError>;
+pub(crate) type ReceiptOverlap<'a> = (
+    &'a HashSet<String>,
+    Pin<&'a mut (dyn Future<Output = ReceiptResult> + Send)>,
+);
+
 pub(crate) async fn run_pass(
     store: &Arc<AlfonsoCoreStore>,
     state: &SchedulerState,
@@ -57,13 +63,18 @@ pub(crate) async fn run_pass(
     scheduler: &Arc<InboxScheduler>,
     releases: Arc<ReleaseDriver>,
     subphase: &(impl Fn(&str) -> String + Sync),
+    overlap: Option<ReceiptOverlap<'_>>,
 ) -> (
     usize,
     Option<Result<Option<i64>, String>>,
     Option<i64>,
     bool,
+    ReceiptResult,
 ) {
-    run_pass_at(store, state, tracker, scheduler, releases, subphase, now_ms).await
+    run_pass_at(
+        store, state, tracker, scheduler, releases, subphase, now_ms, overlap,
+    )
+    .await
 }
 
 async fn run_pass_at(
@@ -73,18 +84,110 @@ async fn run_pass_at(
     scheduler: &Arc<InboxScheduler>,
     releases: Arc<ReleaseDriver>,
     subphase: &(impl Fn(&str) -> String + Sync),
-    clock: impl Fn() -> i64 + Send,
+    clock: impl Fn() -> i64 + Send + Sync,
+    overlap: Option<ReceiptOverlap<'_>>,
 ) -> (
     usize,
     Option<Result<Option<i64>, String>>,
     Option<i64>,
     bool,
+    ReceiptResult,
 ) {
+    let (mut selection, receipts) = if let Some((heads, receipts)) = overlap {
+        let deferred = |target: &InboxTarget| match target {
+            InboxTarget::Head(head) => heads.contains(head),
+            InboxTarget::Worker(_) => false,
+        };
+        let early = |target: &InboxTarget| !deferred(target);
+        let pending = std::sync::Mutex::default();
+        let early_scope = SplitSelection {
+            includes: &early,
+            pending: &pending,
+            final_side: false,
+        };
+        let (receipts, early) = tokio::join!(biased; receipts, select_deliveries(
+            state, tracker, scheduler, &releases, subphase, &clock, Some(early_scope),
+        ));
+        let mut late = select_deliveries(
+            state,
+            tracker,
+            scheduler,
+            &releases,
+            subphase,
+            &clock,
+            Some(SplitSelection {
+                includes: &deferred,
+                pending: &pending,
+                final_side: true,
+            }),
+        )
+        .await;
+        late.rows += early.rows;
+        late.failed |= early.failed;
+        late.due = late
+            .due
+            .into_iter()
+            .chain(early.due)
+            .chain(early.policy_due.and_then(Result::ok).flatten())
+            .min();
+        late.account_candidates.extend(early.account_candidates);
+        (late, receipts)
+    } else {
+        (
+            select_deliveries(state, tracker, scheduler, &releases, subphase, &clock, None).await,
+            Ok(()),
+        )
+    };
+    match state.schedule_account_checks(
+        store,
+        scheduler,
+        &releases,
+        &selection.account_candidates,
+        clock(),
+    ) {
+        Ok(at) => selection.due = selection.due.into_iter().chain(at).min(),
+        Err(error) => {
+            selection.failed = true;
+            eprintln!("[inbox] account-check scheduling failed: {error}");
+        }
+    }
+    (
+        selection.rows,
+        selection.policy_due,
+        selection.due,
+        selection.failed,
+        receipts,
+    )
+}
+
+struct Selection {
+    rows: usize,
+    policy_due: Option<Result<Option<i64>, String>>,
+    due: Option<i64>,
+    failed: bool,
+    account_candidates: Vec<prefrontal_core_store::inbox::InboxRelease>,
+}
+
+async fn select_deliveries(
+    state: &SchedulerState,
+    tracker: &SessionActivityTracker,
+    scheduler: &InboxScheduler,
+    releases: &ReleaseDriver,
+    subphase: &(impl Fn(&str) -> String + Sync),
+    clock: &(impl Fn() -> i64 + Sync),
+    scope: Option<SplitSelection<'_>>,
+) -> Selection {
     let mut failed = false;
     let mut next_due = None;
     // Process items held together during Sleep before selecting ordinary deliveries.
     let (released, account_candidates) = match with_store_label(subphase("release"), || {
-        releases.run_pass_evaluating_account_waits(clock())
+        if let Some(scope) = scope {
+            releases.run_pass_evaluating_account_waits_where(clock(), |head| {
+                (scope.includes)(&InboxTarget::Head(head.to_owned()))
+            })
+        } else {
+            releases.run_pass_evaluating_account_waits(clock())
+        }
     }) {
         Ok((report, candidates)) => {
             failed |= report.failures > 0;
@@ -98,10 +201,15 @@ async fn run_pass_at(
         }
     };
     let mut pass_deadline = None;
-    let scheduled = match store_labelled(
-        subphase("schedule"),
-        scheduler.run_shared_pass(state, tracker, clock()),
-    )
+    let scheduled = match store_labelled(subphase("schedule"), async {
+        if let Some(scope) = scope {
+            scheduler
+                .run_shared_pass_where(state, tracker, clock(), scope)
+                .await
+        } else {
+            scheduler.run_shared_pass(state, tracker, clock()).await
+        }
+    })
     .await
     {
         Ok(report) => {
@@ -115,14 +223,13 @@ async fn run_pass_at(
             0
         }
     };
-    match state.schedule_account_checks(store, scheduler, &releases, &account_candidates, clock()) {
-        Ok(at) => next_due = next_due.into_iter().chain(at).min(),
-        Err(error) => {
-            failed = true;
-            eprintln!("[inbox] account-check scheduling failed: {error}");
-        }
+    Selection {
+        rows: released + scheduled,
+        policy_due: pass_deadline,
+        due: next_due,
+        failed,
+        account_candidates,
     }
-    (released + scheduled, pass_deadline, next_due, failed)
 }
 
 #[cfg(test)]
@@ -428,7 +535,7 @@ mod tests {
         }
 
         async fn pass(&self) -> Option<i64> {
-            let (_, policy, next, failed) = run_pass_at(
+            let (_, policy, next, failed, _) = run_pass_at(
                 &self.store,
                 self.inbox.scheduler_state(),
                 &self.tracker,
@@ -436,6 +543,7 @@ mod tests {
                 Arc::clone(&self.releases),
                 &str::to_owned,
                 || self.clock.load(Ordering::SeqCst),
+                None,
             )
             .await;
             assert!(!failed);

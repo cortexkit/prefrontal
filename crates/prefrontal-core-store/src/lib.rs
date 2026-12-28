@@ -55,6 +55,8 @@ pub mod bus_peer;
 pub mod bus_reader_position;
 mod campaign;
 mod campaign_report_graph;
+#[cfg(test)]
+mod cold_read_test;
 pub mod restore_check;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_agent_view;
@@ -152,6 +154,8 @@ pub mod chat_commands;
 mod replaced_executions;
 mod reply_receipt_retention;
 pub use replaced_executions::ReplacedExecution;
+#[cfg(test)]
+mod app_read_pages_tests;
 mod persona_ledger;
 mod persona_material;
 mod persona_source_content;

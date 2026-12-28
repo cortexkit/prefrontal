@@ -283,12 +283,7 @@ pub(crate) fn load(c: &Connection, agent: &str) -> rusqlite::Result<Option<Accou
     if modelless && !unposted {
         return Ok(None);
     }
-    let selection = serde_json::from_str::<Value>(&plan_json)
-        .ok()
-        .map_or(Value::Null, |plan| {
-            let initial = serde_json::from_str(&initial).unwrap_or_default();
-            crate::runner_head_typed::plan_model(&plan, &initial).clone()
-        });
+    let selection = crate::runner_head_typed::stored_plan_model(&plan_json, &initial);
     let refusal = refusal.filter(|refusal| {
         let binding = serde_json::from_str::<Value>(&refusal.binding).unwrap_or_default();
         !modelless

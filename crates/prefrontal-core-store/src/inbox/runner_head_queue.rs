@@ -383,6 +383,31 @@ fn queued_head_sends(c: &Connection) -> rusqlite::Result<Vec<RunnerHeadQueuedSen
         .collect()
 }
 
+// Few heads are paused, so start with them. The store has no ANALYZE statistics
+// that would tell SQLite this; left to choose, it reads every head's binding
+// row and pending items first.
+const RUNNER_PAUSE_HOLDS_SQL: &str =
+    "SELECT b.agent_id,b.runner_module,b.harness,b.native_session,b.project_root,
+        b.plan_identity,b.adopted_at_ms,
+        json_extract(o.observation_json,'$.paused_run.run_id'),
+        json_extract(o.observation_json,'$.paused_run.waiting_send'),
+        json_extract(o.observation_json,'$.paused_run.since_ms'),
+        (SELECT min(max(i.created_at_ms,coalesce(i.deliver_after_ms,i.created_at_ms)))
+           FROM inbox_item i WHERE i.target_kind='head' AND i.target_id=b.agent_id
+             AND i.state='pending' AND i.runner_next_step=0 AND i.attention='wake')
+          AS first_waiting
+  FROM runner_head_observation o
+  CROSS JOIN runner_head_binding b INDEXED BY runner_head_binding_narrow USING(agent_id)
+  CROSS JOIN agent a USING(agent_id)
+  WHERE json_type(o.observation_json,'$.paused_run')='object'
+    AND a.terminal_reason IS NULL AND a.residence_state='live'
+    AND a.residence_harness=b.harness AND b.adopted_at_ms IS NOT NULL
+    AND json_extract(a.residence_address_json,'$.session')=b.native_session
+    AND first_waiting IS NOT NULL";
+
+#[cfg(test)]
+mod pause_holds_tests;
+
 impl AlfonsoCoreStore {
     /// Recheck the head only when a plain send queued without a known busy run
     /// or pause, and only on the binding that accepted the send.
@@ -448,25 +473,17 @@ impl AlfonsoCoreStore {
         CoreStoreError,
     > {
         self.with_inbox_reader("runner_pause_holds", |c| {
-            c.prepare_cached(
-                "SELECT b.agent_id,b.runner_module,b.harness,b.native_session,b.project_root,
-                        b.plan_identity,b.adopted_at_ms,
-                        json_extract(o.observation_json,'$.paused_run.run_id'),
-                         json_extract(o.observation_json,'$.paused_run.waiting_send'),
-                        json_extract(o.observation_json,'$.paused_run.since_ms'),
-                        (SELECT min(max(i.created_at_ms,coalesce(i.deliver_after_ms,i.created_at_ms)))
-                          FROM inbox_item i WHERE i.target_kind='head' AND i.target_id=b.agent_id
-                            AND i.state='pending' AND i.runner_next_step=0 AND i.attention='wake') AS first_waiting
-                 FROM runner_head_observation o JOIN agent a USING(agent_id)
-                 JOIN runner_head_binding b USING(agent_id)
-                 WHERE json_type(o.observation_json,'$.paused_run')='object'
-                   AND a.terminal_reason IS NULL AND a.residence_state='live'
-                   AND a.residence_harness=b.harness AND b.adopted_at_ms IS NOT NULL
-                   AND json_extract(a.residence_address_json,'$.session')=b.native_session
-                   AND first_waiting IS NOT NULL",
-            )?.query_map([], |row| Ok((
-                RunnerHeadSubscriptionBinding::from_row(row)?, row.get(7)?, row.get(8)?, row.get(9)?, row.get(10)?,
-            )))?.collect()
+            c.prepare_cached(RUNNER_PAUSE_HOLDS_SQL)?
+                .query_map([], |row| {
+                    Ok((
+                        RunnerHeadSubscriptionBinding::from_row(row)?,
+                        row.get(7)?,
+                        row.get(8)?,
+                        row.get(9)?,
+                        row.get(10)?,
+                    ))
+                })?
+                .collect()
         })
     }
 

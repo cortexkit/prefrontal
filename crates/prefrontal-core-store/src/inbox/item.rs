@@ -457,7 +457,7 @@ fn attention_token(attention: Attention) -> &'static str {
     }
 }
 
-pub(super) fn row_to_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxItem> {
+pub(crate) fn row_to_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxItem> {
     #[cfg(any(test, feature = "test-support"))]
     super::read_metrics::record_body_columns(row, "item_id", &["source_json", "notice_json"]);
     let target_id: String = row.get("target_id")?;

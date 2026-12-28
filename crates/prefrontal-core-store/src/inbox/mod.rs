@@ -261,6 +261,8 @@ fn target_parts(target: &InboxTarget) -> (&str, &str) {
     }
 }
 
+pub(crate) use item::row_to_item;
+
 pub(crate) fn load_item(conn: &Connection, id: &str) -> rusqlite::Result<Option<InboxItem>> {
     conn.prepare_cached("SELECT * FROM inbox_item WHERE item_id=?1")?
         .query_row([id], item::row_to_item)

@@ -117,12 +117,19 @@ impl<'a> StoreSnapshot<'a> {
             .map_err(ask_error)
     }
 
-    /// Each pending ask's change token in this snapshot; see
-    /// `change_journal::pending_ask_tokens_in`.
-    pub(crate) fn pending_ask_tokens(
+    /// Pending asks and their change tokens, from the same rows.
+    pub(crate) fn pending_asks_with_tokens(
         &self,
-    ) -> rusqlite::Result<std::collections::HashMap<String, blake3::Hash>> {
-        crate::change_journal::pending_ask_tokens_in(self.conn)
+    ) -> rusqlite::Result<Vec<(AskRequest, blake3::Hash)>> {
+        crate::change_journal::pending_asks_with_tokens_in(self.conn)
+    }
+
+    /// One of those asks, or None when it is no longer pending.
+    pub(crate) fn pending_ask_with_token(
+        &self,
+        request_id: &str,
+    ) -> rusqlite::Result<Option<(AskRequest, blake3::Hash)>> {
+        crate::change_journal::pending_ask_with_token_in(self.conn, request_id)
     }
 
     /// `list_rooms_for_user` in this snapshot, board choice included.
@@ -137,11 +144,18 @@ impl<'a> StoreSnapshot<'a> {
 
     /// The room-list fingerprints for `kind` in this snapshot; see
     /// `rooms::room_list_fingerprints_in`.
+    #[cfg(test)]
     pub(crate) fn room_list_fingerprints(
         &self,
         kind: Option<RoomKind>,
     ) -> Result<Vec<ListedRoom>, RoomStoreError> {
         crate::rooms::room_list_fingerprints_in(self.conn, kind)
+            .map_err(crate::rooms::room_store_error)
+    }
+
+    /// Both room lists' fingerprints, in the same snapshot and sort order.
+    pub(crate) fn all_room_list_fingerprints(&self) -> Result<Vec<ListedRoom>, RoomStoreError> {
+        crate::rooms::all_room_list_fingerprints_in(self.conn)
             .map_err(crate::rooms::room_store_error)
     }
 

@@ -36,6 +36,58 @@ fn pending_targets(c: &Connection) -> rusqlite::Result<Vec<InboxTarget>> {
         .collect()
 }
 
+const HEAD_WAKE_SEQUENCES_SQL: &str = "SELECT
+   (SELECT max(insert_seq) FROM inbox_item INDEXED BY inbox_item_pending_targets
+     WHERE state='pending' AND target_kind='head' AND target_id=?1
+       AND (family<>?2 OR item_id=?3)),
+   (SELECT max(insert_seq) FROM inbox_item INDEXED BY inbox_item_pending_next_step_heads
+     WHERE state='pending' AND target_kind='head' AND target_id=?1 AND runner_next_step=1
+       AND (family<>?2 OR item_id=?3))";
+
+const HEAD_WAKE_LATEST_SQL: &str = "SELECT i.insert_seq,n.insert_seq,
+      coalesce(i.family=?2,0) OR coalesce(n.family=?2,0)
+    FROM (SELECT 1)
+    LEFT JOIN (SELECT insert_seq,family FROM inbox_item INDEXED BY inbox_item_pending_targets
+               WHERE state='pending' AND target_kind='head' AND target_id=?1
+               ORDER BY insert_seq DESC LIMIT 1) i ON true
+    LEFT JOIN (SELECT insert_seq,family FROM inbox_item INDEXED BY inbox_item_pending_next_step_heads
+               WHERE state='pending' AND target_kind='head' AND target_id=?1 AND runner_next_step=1
+               ORDER BY insert_seq DESC LIMIT 1) n ON true";
+
+pub(super) fn head_wake_sequences(
+    c: &Connection,
+    head: &str,
+) -> rusqlite::Result<(Option<i64>, Option<i64>)> {
+    use super::account_continuation::{AccountContinuations, FAMILY};
+
+    // The continuation filter can change the newest pending item (overall or
+    // next-step) only if that item is an account continuation. Load the
+    // observation and reservation only in that case.
+    let sql = crate::startup_indexes::PENDING_NEXT_STEP_HEADS.sql(c, HEAD_WAKE_LATEST_SQL)?;
+    let (newest, next_step, check_continuation): (Option<i64>, Option<i64>, bool) = c
+        .prepare_cached(&sql)?
+        .query_row(params![head, FAMILY], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })?;
+    if !check_continuation {
+        return Ok((newest, next_step));
+    }
+    let continuation = AccountContinuations::load(c, head)?;
+    wake_sequences_for_continuation(c, head, continuation.pending_claimable())
+}
+
+pub(super) fn wake_sequences_for_continuation(
+    c: &Connection,
+    head: &str,
+    claimable: Option<&str>,
+) -> rusqlite::Result<(Option<i64>, Option<i64>)> {
+    let sql = crate::startup_indexes::PENDING_NEXT_STEP_HEADS.sql(c, HEAD_WAKE_SEQUENCES_SQL)?;
+    c.prepare_cached(&sql)?.query_row(
+        params![head, super::account_continuation::FAMILY, claimable],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )
+}
+
 #[cfg(test)]
 mod pending_target_tests {
     use super::*;
@@ -344,21 +396,7 @@ impl AlfonsoCoreStore {
         &self,
         head: &str,
     ) -> Result<(Option<i64>, Option<i64>), CoreStoreError> {
-        self.with_inbox_reader("head_wake_sequences", |c| {
-            let continuation = super::account_continuation::AccountContinuations::load(c, head)?;
-            let sql = crate::startup_indexes::PENDING_NEXT_STEP_HEADS.sql(c,
-                "SELECT
-                   (SELECT max(insert_seq) FROM inbox_item INDEXED BY inbox_item_pending_targets
-                     WHERE state='pending' AND target_kind='head' AND target_id=?1
-                       AND (family<>?2 OR item_id=?3)),
-                   (SELECT max(insert_seq) FROM inbox_item INDEXED BY inbox_item_pending_next_step_heads
-                     WHERE state='pending' AND target_kind='head' AND target_id=?1 AND runner_next_step=1
-                       AND (family<>?2 OR item_id=?3))")?;
-            c.prepare_cached(&sql)?.query_row(
-                params![head, super::account_continuation::FAMILY, continuation.pending_claimable()],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-        })
+        self.with_inbox_reader("head_wake_sequences", |c| head_wake_sequences(c, head))
     }
 
     /// Future sweep, release and refusal clocks. The completed pass has

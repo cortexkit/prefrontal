@@ -284,13 +284,7 @@ impl AlfonsoCoreStore {
                     &initialized
                 }
             };
-            agents
-                .iter()
-                .map(|agent| {
-                    let key = crate::board_generations::agent_validator(conn, agent)?;
-                    Ok((agent.clone(), key))
-                })
-                .collect()
+            watch_generations_in(conn, agents)
         })
         .map_err(err)
     }
@@ -389,7 +383,7 @@ impl AlfonsoCoreStore {
         pending: &mut PendingEntries<'a>,
     ) -> rusqlite::Result<Arc<CachedBoardState>> {
         // Eligibility is checked even when a version is warm.
-        let board = require_board_agent(conn, agent)?;
+        let board = require_board_agent(conn, agent, self.is_agent_identity_cut())?;
         let marker = if include_retired {
             None
         } else {
@@ -455,6 +449,26 @@ impl AlfonsoCoreStore {
 
 type PendingEntries<'a> = BTreeMap<String, (Arc<CachedBoardState>, flight::Flight<'a>)>;
 
+const WATCH_GENERATIONS_SQL: &str = "SELECT requested.value,
+        s.incarnation || ':board-agent:' || g.generation
+    FROM json_each(?1) requested
+    LEFT JOIN board_owner_generation g ON g.agent=requested.value
+    LEFT JOIN board_generation_state s ON s.singleton=1
+    ORDER BY requested.key";
+
+fn watch_generations_in(
+    conn: &Connection,
+    agents: &[String],
+) -> rusqlite::Result<Vec<(String, Option<String>)>> {
+    if agents.is_empty() {
+        return Ok(Vec::new());
+    }
+    let agents = serde_json::to_string(agents).map_err(json_err)?;
+    conn.prepare_cached(WATCH_GENERATIONS_SQL)?
+        .query_map([agents], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect()
+}
+
 fn agent_marker(conn: &Connection, agent: &str, delay: i64) -> rusqlite::Result<Option<String>> {
     // A cached remote projection can expire without a local board mutation.
     if fleet_waits::has_remote_refs(conn, agent)? {
@@ -475,12 +489,18 @@ fn agent_state_at(entry: &CachedBoardState, now: i64) -> rusqlite::Result<AgentB
     Ok(state)
 }
 
-fn require_board_agent(conn: &Connection, agent: &str) -> rusqlite::Result<Board> {
-    let role: Option<String> = conn
-        .query_row("SELECT role FROM agent WHERE agent_id=?1", [agent], |row| {
-            row.get(0)
-        })
-        .optional()?;
+const BOARD_ROLE_SQL: &str = "SELECT role FROM agent_identity_replica_agent
+    INDEXED BY replica_agent_list_cover WHERE agent_id=?1";
+const LEGACY_BOARD_ROLE_SQL: &str = "SELECT role FROM agent WHERE agent_id=?1";
+
+fn require_board_agent(conn: &Connection, agent: &str, cut: bool) -> rusqlite::Result<Board> {
+    // Board validation only needs the role, not the wide replica row.
+    let mut role_query = if cut {
+        crate::agent_registry::prepare_identity_cover(conn, BOARD_ROLE_SQL, LEGACY_BOARD_ROLE_SQL)?
+    } else {
+        conn.prepare_cached(LEGACY_BOARD_ROLE_SQL)?
+    };
+    let role: Option<String> = role_query.query_row([agent], |row| row.get(0)).optional()?;
     const NOT_FOUND: &str =
         "This agent has no board: only a head has one, and no head by this id is known here.";
     let Some(role) = role else {
@@ -573,7 +593,7 @@ impl AlfonsoCoreStore {
         agent: &str,
         now: i64,
     ) -> rusqlite::Result<AgentBoardState> {
-        let board = require_board_agent(conn, agent)?;
+        let board = require_board_agent(conn, agent, self.is_agent_identity_cut())?;
         let mut state = self.build_agent_board(
             conn,
             agent,

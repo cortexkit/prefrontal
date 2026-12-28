@@ -28,6 +28,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::sync::atomic::Ordering;
 
+#[cfg(test)]
+mod candidate_tests;
 mod terminal;
 
 use crate::{
@@ -436,6 +438,52 @@ pub struct Candidate {
     pub agent_id: String,
     pub dest_box: String,
     pub gen: i64,
+}
+
+// Select the bounded page before reading notice bodies. insert_seq is the
+// table's rowid, so each selected item is then read directly, without a lookup
+// by item ID.
+const FED_CANDIDATES_SQL: &str = "WITH candidates AS MATERIALIZED (
+    SELECT i.insert_seq, e.holder_box, e.epoch
+    FROM entorhinal_residence e
+    CROSS JOIN inbox_item i INDEXED BY inbox_item_pending_targets
+      ON i.target_kind='head' AND i.target_id=e.agent_id
+    WHERE e.status='held_elsewhere' AND e.holder_box IS NOT NULL AND i.state='pending'
+      AND NOT EXISTS(SELECT 1 FROM agent a WHERE a.agent_id=e.agent_id AND a.terminal_reason IS NOT NULL)
+      AND i.insert_seq>?1 AND i.deliver_after_ms<=?2
+      AND (i.family='peer_message' OR i.expires_at_ms IS NULL OR i.expires_at_ms>?2)
+      AND i.family NOT IN ('room_post','room_lifecycle','room_fold')
+      AND NOT (i.family='ask_wake' AND COALESCE(json_extract(i.source_json,'$.supervisor_question'),0)=1)
+      AND json_type(i.source_json,'$.room_fold') IS NULL
+      AND NOT EXISTS (SELECT 1 FROM agent_move_incoming_fence f WHERE f.agent_id=i.target_id)
+      AND NOT EXISTS (SELECT 1 FROM agent_move_freeze f JOIN agent_move_member m USING(cut_id)
+          WHERE f.agent_id=i.target_id AND m.table_name='inbox_item' AND m.row_key=json_array(i.item_id))
+      AND NOT EXISTS (SELECT 1 FROM agent_move_tombstone t JOIN agent_move_kept k USING(cut_id)
+          WHERE t.agent_id=i.target_id AND k.table_name='inbox_item' AND k.row_key=json_array(i.item_id))
+      AND NOT (i.family IN ('ask_wake','parent_question_reminder')
+          AND EXISTS (SELECT 1 FROM agent_move_freeze f WHERE f.agent_id=i.target_id))
+      AND NOT EXISTS(SELECT 1 FROM fed_handoff_held held WHERE held.item_id=i.item_id AND held.at_ms>=0)
+    ORDER BY i.insert_seq LIMIT 64
+) SELECT i.*, candidates.holder_box, candidates.epoch
+    FROM candidates CROSS JOIN inbox_item i ON i.insert_seq=candidates.insert_seq
+   ORDER BY candidates.insert_seq";
+
+fn read_fed_candidates_in(
+    conn: &Connection,
+    after: i64,
+    now: i64,
+) -> rusqlite::Result<Vec<Candidate>> {
+    conn.prepare_cached(FED_CANDIDATES_SQL)?
+        .query_map(params![after, now], |row| {
+            let item = inbox::row_to_item(row)?;
+            Ok(Candidate {
+                agent_id: row.get("target_id")?,
+                dest_box: row.get("holder_box")?,
+                gen: row.get("epoch")?,
+                item,
+            })
+        })?
+        .collect()
 }
 
 pub struct PeerProjection {
@@ -1376,33 +1424,7 @@ impl AlfonsoCoreStore {
     }
 
     pub fn fed_candidates(&self, after: i64, now: i64) -> Result<Vec<Candidate>, CoreStoreError> {
-        self.with_read(|conn| {
-            let rows = conn.prepare("SELECT i.item_id, i.target_id, e.holder_box, e.epoch
-                FROM entorhinal_residence e JOIN inbox_item i ON i.target_kind='head' AND i.target_id=e.agent_id
-                WHERE e.status='held_elsewhere' AND e.holder_box IS NOT NULL AND i.state='pending'
-                    AND NOT EXISTS(SELECT 1 FROM agent a WHERE a.agent_id=e.agent_id AND a.terminal_reason IS NOT NULL)
-                    AND i.insert_seq>?1 AND i.deliver_after_ms<=?2
-                    AND (i.family='peer_message' OR i.expires_at_ms IS NULL OR i.expires_at_ms>?2)
-                    AND i.family NOT IN ('room_post','room_lifecycle','room_fold')
-                    AND NOT (i.family='ask_wake' AND COALESCE(json_extract(i.source_json,'$.supervisor_question'),0)=1)
-                    AND json_type(i.source_json,'$.room_fold') IS NULL
-                    AND NOT EXISTS (SELECT 1 FROM agent_move_incoming_fence f WHERE f.agent_id=i.target_id)
-                     AND NOT EXISTS (SELECT 1 FROM agent_move_freeze f JOIN agent_move_member m USING(cut_id)
-                         WHERE f.agent_id=i.target_id AND m.table_name='inbox_item' AND m.row_key=json_array(i.item_id))
-                     AND NOT EXISTS (SELECT 1 FROM agent_move_tombstone t JOIN agent_move_kept k USING(cut_id)
-                         WHERE t.agent_id=i.target_id AND k.table_name='inbox_item' AND k.row_key=json_array(i.item_id))
-                    AND NOT (i.family IN ('ask_wake','parent_question_reminder')
-                        AND EXISTS (SELECT 1 FROM agent_move_freeze f WHERE f.agent_id=i.target_id))
-                     AND NOT EXISTS(SELECT 1 FROM fed_handoff_held held WHERE held.item_id=i.item_id AND held.at_ms>=0)
-                ORDER BY i.insert_seq LIMIT 64")?
-                .query_map(params![after, now], |r| Ok((r.get::<_,String>(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            rows.into_iter().filter_map(|(id, agent_id, dest_box, gen)| match crate::inbox::load_item(conn, &id) {
-                Ok(Some(item)) => Some(Ok(Candidate {item, agent_id, dest_box, gen})),
-                Ok(None) => None,
-                Err(error) => Some(Err(error)),
-            }).collect()
-        })
+        self.with_read(|conn| read_fed_candidates_in(conn, after, now))
     }
 
     /// Keep the previous reason so an unchanged verdict doesn't notify twice.

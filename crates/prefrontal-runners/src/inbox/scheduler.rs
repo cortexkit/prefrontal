@@ -415,6 +415,13 @@ const COALESCE_MS: i64 = 2_000;
 /// writer busy in short steps before the rest waits for a later pass.
 const ROOM_BACKFILL_BUDGET_MS: u64 = 250;
 
+#[derive(Clone, Copy)]
+pub struct SplitSelection<'a> {
+    pub includes: &'a (dyn Fn(&InboxTarget) -> bool + Sync),
+    pub pending: &'a std::sync::Mutex<std::collections::HashSet<String>>,
+    pub final_side: bool,
+}
+
 /// Kept across scheduler passes, but not across core boots.
 #[derive(Default)]
 pub(super) struct HoldLogs {
@@ -1410,7 +1417,24 @@ impl InboxScheduler {
     ) -> Result<PassReport, InboxError> {
         prefrontal_core_store::inbox::read_cache::with_inbox_pass_reads_async(
             &self.store,
-            self.run_shared_pass_with_reads(state, tracker, now_ms),
+            self.run_shared_pass_with_reads(state, tracker, now_ms, None),
+        )
+        .await
+    }
+
+    /// Run one side of selection around runner receipt follow-up. Neither side
+    /// can reuse or publish a coalesced whole pass. Only the final side needs
+    /// the policy deadline walk, after receipt writes are visible.
+    pub async fn run_shared_pass_where(
+        &self,
+        state: &SchedulerState,
+        tracker: &crate::session_activity::SessionActivityTracker,
+        now_ms: i64,
+        split: SplitSelection<'_>,
+    ) -> Result<PassReport, InboxError> {
+        prefrontal_core_store::inbox::read_cache::with_inbox_pass_reads_async(
+            &self.store,
+            self.run_shared_pass_with_reads(state, tracker, now_ms, Some(split)),
         )
         .await
     }
@@ -1420,6 +1444,7 @@ impl InboxScheduler {
         state: &SchedulerState,
         tracker: &crate::session_activity::SessionActivityTracker,
         now_ms: i64,
+        split: Option<SplitSelection<'_>>,
     ) -> Result<PassReport, InboxError> {
         // Runtime builds a fresh scheduler for each invocation, so the gate
         // belongs to its shared state. Waiters recheck all inputs: an arrival
@@ -1430,14 +1455,17 @@ impl InboxScheduler {
         let revision = self.store.inbox_pass_read_revision();
         let activity = *tracker.subscribe_changes().borrow();
         let incarnation = self.store.change_feed().incarnation();
-        if completed.as_ref().is_some_and(|last| {
-            last.incarnation == incarnation
-                && last.revision == completed_revision
-                && last.activity == activity
-                && now_ms >= last.now_ms
-                && now_ms.saturating_sub(last.now_ms) < COALESCE_MS
-                && last.finished.elapsed() < std::time::Duration::from_millis(COALESCE_MS as u64)
-        }) {
+        if split.is_none()
+            && completed.as_ref().is_some_and(|last| {
+                last.incarnation == incarnation
+                    && last.revision == completed_revision
+                    && last.activity == activity
+                    && now_ms >= last.now_ms
+                    && now_ms.saturating_sub(last.now_ms) < COALESCE_MS
+                    && last.finished.elapsed()
+                        < std::time::Duration::from_millis(COALESCE_MS as u64)
+            })
+        {
             return Ok(PassReport::default());
         }
         // Clear first so a failure cannot cache a pass that never reached
@@ -1445,7 +1473,7 @@ impl InboxScheduler {
         *completed = None;
         let mut readiness = HashMap::new();
         let (mut report, timing) =
-            self.run_pass_with_logs(now_ms, &state.hold_logs, &mut readiness)?;
+            self.run_pass_with_logs(now_ms, &state.hold_logs, &mut readiness, split)?;
         // The deadline walk can reuse a target's pending rows until a commit
         // changes those rows, even if selection claimed work for another target.
         // Admission decisions also depend on inputs besides the pending rows.
@@ -1456,15 +1484,21 @@ impl InboxScheduler {
             readiness.clear();
             prefrontal_core_store::inbox::read_cache::invalidate_inbox_pass_context();
         }
-        report.next_due = Some(
+        let policy_due = if split.is_none_or(|split| split.final_side) {
             self.next_action_at_with_readiness(now_ms, &mut readiness)
+        } else {
+            Ok(None)
+        };
+        report.next_due = Some(
+            policy_due
                 .map(|at| timing.runner_deadline.into_iter().chain(at).min())
                 .map_err(|error| error.to_string()),
         );
         // Only the claim transaction knows whether the eligible notices were
         // held for batching. Run it again so a second caller can arm the
         // deadline, and so a pass at that deadline can claim the notices.
-        if timing.runner_deadline.is_none()
+        if split.is_none()
+            && timing.runner_deadline.is_none()
             && !timing.clock_sensitive
             && !self
                 .store
@@ -1486,7 +1520,7 @@ impl InboxScheduler {
 
     /// Claim and deliver using the activity already observed by core.
     pub fn run_pass(&self, now_ms: i64) -> Result<PassReport, InboxError> {
-        self.run_pass_with_logs(now_ms, &self.hold_logs, &mut HashMap::new())
+        self.run_pass_with_logs(now_ms, &self.hold_logs, &mut HashMap::new(), None)
             .map(|(report, _)| report)
     }
 
@@ -1495,9 +1529,10 @@ impl InboxScheduler {
         now_ms: i64,
         hold_logs: &HoldLogs,
         readiness: &mut HashMap<String, Readiness>,
+        split: Option<SplitSelection<'_>>,
     ) -> Result<(PassReport, PassTiming), InboxError> {
         prefrontal_core_store::inbox::read_cache::with_inbox_pass_reads(&self.store, || {
-            self.run_pass_with_reads(now_ms, hold_logs, readiness)
+            self.run_pass_with_reads(now_ms, hold_logs, readiness, split)
         })
     }
 
@@ -1506,6 +1541,7 @@ impl InboxScheduler {
         now_ms: i64,
         hold_logs: &HoldLogs,
         readiness: &mut HashMap<String, Readiness>,
+        split: Option<SplitSelection<'_>>,
     ) -> Result<(PassReport, PassTiming), InboxError> {
         // Items no claim will reach (for a finished worker, already expired,
         // or room folds already acknowledged by a room read)
@@ -1522,6 +1558,9 @@ impl InboxScheduler {
         let mut pending_ids = std::collections::HashSet::new();
         let mut timing = PassTiming::default();
         for target in &targets {
+            if split.is_some_and(|split| !(split.includes)(target)) {
+                continue;
+            }
             // One target's failure (an unreadable agent row, a store error)
             // must not stop delivery to the others.
             let mut holds = Vec::new();
@@ -1602,7 +1641,19 @@ impl InboxScheduler {
                 );
             }
         }
-        hold_logs.retain_pending(&pending_ids);
+        if let Some(split) = split {
+            let mut pending = split.pending.lock().unwrap();
+            if split.final_side {
+                // Prune hold logs using both halves of selection, not just the
+                // heads revisited after receipt follow-up.
+                pending_ids.extend(std::mem::take(&mut *pending));
+                hold_logs.retain_pending(&pending_ids);
+            } else {
+                *pending = pending_ids;
+            }
+        } else {
+            hold_logs.retain_pending(&pending_ids);
+        }
         Ok((report, timing))
     }
 

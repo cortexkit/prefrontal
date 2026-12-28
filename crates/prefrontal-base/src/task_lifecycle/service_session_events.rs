@@ -155,18 +155,25 @@ impl WorkService {
         session_id: &str,
         event: &crate::llm_runner_consumer::LlmRunnerSubscriptionEvent,
     ) -> bool {
-        // Most control events need only the task id; the full record is read once,
-        // under the lock below. Only a Mason run observation needs it beforehand.
-        let Ok(Some(identity)) = self.ctx.store.task_identity_by_session(session_id) else {
-            return false;
+        // The session may have changed tasks since the event was decoded. Select
+        // the lock key here and recheck ownership under the lock below.
+        let (task_id, prepare_report) = if event.run_observation.is_some() {
+            let Ok(Some(identity)) = self.ctx.store.task_identity_by_session(session_id) else {
+                return false;
+            };
+            let mason = crate::finalization_contract::contract_agent(identity.agent.as_deref())
+                == Some(crate::finalization_contract::ContractAgent::Mason);
+            (identity.background_task_id, mason)
+        } else {
+            let Ok(Some(id)) = self.ctx.store.task_id_by_session(session_id) else {
+                return false;
+            };
+            (id, false)
         };
         if self.defer_unclassified_send_end(session_id, event).await {
             return false;
         }
-        let task_id = if event.run_observation.is_some()
-            && crate::finalization_contract::contract_agent(identity.agent.as_deref())
-                == Some(crate::finalization_contract::ContractAgent::Mason)
-        {
+        let task_id = if prepare_report {
             let Ok(Some(reading)) = self.worker_reads.by_session(&self.ctx.store, session_id)
             else {
                 return false;
@@ -176,7 +183,7 @@ impl WorkService {
                 .unwrap_or_else(|| reading.task.clone())
                 .background_task_id
         } else {
-            identity.background_task_id
+            task_id
         };
         let lock =
             crate::llm_runner_consumer::task_run_state_lock(&self.llm_runner_task_locks, &task_id)

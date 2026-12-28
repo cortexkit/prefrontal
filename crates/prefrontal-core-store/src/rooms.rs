@@ -77,12 +77,12 @@ pub use app_reads::{
 };
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) use listing::list_rooms_for_user_sql;
-#[cfg(test)]
-pub(crate) use listing::room_list_counters;
 pub(crate) use listing::{
-    list_rooms_for_user_in, list_rooms_from_attribution_in, room_list_fingerprints_in,
+    all_room_list_fingerprints_in, list_rooms_for_user_in, list_rooms_from_attribution_in,
     room_member_digests_in, ListedRoom, RoomListAttribution,
 };
+#[cfg(test)]
+pub(crate) use listing::{room_list_counters, room_list_fingerprints_in};
 
 #[path = "rooms_board_eta.rs"]
 mod board_eta;

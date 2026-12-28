@@ -103,6 +103,18 @@ pub(crate) fn room_list_fingerprints_in(
     c: &Connection,
     kind: Option<RoomKind>,
 ) -> rusqlite::Result<Vec<ListedRoom>> {
+    read_room_list_fingerprints(c, ROOM_LIST_KIND_FILTER, [kind.map(RoomKind::as_str)])
+}
+
+pub(crate) fn all_room_list_fingerprints_in(c: &Connection) -> rusqlite::Result<Vec<ListedRoom>> {
+    read_room_list_fingerprints(c, "", [])
+}
+
+fn read_room_list_fingerprints(
+    c: &Connection,
+    filter: &str,
+    params: impl rusqlite::Params,
+) -> rusqlite::Result<Vec<ListedRoom>> {
     let sql = format!(
         "SELECT listed.room_id, listed.agent_id, listed.is_current_residence_board, r.*,
                 {ROOM_HUB_FAULT_SQL},
@@ -115,14 +127,14 @@ pub(crate) fn room_list_fingerprints_in(
            FROM ({}) listed CROSS JOIN rooms r ON r.room_id = listed.room_id
           ORDER BY r.updated_at DESC, r.room_id ASC",
         member_list_sql("r.room_id"),
-        listed_rooms_sql()
+        listed_rooms_sql(filter)
     );
     let mut stmt = c.prepare_cached(&sql)?;
     #[cfg(test)]
     room_list_counters::count_fingerprint_pass();
     let columns = stmt.column_count();
     let members = stmt.column_index("members")?;
-    let rows = stmt.query_map(params![kind.map(RoomKind::as_str)], |row| {
+    let rows = stmt.query_map(params, |row| {
         Ok(ListedRoom {
             attribution: RoomListAttribution {
                 room_id: row.get(0)?,
@@ -258,11 +270,12 @@ fn list_rooms_for_user_rows(
 /// `agent_live_residence_session_idx` and scans every live agent once per
 /// listed room.
 pub(crate) fn list_rooms_for_user_sql() -> String {
-    room_list_projection_sql(&listed_rooms_sql())
+    room_list_projection_sql(&listed_rooms_sql(ROOM_LIST_KIND_FILTER))
 }
 
-/// The rooms `rooms.list_for_user` shows for `?1` (NULL lists every room
-/// except boards): `room_id`, `agent_id` and `is_current_residence_board`.
+const ROOM_LIST_KIND_FILTER: &str = "WHERE (?1 IS NULL AND r.mode != 'board') OR r.mode = ?1";
+
+/// Select room IDs and their board attribution, optionally for just one kind.
 /// Every channel and meeting is listed. The phone's board surface belongs to
 /// registry agents, not sessions, so a board is listed only as its agent's
 /// chosen board: the one in the agent's current residence session if there
@@ -270,7 +283,7 @@ pub(crate) fn list_rooms_for_user_sql() -> String {
 /// session's board stays readable but is not listed, and a board no agent can
 /// be attributed to is never listed. Only `rooms` and the attribution lookups
 /// run here, so a board that is not chosen costs no per-room work.
-fn listed_rooms_sql() -> String {
+fn listed_rooms_sql(filter: &str) -> String {
     let project_fallback_leg = "(
                                 SELECT CASE WHEN COUNT(DISTINCT a2.agent_id) = 1 THEN MIN(a2.agent_id) END
                                   FROM agent a2
@@ -314,7 +327,7 @@ fn listed_rooms_sql() -> String {
                               AND json_extract(a.residence_address_json, '$.session') = +r.created_by_session_id
                        ) ELSE 0 END AS is_current_residence_board
                   FROM rooms r
-                 WHERE (?1 IS NULL AND r.mode != 'board') OR r.mode = ?1
+                  {filter}
               ) owner
           )
           WHERE mode != 'board' OR (agent_id IS NOT NULL AND board_rank = 1)"

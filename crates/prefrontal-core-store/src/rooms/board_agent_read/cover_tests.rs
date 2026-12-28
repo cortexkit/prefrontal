@@ -117,6 +117,97 @@ fn cold_read<T>(
 }
 
 #[test]
+fn board_version_eligibility_reads_roles_from_the_covering_index() {
+    use crate::app_read_pages_tests::print_plan;
+
+    let store = wide_boards();
+    let load = |cut| {
+        cold_read(&store, |conn| {
+            (0..BOARDS + 2)
+                .map(|i| require_board_agent(conn, &agent(i), cut))
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+    };
+    let (before, before_pages) = load(false);
+    let (after, after_pages) = load(true);
+    assert_eq!(before, after);
+    assert_eq!(after.len(), BOARDS + 2);
+    assert!(
+        after_pages * 2 < before_pages,
+        "board eligibility pages: {before_pages} -> {after_pages}"
+    );
+    eprintln!(
+        "{} initialized and head-default board lookups: {before_pages} -> {after_pages} pages",
+        after.len()
+    );
+    store
+        .with_read(|conn| {
+            for sql in [LEGACY_BOARD_ROLE_SQL, BOARD_ROLE_SQL] {
+                print_plan(conn, sql, [&agent(0)]);
+            }
+            for cut in [false, true] {
+                let missing = require_board_agent(conn, "missing-board", cut).unwrap_err();
+                assert!(missing.to_string().contains("only a head has one"));
+            }
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn board_watch_seeks_all_generation_keys_in_one_statement() {
+    use crate::app_read_pages_tests::{print_plan, traced};
+
+    let store = wide_boards();
+    let agents: Vec<_> = (0..BOARDS)
+        .rev()
+        .map(agent)
+        .chain([agent(0), "missing-board".to_owned()])
+        .collect();
+    let (keys, pages) = cold_read(&store, |conn| {
+        let (keys, statements) = traced(conn, || watch_generations_in(conn, &agents));
+        assert_eq!(statements.len(), 1, "{statements:?}");
+        Ok(keys?)
+    });
+    let (baseline, baseline_pages) = cold_read(&store, |conn| {
+        agents
+            .iter()
+            .map(|id| {
+                Ok((
+                    id.clone(),
+                    crate::board_generations::agent_validator(conn, id)?,
+                ))
+            })
+            .collect::<rusqlite::Result<Vec<_>>>()
+    });
+    assert_eq!(keys, baseline);
+    assert_eq!(keys[0].0, agent(BOARDS - 1));
+    assert_eq!(keys.last().unwrap().1, None);
+    eprintln!(
+        "{} requested board keys: {baseline_pages} -> {pages} pages; {} -> 1 statements",
+        agents.len(),
+        agents.len()
+    );
+    store
+        .with_read(|conn| {
+            print_plan(
+                conn,
+                "SELECT s.incarnation || ':board-agent:' || g.generation
+              FROM board_owner_generation g JOIN board_generation_state s ON s.singleton=1
+              WHERE g.agent=?1",
+                [&agents[0]],
+            );
+            print_plan(
+                conn,
+                WATCH_GENERATIONS_SQL,
+                [serde_json::to_string(&agents).unwrap()],
+            );
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
 fn board_identity_cover_avoids_cold_avatar_pages_and_keeps_roster_order() {
     let store = wide_boards();
     let expected: Vec<_> = (0..BOARDS).filter(|&i| !terminal(i)).map(agent).collect();

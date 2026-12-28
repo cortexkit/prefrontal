@@ -5,6 +5,12 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+#[cfg(all(test, feature = "test-support"))]
+#[path = "fleet_waits_read_tests.rs"]
+mod read_tests;
+#[cfg(test)]
+mod tests;
+
 const CACHE_TTL: Duration = Duration::from_secs(5);
 const MAX_CACHE_ENTRIES: usize = 4096;
 
@@ -103,17 +109,61 @@ impl Cache {
     }
 }
 
+// Start from the few agents that live on another computer and seek the waits on
+// their items. Starting from the waits would look up the lane and the owner of
+// every blocked item, although most owners live here. An item reference is
+// `item:<agent>/<item>`; '0' is the character after '/', so the range covers
+// exactly one agent's items. CROSS JOIN fixes the order, because the store has
+// no statistics from which SQLite could choose it.
 const REMOTE_REFS: &str = "
     SELECT DISTINCT i.wait_ref, e.agent_id, e.holder_box, e.epoch
-    FROM board_item i
-    JOIN entorhinal_residence e ON e.agent_id = substr(i.wait_ref, 6, instr(substr(i.wait_ref, 6), '/') - 1)
-    JOIN board_lane l ON l.agent=i.agent AND l.id=i.lane_id
+    FROM entorhinal_residence e
+    CROSS JOIN board_item i INDEXED BY board_item_blocked_wait_ref
+      ON i.wait_ref >= 'item:' || e.agent_id || '/' AND i.wait_ref < 'item:' || e.agent_id || '0'
+    CROSS JOIN board_lane l ON l.agent=i.agent AND l.id=i.lane_id
     WHERE i.state='blocked' AND i.retired_at IS NULL AND l.retired_at IS NULL
-      AND i.wait_ref >= 'item:' AND i.wait_ref < 'item;' AND e.status='held_elsewhere'";
+      AND i.wait_ref IS NOT NULL AND e.status='held_elsewhere'";
 
 pub(super) fn has_remote_refs(conn: &Connection, agent: &str) -> rusqlite::Result<bool> {
     conn.prepare_cached(&format!("SELECT EXISTS({REMOTE_REFS} AND i.agent=?1)"))?
         .query_row([agent], |row| row.get(0))
+}
+
+fn remote_board_waits_in(conn: &Connection, owner: Option<&str>) -> rusqlite::Result<Vec<ItemKey>> {
+    let mut query = conn.prepare_cached(&format!(
+        "{REMOTE_REFS} AND (?1 IS NULL OR i.agent=?1) ORDER BY i.wait_ref"
+    ))?;
+    let mut rows = query.query([owner])?;
+    let mut keys = Vec::new();
+    while let Some(row) = rows.next()? {
+        let reference: String = row.get(0)?;
+        if is_well_formed_item_wait_ref(&reference) {
+            let (_, item) = reference[5..].split_once('/').unwrap();
+            keys.push(ItemKey {
+                owner_agent_id: row.get(1)?,
+                item_id: item.into(),
+                box_id: row.get(2)?,
+                epoch: row.get(3)?,
+            });
+        }
+    }
+    Ok(keys)
+}
+
+fn remote_waits_for_owners_in(
+    conn: &Connection,
+    owners: &[String],
+    mut after_owner: impl FnMut(&str),
+) -> Vec<Result<Vec<ItemKey>, crate::CoreStoreError>> {
+    owners
+        .iter()
+        .map(|owner| {
+            let keys = remote_board_waits_in(conn, Some(owner))
+                .map_err(|error| crate::CoreStoreError::new(error.to_string()));
+            after_owner(owner);
+            keys
+        })
+        .collect()
 }
 
 fn remote_key(conn: &Connection, link: &str) -> rusqlite::Result<Option<ItemKey>> {
@@ -150,25 +200,16 @@ impl AlfonsoCoreStore {
         &self,
         owner: Option<&str>,
     ) -> Result<Vec<ItemKey>, crate::CoreStoreError> {
-        self.with_read(|conn| {
-            let mut query =
-                conn.prepare_cached(&format!("{REMOTE_REFS} AND (?1 IS NULL OR i.agent=?1)"))?;
-            let mut rows = query.query([owner])?;
-            let mut keys = Vec::new();
-            while let Some(row) = rows.next()? {
-                let reference: String = row.get(0)?;
-                if is_well_formed_item_wait_ref(&reference) {
-                    let (_, item) = reference[5..].split_once('/').unwrap();
-                    keys.push(ItemKey {
-                        owner_agent_id: row.get(1)?,
-                        item_id: item.into(),
-                        box_id: row.get(2)?,
-                        epoch: row.get(3)?,
-                    });
-                }
-            }
-            Ok(keys)
-        })
+        self.with_read(|conn| remote_board_waits_in(conn, owner))
+    }
+
+    /// Gather speculative fetch keys in request order from one fresh snapshot.
+    /// The board reply still reads and validates its own snapshot independently.
+    pub fn remote_board_waits_for_owners(
+        &self,
+        owners: &[String],
+    ) -> Result<Vec<Result<Vec<ItemKey>, crate::CoreStoreError>>, crate::CoreStoreError> {
+        self.with_read(|conn| Ok(remote_waits_for_owners_in(conn, owners, |_| {})))
     }
 
     pub fn remote_board_wait_key(

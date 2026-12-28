@@ -137,11 +137,13 @@ static OLD_ATTEMPT: LazyLock<String> = LazyLock::new(|| {
     format!("{old} AND {ENDED} AND {NO_OPEN_ITEM} AND {NOT_FENCED}")
 });
 
-static OLD_PAGE: LazyLock<String> = LazyLock::new(|| {
+pub(crate) static OLD_PAGE: LazyLock<String> = LazyLock::new(|| {
+    // The index holds only unfinished tasks, a few dozen among tens of thousands.
     // Bound the keys before checking eligibility, even if every task is still needed.
     format!(
         "WITH keys AS MATERIALIZED (
-               SELECT background_task_id FROM manager_task WHERE background_task_id>?1
+               SELECT background_task_id FROM manager_task INDEXED BY manager_task_owned_stall_source_idx
+               WHERE finalized_at IS NULL AND background_task_id>?1
                ORDER BY background_task_id LIMIT ?4
              ) SELECT t.background_task_id, CASE WHEN {} THEN 1 ELSE 0 END
              FROM keys CROSS JOIN manager_task t USING(background_task_id)

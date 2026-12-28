@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 use prefrontal_core::ask::types::AskRequest;
 use prefrontal_core::held_memory::{hash_table, HeldBytes, HeldReport, Meter, TryHold, LOCK_WAIT};
 use prefrontal_core::rooms::types::RoomKind;
+use rusqlite::OptionalExtension;
 
 use crate::change_feed::ChangeSubscription;
 use crate::rooms::ListedRoom;
@@ -114,7 +115,7 @@ pub(crate) const ROOM_LIST_KEYED_INPUTS: &[&str] = &[
 ];
 
 /// The `PendingAsks` inputs whose rows belong to one ask, so a change to them
-/// moves that ask's change token (`pending_ask_tokens_in`): the ask row itself,
+/// moves that ask's change token (`pending_asks_with_tokens_in`): the ask row itself,
 /// its keep-for-later mark, its attachment and replacement rows, the review it
 /// was filed with and that review's rounds, and its parked-permission mark.
 const PENDING_ASK_KEYED_INPUTS: &[&str] = &[
@@ -733,7 +734,7 @@ impl JournalWriter {
             {
                 Ok(self.journal_unchanged())
             } else {
-                match self.evaluated_rows(&snapshot, &tables) {
+                match self.evaluated_rows(store, &snapshot, &tables) {
                     Err(error) => {
                         outcome = Some(Err(error));
                         return Ok(());
@@ -788,6 +789,7 @@ impl JournalWriter {
     /// watch, a retry, a commit to another input) recomputes every entity.
     fn evaluated_rows(
         &self,
+        store: &AlfonsoCoreStore,
         snapshot: &StoreSnapshot<'_>,
         tables: &BTreeSet<String>,
     ) -> Result<(Option<HashMap<String, Row>>, Option<KeyedPass>), CoreStoreError> {
@@ -819,7 +821,22 @@ impl JournalWriter {
                 let receipts_changed = tables
                     .iter()
                     .any(|table| PENDING_ASK_RECEIPT_INPUTS.contains(&table.as_str()));
-                let (rows, tokens) = pending_ask_rows(snapshot, previous_rows, receipts_changed)?;
+                // An inbox write is frequent, and one open question between two
+                // agents is enough to need the read, so don't read every
+                // pending ask for it.
+                let patched = match previous_rows {
+                    Some(previous)
+                        if pending_ask_receipts_only(tables)
+                            && self.no_late_wake_beyond(store, pending_ask_receipts_only) =>
+                    {
+                        parent_ask_rows(snapshot, previous)?
+                    }
+                    _ => None,
+                };
+                let (rows, tokens) = match patched {
+                    Some(patched) => patched,
+                    None => pending_ask_rows(snapshot, previous_rows, receipts_changed)?,
+                };
                 (rows, tokens, None)
             }
             _ => {
@@ -909,11 +926,10 @@ impl JournalWriter {
         }
         {
             let state = self.lock();
-            let parent_session_ask = |(_, key): &Row| matches!(key, JournalKey::Ask(ask) if ask.parent_session_id.is_some());
             let reusable = state
                 .baseline
                 .as_ref()
-                .is_some_and(|rows| !rows.values().any(parent_session_ask))
+                .is_some_and(|rows| !rows.values().any(|(_, key)| has_parent_session(key)))
                 && full_pass_recent(&state);
             if !reusable {
                 return false;
@@ -1217,13 +1233,20 @@ fn room_list_rows(
     let operator = crate::rooms::operator_identity();
     let mut rows = HashMap::new();
     let mut fingerprints = HashMap::new();
-    let mut pass = RoomListPass::default();
-    for kind in [None, Some(RoomKind::Board)] {
+    // Board winners are ranked by agent; non-board rooms have no agent key.
+    // Splitting the sorted stream therefore preserves both lists and their order.
+    let (boards, channels) = snapshot
+        .all_room_list_fingerprints()
+        .map_err(|e| storage(&e))?
+        .into_iter()
+        .partition(|room| room.mode == RoomKind::Board.as_str());
+    let pass = RoomListPass { channels, boards };
+    for (kind, listing) in [
+        (None, &pass.channels),
+        (Some(RoomKind::Board), &pass.boards),
+    ] {
         let mut stale = Vec::new();
-        let listing = snapshot
-            .room_list_fingerprints(kind)
-            .map_err(|e| storage(&e))?;
-        for room in &listing {
+        for room in listing {
             let room_id = &room.attribution.room_id;
             let reused = previous.and_then(|(rows, prints)| {
                 (prints.get(room_id) == Some(&room.fingerprint))
@@ -1239,10 +1262,6 @@ fn room_list_rows(
                     stale.push(room.attribution.clone());
                 }
             }
-        }
-        match kind {
-            None => pass.channels = listing,
-            Some(_) => pass.boards = listing,
         }
         if stale.is_empty() {
             continue;
@@ -1316,20 +1335,22 @@ fn pending_ask_rows(
 ) -> Result<(HashMap<String, Row>, HashMap<String, blake3::Hash>), CoreStoreError> {
     let storage = |error: &dyn std::fmt::Display| CoreStoreError::new(error.to_string());
     let asks = snapshot
-        .pending_asks_for_any_user_filter()
+        .pending_asks_with_tokens()
         .map_err(|e| storage(&e))?;
-    let tokens = snapshot.pending_ask_tokens().map_err(|e| storage(&e))?;
+    #[cfg(test)]
+    PENDING_SET_READS.with(|count| count.set(count.get() + 1));
+    let mut tokens = HashMap::with_capacity(asks.len());
     let mut rows = HashMap::new();
     let mut stale = Vec::new();
-    for ask in asks {
+    for (ask, token) in asks {
         let reused = previous
             .filter(|_| !(receipts_changed && ask.parent_session_id.is_some()))
             .and_then(|(rows, tokens_before)| {
-                let token = tokens.get(&ask.request_id)?;
-                (tokens_before.get(&ask.request_id) == Some(token))
+                (tokens_before.get(&ask.request_id) == Some(&token))
                     .then(|| rows.get(&ask.request_id).cloned())
                     .flatten()
             });
+        tokens.insert(ask.request_id.clone(), token);
         match reused {
             Some(row) => {
                 rows.insert(ask.request_id.clone(), row);
@@ -1337,12 +1358,56 @@ fn pending_ask_rows(
             None => stale.push(ask),
         }
     }
+    project_ask_rows(snapshot, &stale, &mut rows)?;
+    Ok((rows, tokens))
+}
+
+/// The baseline with only its parent-session asks read and projected again,
+/// for commits that changed nothing but receipt inputs: no other served record
+/// reads those. None when one of these asks is no longer pending, which such a
+/// commit cannot cause; the caller then reads the whole set.
+fn parent_ask_rows(
+    snapshot: &StoreSnapshot<'_>,
+    (rows, tokens): (&HashMap<String, Row>, &HashMap<String, blake3::Hash>),
+) -> Result<Option<(HashMap<String, Row>, HashMap<String, blake3::Hash>)>, CoreStoreError> {
+    let (mut rows, mut tokens) = (rows.clone(), tokens.clone());
+    let ids = rows
+        .iter()
+        .filter(|(_, (_, key))| has_parent_session(key))
+        .map(|(id, _)| id.clone())
+        .collect::<Vec<_>>();
+    let mut asks = Vec::with_capacity(ids.len());
+    for id in ids {
+        let read = snapshot
+            .pending_ask_with_token(&id)
+            .map_err(|error| CoreStoreError::new(error.to_string()))?;
+        let Some((ask, token)) = read else {
+            return Ok(None);
+        };
+        tokens.insert(id, token);
+        asks.push(ask);
+    }
+    project_ask_rows(snapshot, &asks, &mut rows)?;
+    Ok(Some((rows, tokens)))
+}
+
+fn has_parent_session(key: &JournalKey) -> bool {
+    matches!(key, JournalKey::Ask(ask) if ask.parent_session_id.is_some())
+}
+
+/// Put the served row of each of `asks` into `rows`.
+fn project_ask_rows(
+    snapshot: &StoreSnapshot<'_>,
+    asks: &[AskRequest],
+    rows: &mut HashMap<String, Row>,
+) -> Result<(), CoreStoreError> {
+    let storage = |error: &dyn std::fmt::Display| CoreStoreError::new(error.to_string());
     #[cfg(test)]
-    PROJECTED_ASKS.with(|count| count.set(count.get() + stale.len()));
+    PROJECTED_ASKS.with(|count| count.set(count.get() + asks.len()));
     let records = snapshot
-        .ask_wire_projections(&stale)
+        .ask_wire_projections(asks)
         .map_err(|e| storage(&e))?;
-    for (ask, record) in stale.iter().zip(records) {
+    for (ask, record) in asks.iter().zip(records) {
         let bytes = serde_json::to_vec(&record).map_err(|e| storage(&e))?;
         rows.insert(
             ask.request_id.clone(),
@@ -1352,16 +1417,18 @@ fn pending_ask_rows(
             ),
         );
     }
-    Ok((rows, tokens))
+    Ok(())
 }
 
 // Pending asks whose served record the `PendingAsks` writer projected, on
-// this thread, so tests can tell reused rows from recomputed ones; the
+// this thread, so tests can tell reused rows from recomputed ones; its reads
+// of the whole pending set; the
 // `PendingAsks` and `RoomList` evaluations that journaled nothing without
 // reading; and the `RoomList` evaluations that compared member digests.
 #[cfg(test)]
 thread_local! {
     pub(crate) static PROJECTED_ASKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static PENDING_SET_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static READS_SKIPPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub(crate) static ROOM_MEMBER_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -1409,19 +1476,45 @@ const ASK_TOKEN_SELECT: &str = "SELECT a.request_id, a.*,
 mod ask_watch;
 pub use ask_watch::WatchAskRow;
 
-pub(crate) fn pending_ask_tokens_in(
+#[cfg(test)]
+mod read_tests;
+
+pub(crate) fn pending_asks_with_tokens_in(
     conn: &rusqlite::Connection,
-) -> rusqlite::Result<HashMap<String, blake3::Hash>> {
+) -> rusqlite::Result<Vec<(AskRequest, blake3::Hash)>> {
     let mut statement = conn.prepare_cached(&format!(
         "{ASK_TOKEN_SELECT}
-          WHERE a.recipient_kind IN ('user', 'parent_session')
-            AND a.answered_at IS NULL AND a.canceled_at IS NULL AND a.auto_proceeded_at IS NULL",
+          WHERE {PENDING_ASK}
+          ORDER BY a.asked_at ASC, a.request_id ASC",
     ))?;
     let columns = statement.column_count();
-    let rows = statement.query_map([], |row| {
-        Ok((row.get::<_, String>(0)?, hash_row_values(row, columns)?))
-    })?;
+    let rows = statement.query_map([], |row| ask_with_token(row, columns))?;
     rows.collect()
+}
+
+const PENDING_ASK: &str = "a.recipient_kind IN ('user', 'parent_session')
+            AND a.answered_at IS NULL AND a.canceled_at IS NULL AND a.auto_proceeded_at IS NULL";
+
+fn ask_with_token(
+    row: &rusqlite::Row<'_>,
+    columns: usize,
+) -> rusqlite::Result<(AskRequest, blake3::Hash)> {
+    Ok((crate::ask::row_to_ask(row)?, hash_row_values(row, columns)?))
+}
+
+/// One ask of the set `pending_asks_with_tokens_in` reads, or None when it is
+/// not in that set.
+pub(crate) fn pending_ask_with_token_in(
+    conn: &rusqlite::Connection,
+    request_id: &str,
+) -> rusqlite::Result<Option<(AskRequest, blake3::Hash)>> {
+    let mut statement = conn.prepare_cached(&format!(
+        "{ASK_TOKEN_SELECT} WHERE a.request_id = ?1 AND {PENDING_ASK}"
+    ))?;
+    let columns = statement.column_count();
+    statement
+        .query_row([request_id], |row| ask_with_token(row, columns))
+        .optional()
 }
 
 /// A digest of every value in `row`'s first `columns` columns. A type tag and

@@ -290,10 +290,10 @@ impl Client {
         tokio::spawn(async move {
             let reader = store.clone();
             let keys = tokio::task::spawn_blocking(move || {
-                owners
-                    .iter()
-                    .flat_map(|owner| board_keys(&reader, Some(owner)))
-                    .collect()
+                match reader.remote_board_waits_for_owners(&owners) {
+                    Ok(results) => results.into_iter().flat_map(board_keys_or_warn).collect(),
+                    Err(error) => board_keys_or_warn(Err(error)),
+                }
             })
             .await;
             if let Ok(keys) = keys {
@@ -362,7 +362,13 @@ async fn wait_for_refresh(mut flight: watch::Receiver<()>) {
 }
 
 fn board_keys(store: &AlfonsoCoreStore, owner: Option<&str>) -> Vec<ItemKey> {
-    match store.remote_board_waits(owner) {
+    board_keys_or_warn(store.remote_board_waits(owner))
+}
+
+fn board_keys_or_warn(
+    result: Result<Vec<ItemKey>, prefrontal_core_store::CoreStoreError>,
+) -> Vec<ItemKey> {
+    match result {
         Ok(keys) => keys,
         Err(error) => {
             tracing::warn!(%error, "could not read remote board waits");

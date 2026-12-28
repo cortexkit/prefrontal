@@ -22,7 +22,7 @@ pub use pending::{
     plan_model, same_joined_system_text, same_system_text, ApplyTiming, BaselineObservationBinding,
     FleetPlan, Waiting, SENDERS_ONLY_CAUSE,
 };
-pub(crate) use pending::{fleet_plan_candidates, fleet_plan_in};
+pub(crate) use pending::{fleet_plan_candidates, fleet_plan_in, stored_plan_model};
 pub use plan_changes::{
     changed_tool_definitions, internal_only, plan_tools, sender_templates, system_text_changes,
     PlanToolChanges,

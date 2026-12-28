@@ -2042,8 +2042,8 @@ fn a_member_cursor_commit_runs_no_room_list_fingerprint_query() {
     watch.evaluate_now(|_| ()).unwrap();
     assert_eq!(
         room_list_counters::fingerprint_passes(),
-        2,
-        "channels and boards"
+        1,
+        "channels and boards share a fingerprint query"
     );
     assert_eq!(room_list_counters::rows_computed(), 1);
     assert_eq!(room_list_skipped_reads().0, skipped + 1);
@@ -2055,7 +2055,7 @@ fn a_member_cursor_commit_runs_no_room_list_fingerprint_query() {
 
 /// While the room-list journal is running, a watch's page takes its
 /// fingerprints from the journal's listing instead of its own query: after a
-/// post, the journal's own two lists are the only fingerprint queries, and
+/// post, the journal's two lists share one fingerprint query, and
 /// after a member-cursor commit there is none at all.
 #[test]
 fn the_room_list_watch_page_reads_fingerprints_from_the_journal() {
@@ -2103,8 +2103,8 @@ fn the_room_list_watch_page_reads_fingerprints_from_the_journal() {
     let posted = page(&previous, &["room_events"]);
     assert_eq!(
         room_list_counters::fingerprint_passes(),
-        2,
-        "the journal's two lists"
+        1,
+        "the journal's two lists share a fingerprint query"
     );
     let relisted = posted
         .iter()

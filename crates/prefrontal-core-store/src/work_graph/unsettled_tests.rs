@@ -295,6 +295,60 @@ fn unsettled_review_fills_pages_without_reading_result_text() {
 }
 
 #[test]
+fn review_context_only_reads_work_linked_to_the_item() {
+    let (_scratch, store) = store("review-context-reachable-only");
+    store.with_conn_mut(|conn| {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<600)
+             INSERT INTO work_items(id,type,title,description,status,created_at,updated_at,campaign_id,campaign_role)
+             SELECT 'unrelated-'||i,'task','Other',printf('%04500d',0),'open',i,i,'campaign','s9' FROM n;
+             INSERT INTO work_items(id,type,title,status,created_at,updated_at,campaign_id,campaign_role)
+             VALUES ('source','task','Source','open',1,1,'campaign','s0'),
+                    ('child','task','Child','open',1,1,'campaign','s1'),
+                    ('grandchild','task','Grandchild','open',1,1,'campaign','s2'),
+                    ('held','task','Held','open',1,1,'campaign','s3');
+             INSERT INTO work_item_deps(id,from_id,to_id,type,created_at)
+             VALUES ('a','source','child','blocks',1),('b','child','grandchild','blocks',1),
+                    ('c','child','held','blocks',1),('d','unrelated-1','held','blocks',1);",
+        )?;
+        tx.commit()?;
+        conn.execute_batch("ANALYZE work_items")
+    }).unwrap();
+    store
+        .with_read(|conn| {
+            let misses = || {
+                let (mut current, mut high) = (0, 0);
+                // The borrowed connection owns this SQLite handle throughout the call.
+                let code = unsafe {
+                    rusqlite::ffi::sqlite3_db_status(
+                        conn.handle(),
+                        rusqlite::ffi::SQLITE_DBSTATUS_CACHE_MISS,
+                        &mut current,
+                        &mut high,
+                        0,
+                    )
+                };
+                assert_eq!(code, rusqlite::ffi::SQLITE_OK);
+                current
+            };
+            conn.execute_batch("PRAGMA shrink_memory")?;
+            let before = misses();
+            let result = unsettled_work_context_conn(conn, "source", "missing-task")?.unwrap();
+            let pages = misses() - before;
+            assert_eq!(result.blocks, [("child".into(), "Child".into())]);
+            assert_eq!(result.unblocks, 2);
+            assert_eq!(result.unblocks_aliases, ["s1", "s2"]);
+            assert!(
+                pages < 100,
+                "reviewing one item loaded {pages} pages of unrelated work"
+            );
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
 fn unsettled_read_for_one_item_matches_the_filtered_directory_list() {
     let (_scratch, store) = store("unsettled-read-one-item");
     for (item, directory, execution) in [

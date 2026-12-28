@@ -451,10 +451,21 @@ impl ReleaseDriver {
         &self,
         now_ms: i64,
     ) -> Result<(ReleasePassReport, Vec<InboxRelease>), InboxError> {
+        self.run_pass_evaluating_account_waits_where(now_ms, |_| true)
+    }
+
+    pub fn run_pass_evaluating_account_waits_where(
+        &self,
+        now_ms: i64,
+        include: impl Fn(&str) -> bool,
+    ) -> Result<(ReleasePassReport, Vec<InboxRelease>), InboxError> {
         self.store.inbox_dnd_commit_expiries(now_ms)?;
         let mut report = ReleasePassReport::default();
         let mut waiting = Vec::new();
         for record in self.store.inbox_open_releases()? {
+            if !include(&record.agent_id) {
+                continue;
+            }
             let result: Result<Result<DeliveryOutcome, NoRelease>, InboxError> = (|| {
                 let (request, wake) = match self.plan(&record, now_ms)? {
                     Ok(plan) => plan,

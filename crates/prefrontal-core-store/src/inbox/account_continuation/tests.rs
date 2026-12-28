@@ -120,6 +120,66 @@ fn set_state(store: &AlfonsoCoreStore, item: &str, state: &str, attempt: Option<
 }
 
 #[test]
+fn head_wake_skips_observation_pages_without_a_pending_continuation() {
+    use crate::inbox::scan::{head_wake_sequences, wake_sequences_for_continuation};
+
+    let store = fixture(SESSION);
+    store.prepare_deferred_migration_indexes().unwrap();
+    let mut observation = wait(CURRENT);
+    observation["retained_observation"] = json!("p".repeat(80_000));
+    observe(&store, HEAD, &observation.to_string());
+    let ordinary = post(
+        &store,
+        HEAD,
+        InboxContext::core("peer", Attention::Wake),
+        "peer",
+        CURRENT,
+    );
+    let item = continuation(&store, HEAD, &key(SESSION, CURRENT), CURRENT);
+    store
+        .with_conn(|c| {
+            c.execute(
+                "UPDATE inbox_item SET runner_next_step=1 WHERE item_id IN (?1,?2)",
+                params![ordinary, item],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+
+    let sequences = |cold: bool, optimized: bool| {
+        store
+            .with_read(|c| {
+                let read = || {
+                    if optimized {
+                        head_wake_sequences(c, HEAD)
+                    } else {
+                        let continuation = AccountContinuations::load(c, HEAD)?;
+                        wake_sequences_for_continuation(c, HEAD, continuation.pending_claimable())
+                    }
+                };
+                if cold {
+                    let (result, pages) = crate::cold_read_test::count(c, read);
+                    Ok((result?, pages))
+                } else {
+                    Ok((read()?, 0))
+                }
+            })
+            .unwrap()
+    };
+    let (active, _) = sequences(false, true);
+    assert_eq!(active, sequences(false, false).0);
+    assert_eq!(active, (Some(2), Some(2)));
+
+    set_state(&store, &item, "landed", None);
+    let (before, old_pages) = sequences(true, false);
+    let (after, new_pages) = sequences(true, true);
+    assert_eq!(before, after);
+    assert_eq!(after, (Some(1), Some(1)));
+    eprintln!("head wake sequences: {old_pages} -> {new_pages} cold pages");
+    assert!(new_pages * 2 < old_pages);
+}
+
+#[test]
 fn account_continuation_currentness_is_owner_session_state_and_attempt_specific() {
     use PendingContinuation::*;
 

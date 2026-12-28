@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use rusqlite::{params, Connection};
-use serde::Serialize;
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -226,6 +226,24 @@ pub(crate) fn fleet_plan_in(conn: &Connection, agent: &str) -> rusqlite::Result<
 pub fn plan_model<'a>(plan: &'a Value, initial: &'a Value) -> &'a Value {
     // Older plans pass their model at host start, not in the plan itself.
     plan.get("model").unwrap_or(initial)
+}
+
+/// [`plan_model`] of stored text. A stored plan is about 75 KB, almost all of it
+/// senders and tools, so this decodes only the model and skips over the rest.
+pub(crate) fn stored_plan_model(plan: &str, initial: &str) -> Value {
+    #[derive(Deserialize)]
+    struct Model {
+        #[serde(default, deserialize_with = "present")]
+        model: Option<Value>,
+    }
+    // A model stored as null is not a missing one.
+    fn present<'de, D: Deserializer<'de>>(value: D) -> Result<Option<Value>, D::Error> {
+        Value::deserialize(value).map(Some)
+    }
+    serde_json::from_str::<Model>(plan).map_or(Value::Null, |plan| {
+        plan.model
+            .unwrap_or_else(|| serde_json::from_str(initial).unwrap_or_default())
+    })
 }
 
 pub fn changes_model(old: &Value, new: &Value) -> bool {
@@ -530,4 +548,31 @@ pub fn joined_system_text_digest(items: &[Value]) -> Option<String> {
         first = false;
     }
     Some(format!("{:x}", digest.finalize()))
+}
+
+#[cfg(test)]
+mod stored_plan_model_tests {
+    use super::*;
+
+    #[test]
+    fn a_stored_plan_gives_the_same_model_as_a_decoded_one() {
+        let initial = r#"{"provider":"p","model":"first"}"#;
+        for plan in [
+            r#"{"model":{"provider":"p","model":"m","variant":"high"},"senders":[1,{"a":"b"}]}"#,
+            r#"{"senders":["x"],"model":{"provider":"p","model":"m","service_tier":"fast"}}"#,
+            r#"{"model":null,"senders":[]}"#,
+            r#"{"senders":[]}"#,
+            "{}",
+        ] {
+            let decoded: Value = serde_json::from_str(plan).unwrap();
+            let first: Value = serde_json::from_str(initial).unwrap();
+            assert_eq!(
+                stored_plan_model(plan, initial),
+                *plan_model(&decoded, &first),
+                "{plan}"
+            );
+        }
+        assert_eq!(stored_plan_model("not JSON", initial), Value::Null);
+        assert_eq!(stored_plan_model("{}", "not JSON"), Value::Null);
+    }
 }

@@ -62,6 +62,18 @@ const TASK_RUN_REVISION_SQL: &str = "SELECT t.session_id,s.revision
     FROM manager_task t LEFT JOIN manager_task_run_structure s USING(background_task_id)
     WHERE t.background_task_id=+?1";
 
+// Most tasks that still have a live scope are unfinalized. Their partial index
+// holds the session ID itself. Keep the second arm for a finalized task whose
+// scope has not been removed yet; LIMIT 1 skips that arm on an unfinalized hit.
+const SCOPE_TASK_RUN_REVISION_SQL: &str = "SELECT t.session_id,s.revision
+    FROM manager_task t INDEXED BY manager_task_owned_stall_source_idx
+    LEFT JOIN manager_task_run_structure s USING(background_task_id)
+    WHERE t.background_task_id=+?1 AND t.finalized_at IS NULL
+    UNION ALL SELECT t.session_id,s.revision
+    FROM manager_task t LEFT JOIN manager_task_run_structure s USING(background_task_id)
+    WHERE t.background_task_id=+?1 AND t.finalized_at IS NOT NULL
+    LIMIT 1";
+
 // Order the effects so publishing the post-start index cannot change the hash.
 pub(crate) const GATE_HOLD_TOKEN_SQL: &str =
     "SELECT t.background_task_id, r.revision, h.active_run_id, h.run_observation_json,
@@ -81,8 +93,9 @@ pub(crate) const GATE_HOLD_TOKEN_SQL: &str =
 fn read_task_run_revision(
     conn: &rusqlite::Connection,
     task_id: &str,
+    sql: &str,
 ) -> rusqlite::Result<Option<TaskRunRevision>> {
-    conn.prepare_cached(TASK_RUN_REVISION_SQL)?
+    conn.prepare_cached(sql)?
         .query_row([task_id], |row| {
             Ok(TaskRunRevision {
                 session_id: row.get(0)?,
@@ -229,6 +242,20 @@ impl AlfonsoCoreStore {
              (SELECT background_task_id FROM manager_task WHERE session_id=?1 AND finalized_at IS NULL) AND p.resumed_at IS NULL)",
             [session], |row| row.get(0),
         ))
+    }
+
+    /// The agent column follows the prompt. On wide rows SQLite has to walk the
+    /// prompt's overflow pages to read it, even when the caller only needs a lock key.
+    pub fn task_id_by_session(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<String>, ManagerStoreError> {
+        self.with_read(|conn| {
+            conn.prepare_cached("SELECT background_task_id FROM manager_task WHERE session_id=?1")?
+                .query_row([session_id], |row| row.get(0))
+                .optional()
+        })
+        .map_err(|error| ManagerStoreError(error.to_string()))
     }
 
     pub fn task_identity_by_session(
@@ -427,7 +454,7 @@ impl AlfonsoCoreStore {
         &self,
         task_id: &str,
     ) -> Result<Option<TaskRunRevision>, crate::CoreStoreError> {
-        self.with_read(|conn| read_task_run_revision(conn, task_id))
+        self.with_read(|conn| read_task_run_revision(conn, task_id, TASK_RUN_REVISION_SQL))
     }
 
     /// The plan-cache change tokens of several live session scopes in one read:
@@ -447,9 +474,10 @@ impl AlfonsoCoreStore {
         self.with_read(|conn| {
             let mut tokens = SessionScopeTokens::default();
             for task in tasks {
-                tokens
-                    .task_revisions
-                    .insert((*task).to_owned(), read_task_run_revision(conn, task)?);
+                tokens.task_revisions.insert(
+                    (*task).to_owned(),
+                    read_task_run_revision(conn, task, SCOPE_TASK_RUN_REVISION_SQL)?,
+                );
             }
             for agent in heads {
                 tokens.head_plan_keys.insert(
@@ -497,6 +525,9 @@ impl AlfonsoCoreStore {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 }
+
+#[cfg(test)]
+mod scope_tokens_tests;
 
 #[cfg(test)]
 mod tests {
@@ -561,6 +592,18 @@ mod tests {
             None
         );
         assert!(store.task_identity_by_session("").unwrap().is_none());
+        assert_eq!(
+            store
+                .task_id_by_session("session-exact")
+                .unwrap()
+                .as_deref(),
+            Some("bg_projection")
+        );
+        assert_eq!(
+            store.task_id_by_session("alfonso:session-exact").unwrap(),
+            None
+        );
+        assert_eq!(store.task_id_by_session("").unwrap(), None);
         assert!(store.task_exists("bg_projection").unwrap());
         assert!(!store.task_exists("missing").unwrap());
         assert_eq!(

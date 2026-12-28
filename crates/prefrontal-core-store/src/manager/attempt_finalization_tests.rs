@@ -68,7 +68,7 @@ fn attempt_queries_use_indexes_without_analyze() {
             "{plan}"
         );
         if sql == OLD_PAGE.as_str() {
-            assert!(plan.contains("SEARCH manager_task USING COVERING INDEX sqlite_autoindex_manager_task_1 (background_task_id>?)"), "{plan}");
+            assert!(plan.contains("SEARCH manager_task USING COVERING INDEX manager_task_owned_stall_source_idx (background_task_id>?)"), "{plan}");
         }
     }
 }
@@ -115,9 +115,23 @@ fn backfill_resumes_after_bounded_writes() {
         after = next;
     }
     assert_eq!(finished, total);
-    // At most one key page is checked even when it contains no candidates.
+    // Finished tasks aren't visited again, however many there are.
+    assert_eq!(store.finish_old_attempts_page("", now).unwrap(), (0, None));
+}
+
+#[test]
+fn a_page_of_tasks_still_needed_is_bounded() {
+    let store = store();
+    store.with_conn(|c| {
+        c.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?1)
+             INSERT INTO manager_task(background_task_id,task_state,status_snapshot,time_created,time_updated)
+             SELECT printf('bg_%03d',i),'running','running',1,1 FROM n",
+            [PAGE_KEYS as i64 + 1],
+        )
+    }).unwrap();
     assert_eq!(
-        store.finish_old_attempts_page("", now).unwrap(),
+        store.finish_old_attempts_page("", 40 * DAY_MS).unwrap(),
         (0, Some("bg_128".into()))
     );
 }

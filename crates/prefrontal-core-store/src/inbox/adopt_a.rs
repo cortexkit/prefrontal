@@ -1149,6 +1149,23 @@ pub(crate) const HAS_WORKER_WORK_SQL: &str = "SELECT EXISTS(SELECT 1 FROM inbox_
            SELECT 1 FROM inbox_attempt a WHERE a.attempt_id=i.attempt_id
              AND a.adapter='broca' AND a.phase='settled')))";
 
+// Pick worker items by state and kind, then restore their created_at_ms, insert_seq order
+// before deduplicating placements. LIMIT -1 keeps SQLite from flattening the
+// ordered input into the DISTINCT join; it does not cap the number of items.
+const WORKER_PLACEMENTS_SQL: &str = "SELECT DISTINCT t.model_json,t.substrate
+    FROM (
+        SELECT i.target_id FROM inbox_item i INDEXED BY inbox_item_undelivered_state_idx
+        WHERE i.target_kind='worker' AND i.state IN ('pending','in_flight','unconfirmed')
+          AND (i.state IN ('pending','in_flight') OR EXISTS(
+              SELECT 1 FROM inbox_attempt a WHERE a.attempt_id=i.attempt_id
+                AND a.adapter='broca' AND a.phase='settled'))
+        ORDER BY i.created_at_ms,i.insert_seq LIMIT -1
+    ) i CROSS JOIN manager_task t ON t.background_task_id=i.target_id
+    WHERE coalesce(t.substrate,'broca') NOT IN ('opencode','pi')";
+
+#[cfg(test)]
+mod worker_placements_tests;
+
 impl AlfonsoCoreStore {
     /// Whether any worker task has inbox items still to deliver or to follow:
     /// the module connects to Broca for its worker adapter only then.
@@ -1165,33 +1182,26 @@ impl AlfonsoCoreStore {
         &self,
     ) -> Result<Vec<prefrontal_core::manager::substrate::WorkerPlacement>, CoreStoreError> {
         self.with_inbox_reader("worker_placements", |c| {
-            let mut stmt = c.prepare_cached(
-                "SELECT DISTINCT t.model_json,t.substrate
-                FROM inbox_item i INDEXED BY inbox_item_undelivered_created_idx
-                JOIN manager_task t ON t.background_task_id=i.target_id
-                WHERE i.target_kind='worker' AND i.state IN ('pending','in_flight','unconfirmed')
-                  AND (i.state IN ('pending','in_flight') OR EXISTS(
-                      SELECT 1 FROM inbox_attempt a WHERE a.attempt_id=i.attempt_id
-                         AND a.adapter='broca' AND a.phase='settled'))
-                  AND coalesce(t.substrate,'broca') NOT IN ('opencode','pi')",
-            )?;
-            let mut placements = Vec::new();
-            for row in stmt.query_map([], |row| {
-                Ok((
-                    row.get::<_, Option<String>>(0)?,
-                    row.get::<_, Option<String>>(1)?,
-                ))
-            })? {
-                let (model, substrate) = row?;
-                let placement = prefrontal_core::manager::substrate::WorkerPlacement::for_task(
-                    model.as_deref(),
-                    substrate.as_deref(),
-                );
-                if !placements.contains(&placement) {
-                    placements.push(placement);
+            self.read_undelivered_inbox(WORKER_PLACEMENTS_SQL, |sql| {
+                let mut stmt = c.prepare_cached(sql)?;
+                let mut placements = Vec::new();
+                for row in stmt.query_map([], |row| {
+                    Ok((
+                        row.get::<_, Option<String>>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                    ))
+                })? {
+                    let (model, substrate) = row?;
+                    let placement = prefrontal_core::manager::substrate::WorkerPlacement::for_task(
+                        model.as_deref(),
+                        substrate.as_deref(),
+                    );
+                    if !placements.contains(&placement) {
+                        placements.push(placement);
+                    }
                 }
-            }
-            Ok(placements)
+                Ok(placements)
+            })
         })
     }
 

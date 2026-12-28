@@ -358,7 +358,21 @@ fn full_migration_chain_supports_forced_indexes_and_result_sweep() {
         .with_read(|conn| {
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
             let listable_seek = "INDEX inbox_item_listable_target_idx (target_kind=? AND target_id=?)";
-            let pinned: [(&str, &str, &[&[&str]]); 25] = [
+            let pinned: [(&str, &str, &[&[&str]]); 27] = [
+                (
+                    "ask/projection.rs", "SELECT MIN(delivered_at) FROM (",
+                    &[
+                        &["SEARCH i USING INDEX inbox_item_source_key (<expr>=?)"],
+                        &["SEARCH e USING INDEX effect_intent_target_type_status_idx (target_session=?)"],
+                    ],
+                ),
+                (
+                    "fed_handoff.rs", "WITH candidates AS MATERIALIZED (",
+                    &[
+                        &["SEARCH i USING INDEX inbox_item_pending_targets (target_kind=? AND target_id=? AND rowid>?)"],
+                        &["SEARCH i USING INTEGER PRIMARY KEY (rowid=?)"],
+                    ],
+                ),
                 (
                     "agent_move/membership.rs", "SELECT source_json FROM inbox_item",
                     &[&["SCAN inbox_item USING INDEX inbox_item_files_idx"]],
@@ -776,6 +790,7 @@ pub(crate) fn variants(conn: &Connection, file: &Path, sql: &str) -> Vec<String>
             } else { one(rendered) }
         }
         "inbox/fold.rs" if !sql.contains("INDEXED BY") => vec![],
+        "manager/attempt_finalization.rs" if sql.contains("CASE WHEN {}") => one(crate::manager::attempt_finalization::OLD_PAGE.clone()),
         "provisional_identity.rs" if sql.contains("{table}") => ProvisionalIdentityRole::ALL.map(ProvisionalIdentityRole::load_sql).to_vec(),
         "relay_record/late_results.rs" if sql.starts_with("INDEXED BY") => one(format!("{} {sql}", crate::relay_record::SELECT)),
         "role_good_revision_retention.rs" if sql.starts_with("FROM role_newest_good ") => {

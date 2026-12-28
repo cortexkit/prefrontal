@@ -352,6 +352,14 @@ pub(crate) const SETTLED_WORK_TIME: StartupIndex = StartupIndex {
     fallback_hint: "",
 };
 
+pub(crate) const HEAD_CATALOG_RUN: StartupIndex = StartupIndex {
+    slot: 48,
+    name: "inbox_head_catalog_run_idx",
+    table: "inbox_attempt",
+    create: include_str!("startup_indexes/937_inbox_head_catalog_run_index.sql"),
+    fallback_hint: "",
+};
+
 const INDEXES: &[StartupIndex] = &[
     CONSULT_FIRE,
     SETTLED_INTENTS,
@@ -393,6 +401,7 @@ const INDEXES: &[StartupIndex] = &[
     FINISHED_TASK_TEXTS,
     CLOSED_ITEM_BRIEFS,
     SETTLED_WORK_TIME,
+    HEAD_CATALOG_RUN,
 ];
 
 fn deferred_indexes() -> impl Iterator<Item = &'static StartupIndex> {

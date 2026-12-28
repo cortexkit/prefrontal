@@ -17,6 +17,9 @@ pub use read::AgentRegistryRead;
 #[cfg(test)]
 pub(crate) use read::LOAD_BOARD_AGENT_SQL;
 pub(crate) use read::{load_board_agent, prepare_identity_cover};
+#[cfg(test)]
+#[path = "agent_registry/point_read_tests.rs"]
+mod point_read_tests;
 pub(crate) use received_bounce::bounce_retired_received_item;
 
 const NAME_NORMALIZATION_VERSION: i64 = 1;
@@ -2976,11 +2979,17 @@ impl AlfonsoCoreStore {
             &crate::inbox::InboxTarget::Head(agent_id.to_owned()),
             "agent_row",
         );
-        // Use the same selector as other live reads so a stored GitHub App
-        // binding is not dropped just because this path predates the column.
+        // On the replica schema the list index supplies the GitHub identity
+        // without following overflow pages for an avatar this reply does not carry.
         let revision = self.change_feed().current_seq();
         let row = self
-            .with_read(|connection| load_agent(connection, agent_id))
+            .with_read(|connection| {
+                if self.is_agent_identity_cut() {
+                    load_board_agent(connection, agent_id)
+                } else {
+                    load_agent(connection, agent_id)
+                }
+            })
             .map_err(storage_error)?;
         if let Some(row) = &row {
             validate_agent_row(row)?;

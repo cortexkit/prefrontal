@@ -909,7 +909,7 @@ impl RunnerHeadAdapter {
         recovered: Option<RunnerHeadOrphans>,
     ) -> Result<Option<i64>, prefrontal_core_store::CoreStoreError> {
         let orphaned = match &self.recovered_sends {
-            Some(sends) => match recovered {
+            Some(sends) if !sends.is_empty() => match recovered {
                 Some(rows)
                     if rows.revision.is_some()
                         && self.store.inbox_scheduler_revision().ok() == rows.revision =>
@@ -920,7 +920,7 @@ impl RunnerHeadAdapter {
                     .store
                     .inbox_runner_head_has_unreturned_attempts(sends)?,
             },
-            None => false,
+            _ => false,
         } || !self.unstamped().is_empty();
         let queued = self.store.inbox_runner_head_queued_ids()?;
         let retry = (orphaned || !self.store.inbox_expired_runner_receipts(now)?.is_empty())
@@ -948,27 +948,74 @@ impl RunnerHeadAdapter {
         &self,
         now: i64,
     ) -> Result<(), prefrontal_core_store::CoreStoreError> {
+        self.prepare_queued_reconciliation(now, false).1.await
+    }
+
+    /// Prepare receipt follow-up before ordinary selection starts. If there are
+    /// due probes, return the heads to leave out of early selection. Include
+    /// every returned send: an event can advance another probe while this pass
+    /// is waiting. Keep final probes for expired receipts ahead of the scheduler's
+    /// sweep of unconfirmed notices.
+    pub fn queued_reconciliation_for_scheduler(
+        &self,
+        now: i64,
+    ) -> (
+        Option<std::collections::HashSet<String>>,
+        impl std::future::Future<Output = Result<(), prefrontal_core_store::CoreStoreError>> + '_,
+    ) {
+        self.prepare_queued_reconciliation(now, true)
+    }
+
+    fn prepare_queued_reconciliation(
+        &self,
+        now: i64,
+        overlap: bool,
+    ) -> (
+        Option<std::collections::HashSet<String>>,
+        impl std::future::Future<Output = Result<(), prefrontal_core_store::CoreStoreError>> + '_,
+    ) {
         let pause_refresh = self.request_stale_pause_refreshes(now);
-        self.reconcile_queued_matching(
-            now,
-            |_| true,
-            QueuedFollow::Scheduler(std::time::Instant::now()),
-        )
-        .await?;
-        self.reconcile_expired(now).await?;
-        for owner in self.store.inbox_overdue_runner_queue_owners(now)? {
-            if let Some(status) = self.queue_state.take_overdue_warning(&owner.attempt_id) {
-                tracing::warn!(
-                    agent_id = %owner.agent_id,
-                    attempt_id = %owner.attempt_id,
-                    send_id = %owner.send_id,
-                    age_ms = now.saturating_sub(owner.returned_at_ms),
-                    last_send_status = %status,
-                    "runner inbox send is still unsettled; new ordinary wakes can proceed without resending its items"
-                );
+        let follow = QueuedFollow::Scheduler(std::time::Instant::now());
+        self.retry_return_stamps(now);
+        let sends = self.store.inbox_runner_head_queued_sends();
+        let heads = sends
+            .as_ref()
+            .ok()
+            .filter(|sends| {
+                overlap
+                    && !sends.is_empty()
+                    && {
+                        let deadlines = self.queue_state.deadlines.lock().unwrap();
+                        sends.iter().any(|send| {
+                            deadlines
+                                .get(&send.attempt_id)
+                                .is_none_or(|(_, at)| *at <= now)
+                        })
+                    }
+                    && self
+                        .store
+                        .inbox_expired_runner_receipts(now)
+                        .is_ok_and(|rows| rows.is_empty())
+            })
+            .map(|sends| sends.iter().map(|send| send.agent_id.clone()).collect());
+        (heads, async move {
+            self.reconcile_returned_sends(now, sends?, |_| true, follow)
+                .await?;
+            self.reconcile_expired(now).await?;
+            for owner in self.store.inbox_overdue_runner_queue_owners(now)? {
+                if let Some(status) = self.queue_state.take_overdue_warning(&owner.attempt_id) {
+                    tracing::warn!(
+                        agent_id = %owner.agent_id,
+                        attempt_id = %owner.attempt_id,
+                        send_id = %owner.send_id,
+                        age_ms = now.saturating_sub(owner.returned_at_ms),
+                        last_send_status = %status,
+                        "runner inbox send is still unsettled; new ordinary wakes can proceed without resending its items"
+                    );
+                }
             }
-        }
-        pause_refresh
+            pause_refresh
+        })
     }
 
     fn request_stale_pause_refreshes(
@@ -1022,6 +1069,17 @@ impl RunnerHeadAdapter {
         keep: impl Fn(&str) -> bool,
         follow: QueuedFollow,
     ) -> Result<(), prefrontal_core_store::CoreStoreError> {
+        self.retry_return_stamps(now);
+        self.reconcile_returned_sends(
+            now,
+            self.store.inbox_runner_head_queued_sends()?,
+            keep,
+            follow,
+        )
+        .await
+    }
+
+    fn retry_return_stamps(&self, now: i64) {
         // A returned send whose stamp could not be written is invisible to the
         // queue query below; retry the stamp so it joins the follow-up.
         let unstamped = self.unstamped().iter().cloned().collect::<Vec<_>>();
@@ -1030,7 +1088,16 @@ impl RunnerHeadAdapter {
                 self.unstamped().remove(&id);
             }
         }
-        for send in self.store.inbox_runner_head_queued_sends()? {
+    }
+
+    async fn reconcile_returned_sends(
+        &self,
+        now: i64,
+        sends: Vec<prefrontal_core_store::inbox::RunnerHeadQueuedSend>,
+        keep: impl Fn(&str) -> bool,
+        follow: QueuedFollow,
+    ) -> Result<(), prefrontal_core_store::CoreStoreError> {
+        for send in sends {
             let (id, head) = (send.attempt_id, send.agent_id);
             if !keep(&head) {
                 continue;
