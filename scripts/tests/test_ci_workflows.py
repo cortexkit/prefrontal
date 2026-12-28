@@ -387,7 +387,7 @@ class CIWorkflows(unittest.TestCase):
         self.assertNotRegex(ci, r"(?m)^\s+- uses: \./")
 
     def test_external_actions_are_immutable(self):
-        for path in (CI, CI.with_name("macos.yml"), CI.with_name("windows.yml"), CI.with_name("release.yml")):
+        for path in (CI, CI.with_name("macos.yml"), CI.with_name("windows.yml"), CI.with_name("service.yml"), CI.with_name("release.yml")):
             uses = re.findall(r"^\s+(?:- )?uses: (\S+)", path.read_text(), re.MULTILINE)
             self.assertTrue(uses)
             for action in uses:
@@ -553,6 +553,22 @@ class WindowsWorkflow(unittest.TestCase):
         run = next(step for step in steps(job) if "cargo nextest run" in step)
         self.assertIn("public-tests.py filter", run)
         self.assertIn('--no-fail-fast ${{ matrix.packages }} -E "$filter"', run)
+
+
+class ServiceWorkflow(unittest.TestCase):
+    def test_every_pushed_version_runs_with_the_pinned_real_programs(self):
+        workflow = CI.with_name("service.yml").read_text()
+        self.assertIn("branches: [main, 'next/**']", workflow)
+        job = jobs(workflow)["rust-service"]
+        self.assertLess(job.index("run: bash scripts/ci/checkout-siblings.sh"), job.index("cargo nextest run"))
+        run = next(step for step in steps(job) if "cargo nextest run" in step)
+        self.assertIn("-p prefrontal-core-module", run)
+        self.assertIn("--test e2e\n", run + "\n")
+        self.assertNotIn(" -E ", run, "every test of this program has to run")
+        self.assertIn("save-if: false", step_using(job, "Swatinem/rust-cache@"))
+        versions = (ROOT / "tests/docker/versions.env").read_text()
+        for name in ("SUBCONSCIOUS", "STRIATUM"):
+            self.assertRegex(versions, rf"(?m)^{name}_COMMIT=[0-9a-f]{{40}}$")
 
 
 class ReleaseWorkflow(unittest.TestCase):
