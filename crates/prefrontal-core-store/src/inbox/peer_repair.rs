@@ -24,7 +24,7 @@ macro_rules! unfiled_peer {
 
 // Scan only the partial recovery index: the number of settled deliveries does
 // not determine how much work this pass does, even without planner statistics.
-const UNFILED_SQL: &str = concat!(
+pub(crate) const UNFILED_SQL: &str = concat!(
     "SELECT agent_id, delivery_id, COALESCE(queued_at_ms, ?1), expires_at_ms
        FROM agent_delivery AS delivery INDEXED BY idx_agent_delivery_recovery
       WHERE state IN ('prepared','accepted_queued') AND ",

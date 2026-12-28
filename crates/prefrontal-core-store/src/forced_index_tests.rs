@@ -714,6 +714,8 @@ pub(crate) fn variants(conn: &Connection, file: &Path, sql: &str) -> Vec<String>
         // These two are joined from literals around the mark of a message that a restore ended:
         // plan the whole statement once, from its first literal.
         "bus_peer.rs" if sql.starts_with("UPDATE bus_outbox SET published_at=NULL") => one(crate::bus_peer::REANNOUNCE_EXPIRED_PEER_SQL.to_owned()),
+        // Joined from literals around `unfiled_peer!()`: plan it whole, from its first literal.
+        "inbox/peer_repair.rs" if sql.contains("INDEXED BY idx_agent_delivery_recovery") => one(inbox::peer_repair::UNFILED_SQL.to_owned()),
         "peer_messages.rs" if sql.contains("INDEXED BY peer_messages_settled_retention_idx") => one(crate::peer_messages::PRUNE_SETTLED_PEER_MESSAGES_SQL.to_owned()),
         "restored/workers.rs" if sql.contains("{LIVE_TASK}") => one(sql.replace("{LIVE_TASK}", crate::restored::LIVE_TASK)),
         "bus_outbox.rs" if sql.contains("{COLUMNS}") => one(crate::bus_outbox::pending_family_sql()),

@@ -18,7 +18,7 @@ pub mod chat_direct;
 mod chat_sleep;
 pub(crate) mod claim;
 pub(crate) mod delivery_retention;
-mod peer_repair;
+pub(crate) mod peer_repair;
 pub(crate) mod stale_user_asks;
 pub(crate) use claim::move_as_text;
 #[cfg(test)]
