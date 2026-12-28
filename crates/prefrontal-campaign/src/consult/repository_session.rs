@@ -93,9 +93,12 @@ pub fn stored_selector(
     let Some(attempt) = attempt.filter(needs_scope) else {
         return Ok(None);
     };
+    // A settled attempt's scope has ended, and the service opens no route under it. The
+    // owner still reads such a chat without one, for example for an answer that came late.
     let row = store
         .session_scope_for_attempt_session(session)
-        .map_err(|error| LlmRunnerConsumerError::Message(error.to_string()))?;
+        .map_err(|error| LlmRunnerConsumerError::Message(error.to_string()))?
+        .filter(|row| row.removed_at.is_none());
     row.map(|row| {
         prefrontal_base::outbound_scope::core_scope_selector(
             &row.scope_ref,

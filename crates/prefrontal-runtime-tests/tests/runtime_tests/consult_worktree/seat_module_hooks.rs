@@ -325,6 +325,15 @@ async fn a_later_round_of_a_scoped_seat_reopens_its_scope() {
         .unwrap()
         .unwrap();
     assert!(ended.removed_at.is_some());
+    // A late answer of this round is read without the ended scope.
+    assert!(
+        prefrontal_campaign::consult::repository_session::stored_selector(
+            &rt.store,
+            &first.session_id
+        )
+        .unwrap()
+        .is_none()
+    );
 
     let consult = rt.store.get_consult(&first.consult_id).unwrap().unwrap();
     let mut input = rt
