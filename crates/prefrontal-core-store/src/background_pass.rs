@@ -803,7 +803,11 @@ mod tests {
             "inbox_item" => {
                 ",target_kind TEXT DEFAULT 'head',target_id TEXT DEFAULT 'a',state TEXT DEFAULT 'pending'"
             }
-            "room_members" => ",agent_id TEXT,inbox_backfill_seq INTEGER,inbox_backfill_through_seq INTEGER",
+            "room_members" => {
+                ",room_id TEXT,agent_id TEXT,inbox_backfill_seq INTEGER,inbox_backfill_through_seq INTEGER"
+            }
+            "rooms" | "room_events" => ",room_id TEXT",
+            "ask_requests" => ",request_id TEXT",
             "module_config" => ",key TEXT",
             _ => "",
         };
