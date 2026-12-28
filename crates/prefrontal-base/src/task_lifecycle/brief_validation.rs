@@ -858,14 +858,17 @@ pub fn documented_gate(root: &Path, base: &str) -> String {
 }
 
 pub fn slice_verification(root: &Path, base: &str, gate: &str) -> String {
-    let instruction = if at_base(root, base, crate::worktree::worker_guide::WORKER_GUIDE_PATH) {
+    let has_guide = at_base(root, base, crate::worktree::worker_guide::WORKER_GUIDE_PATH);
+    let instruction = if has_guide {
         "follow the worker guide, .cortexkit/WORKER.md, included in this brief. It says what you run before you deliver."
     } else {
         "run the tests that cover what you changed, plus the typecheck."
     };
     let mut verification = format!("Verification (from {base}): {instruction} The repository's full gates are the head's to run on the merged batch, not yours: {gate}");
-    if at_base(root, base, "Cargo.toml") {
-        verification.push_str("\nRun cargo fmt --all before committing. Serialize cargo invocations (never parallel cargo).");
+    // A guide says how its repository formats and builds. A general rule beside
+    // it can contradict it, and the worker then has to stop and ask.
+    if !has_guide && at_base(root, base, "Cargo.toml") {
+        verification.push_str("\nRun cargo fmt --all in your checkout before committing, not as a remote job. Serialize cargo invocations (never parallel cargo).");
     }
     verification
 }

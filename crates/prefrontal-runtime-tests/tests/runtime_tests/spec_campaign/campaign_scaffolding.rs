@@ -16534,8 +16534,14 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
             } else {
                 "run the tests that cover what you changed, plus the typecheck."
             };
-            let expected = format!("Verification (from {base}): {instruction} The repository's full gates are the head's to run on the merged batch, not yours: npm run test; npm run build; npm run typecheck; npm run lint\nRun cargo fmt --all before committing. Serialize cargo invocations (never parallel cargo).");
+            let expected = format!("Verification (from {base}): {instruction} The repository's full gates are the head's to run on the merged batch, not yours: npm run test; npm run build; npm run typecheck; npm run lint");
             assert!(prompt.contains(&expected), "{campaign_id}: {prompt}");
+            // How to format is the guide's to say.
+            assert_eq!(
+                prompt.contains("Run cargo fmt --all in your checkout"),
+                !guide_at_base,
+                "{campaign_id}: {prompt}"
+            );
             assert!(!prompt.contains("Repo gate (non-negotiable"), "{prompt}");
         }
     }
