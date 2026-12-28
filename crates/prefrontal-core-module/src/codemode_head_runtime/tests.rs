@@ -3618,19 +3618,25 @@ async fn work_tool_list_and_show_label_a_spend_limit_pause() {
 #[tokio::test]
 async fn list_paging_runner_and_program_campaign_filters_have_no_show_bypass() {
     let f = Fixture::new().await;
-    for id in ["ct_empty"] {
-        for waiting in [json!({}), json!({"waiting":true}), json!({"waiting":false})] {
-            let mut args = waiting;
-            args["action"] = json!("list");
-            args["id"] = json!(id);
-            let reply = work(&f.state, &f.head, &args, now_ms() as i64, false)
-                .await
-                .unwrap();
-            let structured = reply.structured.unwrap();
-            assert_eq!(structured["schema_version"], 2);
-            assert_eq!(structured["entries"], json!([]));
-            assert!(reply.text.len() < 64 * 1024);
+    // No such campaign: a plain list says so, a filtered one is just empty.
+    for (waiting, refused) in [
+        (json!({}), true),
+        (json!({"waiting":false}), true),
+        (json!({"waiting":true}), false),
+    ] {
+        let mut args = waiting;
+        args["action"] = json!("list");
+        args["id"] = json!("ct_empty");
+        let reply = work(&f.state, &f.head, &args, now_ms() as i64, false).await;
+        if refused {
+            assert_eq!(reply.unwrap_err().code, "not_found", "{args}");
+            continue;
         }
+        let reply = reply.unwrap();
+        let structured = reply.structured.unwrap();
+        assert_eq!(structured["schema_version"], 2);
+        assert_eq!(structured["entries"], json!([]));
+        assert!(reply.text.len() < 64 * 1024);
     }
 }
 
