@@ -2662,16 +2662,12 @@ impl CoreHandler {
         {
             return refusal;
         }
-        // Register on the incoming route, before admission or a handler can
-        // suspend. An earlier refusal or relay still counts as having arrived.
-        let arrival = match (&request, &route_context) {
-            (DecodedRequest::Tool(Ok(call)), Some(route)) => {
-                match self.inner.tool_call_order.register(&ctx, route, call) {
-                    Ok(arrival) => arrival,
-                    Err(error) => return error_body_outcome(error),
-                }
-            }
-            _ => None,
+        // Before admission or a handler can suspend. An earlier refusal or relay still
+        // counts as having arrived.
+        let order = &self.inner.tool_call_order;
+        let (arrival, open) = match order.arrival(&state, &ctx, route_context.as_ref(), &request) {
+            Ok(written) => written,
+            Err(error) => return error_body_outcome(error),
         };
         // Imports check their desktop stamp before the other route gates.
         if let Some(app) = import_run_app::Request::from_decoded(&request) {
@@ -2774,7 +2770,8 @@ impl CoreHandler {
                 let keepalive = tool_call_keepalive::sender(&ctx, &route);
                 let held_for = match &arrival {
                     Some(arrival) if arrival.should_wait() => {
-                        match arrival.wait_on_wire(&ctx, keepalive.as_deref()).await {
+                        let held = arrival.wait_on_wire(&ctx, keepalive.as_deref(), open.as_ref());
+                        match held.await {
                             Ok(held_for) => held_for,
                             Err(outcome) => return outcome,
                         }
@@ -2791,6 +2788,7 @@ impl CoreHandler {
                         state,
                         route,
                         keepalive,
+                        open,
                         &self.inner.module_id,
                         &self.inner.connection_file_path,
                     )

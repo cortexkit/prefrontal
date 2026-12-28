@@ -264,6 +264,55 @@ async fn yield_work_wait_returns_interim_keeps_the_work_and_rejects_repeats() {
     module.shutdown().await;
 }
 
+/// A call can be held behind an earlier one of the same message. A hand-back that came
+/// then was answered `unknown_call`, and the call waited out its whole time afterwards.
+#[tokio::test]
+async fn a_wait_that_is_still_held_behind_another_is_handed_back_or_stopped() {
+    let f = Fixture::new(&["work"]).await;
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let route = bind(&f, &mut module, RUNNER, 971, true).await;
+    for (round, stopping) in [false, true].into_iter().enumerate() {
+        let request = format!("sk_{round}5555555555555555555555555555555");
+        seed_sidekick_item(&f.state.store, &request, "ses_caller", now_ms() as i64);
+        let mut waits = Vec::new();
+        for index in 0..2_u32 {
+            let earlier: Vec<u32> = (0..index).collect();
+            let body = json!({"name":"work", "call_key":format!("wait-{round}-{index}"),
+                "arguments":{"action":"wait","id":format!("wi_{request}"),"timeout_ms":100_000},
+                "step":{"message_id":format!("message-{round}"),"index":index,"earlier":earlier,"done":[]}});
+            let body = serde_json::to_vec(&body).unwrap();
+            waits.push(module.send_request(route, body).await);
+        }
+        let (held, first) = (waits.pop().unwrap(), waits.pop().unwrap());
+        if stopping {
+            stop(&mut module, route, "stop-both").await;
+        } else {
+            // The held one first, while the other still waits.
+            for index in [1, 0] {
+                let key = format!("wait-{round}-{index}");
+                assert_eq!(
+                    yielding(&mut module, route, &key).await,
+                    YieldAnswer::Accepted
+                );
+            }
+        }
+        for (corr, handed_back, stopped) in [
+            (held, "the user sent a message", "before this call began"),
+            (
+                first,
+                "the user sent a message",
+                "stopped this agent's work",
+            ),
+        ] {
+            let reply = module.read_reply(route, corr).await;
+            let text = String::from_utf8(reply.body.to_vec()).unwrap();
+            let expected = if stopping { stopped } else { handed_back };
+            assert!(text.contains(expected), "{text}");
+        }
+    }
+    module.shutdown().await;
+}
+
 #[tokio::test]
 async fn yield_room_wait_keeps_membership_and_a_later_post_is_available() {
     let f = Fixture::new(&["room", "room_wait"]).await;

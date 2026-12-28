@@ -47,22 +47,40 @@ struct OpenCall {
 
 #[derive(Default)]
 pub(super) struct Controls {
-    calls: std::sync::Mutex<BTreeMap<u64, OpenCall>>,
+    calls: Arc<std::sync::Mutex<BTreeMap<u64, OpenCall>>>,
     next_id: std::sync::atomic::AtomicU64,
     pub stops: tokio::sync::Mutex<()>,
 }
 
-pub(super) struct Open<'a> {
-    controls: &'a Controls,
+pub(super) struct Open {
+    calls: Arc<std::sync::Mutex<BTreeMap<u64, OpenCall>>>,
     key: u64,
     pub rx: watch::Receiver<Signal>,
     finished: watch::Sender<bool>,
     pub prompt_proof: Option<Arc<AtomicBool>>,
 }
 
-impl Drop for Open<'_> {
+impl Open {
+    pub(super) fn stopped(&self) -> bool {
+        *self.rx.borrow() == Signal::Stop
+    }
+
+    /// Returns when somebody asks this call to hand back or to stop.
+    pub(super) async fn signalled(&self) {
+        let mut rx = self.rx.clone();
+        if rx
+            .wait_for(|signal| *signal != Signal::Running)
+            .await
+            .is_err()
+        {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+impl Drop for Open {
     fn drop(&mut self) {
-        self.controls.calls.lock().unwrap().remove(&self.key);
+        self.calls.lock().unwrap().remove(&self.key);
         let _ = self.finished.send(true);
     }
 }
@@ -150,7 +168,16 @@ impl Controls {
             })
             .is_some_and(|call| call.tx.send(Signal::Yield).is_ok())
     }
-    pub fn begin<'a>(&'a self, route: &RouteContext, call: &ToolCallEnvelope) -> Option<Open<'a>> {
+
+    /// Write a Fonso's call down when it comes in. It can be held behind an earlier call
+    /// of the same message, and a hand-back or a stop has to find it there, too.
+    pub(super) fn arrive(&self, route: &RouteContext, call: &ToolCallEnvelope) -> Option<Open> {
+        let head = route.scope.as_ref()?.kind == ScopeKind::Head;
+        (head && prefrontal_core_module::runner_head_tools::is_core_tool(&call.name))
+            .then(|| self.begin(route, call))?
+    }
+
+    pub fn begin(&self, route: &RouteContext, call: &ToolCallEnvelope) -> Option<Open> {
         let session = SessionKey::from_route(route)?;
         let key = self
             .next_id
@@ -190,7 +217,7 @@ impl Controls {
             },
         );
         Some(Open {
-            controls: self,
+            calls: Arc::clone(&self.calls),
             key,
             rx,
             finished,

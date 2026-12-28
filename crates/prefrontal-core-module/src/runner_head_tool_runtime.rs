@@ -26,6 +26,7 @@ pub(super) async fn handle_call(
     binding: prefrontal_core_store::runner_head::RunnerHeadSubscriptionBinding,
     mut call: ToolCallEnvelope,
     keepalive: Option<Arc<dyn Keepalive>>,
+    open: Option<session_tool_control::Open>,
     connection_file: &Path,
 ) -> HandlerOutcome {
     let prompt_deadline =
@@ -41,7 +42,15 @@ pub(super) async fn handle_call(
     if let Err(outcome) = crate::runner_head_admission::check_call_key(call.call_key.as_deref()) {
         return outcome;
     }
-    let open = state.tool_control.begin(&route, &call);
+    if open
+        .as_ref()
+        .is_some_and(session_tool_control::Open::stopped)
+    {
+        return refusal(ErrorBody::new(
+            "turn_stopped",
+            "The user stopped this agent's work before this call began, so nothing was done.",
+        ));
+    }
     let mut yield_rx = open.as_ref().map(|open| open.rx.clone());
     let mut stop_rx = yield_rx.clone();
     let say_display = call.say_display_record(&route);

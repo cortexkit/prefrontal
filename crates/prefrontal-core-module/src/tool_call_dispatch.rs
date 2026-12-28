@@ -61,6 +61,7 @@ pub(super) async fn handle_tool_call(
     state: Arc<CoreState>,
     mut route: RouteContext,
     keepalive: Option<Arc<dyn prefrontal_core_module::call_keepalive::Keepalive>>,
+    open: Option<session_tool_control::Open>,
     core_module_id: &str,
     connection_file: &Path,
 ) -> HandlerOutcome {
@@ -177,6 +178,7 @@ pub(super) async fn handle_tool_call(
                         binding,
                         call,
                         keepalive,
+                        open,
                         connection_file,
                     )
                 })

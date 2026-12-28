@@ -10,7 +10,10 @@ use subc_protocol::{scope::ScopeKind, ErrorBody};
 use tokio::sync::watch;
 use tokio::time::{self, Instant};
 
-use super::{error_outcome, RouteContext, ToolCallEnvelope};
+use super::{
+    error_outcome, session_tool_control::Open, CoreState, DecodedRequest, RouteContext,
+    ToolCallEnvelope,
+};
 
 const ARRIVAL_LIMIT: Duration = Duration::from_secs(10);
 const FINISH_LIMIT: Duration = Duration::from_secs(30);
@@ -55,6 +58,24 @@ pub(super) struct Arrival {
 }
 
 impl Ordering {
+    /// Write a tool call down on the incoming route, before anything can suspend it:
+    /// its place in the message, and the call itself for a hand-back or a stop.
+    pub(super) fn arrival(
+        &self,
+        state: &CoreState,
+        ctx: &RequestCtx,
+        route: Option<&RouteContext>,
+        request: &DecodedRequest,
+    ) -> Result<(Option<Arrival>, Option<Open>), ErrorBody> {
+        let (DecodedRequest::Tool(Ok(call)), Some(route)) = (request, route) else {
+            return Ok((None, None));
+        };
+        Ok((
+            self.register(ctx, route, call)?,
+            state.tool_control.arrive(route, call),
+        ))
+    }
+
     pub(super) fn register(
         &self,
         ctx: &RequestCtx,
@@ -144,12 +165,21 @@ impl Arrival {
         &self,
         ctx: &RequestCtx,
         keepalive: Option<&dyn Keepalive>,
+        open: Option<&Open>,
     ) -> Result<Duration, HandlerOutcome> {
         let started = Instant::now();
         let mut pulse = Checkpoints::new(keepalive);
         tokio::select! {
             biased;
             () = ctx.cancelled() => {},
+            // The call then only says that it handed back or was stopped, so its
+            // place among the others no longer matters.
+            () = async {
+                match open {
+                    Some(open) => open.signalled().await,
+                    None => std::future::pending().await,
+                }
+            } => return Ok(started.elapsed()),
             result = pulse.supervise(self.wait()) => {
                 if result.is_ok() {
                     return Ok(started.elapsed());
