@@ -2745,14 +2745,17 @@ pub struct SpecRefireSuccessor {
     pub ruling_application_failed: bool,
 }
 
-// Some terminal successors only have a consult row. Read their prompt lineage
-// once for the whole source set, and deduplicate links also recorded on a campaign.
+// A campaign records its source. Only a refire that ended before it became a campaign
+// has nothing but a consult row, and that one can't be `done`. Read no other prompt: the
+// prompts of all consults are the largest part of the table.
 const SPEC_REFIRE_SUCCESSORS_SQL: &str = "
     WITH wanted AS MATERIALIZED (SELECT value AS source FROM json_each(?1)),
     prompt_parents AS MATERIALIZED (
-        SELECT consult_id, created_at, json_extract(
-            CASE WHEN json_valid(prompt_json) THEN prompt_json ELSE '{}' END, '$.refiredFrom') AS source
-        FROM consult),
+        SELECT q.consult_id, q.created_at, json_extract(
+            CASE WHEN json_valid(q.prompt_json) THEN q.prompt_json ELSE '{}' END, '$.refiredFrom') AS source
+        FROM (SELECT consult_id AS id FROM consult INDEXED BY board_version_consult_owner_idx
+              WHERE phase!='done' EXCEPT SELECT campaign_id FROM campaign) alone
+        CROSS JOIN consult q ON q.consult_id=alone.id),
     links AS (
         SELECT c.refired_from AS source, q.consult_id, q.created_at
         FROM wanted JOIN campaign c ON c.refired_from=wanted.source

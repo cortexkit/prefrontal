@@ -22,6 +22,7 @@ fn spec_refire_history_reads_once_for_a_lineage_without_entering_writer() {
                  UPDATE consult SET prompt_json='{\"refiredFrom\":\"source_1\"}' WHERE consult_id='ct_legacy';
                  UPDATE consult SET prompt_json='{\"refiredFrom\":\"source_0\"}' WHERE consult_id='ct_other';
                  DELETE FROM campaign WHERE campaign_id='ct_legacy';
+                 UPDATE consult SET phase='failed' WHERE consult_id='ct_legacy';
                  INSERT INTO spec_ruling_application(campaign_id,outcome,applied_sections_json,reason,created_at_ms)
                  VALUES('ct_both','fallback','[]','refused',22);",
             )
@@ -39,7 +40,7 @@ fn spec_refire_history_reads_once_for_a_lineage_without_entering_writer() {
             .iter()
             .map(|s| (s.campaign_id.as_str(), s.created_at_ms, s.ruling_application_failed))
             .collect::<Vec<_>>(),
-        [("ct_current", 20, false), ("ct_other", 20, false), ("ct_both", 21, true)],
+        [("ct_current", 20, false), ("ct_both", 21, true)],
     );
     assert_eq!(
         rows["source_1"].iter().map(|s| s.campaign_id.as_str()).collect::<Vec<_>>(),
@@ -51,14 +52,16 @@ fn spec_refire_history_reads_once_for_a_lineage_without_entering_writer() {
     store.list_spec_decisions("source_0").unwrap();
     assert_eq!(store.writer_access_call_count() - writers, 0);
 
-    // The pooled lookup must scan the consult table once, not once per source.
+    // The prompts are the bulk of the consult table, so no plan may walk it whole.
     store
         .with_read(|conn| {
             let mut statement = conn.prepare(&format!("EXPLAIN QUERY PLAN {SPEC_REFIRE_SUCCESSORS_SQL}"))?;
             let plan = statement
                 .query_map([json!(sources).to_string()], |row| row.get::<_, String>(3))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            assert_eq!(plan.iter().filter(|detail| *detail == "SCAN consult").count(), 1, "{plan:?}");
+            assert!(!plan.iter().any(|detail| detail == "SCAN consult"), "{plan:?}");
+            let covering = "SCAN consult USING COVERING INDEX board_version_consult_owner_idx";
+            assert_eq!(plan.iter().filter(|detail| *detail == covering).count(), 1, "{plan:?}");
             Ok(())
         })
         .unwrap();
@@ -76,7 +79,8 @@ fn a_refused_fire_is_a_successor_whose_rulings_never_applied() {
     store
         .with_conn(|conn| {
             conn.execute_batch(
-                "UPDATE consult SET phase='failed',prompt_json='{\"refiredFrom\":\"source\"}'
+                "UPDATE campaign SET refired_from='source' WHERE campaign_id!='source';
+                 UPDATE consult SET phase='failed',prompt_json='{\"refiredFrom\":\"source\"}'
                  WHERE consult_id!='source';
                  UPDATE consult SET fire_state='committed',fire_completion_json='{}'
                  WHERE consult_id='ct_refused';",

@@ -245,7 +245,10 @@ fn owner_loop_still_parked(connection: &Connection, ask: &AskRequest) -> rusqlit
     connection.query_row(
         "SELECT NOT (EXISTS(SELECT 1 FROM campaign f JOIN consult c ON c.consult_id=f.campaign_id
             WHERE f.refired_from=?1 AND c.created_at>=?2)
-          OR EXISTS(SELECT 1 FROM consult c WHERE c.created_at>=?2
+          OR EXISTS(SELECT 1 FROM (
+              SELECT consult_id AS id FROM consult INDEXED BY board_version_consult_owner_idx
+              WHERE phase!='done' EXCEPT SELECT campaign_id FROM campaign) alone
+            CROSS JOIN consult c ON c.consult_id=alone.id WHERE c.created_at>=?2
             AND json_extract(CASE WHEN json_valid(c.prompt_json) THEN c.prompt_json ELSE '{}' END,'$.refiredFrom')=?1))",
         params![campaign, ask.asked_at], |row| row.get(0),
     )
