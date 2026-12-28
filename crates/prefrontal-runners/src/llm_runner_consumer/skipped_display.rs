@@ -17,6 +17,7 @@ pub(super) fn known_without_text(event: &Value) -> bool {
                 | "run_started"
                 | "run_finished"
                 | "run_paused"
+                | "run_status"
                 | "reply_method_changed"
                 | "turn_end_word_changed"
                 | "model_changed"
@@ -58,6 +59,14 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_provider_retry_and_its_end_have_no_text_to_show() {
+        assert!(known_without_text(
+            &json!({"type":"run_status", "awaits":{"party":"runner", "reason":"provider_retry"}})
+        ));
+        assert!(known_without_text(&json!({"type":"run_status"})));
+    }
 
     #[test]
     fn a_model_change_inside_a_turn_has_no_text_to_show() {
