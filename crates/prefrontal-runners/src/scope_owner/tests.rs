@@ -11,6 +11,8 @@ mod head_worker_records;
 pub(crate) mod quick_sessions;
 mod rich_ui_vectors;
 #[cfg(test)]
+mod switch_carriers;
+#[cfg(test)]
 mod sync_cost;
 #[cfg(test)]
 mod wait_boot;

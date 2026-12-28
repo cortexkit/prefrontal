@@ -1908,19 +1908,27 @@ impl AlfonsoCoreStore {
         .map_err(store_error)
     }
 
-    /// Read the runner module for the head's scope permissions without loading its startup plan.
-    pub fn runner_head_carrier_module(
+    /// The runner modules that a head's scope has to admit, without its startup plan: the one
+    /// that hosts it and, while a move to another chat program is open, the destination's. The
+    /// new session starts under the new scope before the move commits and replaces the binding.
+    pub fn runner_head_carrier_modules(
         &self,
         agent_id: &str,
-    ) -> Result<Option<String>, CoreStoreError> {
+    ) -> Result<Vec<String>, CoreStoreError> {
         self.with_read(|connection| {
-            connection
-                .prepare_cached(
-                    "SELECT runner_module FROM runner_head_binding INDEXED BY runner_head_binding_narrow WHERE agent_id = ?1
-                     AND NOT EXISTS(SELECT 1 FROM agent a WHERE a.agent_id=?1 AND a.terminal_reason IS NOT NULL)",
-                )?
-                .query_row([agent_id], |row| row.get(0))
-                .optional()
+            let mut statement = connection.prepare_cached(
+                "SELECT runner_module FROM (
+                    SELECT runner_module FROM runner_head_binding INDEXED BY runner_head_binding_narrow
+                     WHERE agent_id=?1
+                    UNION
+                    SELECT json_extract(destination_binding_json,'$.runner_module')
+                      FROM runner_head_harness_switch INDEXED BY runner_head_harness_switch_open
+                     WHERE agent_id=?1 AND phase='open' AND origin='app' AND scope_staged=1)
+                 WHERE runner_module IS NOT NULL
+                   AND NOT EXISTS(SELECT 1 FROM agent a WHERE a.agent_id=?1 AND a.terminal_reason IS NOT NULL)",
+            )?;
+            let modules = statement.query_map([agent_id], |row| row.get(0))?.collect();
+            modules
         })
     }
 
@@ -2472,8 +2480,8 @@ mod tests {
             .unwrap()
             .is_none());
         assert_eq!(
-            store.runner_head_carrier_module(&ended.agent_id).unwrap(),
-            None
+            store.runner_head_carrier_modules(&ended.agent_id).unwrap(),
+            Vec::<String>::new()
         );
         assert!(store.typed_runner_head(&ended.agent_id).unwrap().is_none());
         assert_eq!(
@@ -2489,11 +2497,8 @@ mod tests {
         assert_eq!(diagnostic[0].agent_id, live.agent_id);
         assert!(store.runner_head_binding(&live.agent_id).unwrap().is_some());
         assert_eq!(
-            store
-                .runner_head_carrier_module(&live.agent_id)
-                .unwrap()
-                .as_deref(),
-            Some(live.runner_module.as_str())
+            store.runner_head_carrier_modules(&live.agent_id).unwrap(),
+            vec![live.runner_module.clone()]
         );
         store
             .with_read(|c| {

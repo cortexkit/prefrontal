@@ -3017,6 +3017,26 @@ async fn broca_auth_pause_replays_ask_admission_not_joined_steer_and_releases_wo
         s.active_run_id = None;
         s.status_response = json!({"state": "idle"});
     }
+    // The answer leaves at once. Core must have seen the run end first, or it
+    // builds a steer that inherits the settings of a run that is gone.
+    let db = Connection::open(rig.core_store_path()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        rig.sweep().await;
+        let run: Option<String> = db
+            .query_row(
+                "SELECT json_extract(substrate_run_json, '$.active_run_id')
+                   FROM manager_task WHERE background_task_id=?1",
+                [task_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        if run.is_none() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the ended run was not observed");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     // The operator answers the worker's ask by its id, as the desktop app does.
     rig.op_as_operator(
         "ask.persist_answer",

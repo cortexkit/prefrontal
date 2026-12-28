@@ -476,6 +476,8 @@ impl<P: ScopeSyncPort> ScopeOwner<P> {
 
     /// A head moved onto a runner is driven by that runner module: it fetches
     /// the head's plan items and runs its tool calls under the head's scope.
+    /// During a move to another chat program that is the destination's runner as
+    /// well, which fetches the new session's tools before the move commits.
     /// The runner becomes a bare carrier, the standing Broca has on the
     /// sessions it hosts. Every head already lists the harness module as a
     /// carrier limited to Magic Context, so that entry is widened in place
@@ -490,22 +492,21 @@ impl<P: ScopeSyncPort> ScopeOwner<P> {
         let Some(agent_id) = record.attributes.agent_id.clone() else {
             return Ok(());
         };
-        let Some(runner_module) = self
+        let runners = self
             .store
-            .runner_head_carrier_module(&agent_id)
-            .map_err(read_error)?
-        else {
-            return Ok(());
-        };
-        let principal = reserved(&runner_module);
-        match record
-            .carriers
-            .iter_mut()
-            .find(|carrier| carrier.principal == principal)
-        {
-            // No target list means any module.
-            Some(carrier) => carrier.targets = None,
-            None => record.carriers.push(bare(principal)),
+            .runner_head_carrier_modules(&agent_id)
+            .map_err(read_error)?;
+        for runner_module in runners {
+            let principal = reserved(&runner_module);
+            match record
+                .carriers
+                .iter_mut()
+                .find(|carrier| carrier.principal == principal)
+            {
+                // No target list means any module.
+                Some(carrier) => carrier.targets = None,
+                None => record.carriers.push(bare(principal)),
+            }
         }
         Ok(())
     }

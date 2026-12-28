@@ -131,19 +131,21 @@ pub fn rendering_carriers(row: &SessionScopeRow) -> Vec<Principal> {
 }
 
 /// [`rendering_carriers`] for a scope whose head may have been adopted onto a
-/// runner. `runner_module` is the runner in core's binding row for the scope's
-/// agent, never a caller's claim. That runner renders the head's persona item
-/// when it starts the host, as Broca does for the sessions it hosts, so it
-/// joins the list for that head scope only. Worker scopes are unchanged.
-pub fn rendering_carriers_for_runner_head(
+/// runner. `runner_modules` come from core's own rows for the scope's agent
+/// ([`AlfonsoCoreStore::runner_head_carrier_modules`]), never from a caller's
+/// claim. Such a runner renders the head's persona item when it starts the
+/// host, as Broca does for the sessions it hosts, so it joins the list for that
+/// head scope only. Worker scopes are unchanged.
+pub fn rendering_carriers_for_runner_head<'a>(
     row: &SessionScopeRow,
-    runner_module: Option<&str>,
+    runner_modules: impl IntoIterator<Item = &'a str>,
 ) -> Vec<Principal> {
     let mut carriers = rendering_carriers(row);
-    if let (SessionScopeKind::Head, Some(runner)) = (row.kind, runner_module) {
-        let runner = reserved(runner);
-        if !carriers.contains(&runner) {
-            carriers.push(runner);
+    if row.kind == SessionScopeKind::Head {
+        for runner in runner_modules.into_iter().map(reserved) {
+            if !carriers.contains(&runner) {
+                carriers.push(runner);
+            }
         }
     }
     carriers

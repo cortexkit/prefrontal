@@ -349,8 +349,9 @@ async fn open_head_scope(
                 .as_deref()
                 .expect("fixture head scope has an agent");
             let module = store
-                .runner_head_carrier_module(agent)
+                .runner_head_carrier_modules(agent)
                 .unwrap()
+                .pop()
                 .expect("fixture head has a runner binding");
             request["consumer_identity"] =
                 head_runner::consumer_identity(store_path, &module).await;

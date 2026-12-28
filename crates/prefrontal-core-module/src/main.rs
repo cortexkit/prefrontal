@@ -969,13 +969,13 @@ fn scope_rendering_carriers(
     store: &prefrontal_core_store::AlfonsoCoreStore,
     row: &prefrontal_core_store::session_scope::SessionScopeRow,
 ) -> Vec<subc_protocol::Principal> {
-    let runner = row
+    let runners = row
         .agent_id
         .as_deref()
-        .and_then(|agent_id| store.runner_head_carrier_module(agent_id).ok().flatten());
+        .and_then(|agent_id| store.runner_head_carrier_modules(agent_id).ok());
     let mut carriers = prefrontal_core_module::scope_owner::rendering_carriers_for_runner_head(
         row,
-        runner.as_deref(),
+        runners.iter().flatten().map(String::as_str),
     );
     if let Ok(Some(module)) = prefrontal_core_module::scope_owner::worker_runner_module(store, row)
     {
