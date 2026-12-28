@@ -1353,6 +1353,36 @@ async fn a_message_that_waited_in_a_program_switched_off_is_sent_again() {
     assert_eq!(f.item(&item).state, ItemState::Landed);
 }
 
+/// Model Runner 0.4.292 refused a waiting message that kept the old model after the person
+/// had picked another one. Its answer names no delivery, and only the run proves that
+/// nothing started. The notice went missing here until the runner was asked for that proof
+/// whatever the code.
+#[tokio::test]
+async fn a_waiting_message_refused_at_its_start_for_any_reason_is_sent_again() {
+    for class in ["permanent", "transient"] {
+        let (f, sender, clock) = setup_on_runner("broca", "broca");
+        let item = f.sibling();
+        *sender.reply.lock().unwrap() = Ok(json!({"state":"pending","submission_id":"sub-run"}));
+        *sender.status.lock().unwrap() =
+            Some(json!({"state":"finished","reason":"error","run_id":"refused"}));
+        *sender.result.lock().unwrap() = Ok(json!({
+            "state":"error","retries_used":0,"undelivered_steers":[],
+            "usage":{"steps":0,"unreported_steps":0,"by_model":[]},
+            "error":{"class":class,"provider_code":"open_failed","message":"the plan names another model"},
+        }));
+        send_at(&f, &clock, "head", 10).await.unwrap();
+        assert_eq!(f.item(&item).state, ItemState::Pending, "{class}");
+        assert!(f.item(&item).attempt_id.is_none(), "{class}");
+
+        *sender.reply.lock().unwrap() =
+            Ok(json!({"state":"active","run_id":"later","delivered":{"as":"turn","ref":"later"}}));
+        let again = retry_at(&f, &item);
+        assert!(again > 10, "{class}");
+        send_at(&f, &clock, "head", again).await.unwrap();
+        assert_eq!(f.item(&item).state, ItemState::Landed, "{class}");
+    }
+}
+
 #[tokio::test]
 async fn runner_head_inbox_does_not_resend_an_account_error_after_the_run_worked() {
     let (f, sender, clock) = setup_on_runner("broca", "broca");
