@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use super::{
     host_frame::VerifiedHostFrames, runner_host_page_part, wire_content_to_page_part_at,
-    CanonicalPart, LlmRunnerReadEnvelope, LlmRunnerReadPage, LlmRunnerReadPageMessage,
-    ReadHostFrame, ToolCallState,
+    CanonicalPart, LlmRunnerReadEnvelope, LlmRunnerReadHostFacts, LlmRunnerReadPage,
+    LlmRunnerReadPageMessage, ReadHostFrame, ToolCallState,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -60,6 +60,38 @@ pub struct LlmRunnerReadToolTime {
 pub(super) struct LlmRunnerReadToolCall {
     tool_call_id: String,
     indeterminate: Option<bool>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LlmRunnerReadMessage {
+    pub ordinal: u64,
+    #[serde(default)]
+    pub mid: Option<String>,
+    #[serde(default)]
+    pub notice: bool,
+    /// Who speaks, in the same words for every program. The body keeps the
+    /// program's own word, which can differ (see `speaker`).
+    #[serde(default)]
+    pub role: Option<String>,
+    pub message: LlmRunnerWireMessage,
+    // A descriptor can report both write time and creation time; they are separate facts.
+    #[serde(default)]
+    pub written_at: Option<i64>,
+    #[serde(
+        default,
+        alias = "createdAtMs",
+        alias = "created_at",
+        alias = "createdAt",
+        alias = "timestampMs",
+        alias = "timestamp_ms"
+    )]
+    pub created_at_ms: Option<i64>,
+    #[serde(default, alias = "completedAtMs", alias = "completed_at")]
+    pub completed_at_ms: Option<i64>,
+    #[serde(default)]
+    pub tool_times: Vec<LlmRunnerReadToolTime>,
+    #[serde(flatten)]
+    pub host_facts: LlmRunnerReadHostFacts,
 }
 
 pub(super) fn not_executed_tool_view(name: &str, reason: Option<&str>) -> Value {
@@ -214,7 +246,8 @@ fn native_parts(body: &Value, role: &str) -> Vec<Value> {
         (Some("message"), "user") if body["message"]["role"] == "user" => {
             parts(&body["message"], None)
         }
-        (Some("message"), "toolResult") if body["message"]["role"] == "toolResult" => {
+        // Pi's own word, or the shared one for the speaker.
+        (Some("message"), "toolResult" | "tool") if body["message"]["role"] == "toolResult" => {
             let result = &body["message"];
             let Some(is_error) = result["isError"].as_bool() else {
                 return Vec::new();
@@ -435,7 +468,7 @@ pub(super) fn read_envelope_to_page_with_frames(
                 role: if !words_parts.is_empty() {
                     "user".into()
                 } else {
-                    entry.message.role
+                    speaker(entry.role.as_deref(), entry.message.role)
                 },
                 notice: entry.notice,
                 parts,
@@ -455,6 +488,17 @@ pub(super) fn read_envelope_to_page_with_frames(
         incarnation: Some(envelope.incarnation),
         lineage_state: envelope.lineage_state,
         history_version: Some(envelope.history_version),
+    }
+}
+
+/// Claude Code stores tool results as messages of the user. The runner names them
+/// `tool` in the row's own role. Without that, a turn seems to start again at every
+/// result, and the result counts as something a person wrote.
+fn speaker(row: Option<&str>, body: String) -> String {
+    if row == Some("tool") && body == "user" {
+        "tool".into()
+    } else {
+        body
     }
 }
 

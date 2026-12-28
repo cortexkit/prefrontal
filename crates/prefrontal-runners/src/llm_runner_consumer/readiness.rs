@@ -287,10 +287,9 @@ impl LlmRunnerConsumer {
             .flatten();
         let body = session_call_body(method, params.clone())?;
 
-        let opts = CallOptions {
-            timeout: super::send_restart::timeout_for_send(method == OP_SESSION_SEND),
-            ..CallOptions::default()
-        };
+        let opts = super::session_routes::call_options(super::send_restart::timeout_for_send(
+            method == OP_SESSION_SEND,
+        ));
         let identity = self.route_identity(project_root, session).await;
         if method == OP_SESSION_SEND {
             self.session_registrations

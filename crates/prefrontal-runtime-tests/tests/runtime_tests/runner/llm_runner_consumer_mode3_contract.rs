@@ -616,3 +616,100 @@ fn sealed_and_open_reads_of_one_chat_agree() {
         assert_eq!(open, sealed, "{harness}");
     }
 }
+
+/// A model that changes during a turn leaves rows of its own in the chat. Every program's
+/// reads keep their messages, places and speakers, and end in the turn's answer.
+#[test]
+fn reads_after_a_model_change_keep_messages_speakers_and_answer() {
+    use crate::llm_runner_consumer::service_items::latest_assistant_text;
+    for (name, raw) in [
+        (
+            "antigravity_refuses",
+            include_str!("../../../../../test-vectors/thalamus-model-reads-v2/antigravity_refuses.json"),
+        ),
+        (
+            "antigravity_takes_a_picked_model_at_its_next_request",
+            include_str!("../../../../../test-vectors/thalamus-model-reads-v2/antigravity_takes_a_picked_model_at_its_next_request.json"),
+        ),
+        (
+            "antigravity_takes_another_effort_at_its_next_request",
+            include_str!("../../../../../test-vectors/thalamus-model-reads-v2/antigravity_takes_another_effort_at_its_next_request.json"),
+        ),
+        (
+            "claude_code_refuses",
+            include_str!("../../../../../test-vectors/thalamus-model-reads-v2/claude_code_refuses.json"),
+        ),
+        (
+            "claude_code_takes_a_picked_model_at_its_next_request",
+            include_str!("../../../../../test-vectors/thalamus-model-reads-v2/claude_code_takes_a_picked_model_at_its_next_request.json"),
+        ),
+        (
+            "claude_code_takes_another_effort_at_its_next_request",
+            include_str!("../../../../../test-vectors/thalamus-model-reads-v2/claude_code_takes_another_effort_at_its_next_request.json"),
+        ),
+        (
+            "opencode2_refuses",
+            include_str!("../../../../../test-vectors/thalamus-model-reads-v2/opencode2_refuses.json"),
+        ),
+        (
+            "opencode2_takes_a_picked_model_at_its_next_request",
+            include_str!("../../../../../test-vectors/thalamus-model-reads-v2/opencode2_takes_a_picked_model_at_its_next_request.json"),
+        ),
+        (
+            "opencode2_takes_another_effort_at_its_next_request",
+            include_str!("../../../../../test-vectors/thalamus-model-reads-v2/opencode2_takes_another_effort_at_its_next_request.json"),
+        ),
+        (
+            "pi_refuses",
+            include_str!("../../../../../test-vectors/thalamus-model-reads-v2/pi_refuses.json"),
+        ),
+        (
+            "pi_takes_a_picked_model_at_its_next_request",
+            include_str!("../../../../../test-vectors/thalamus-model-reads-v2/pi_takes_a_picked_model_at_its_next_request.json"),
+        ),
+        (
+            "pi_takes_another_thinking_level_at_its_next_request",
+            include_str!("../../../../../test-vectors/thalamus-model-reads-v2/pi_takes_another_thinking_level_at_its_next_request.json"),
+        ),
+    ] {
+        let wire: Value = serde_json::from_str(raw).unwrap();
+        let recorded = wire["messages"].as_array().unwrap();
+        let page = decode_read_page(wire.clone()).unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        let places = page
+            .messages
+            .iter()
+            .map(|message| (message.mid.clone(), message.ordinal))
+            .collect::<Vec<_>>();
+        let expected = recorded
+            .iter()
+            .map(|message| {
+                (
+                    message["mid"].as_str().map(str::to_owned),
+                    message["ordinal"].as_u64().unwrap(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(places, expected, "{name}");
+        for (message, recorded) in page.messages.iter().zip(recorded) {
+            let result = message.parts.iter().any(|part| {
+                matches!(
+                    part,
+                    LlmRunnerReadPagePart::Canonical(CanonicalPart::ToolResult { .. })
+                )
+            });
+            assert!(result || recorded["role"] != "tool", "{name}: {recorded}");
+        }
+        let snapshot = read_snapshot_from_page(page);
+        let speakers = snapshot
+            .messages
+            .iter()
+            .map(|message| message.role.as_str())
+            .collect::<Vec<_>>();
+        let expected = recorded
+            .iter()
+            .map(|message| message["role"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(speakers, expected, "{name}");
+        assert!(latest_assistant_text(&snapshot.messages).is_some(), "{name}");
+    }
+}

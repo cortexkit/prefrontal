@@ -205,6 +205,7 @@ pub fn runner_read_unavailable(error: &LlmRunnerConsumerError) -> bool {
 
 mod outage;
 mod readiness;
+mod session_routes;
 
 /// A new message refused by a paused run was not delivered and did not resume that run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1688,34 +1689,6 @@ pub struct LlmRunnerReadEnvelope {
     pub history_version: u64,
 }
 
-#[derive(Debug, Deserialize)]
-pub struct LlmRunnerReadMessage {
-    pub ordinal: u64,
-    #[serde(default)]
-    pub mid: Option<String>,
-    #[serde(default)]
-    pub notice: bool,
-    pub message: LlmRunnerWireMessage,
-    // A descriptor can report both write time and creation time; they are separate facts.
-    #[serde(default)]
-    pub written_at: Option<i64>,
-    #[serde(
-        default,
-        alias = "createdAtMs",
-        alias = "created_at",
-        alias = "createdAt",
-        alias = "timestampMs",
-        alias = "timestamp_ms"
-    )]
-    pub created_at_ms: Option<i64>,
-    #[serde(default, alias = "completedAtMs", alias = "completed_at")]
-    pub completed_at_ms: Option<i64>,
-    #[serde(default)]
-    pub tool_times: Vec<LlmRunnerReadToolTime>,
-    #[serde(flatten)]
-    pub host_facts: LlmRunnerReadHostFacts,
-}
-
 #[derive(Debug, Default, Deserialize)]
 pub struct LlmRunnerReadHostFacts {
     #[serde(flatten)]
@@ -1740,7 +1713,7 @@ struct LlmRunnerHostPart {
 }
 
 mod read_message;
-pub use read_message::LlmRunnerWireMessage;
+pub use read_message::{LlmRunnerReadMessage, LlmRunnerWireMessage};
 pub mod host_frame;
 pub use host_frame::ReadHostFrame;
 use host_frame::{discard_undecodable_host_frame, verified_host_frames, VerifiedHostFrames};
@@ -3908,10 +3881,8 @@ impl LlmRunnerConsumer {
             return result;
         }
 
-        let opts = CallOptions {
-            timeout: send_restart::timeout_for_send(method == OP_SESSION_SEND),
-            ..CallOptions::default()
-        };
+        let opts =
+            session_routes::call_options(send_restart::timeout_for_send(method == OP_SESSION_SEND));
         let identity = self.route_identity(project_root, session).await;
         if method == OP_SESSION_SEND {
             self.session_registrations
@@ -4488,11 +4459,7 @@ where
         OP_SESSION_RETRACT | OP_RUN_CANCEL | session_retention::OP_SESSION_RELEASE
     ));
 
-    let options = CallOptions {
-        timeout: CALL_TIMEOUT,
-        ..CallOptions::default()
-    };
-    call(options).await
+    call(session_routes::call_options(CALL_TIMEOUT)).await
 }
 
 pub fn parse_subscription_event(
@@ -6272,6 +6239,7 @@ fn contract_read_page_with_host_facts(
                 .then(|| entry.message["text"].as_str())
                 .flatten()
                 .map(|text| json!({"type": "text", "part": "0", "text": text}));
+            let role = entry.role.clone();
             let message = if let Some(part) = native_synthetic {
                 LlmRunnerWireMessage {
                     role: "synthetic".into(),
@@ -6288,6 +6256,7 @@ fn contract_read_page_with_host_facts(
                 ordinal: entry.ordinal,
                 mid: Some(entry.mid),
                 notice: entry.notice,
+                role,
                 message,
                 written_at: entry.written_at.and_then(|at| i64::try_from(at).ok()),
                 created_at_ms: None,

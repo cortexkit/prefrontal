@@ -986,6 +986,7 @@ fn read_sets_seq_to_ordinal_and_synthesizes_completed_turn_end() {
             host_facts: LlmRunnerReadHostFacts::default(),
             ordinal: 7,
             mid: Some("m7".to_string()),
+            role: None,
             message: LlmRunnerWireMessage {
                 role: "assistant".into(),
                 content: vec![json!({ "type": "text", "text": "done" })],

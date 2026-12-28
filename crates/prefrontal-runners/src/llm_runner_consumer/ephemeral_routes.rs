@@ -25,25 +25,27 @@ impl LlmRunnerConsumer {
 
     pub async fn close_ephemeral_routes(&self, project_root: &Path, identity: BindIdentity) {
         self.forget_cached_session(project_root, &identity).await;
-        let options = subc_client_rs::CloseRouteOptions::default();
+        let options = super::session_routes::close_options();
+        // Subscriptions read no rows and declare nothing.
+        let subscribed = subc_client_rs::CloseRouteOptions::default();
         match &self.connections {
             ConsumerConnections::Connected {
                 consumer,
                 subscription_consumer,
             } => {
                 consumer
-                    .close_route(self.target.clone(), identity.clone(), options.clone())
+                    .close_route(self.target.clone(), identity.clone(), options)
                     .await;
                 subscription_consumer
-                    .close_route(self.target.clone(), identity, options)
+                    .close_route(self.target.clone(), identity, subscribed)
                     .await;
             }
             #[cfg(any(test, feature = "test-support"))]
             ConsumerConnections::RawCallTest(transport) => {
                 transport
-                    .close_route(identity.clone(), false, options.clone())
+                    .close_route(identity.clone(), false, options)
                     .await;
-                transport.close_route(identity, true, options).await;
+                transport.close_route(identity, true, subscribed).await;
             }
         }
     }
