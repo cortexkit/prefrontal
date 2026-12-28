@@ -2884,7 +2884,7 @@ mod build_output_tests {
         );
         assert!(
             rendered.starts_with(
-                "settled · score 78 · partially integrated at 4444444444444444 · left out 0 path(s)\nwi_settled ·  · done\n"
+                "settled · score 78 · merged with changes at 4444444444444444\nwi_settled ·  · done\n"
             ),
             "{rendered}"
         );
