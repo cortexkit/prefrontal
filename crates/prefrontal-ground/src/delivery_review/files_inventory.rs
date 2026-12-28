@@ -363,7 +363,8 @@ pub(super) fn render_files_mode(
         .iter()
         .map(|file| file.path.clone())
         .collect::<Vec<_>>();
-    let declared_paths = crate::delivery_review::path_history::declared_paths(claims);
+    let declared_paths = crate::delivery_review::path_history::declared_paths(claims)
+        .map(|declared| declared_as_in_diff(declared, &review.files));
     let path_sets =
         crate::worktree::settlement_delivery_paths(declared_paths.as_deref(), &diff_paths);
     let visible_diff: std::collections::BTreeSet<_> = diff_paths.iter().cloned().collect();

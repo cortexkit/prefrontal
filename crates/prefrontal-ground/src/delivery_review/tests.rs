@@ -2028,6 +2028,41 @@ mod tests {
     std::fs::remove_dir_all(repo).unwrap();
 }
 
+#[test]
+fn a_moved_file_is_covered_by_its_old_its_new_and_both_names() {
+    let file = |path: &str, from: Option<&str>| DiffFile {
+        path: path.to_owned(),
+        rename_from: from.map(str::to_owned),
+        insertions: 1,
+        deletions: 1,
+        hunks: String::new(),
+        cfg_test_regions: vec![],
+    };
+    let files = [file("new/a.rs", Some("old/a.rs")), file("b.rs", None)];
+    for declared in [
+        json!(["old/a.rs", "new/a.rs", "b.rs"]),
+        json!(["./old/a.rs", "b.rs"]),
+        json!(["new/a.rs", "b.rs"]),
+    ] {
+        let claims = json!({"changed_files": declared});
+        assert_eq!(diff_declaration_divergence(&claims, &files), None);
+    }
+    // A new file at the old place is an entry of its own.
+    let replaced = [file("new/a.rs", Some("old/a.rs")), file("old/a.rs", None)];
+    let line =
+        diff_declaration_divergence(&json!({"changed_files": ["old/a.rs"]}), &replaced).unwrap();
+    assert!(
+        line.contains("1 diff-only paths, 0 declaration-only paths"),
+        "{line}"
+    );
+    let line = diff_declaration_divergence(&json!({"changed_files": ["old/b.rs", "b.rs"]}), &files)
+        .unwrap();
+    assert!(
+        line.contains("1 diff-only paths, 1 declaration-only paths"),
+        "{line}"
+    );
+}
+
 /// Both directions, because declared paths are not a proven subset of the
 /// diff: a worker can declare a file it did not change, and the review base
 /// can pull in files it never touched. Reporting only one direction would

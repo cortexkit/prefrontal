@@ -2,7 +2,7 @@
 
 use crate::worktree::{integration_branch, TaskWorktree};
 use chrono::DateTime;
-use declaration_coverage::diff_declaration_divergence_with_paths;
+use declaration_coverage::{declared_as_in_diff, diff_declaration_divergence_with_paths};
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
 use prefrontal_process::Command;
 use serde_json::Value;

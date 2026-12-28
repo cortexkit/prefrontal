@@ -1,9 +1,29 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::Value;
 
 use super::{DiffFile, COVERAGE_EXAMPLE_LIMIT, FILE_LIST_NARROW_HINT};
 use crate::delivery_review::path_history::declared_paths;
+
+/// The diff lists a moved file once, under its new name. A worker may declare the old
+/// name, too, or only that one, and both mean the same entry.
+pub(super) fn declared_as_in_diff(declared: Vec<String>, files: &[DiffFile]) -> Vec<String> {
+    let new_names: HashMap<&str, &str> = files
+        .iter()
+        .filter_map(|file| Some((file.rename_from.as_deref()?, file.path.as_str())))
+        .collect();
+    let in_diff: HashSet<&str> = files.iter().map(|file| file.path.as_str()).collect();
+    declared
+        .into_iter()
+        .map(|path| {
+            let name = path.trim().trim_start_matches("./");
+            match new_names.get(name) {
+                Some(new_name) if !in_diff.contains(name) => (*new_name).to_owned(),
+                _ => path,
+            }
+        })
+        .collect()
+}
 
 pub(super) fn diff_declaration_divergence_with_paths(
     claims: &Value,
@@ -11,7 +31,7 @@ pub(super) fn diff_declaration_divergence_with_paths(
     carried_paths: &BTreeSet<String>,
     uncarried_paths: &BTreeSet<String>,
 ) -> Option<String> {
-    let declared: Vec<_> = declared_paths(claims)?
+    let declared: Vec<_> = declared_as_in_diff(declared_paths(claims)?, files)
         .iter()
         .map(|path| path.trim().trim_start_matches("./").to_string())
         .filter(|path| !path.is_empty() && !carried_paths.contains(path))
