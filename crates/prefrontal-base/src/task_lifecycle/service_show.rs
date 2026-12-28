@@ -1260,11 +1260,26 @@ impl WorkService {
         let selected_delivery_execution_id = delivery_execution_id.as_deref();
         // A settled item leads its show reply with the settlement, even when the settled
         // execution's latest run failed afterwards; see `settled_delivery_view`.
-        let settlement = self
+        let mut settlement = self
             .ctx
             .store
             .latest_settlement(&item_id)
             .map_err(ManagerOpError::store)?;
+        let stamp_corrections = self
+            .ctx
+            .store
+            .list_work_stamp_corrections(&item_id)
+            .map_err(ManagerOpError::store)?;
+        // The settlement receipt keeps its original commit for replay. Both views of
+        // the delivery must show the landing from the last correction instead.
+        if let (Some(receipt), Some(landing)) = (
+            settlement.as_mut(),
+            stamp_corrections
+                .last()
+                .and_then(|stamp| stamp.new_ref.as_ref()),
+        ) {
+            receipt.resolved_merged_ref.clone_from(landing);
+        }
         let closed = matches!(
             item.status,
             WorkItemStatus::Done | WorkItemStatus::Cancelled
@@ -2035,11 +2050,6 @@ impl WorkService {
         if !score_corrections.is_empty() {
             response["scoreCorrections"] = json!(score_corrections);
         }
-        let stamp_corrections = self
-            .ctx
-            .store
-            .list_work_stamp_corrections(&item_id)
-            .map_err(ManagerOpError::store)?;
         if !stamp_corrections.is_empty() {
             response["stampCorrections"] = json!(stamp_corrections);
         }
@@ -2134,11 +2144,7 @@ impl WorkService {
             response["settledDelivery"] = view;
         }
         if item.status == WorkItemStatus::Done {
-            if let Some(view) = self
-                .ctx
-                .store
-                .latest_settlement(&item.id)
-                .map_err(ManagerOpError::store)?
+            if let Some(view) = settlement
                 .as_ref()
                 .and_then(crate::delivery_review::unintegrated_settlement_view)
             {

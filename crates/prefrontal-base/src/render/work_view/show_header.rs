@@ -147,7 +147,11 @@ fn settlement(value: &Value) -> Option<String> {
                 .get("leftOut")
                 .and_then(Value::as_array)
                 .map_or(0, Vec::len);
-            format!("partially integrated at {merged} · left out {count} path(s)")
+            if count == 0 {
+                format!("merged with changes at {merged}")
+            } else {
+                format!("partially integrated at {merged} · left out {count} path(s)")
+            }
         } else {
             format!("merged at {merged}")
         }
@@ -1873,6 +1877,10 @@ mod tests {
         let mut value = json!({"item": {"id": "wi_settled", "title": "Closed", "status": "done", "createdAt": DAY},
             "executions": [], "settledDelivery": {"policy": "partial", "integrated": true, "mergedRef": SHA, "workQuality": 78, "leftOut": ["a", "b"]}});
         assert_eq!(render_work_show(&value, NOW), "settled · score 78 · partially integrated at abcdef01 · left out 2 path(s)\nwi_settled · Closed · done\nfile fence: none (any path in the checkout)\naccepted delivery not recorded");
+        value["settledDelivery"]["leftOut"] = json!([]);
+        value["settledDelivery"]["mergedWithChanges"] = json!(["a"]);
+        assert!(render_work_show(&value, NOW)
+            .starts_with("settled · score 78 · merged with changes at abcdef01\n"));
         value["settledDelivery"]["integrated"] = json!(false);
         assert_eq!(
             render_work_show(&value, NOW),

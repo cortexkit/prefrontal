@@ -31983,6 +31983,9 @@ async fn work_restamp_partial_squash_preserves_score_receipt_and_checks_every_un
         .await
         .unwrap();
     assert_eq!(shown["stampCorrections"][0], corrected["correction"]);
+    assert_eq!(shown["settledDelivery"]["mergedRef"], squash);
+    assert_eq!(shown["settlement"]["mergedRef"], squash);
+    assert_eq!(shown["settledDelivery"]["provenanceRef"], tip);
     assert_eq!(
         rt.store
             .settlement_context(&item)
