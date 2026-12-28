@@ -296,12 +296,19 @@ fn render(restored: &Restored<'_>, report: &PutToRest, head: &Fonso) -> String {
         ("Your questions to the user were closed. Ask again what still matters:", questions, Some("ask(action=\"list\", state=\"all\")")),
         ("Not known whether they arrived:", not_known(report, id), None),
     ];
-    let time = utc(restored.copied_at_ms);
+    // An older backup may say neither when it was made nor which computer it's from.
+    let made = if restored.copied_at_ms > 0 {
+        format!(", made {} UTC", utc(restored.copied_at_ms))
+    } else {
+        String::new()
+    };
     let first = if restored.this_computer {
-        format!("This computer's data was brought back from its own backup, made {time} UTC.")
+        format!("This computer's data was brought back from its own backup{made}.")
+    } else if restored.old_name.trim().is_empty() {
+        format!("This computer was brought back from the backup of another computer{made}.")
     } else {
         format!(
-            "This computer was brought back from the backup of \"{}\", made {time} UTC.",
+            "This computer was brought back from the backup of \"{}\"{made}.",
             excerpt(restored.old_name, 200)
         )
     };

@@ -167,6 +167,22 @@ fn waiting_item(family: &str, source: Value, text: &str, at_ms: i64) -> RetiredI
 }
 
 #[test]
+fn a_backup_that_names_no_computer_and_no_time_gets_a_whole_sentence() {
+    let mut unnamed = restored(false);
+    unnamed.old_name = " ";
+    let text = render(&unnamed, &PutToRest::default(), &head(false));
+    assert!(text.starts_with("This computer was brought back from the backup of another computer, made 1970-01-01 00:01:00 UTC. Whatever"), "{text}");
+    unnamed.copied_at_ms = 0;
+    let text = render(&unnamed, &PutToRest::default(), &head(false));
+    assert!(
+        text.starts_with(
+            "This computer was brought back from the backup of another computer. Whatever"
+        ),
+        "{text}"
+    );
+}
+
+#[test]
 fn empty_report_and_missing_project_omit_optional_text() {
     let report = PutToRest::default();
     let empty = render(&restored(true), &report, &head(true));
