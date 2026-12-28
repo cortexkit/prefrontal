@@ -395,7 +395,10 @@ pub const STRANDED_INBOX_SQL: &str = concat!(
     " AS target_ended,
         a.name, json_extract(a.residence_address_json, '$.session'), i.source_json,
         (SELECT MAX(s.last_report_ms) FROM inbox_attempt s
-            WHERE s.target_kind=i.target_kind AND s.target_id=i.target_id AND s.phase='sending')
+            WHERE s.target_kind=i.target_kind AND s.target_id=i.target_id AND s.phase='sending'),
+        i.target_kind='head' AND i.state='pending' AND EXISTS(
+          SELECT 1 FROM runner_head_observation o WHERE o.agent_id=i.target_id
+            AND json_type(o.observation_json,'$.account_wait_continuation')='object')
    FROM inbox_item i
    LEFT JOIN inbox_claim_block b ON b.item_id = i.item_id
    LEFT JOIN agent a ON i.target_kind='head' AND a.agent_id=i.target_id
@@ -786,7 +789,7 @@ impl AlfonsoCoreStore {
                 .query_map(params![created_before, now], |row| {
                     let source: Value =
                         serde_json::from_str(&row.get::<_, String>(11)?).unwrap_or_default();
-                    Ok(StrandedInboxRow {
+                    Ok((StrandedInboxRow {
                         item_id: row.get(0)?,
                         target_kind: row.get(1)?,
                         target_id: row.get(2)?,
@@ -801,7 +804,7 @@ impl AlfonsoCoreStore {
                         target_name: row.get(9)?,
                         target_session: row.get(10)?,
                         runner_confirmed_ms: row.get(12)?,
-                    })
+                    }, row.get::<_,bool>(13)?))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             let mut stranded = Vec::new();
@@ -817,7 +820,24 @@ impl AlfonsoCoreStore {
                    AND json_valid(progress_json)
                    AND json_extract(progress_json,'$.brocaQuotaExhausted.routingWait.retry_at')>?2)",
             )?;
-            for row in rows {
+            // A turn that ran out of quota can hold new claims even when the last
+            // delivery refusal expired. Check the scheduler's current deadline once
+            // per target agent, without hiding sends that are already awaiting receipts.
+            let mut scheduled = std::collections::HashMap::new();
+            for (row, has_continuation) in rows {
+                if has_continuation && self.inbox_account_gate_enabled() {
+                    let waiting = match scheduled.entry(row.target_id.clone()) {
+                        std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                        std::collections::hash_map::Entry::Vacant(entry) => *entry.insert(
+                            crate::inbox::account_gate::load(conn, &row.target_id)?.is_some_and(|wait| {
+                                wait.pending.is_some() && !wait.hard_refused && wait.snapshot.due_at() > now
+                            }),
+                        ),
+                    };
+                    if waiting {
+                        continue;
+                    }
+                }
                 if row.target_kind == "worker"
                     && !row.target_ended
                     && waits_for_quota

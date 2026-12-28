@@ -250,6 +250,30 @@ fn checked_send_abandons_an_exempt_member_when_sleep_starts_or_ends() {
 }
 
 #[test]
+fn stranded_inbox_respects_a_pending_account_check_only_until_it_is_due() {
+    let (store, _) = live_head();
+    store.enable_inbox_account_gate();
+    let mut reading = wait(CURRENT);
+    reading["account_wait_continuation"]["due_at_ms"] = json!(200);
+    observe(&store, HEAD, &reading.to_string());
+    let id = peer(&store, "held", Attention::Wake);
+    let visible = |now| {
+        store
+            .diagnostics_stranded_inbox(100, now)
+            .unwrap()
+            .iter()
+            .any(|r| r.item_id == id)
+    };
+    assert!(visible(100), "no pending continuation yet");
+    continuation(&store, HEAD, &key(SESSION, CURRENT), CURRENT);
+    assert!(!visible(100));
+    assert!(visible(200));
+    reading["account_wait_continuation"]["supply_changed_at_ms"] = json!(110);
+    observe(&store, HEAD, &reading.to_string());
+    assert!(visible(110), "an earlier account check became due");
+}
+
+#[test]
 fn inert_pending_rows_are_not_actionable_stalls_or_claim_block_deadlines() {
     let (store, _) = live_head();
     let stale = continuation(&store, HEAD, &key(SESSION, CURRENT), CURRENT);

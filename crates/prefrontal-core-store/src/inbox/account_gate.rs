@@ -216,7 +216,7 @@ pub(super) fn early_due(item: &str, wait: Option<&AccountHeadWait>) -> bool {
     })
 }
 
-pub(super) fn load(c: &Connection, agent: &str) -> rusqlite::Result<Option<AccountHeadWait>> {
+pub(crate) fn load(c: &Connection, agent: &str) -> rusqlite::Result<Option<AccountHeadWait>> {
     let evidence = AccountContinuations::load(c, agent)?;
     let reserved = evidence
         .reservation()
