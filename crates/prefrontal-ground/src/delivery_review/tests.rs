@@ -5269,6 +5269,39 @@ fn work_show_full_review_caps_the_group_path_list_with_an_exact_count() {
 }
 
 #[test]
+fn work_show_full_review_shows_the_code_before_the_text_of_a_report() {
+    let files = (0..14)
+        .map(|i| {
+            file(
+                &format!("src/part-{i:02}.rs"),
+                format!("@@ -1 +1 @@\n-old\n+new {i:02}"),
+            )
+        })
+        .collect();
+    let review = review(files);
+    let mut plan = full_review_fixture_plan(&review, "Tests passed.\n".into());
+    plan.after = format!(
+        "\nDOCS\n  report.md\n{}",
+        "A line of the report.\n".repeat(900)
+    );
+    plan.after_without_reports = Some("\nDOCS\n  report.md\nRead it with: CALL\n".into());
+
+    let whole = plan.render(usize::MAX, usize::MAX).unwrap();
+    assert!(whole.contains("rendered in full") && whole.contains("A line of the report."));
+
+    let limited = plan.render(12 * 1024, 700).expect("the code fits");
+    assert!(limited.contains("rendered in full"), "{limited}");
+    assert!((0..14).all(|i| limited.contains(&format!("+new {i:02}"))));
+    assert!(limited.contains("Tests passed."));
+    assert!(limited.contains("Read it with: CALL"));
+    assert!(!limited.contains("A line of the report."));
+
+    // Without the shorter form, the report alone takes all the room.
+    plan.after_without_reports = None;
+    assert!(plan.render(12 * 1024, 700).is_none());
+}
+
+#[test]
 fn work_show_full_review_can_defer_path_calls_without_losing_claims_paging() {
     let review = review(
         (0..200)

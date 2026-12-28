@@ -161,6 +161,10 @@ pub struct FullReviewPlan {
     omitted_heading: String,
     pub before: String,
     pub after: String,
+    /// `after` without the text of the worker's internal docs. A long report
+    /// must not take the room of the code, so its text is shown only in a
+    /// package that has room for everything.
+    pub after_without_reports: Option<String>,
     pub report_navigation: String,
     pub report_bodies: Vec<String>,
 }
@@ -203,6 +207,7 @@ impl FullReviewPlan {
             ),
             before: String::new(),
             after: String::new(),
+            after_without_reports: None,
             report_navigation: String::new(),
             report_bodies: Vec::new(),
         }
@@ -251,6 +256,20 @@ impl FullReviewPlan {
                 .render_no_diff(escaped_budget, newline_budget, true)
                 .map(Into::into);
         }
+        let Some(short) = &self.after_without_reports else {
+            return self.render_files(&self.after, false, escaped_budget, newline_budget);
+        };
+        self.render_files(&self.after, true, escaped_budget, newline_budget)
+            .or_else(|| self.render_files(short, false, escaped_budget, newline_budget))
+    }
+
+    fn render_files(
+        &self,
+        after: &str,
+        only_complete: bool,
+        escaped_budget: usize,
+        newline_budget: usize,
+    ) -> Option<ReviewPage> {
         let total = self.files.len();
         let source = self.source();
         let pointer = source.omitted(self.named);
@@ -259,7 +278,7 @@ impl FullReviewPlan {
         let fixed = Size::of(&self.before)
             .plus(Size::of(&self.header))
             .plus(Size::of("\n"))
-            .plus(Size::of(&self.after));
+            .plus(Size::of(after));
         let row_total = self
             .files
             .iter()
@@ -281,7 +300,10 @@ impl FullReviewPlan {
                 && size.newlines <= newline_budget
         };
         if fits(with_header(full_size.plus(full_claims_size), total)) {
-            return Some(self.assemble(&files, total, "", full_claims).into());
+            return Some(self.assemble(&files, total, "", full_claims, after).into());
+        }
+        if only_complete {
+            return None;
         }
         // A file that can't fit alone would leave no room for the others, which are shown up to
         // the first one without room. Name it after them: it has pages of its own.
@@ -336,7 +358,7 @@ impl FullReviewPlan {
                 })
         };
         Some(ReviewPage {
-            text: self.assemble(&files, shown, &navigation, &claims.text),
+            text: self.assemble(&files, shown, &navigation, &claims.text, after),
             next_offset: claims.next_offset,
         })
     }
@@ -397,6 +419,7 @@ impl FullReviewPlan {
         shown: usize,
         navigation: &str,
         claims: &str,
+        after: &str,
     ) -> String {
         let mut selected = files[..shown].to_vec();
         selected.sort_by_key(|file| file.ordinal);
@@ -416,14 +439,10 @@ impl FullReviewPlan {
                 + body.len()
                 + 1
                 + claims.len()
-                + self.after.len(),
+                + after.len(),
         );
         let mut output = self.before.clone();
-        let _ = write!(
-            output,
-            "{}{kib}{label}{body}\n{claims}{}",
-            self.header, self.after
-        );
+        let _ = write!(output, "{}{kib}{label}{body}\n{claims}{after}", self.header);
         output
     }
 

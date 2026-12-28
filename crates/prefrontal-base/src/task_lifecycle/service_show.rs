@@ -519,18 +519,34 @@ impl WorkService {
         } else {
             &read.params
         };
-        let review = crate::delivery_review::append_internal_docs(
-            review,
-            &read.internal_docs_json,
-            doc_params,
-            read.settlement_notes.as_deref(),
-        );
-        let review = crate::delivery_review::append_lost_uncaptured_internal_docs(
-            review,
-            &read.internal_docs_json,
-            read.settled,
-            repository_range.is_some() || read.checkout_gone(),
-        );
+        let append_docs = |review: String, params: &Value| {
+            crate::delivery_review::append_lost_uncaptured_internal_docs(
+                crate::delivery_review::append_internal_docs(
+                    review,
+                    &read.internal_docs_json,
+                    params,
+                    read.settlement_notes.as_deref(),
+                ),
+                &read.internal_docs_json,
+                read.settled,
+                repository_range.is_some() || read.checkout_gone(),
+            )
+        };
+        if let Some(plan) = full_review.as_mut().filter(|plan| !plan.has_no_diff()) {
+            let mut list_only = read.params.clone();
+            list_only["delivery"] = json!("files");
+            let mut short = append_docs(review.clone(), &list_only);
+            short.push_str(
+                &report_only::sections(
+                    &read.internal_docs_json,
+                    &read.params,
+                    &read.background_task_id,
+                )
+                .0,
+            );
+            plan.after_without_reports = Some(short);
+        }
+        let review = append_docs(review, doc_params);
         let review = if let Some(plan) = full_review.as_mut() {
             if let Some(header) = read.header {
                 plan.before.insert_str(0, &format!("{header}\n\n"));
