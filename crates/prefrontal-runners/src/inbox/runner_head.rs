@@ -438,10 +438,11 @@ pub fn run_status_prewrite_refusal(status: &Value) -> Option<ErrorBody> {
 }
 
 /// Why a run that names no delivery never started, when its own record proves that.
-/// `waited` says that the message stood in the runner's queue: `session.send_status` names
-/// the delivery of such a message as soon as its run starts. A direct answer can leave it
-/// out for a run that has started, so there only some codes count.
-fn failed_run_refusal(status: &Value, waited: bool) -> Option<ErrorBody> {
+/// `proves_start` says that the missing delivery alone proves it: Model Runner's
+/// `session.send_status` names the delivery of a message that waited as soon as its run
+/// starts. A direct answer, or another program's, can leave it out for a run that has
+/// started, so there only some codes count.
+fn failed_run_refusal(status: &Value, proves_start: bool) -> Option<ErrorBody> {
     let error = &status["error"];
     if error["message_written"] == true
         || error["detail"]["message_written"] == true
@@ -456,7 +457,7 @@ fn failed_run_refusal(status: &Value, waited: bool) -> Option<ErrorBody> {
         return Some(refusal);
     }
     let refusal = admission_run_refusal(error).filter(|body| {
-        waited || wait_refusal_code(&body.code) || unusable_model_code(&body.code)
+        proves_start || wait_refusal_code(&body.code) || unusable_model_code(&body.code)
     })?;
     // At routing admission there are no steps and no selected credential.
     // A provider's own quota error can have zero finished steps after a write.
@@ -1160,26 +1161,28 @@ impl RunnerHeadAdapter {
                             ReceiptOutcome::Unsent(ReturnCause::Backoff)
                         }
                         None if unreceipted_failed_run(&status) => {
-                            let refusal = if let Some(refusal) = failed_run_refusal(&status, true) {
-                                Some(refusal)
-                            } else if let Some(run_id) = status["run_id"].as_str() {
-                                bounded_receipt_rpc(self.sender.run_status(head, run_id))
-                                    .await
-                                    .ok()
-                                    .flatten()
-                                    .as_ref()
-                                    .filter(|status| {
-                                        !self.catalog.as_ref().is_some_and(|policy| {
-                                            policy.observes_run_code(
-                                                status["error"]["provider_code"].as_str(),
-                                            )
+                            let proves_start = self.on_model_runner(head)?;
+                            let refusal =
+                                if let Some(refusal) = failed_run_refusal(&status, proves_start) {
+                                    Some(refusal)
+                                } else if let Some(run_id) = status["run_id"].as_str() {
+                                    bounded_receipt_rpc(self.sender.run_status(head, run_id))
+                                        .await
+                                        .ok()
+                                        .flatten()
+                                        .as_ref()
+                                        .filter(|status| {
+                                            !self.catalog.as_ref().is_some_and(|policy| {
+                                                policy.observes_run_code(
+                                                    status["error"]["provider_code"].as_str(),
+                                                )
+                                            })
                                         })
-                                    })
-                                    .filter(|status| status["state"] == "error")
-                                    .and_then(|status| failed_run_refusal(status, true))
-                            } else {
-                                None
-                            };
+                                        .filter(|status| status["state"] == "error")
+                                        .and_then(|status| failed_run_refusal(status, proves_start))
+                                } else {
+                                    None
+                                };
                             if let Some(refusal) = refusal {
                                 self.record_prewrite_refusal(id, &refusal, now)?;
                                 continue;
@@ -1539,6 +1542,13 @@ impl RunnerHeadAdapter {
         Ok(())
     }
 
+    fn on_model_runner(&self, head: &str) -> Result<bool, prefrontal_core_store::CoreStoreError> {
+        Ok(self
+            .store
+            .runner_head_binding(head)?
+            .is_some_and(|binding| binding.runner_module == crate::llm_runner_consumer::MODULE_ID))
+    }
+
     async fn follow_failed_run(
         &self,
         head: &str,
@@ -1556,7 +1566,8 @@ impl RunnerHeadAdapter {
             return Ok(());
         }
         let direct_reply = source == "session.send";
-        if let Some(refusal) = failed_run_refusal(send, !direct_reply) {
+        let proves_start = !direct_reply && self.on_model_runner(head)?;
+        if let Some(refusal) = failed_run_refusal(send, proves_start) {
             return self.record_prewrite_refusal(id, &refusal, now);
         }
         let mut rpc_outcome = format!("{source}:failed_without_receipt;run.status:not_requested");
@@ -1572,7 +1583,7 @@ impl RunnerHeadAdapter {
                         return Ok(());
                     }
                     if let Some(refusal) = (status["state"] == "error")
-                        .then(|| failed_run_refusal(&status, !direct_reply))
+                        .then(|| failed_run_refusal(&status, proves_start))
                         .flatten()
                     {
                         return self.record_prewrite_refusal(id, &refusal, now);
