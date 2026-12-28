@@ -226,14 +226,24 @@ fn worker_parent_agent_id<'a>(
     if row.kind != SessionScopeKind::Worker {
         return None;
     }
-    let parent = row.parent.as_ref()?;
-    rows.iter()
-        .find(|candidate| {
-            candidate.kind == SessionScopeKind::Head
-                && candidate.scope_ref == parent.scope_ref
-                && candidate.scope_epoch == parent.scope_epoch
+    let live_parent = |row: &SessionScopeRow| {
+        let parent = row.parent.as_ref()?;
+        rows.iter().find(|candidate| {
+            candidate.scope_ref == parent.scope_ref && candidate.scope_epoch == parent.scope_epoch
         })
-        .and_then(|head| head.agent_id.as_deref())
+    };
+    // A sidekick that a coding worker asked hangs below the worker's scope, and that one
+    // below the head's. Without the agent, its spending passes the agent's limit.
+    let mut parent = live_parent(row)?;
+    for _ in 0..2 {
+        if parent.kind == SessionScopeKind::Head {
+            break;
+        }
+        parent = live_parent(parent)?;
+    }
+    (parent.kind == SessionScopeKind::Head)
+        .then_some(parent.agent_id.as_deref())
+        .flatten()
 }
 
 pub fn consent_scope_record(

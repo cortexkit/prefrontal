@@ -2154,6 +2154,39 @@ async fn scope_sync_omits_worker_attribution_without_the_advertised_capability()
 
 #[cfg(test)]
 #[test]
+fn a_sidekick_that_a_worker_asked_names_the_workers_agent() {
+    let row =
+        |reference: &str, kind, agent: Option<&str>, parent: Option<(&str, u64)>| SessionScopeRow {
+            scope_ref: reference.into(),
+            kind,
+            scope_epoch: 1,
+            harness: ScopeHarness::Broca,
+            agent_id: agent.map(str::to_owned),
+            task_id: None,
+            bound_session: None,
+            parent: parent.map(|(scope_ref, scope_epoch)| {
+                prefrontal_core_store::session_scope::ScopeParentRef {
+                    scope_ref: scope_ref.into(),
+                    scope_epoch,
+                }
+            }),
+            removed_at: None,
+        };
+    let rows = [
+        row("head", SessionScopeKind::Head, Some("agent_head"), None),
+        row("worker", SessionScopeKind::Worker, None, Some(("head", 1))),
+        row("asked", SessionScopeKind::Worker, None, Some(("worker", 1))),
+        row("ended", SessionScopeKind::Worker, None, Some(("worker", 0))),
+    ];
+    let agent = |index: usize| worker_parent_agent_id(&rows[index], &rows);
+    assert_eq!(agent(1), Some("agent_head"));
+    assert_eq!(agent(2), Some("agent_head"));
+    assert_eq!(agent(3), None, "the worker's scope of that time is gone");
+    assert_eq!(agent(0), None, "a head acts as itself");
+}
+
+#[cfg(test)]
+#[test]
 fn worker_without_parent_agent_has_no_on_behalf_attribution() {
     let worker = SessionScopeRow {
         scope_ref: "worker-ref".into(),
