@@ -36,17 +36,22 @@ fn sent_params(backend: &SelectionBackend, method: &str) -> Vec<Value> {
 pub(super) async fn samples(vectors: &mut BTreeMap<String, Value>) {
     for (name, from, supported) in [
         ("next-step", "next_step", true),
+        ("next-run", "next_run", true),
         ("next-run-because-old-basis", "next_run", true),
         ("unsupported", "next_run", false),
     ] {
         let (runtime, mut backend, mut params, _dir) = fixture();
         advertise(&mut backend);
-        params["model_from"] = json!("next_step");
-        params["model_basis"] = json!(if name == "next-run-because-old-basis" {
-            "old"
+        if name == "next-run" {
+            params["model_from"] = json!("next_run");
         } else {
-            "run-1/model-1"
-        });
+            params["model_from"] = json!("next_step");
+            params["model_basis"] = json!(if name == "next-run-because-old-basis" {
+                "old"
+            } else {
+                "run-1/model-1"
+            });
+        }
         let mut reply = refresh_reply(1, from).unwrap();
         if !supported {
             reply.as_object_mut().unwrap().remove("model_from");
@@ -74,7 +79,9 @@ pub(super) async fn samples(vectors: &mut BTreeMap<String, Value>) {
         );
         if supported {
             expected["model_from"] = params["model_from"].clone();
-            expected["model_basis"] = params["model_basis"].clone();
+            if let Some(basis) = params.get("model_basis") {
+                expected["model_basis"] = basis.clone();
+            }
         }
         assert_eq!(
             serde_json::to_vec(&sent[0]).unwrap(),

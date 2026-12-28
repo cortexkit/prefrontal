@@ -34,7 +34,7 @@ daemon and runners; it does not open a chat or change a live store.
   `session_unknown`, `model_unavailable`, `host_unavailable` (the runner didn't take the change), `change_unconfirmed`
   (its answer got lost, so it can have taken the change) and `invalid_params`.
   After each of them but `change_unconfirmed` the session keeps its model.
-- `model-moment.json` shows a costs read and a model choice for a session that can change at the next step, and for one that cannot.
+- `model-moment.json` shows a costs read and a model choice for a session that can change at the next step, and for one that cannot. `change_after_this_turn` is the choice to wait.
 - `folder.json` shows the Chat Views folder read for a project session, a projectless session, and an unknown session.
 - `watch.json` shows a change, a reconnect, and a deletion.
 - `delete.json` shows the deletion reply.

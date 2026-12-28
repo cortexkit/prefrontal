@@ -66,8 +66,9 @@ pub async fn pending_changes_with_wait(
     let before = plan_model(&applied, &binding.model);
     let after = plan_model(pending, &binding.model);
     if changes_model(before, after) {
-        // A model-only waiting plan stays hidden until the next message, but
-        // the caller still needs the observed baseline (see above).
+        // The chat itself says which model waits and when it counts, so a plan with
+        // another model isn't shown here. The caller still needs the observed
+        // baseline (see above).
         let mut reply = empty_reply(&binding.agent_id);
         reply["applied_generation"] = json!(pass.head.observed_applied_generation());
         return Ok(reply);

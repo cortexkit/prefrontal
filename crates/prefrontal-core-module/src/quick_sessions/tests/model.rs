@@ -118,8 +118,10 @@ pub(super) async fn moment_samples(
         Ok(describe.clone()),
         Ok(ready(true)),
         Ok(json!({"capabilities":["session_change"]})),
-        Ok(describe),
+        Ok(describe.clone()),
         Ok(ready(false)),
+        Ok(describe),
+        Ok(ready(true)),
     ]);
     let asked = exchange(module, route, label, COSTS, params(id, second())).await;
     let mut expected = costs.clone();
@@ -177,6 +179,21 @@ pub(super) async fn moment_samples(
     assert_eq!(sent.len(), 1);
     assert!(sent[0].get("model_from").is_none());
     assert!(sent[0].get("model_basis").is_none());
+
+    let after_turn = exchange(
+        module,
+        route,
+        label,
+        SET,
+        json!({"id":id,"model":second(),"model_from":"next_run"}),
+    )
+    .await;
+    assert_eq!(after_turn["reply"]["result"]["model_from"], "next_run");
+    let sent = std::mem::take(&mut *fixture.changes.lock().unwrap());
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["model_from"], "next_run");
+    assert!(sent[0].get("model_basis").is_none());
+
     let reads = std::mem::take(&mut *fixture.model_reads.lock().unwrap());
     assert_eq!(
         reads
@@ -186,7 +203,7 @@ pub(super) async fn moment_samples(
             .collect::<Vec<_>>(),
         [&json!({"model":second()})]
     );
-    json!({"supported":{"costs":asked,"change":changed},"unsupported":{"costs":fallback,"change":deferred}})
+    json!({"supported":{"costs":asked,"change":changed,"change_after_this_turn":after_turn},"unsupported":{"costs":fallback,"change":deferred}})
 }
 
 struct Opened {

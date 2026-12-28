@@ -1051,7 +1051,7 @@ mod vectors {
             );
         }
         model_moment::samples(&mut vectors).await;
-        assert_eq!(vectors.len(), 21);
+        assert_eq!(vectors.len(), 22);
 
         let update = std::env::var_os("UPDATE_RUNNER_HEAD_SET_MODEL_VECTORS").is_some();
         let root = update.then(|| std::env::var_os("RUNNER_HEAD_SET_MODEL_VECTORS_OUTPUT")).flatten()
