@@ -1355,8 +1355,8 @@ async fn a_message_that_waited_in_a_program_switched_off_is_sent_again() {
 
 /// Model Runner 0.4.292 refused a waiting message that kept the old model after the person
 /// had picked another one. Its answer names no delivery, and only the run proves that
-/// nothing started. The notice went missing here until the runner was asked for that proof
-/// whatever the code.
+/// nothing started. That proof counts for every error code: a list of known codes lost the
+/// notice.
 #[tokio::test]
 async fn a_waiting_message_refused_at_its_start_for_any_reason_is_sent_again() {
     for class in ["permanent", "transient"] {
@@ -1383,8 +1383,9 @@ async fn a_waiting_message_refused_at_its_start_for_any_reason_is_sent_again() {
     }
 }
 
-/// The four programs of Third-Party Harnesses leave the delivery out also when they ended
-/// while handing the message over. Only their own word on the start proves anything.
+/// OpenCode 2, Claude Code, Pi and Antigravity run under one runner module. It leaves the
+/// delivery out also when the program ended while the message was handed over, so only its
+/// own word on the start proves anything.
 #[tokio::test]
 async fn a_queued_failure_of_another_program_is_sent_again_only_when_it_never_started() {
     for (started, code, expected) in [

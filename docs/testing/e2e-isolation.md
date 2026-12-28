@@ -3,8 +3,8 @@
 The [Real service workflow](../../.github/workflows/service.yml) checks out the
 pinned CortexKit service and AI Model Routing and runs the core end-to-end binary
 with four test threads, including ignored tests. The only exclusions are the two
-tests that build a pinned Model Runner from a third repository. The archive CI
-does not have the sibling checkouts and does not run this binary. [Build and test
+tests that build a pinned Model Runner from a third repository. The CI
+workflow (`ci.yml`) checks out this repository alone and does not run this binary. [Build and test
 from a fresh clone](../../README.md#build-and-test-from-a-fresh-clone) lists the
 commands that work in a public clone.
 
