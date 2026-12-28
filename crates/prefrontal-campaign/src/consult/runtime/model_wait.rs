@@ -33,8 +33,8 @@ fn utc_time(at_ms: i64) -> String {
 }
 
 /// What `work list` says about a campaign whose review waits for a model. The
-/// next try is always in the future while the campaign is alive, so a head can
-/// tell a long wait from one that got stuck.
+/// next try is always in the future while the campaign is alive, so the agent
+/// that started it can tell a long wait from one that got stuck.
 pub(in crate::consult::runtime) fn review_model_wait_line(
     id: &str,
     stored: Option<&str>,

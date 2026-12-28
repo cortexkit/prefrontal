@@ -504,7 +504,7 @@ async fn work_prompt_answers_mid_turn_ask_wake_before_store_receipt() {
 
 /// The runner's receipt can come long after the head read the notice. Free text
 /// that names the question's id is an answer then, without asking the runner. A
-/// notice that hasn't left, or that only counted the question, showed no id.
+/// notice that hasn't left, or that only said how many questions wait, showed no id.
 #[tokio::test]
 async fn work_prompt_takes_an_answer_that_names_the_question_before_its_receipt() {
     for (sent, answered) in [(None, false), (Some(true), false), (Some(false), true)] {
