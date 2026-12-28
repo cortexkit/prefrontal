@@ -66,6 +66,7 @@ pub(crate) struct ListedRoom {
     /// The room's `mode`, so a channel or meeting list can be cut from the
     /// listing of both.
     pub(crate) mode: String,
+    pub(crate) updated_at: i64,
     pub(crate) fingerprint: blake3::Hash,
     /// The digest of the member list folded into `fingerprint`
     /// (`room_member_digests_in`): while only member rows change, the
@@ -103,16 +104,39 @@ pub(crate) fn room_list_fingerprints_in(
     c: &Connection,
     kind: Option<RoomKind>,
 ) -> rusqlite::Result<Vec<ListedRoom>> {
-    read_room_list_fingerprints(c, ROOM_LIST_KIND_FILTER, [kind.map(RoomKind::as_str)])
+    read_room_list_fingerprints(
+        c,
+        &listed_rooms_sql(ROOM_LIST_KIND_FILTER),
+        [kind.map(RoomKind::as_str)],
+    )
 }
 
 pub(crate) fn all_room_list_fingerprints_in(c: &Connection) -> rusqlite::Result<Vec<ListedRoom>> {
-    read_room_list_fingerprints(c, "", [])
+    read_room_list_fingerprints(c, &listed_rooms_sql(""), [])
+}
+
+pub(crate) fn board_list_fingerprints_in(c: &Connection) -> rusqlite::Result<Vec<ListedRoom>> {
+    read_room_list_fingerprints(c, &listed_rooms_sql("WHERE r.mode = 'board'"), [])
+}
+
+/// Attribute just the named channel and meeting rows, starting at their keys
+/// so SQLite need not scan rooms without planner statistics. A board row from
+/// this query identifies its kind only; ranking boards needs the other boards.
+pub(crate) fn named_room_list_fingerprints_in(
+    c: &Connection,
+    ids: &std::collections::BTreeSet<String>,
+) -> rusqlite::Result<Vec<ListedRoom>> {
+    let ids = serde_json::to_string(ids).map_err(json_err)?;
+    read_room_list_fingerprints(
+        c,
+        "SELECT value AS room_id, NULL AS agent_id, 0 AS is_current_residence_board FROM json_each(?1)",
+        [ids],
+    )
 }
 
 fn read_room_list_fingerprints(
     c: &Connection,
-    filter: &str,
+    listed: &str,
     params: impl rusqlite::Params,
 ) -> rusqlite::Result<Vec<ListedRoom>> {
     let sql = format!(
@@ -124,10 +148,9 @@ fn read_room_list_fingerprints(
                 (SELECT s.through_seq FROM room_person_mention_state s WHERE s.room_id = r.room_id) AS mention_through_seq,
                 (SELECT s.complete FROM room_person_mention_state s WHERE s.room_id = r.room_id) AS mention_complete,
                 (SELECT s.names_json FROM room_person_mention_state s WHERE s.room_id = r.room_id) AS mention_names
-           FROM ({}) listed CROSS JOIN rooms r ON r.room_id = listed.room_id
+           FROM ({listed}) listed CROSS JOIN rooms r ON r.room_id = listed.room_id
           ORDER BY r.updated_at DESC, r.room_id ASC",
         member_list_sql("r.room_id"),
-        listed_rooms_sql(filter)
     );
     let mut stmt = c.prepare_cached(&sql)?;
     #[cfg(test)]
@@ -142,6 +165,7 @@ fn read_room_list_fingerprints(
                 is_current_residence_board: row.get(2)?,
             },
             mode: row.get("mode")?,
+            updated_at: row.get("updated_at")?,
             fingerprint: crate::change_journal::hash_row_values(row, columns)?,
             members: blake3::hash(row.get::<_, String>(members)?.as_bytes()),
         })
@@ -172,8 +196,8 @@ pub(crate) fn room_member_digests_in(
 }
 
 /// Counts listing rows computed on this thread: each one costs the per-room
-/// unread and mention queries. Also counts fingerprint queries
-/// (`room_list_fingerprints_in`), each of which reads every listed room.
+/// unread and mention queries. Also counts fingerprint queries, whether they
+/// enumerate the listing or read named rooms.
 #[cfg(test)]
 pub(crate) mod room_list_counters {
     use std::cell::Cell;

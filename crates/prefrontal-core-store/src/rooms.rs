@@ -60,7 +60,7 @@ use board_update_input::{
     LaneItemAddInput, LaneItemPatchInput, LaneReplaceInput,
 };
 mod checkpoint;
-mod listing;
+pub(crate) mod listing;
 mod unread_posts;
 use unread_posts::UnreadPosts;
 pub(crate) mod on_user_waits;

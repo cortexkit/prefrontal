@@ -5,7 +5,7 @@ use rusqlite::{params, Connection};
 use serde_json::Value;
 
 use super::{
-    hash_row_values, ASK_TOKEN_SELECT, PENDING_ASK_KEYED_INPUTS, PENDING_ASK_RECEIPT_INPUTS,
+    hash_row_values, ASK_TOKEN_SELECT, PENDING_ASK_RECEIPT_INPUTS, PENDING_ASK_TOKEN_INPUTS,
 };
 use crate::{AlfonsoCoreStore, AppAskScope, APP_ASK_PAGE_SIZE};
 
@@ -29,7 +29,7 @@ impl AlfonsoCoreStore {
         include_hire_change_titles: bool,
     ) -> Result<Vec<WatchAskRow>, AskStoreError> {
         let all_changed = changed_tables.iter().any(|table| {
-            !PENDING_ASK_KEYED_INPUTS.contains(&table.as_str())
+            !PENDING_ASK_TOKEN_INPUTS.contains(&table.as_str())
                 && !PENDING_ASK_RECEIPT_INPUTS.contains(&table.as_str())
         });
         let receipts_changed = changed_tables

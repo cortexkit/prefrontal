@@ -3,13 +3,13 @@ use std::{fs, path::Path};
 use proc_macro2::{TokenStream, TokenTree};
 use rusqlite::Connection;
 
-fn literals(tokens: TokenStream, visit: &mut impl FnMut(String)) {
+fn literals(tokens: TokenStream, candidate: fn(&str) -> bool, visit: &mut impl FnMut(String)) {
     for token in tokens {
         match token {
-            TokenTree::Group(group) => literals(group.stream(), visit),
+            TokenTree::Group(group) => literals(group.stream(), candidate, visit),
             TokenTree::Literal(lit) => {
                 let token = lit.to_string();
-                if token.contains("INDEXED BY") || token.contains("{}") {
+                if candidate(&token) {
                     if let Ok(text) = syn::parse_str::<syn::LitStr>(&token) {
                         visit(text.value());
                     }
@@ -21,11 +21,33 @@ fn literals(tokens: TokenStream, visit: &mut impl FnMut(String)) {
 }
 
 fn scan(root: &Path, relative: &Path, visit: &mut impl FnMut(&Path, &str)) {
+    scan_sql_literals(
+        root,
+        relative,
+        |source| source.contains("INDEXED BY"),
+        |token| token.contains("INDEXED BY") || token.contains("{}"),
+        &mut |file, text| {
+            if text.contains("INDEXED BY")
+                || (file == Path::new("inbox/fold.rs") && text.contains("{}"))
+            {
+                visit(file, text);
+            }
+        },
+    );
+}
+
+pub(crate) fn scan_sql_literals(
+    root: &Path,
+    relative: &Path,
+    candidate_file: fn(&str) -> bool,
+    candidate_literal: fn(&str) -> bool,
+    visit: &mut impl FnMut(&Path, &str),
+) {
     for entry in fs::read_dir(root.join(relative)).unwrap() {
         let entry = entry.unwrap();
         let file = relative.join(entry.file_name());
         if entry.file_type().unwrap().is_dir() {
-            scan(root, &file, visit);
+            scan_sql_literals(root, &file, candidate_file, candidate_literal, visit);
             continue;
         }
         let path = root.join(&file);
@@ -34,16 +56,12 @@ fn scan(root: &Path, relative: &Path, visit: &mut impl FnMut(&Path, &str)) {
             continue;
         }
         let source = fs::read_to_string(&path).unwrap();
-        if !source.contains("INDEXED BY") {
+        if !candidate_file(&source) {
             continue;
         }
         if extension == Some("rs") {
-            literals(source.parse().unwrap(), &mut |text| {
-                if text.contains("INDEXED BY")
-                    || (file == Path::new("inbox/fold.rs") && text.contains("{}"))
-                {
-                    visit(&file, &text);
-                }
+            literals(source.parse().unwrap(), candidate_literal, &mut |text| {
+                visit(&file, &text)
             });
         } else {
             visit(&file, &source);

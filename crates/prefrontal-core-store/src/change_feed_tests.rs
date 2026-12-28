@@ -2101,10 +2101,19 @@ fn the_room_list_watch_page_reads_fingerprints_from_the_journal() {
         .unwrap();
     room_list_counters::reset();
     let posted = page(&previous, &["room_events"]);
+    let (channels, _) = store
+        .room_list_watch_page(
+            Some(RoomKind::Channel),
+            &operator(),
+            true,
+            &previous,
+            &BTreeSet::from(["room_events".to_owned()]),
+        )
+        .unwrap();
     assert_eq!(
         room_list_counters::fingerprint_passes(),
         1,
-        "the journal's two lists share a fingerprint query"
+        "two watch filters share the journal's fingerprint query"
     );
     let relisted = posted
         .iter()
@@ -2112,6 +2121,14 @@ fn the_room_list_watch_page_reads_fingerprints_from_the_journal() {
         .map(|row| row.room_id.as_str())
         .collect::<Vec<_>>();
     assert_eq!(relisted, ["rm_members_c"]);
+    assert_eq!(
+        channels
+            .iter()
+            .filter(|row| row.listed.is_some())
+            .map(|row| row.room_id.as_str())
+            .collect::<Vec<_>>(),
+        relisted
+    );
     let previous = posted
         .iter()
         .map(|row| (row.room_id.clone(), row.fingerprint))

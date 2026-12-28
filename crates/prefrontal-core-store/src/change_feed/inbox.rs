@@ -3,7 +3,7 @@ use std::sync::{Arc, Weak};
 
 use rusqlite::Connection;
 
-use super::ChangeFeed;
+use super::{app_keys, ChangeFeed};
 use crate::background_pass::PassOwner;
 use crate::inbox::InboxTarget;
 
@@ -176,31 +176,36 @@ impl ChangeFeed {
     }
 
     pub(super) fn install_inbox_target_function(&self, conn: &Connection) -> rusqlite::Result<()> {
-        let capture = Arc::clone(&self.capture);
-        conn.create_scalar_function(
-            INBOX_TOUCH,
-            3,
-            rusqlite::functions::FunctionFlags::SQLITE_UTF8,
-            move |ctx| {
-                let mut capture = capture.lock().unwrap_or_else(|e| e.into_inner());
-                capture.finish_requested_commit();
-                let table = ctx
-                    .get_raw(0)
-                    .as_str()
-                    .map_err(|error| rusqlite::Error::UserFunctionError(Box::new(error)))?;
-                if !capture.open.contains(table) {
-                    capture.open.insert(table.to_owned());
-                }
-                for arg in 1..3 {
-                    if let rusqlite::types::ValueRef::Text(target) = ctx.get_raw(arg) {
-                        if let Ok(target) = std::str::from_utf8(target) {
-                            capture.inbox.open.touch(target);
+        for args in [3, 5] {
+            let capture = Arc::clone(&self.capture);
+            conn.create_scalar_function(
+                INBOX_TOUCH,
+                args,
+                rusqlite::functions::FunctionFlags::SQLITE_UTF8,
+                move |ctx| {
+                    let mut capture = capture.lock().unwrap_or_else(|e| e.into_inner());
+                    let table = ctx
+                        .get_raw(0)
+                        .as_str()
+                        .map_err(|error| rusqlite::Error::UserFunctionError(Box::new(error)))?;
+                    capture.touch_table(table);
+                    for arg in 1..3 {
+                        if let rusqlite::types::ValueRef::Text(target) = ctx.get_raw(arg) {
+                            if let Ok(target) = std::str::from_utf8(target) {
+                                capture.inbox.open.touch(target);
+                            }
                         }
                     }
-                }
-                Ok(rusqlite::types::Null)
-            },
-        )
+                    if args == 5 {
+                        capture
+                            .app
+                            .touch(table, || (ctx.get_raw(3), ctx.get_raw(4)));
+                    }
+                    Ok(rusqlite::types::Null)
+                },
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -236,7 +241,9 @@ pub(super) fn target_touch_sql(table: &str, event: &str) -> Option<String> {
     } else {
         target("NEW")
     };
-    Some(format!("{INBOX_TOUCH}('{table}', {old}, {new})"))
+    let app = app_keys::app_columns(table, event)
+        .map_or_else(String::new, |(old, new)| format!(", {old}, {new}"));
+    Some(format!("{INBOX_TOUCH}('{table}', {old}, {new}{app})"))
 }
 
 #[cfg(test)]

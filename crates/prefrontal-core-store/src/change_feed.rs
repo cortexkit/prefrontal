@@ -31,11 +31,16 @@ use std::time::Duration;
 
 use rusqlite::Connection;
 
+use crate::change_journal::JournalOp;
+pub(crate) use app_keys::{app_input_is_keyed, AppCaptureGuard};
+use app_keys::{AppCapture, AppCommitIds, AppIds, AppScope};
+
 /// Called on the writer's thread right after an event is merged into a
 /// subscription. It must return promptly and must not block; a typical waker
 /// marks an async task runnable.
 pub type ChangeWaker = Arc<dyn Fn() + Send + Sync>;
 
+mod app_keys;
 mod inbox;
 mod outbox_enqueues;
 pub use inbox::InboxMarks;
@@ -85,6 +90,15 @@ pub struct ChangeEvent {
 pub struct ChangeWake {
     pub through_seq: u64,
     pub tables: BTreeSet<String>,
+    pub(crate) app_ids: AppIds,
+}
+
+impl ChangeWake {
+    pub(crate) fn merge(&mut self, other: Self) {
+        self.through_seq = self.through_seq.max(other.through_seq);
+        self.tables.extend(other.tables);
+        self.app_ids.merge(&other.app_ids);
+    }
 }
 
 /// Tables changed by transactions on the writer connection, as its TEMP
@@ -102,7 +116,7 @@ struct Capture {
     /// clears this through the rollback hook.
     commit_requested: bool,
     /// Completed commits not yet published, oldest first.
-    committed: Vec<BTreeSet<String>>,
+    committed: Vec<(BTreeSet<String>, AppCommitIds)>,
     committed_revision: u64,
     manager_task_revision: u64,
     worktree_launch_changed: bool,
@@ -110,14 +124,27 @@ struct Capture {
     board_review_revision: u64,
     waiting_review_revision: u64,
     inbox: inbox::InboxCapture,
+    app: AppCapture,
 }
 
 impl Capture {
+    fn touch_table(&mut self, table: &str) {
+        // A row change after a requested commit belongs to a later
+        // transaction, so that commit has completed.
+        self.finish_requested_commit();
+        if table == WORKTREE_LAUNCH_INPUT {
+            self.worktree_launch_changed = true;
+        } else if !self.open.contains(table) {
+            self.open.insert(table.to_owned());
+        }
+    }
+
     fn finish_requested_commit(&mut self) {
         if self.commit_requested {
             self.commit_requested = false;
             self.committed_revision += 1;
             let tables = std::mem::take(&mut self.open);
+            let app_ids = std::mem::take(&mut self.app.open);
             self.inbox.commit(&tables);
             if tables.contains("manager_task") {
                 self.manager_task_revision += 1;
@@ -138,7 +165,7 @@ impl Capture {
                 self.waiting_review_revision += 1;
             }
             if !tables.is_empty() {
-                self.committed.push(tables.into_iter().collect());
+                self.committed.push((tables.into_iter().collect(), app_ids));
             }
         }
     }
@@ -147,13 +174,14 @@ impl Capture {
 struct SubscriptionShared {
     /// None subscribes to every table.
     filter: Option<BTreeSet<String>>,
+    app_scope: Option<AppScope>,
     pending: Mutex<Option<ChangeWake>>,
     ready: Condvar,
     waker: Mutex<Option<ChangeWaker>>,
 }
 
 impl SubscriptionShared {
-    fn offer(&self, event: &ChangeEvent) {
+    fn offer(&self, event: &ChangeEvent, app_ids: &AppCommitIds) {
         let matched: BTreeSet<String> = match &self.filter {
             None => event.tables.iter().cloned().collect(),
             Some(filter) => event
@@ -170,6 +198,9 @@ impl SubscriptionShared {
             let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
             let wake = pending.get_or_insert_with(ChangeWake::default);
             wake.through_seq = wake.through_seq.max(event.seq);
+            if let Some(scope) = self.app_scope {
+                app_keys::merge_wake_ids(&mut wake.app_ids, scope, &matched, app_ids);
+            }
             wake.tables.extend(matched);
         }
         self.ready.notify_all();
@@ -193,6 +224,15 @@ impl ChangeSubscription {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take()
+    }
+
+    /// Inspect owed changes without claiming that the reader has seen them.
+    pub(crate) fn peek(&self) -> Option<ChangeWake> {
+        self.shared
+            .pending
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 
     /// Wait up to `timeout` for a matching commit, then take what accumulated.
@@ -246,8 +286,17 @@ struct Subscribers(Mutex<Vec<Weak<SubscriptionShared>>>);
 
 impl Subscribers {
     fn subscribe(&self, tables: Option<&[&str]>) -> ChangeSubscription {
+        self.subscribe_with_scope(tables, None)
+    }
+
+    fn subscribe_with_scope(
+        &self,
+        tables: Option<&[&str]>,
+        app_scope: Option<AppScope>,
+    ) -> ChangeSubscription {
         let shared = Arc::new(SubscriptionShared {
             filter: tables.map(|tables| tables.iter().map(|t| (*t).to_owned()).collect()),
+            app_scope,
             pending: Mutex::new(None),
             ready: Condvar::new(),
             waker: Mutex::new(None),
@@ -258,7 +307,7 @@ impl Subscribers {
         ChangeSubscription { shared }
     }
 
-    fn offer(&self, event: &ChangeEvent) {
+    fn offer(&self, event: &ChangeEvent, app_ids: &AppCommitIds) {
         let live = {
             let mut subscribers = self.0.lock().unwrap_or_else(|e| e.into_inner());
             subscribers.retain(|weak| weak.strong_count() > 0);
@@ -268,7 +317,7 @@ impl Subscribers {
                 .collect::<Vec<_>>()
         };
         for subscriber in live {
-            subscriber.offer(event);
+            subscriber.offer(event, app_ids);
         }
     }
 }
@@ -368,6 +417,11 @@ impl ChangeFeed {
         self.subscribers.subscribe(tables)
     }
 
+    pub(crate) fn subscribe_journal(&self, op: JournalOp) -> ChangeSubscription {
+        self.subscribers
+            .subscribe_with_scope(Some(op.input_tables()), AppScope::for_op(op))
+    }
+
     /// Dedicated signal for committed outbox enqueues, not stamps, prunes or other writes.
     /// Subscribe before draining so enqueues during or after the read leave a pending wake.
     pub fn subscribe_outbox_enqueues(&self) -> ChangeSubscription {
@@ -399,19 +453,15 @@ impl ChangeFeed {
                     .get_raw(0)
                     .as_str()
                     .map_err(|e| rusqlite::Error::UserFunctionError(Box::new(e)))?;
-                let mut capture = capture.lock().unwrap_or_else(|e| e.into_inner());
-                // A row change after a requested commit belongs to a later
-                // transaction, so that commit has completed.
-                capture.finish_requested_commit();
-                if table == WORKTREE_LAUNCH_INPUT {
-                    capture.worktree_launch_changed = true;
-                } else if !capture.open.contains(table) {
-                    capture.open.insert(table.to_owned());
-                }
+                capture
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .touch_table(table);
                 Ok(rusqlite::types::Null)
             },
         )?;
         self.install_inbox_target_function(conn)?;
+        self.install_app_touch(conn)?;
         // Views (such as `agent` on cut stores) are skipped: their writes land
         // in base tables, which carry their own triggers when observed.
         let existing = conn
@@ -427,8 +477,12 @@ impl ChangeFeed {
             let literal = table.replace('\'', "''");
             for (suffix, event) in [("i", "INSERT"), ("u", "UPDATE"), ("d", "DELETE")] {
                 let trigger = quote_identifier(&format!("{CHANGE_FUNCTION}_{suffix}_{table}"));
-                let touch = inbox::target_touch_sql(table, event)
-                    .unwrap_or_else(|| format!("{CHANGE_FUNCTION}('{literal}')"));
+                let touch = inbox::target_touch_sql(table, event).unwrap_or_else(|| {
+                    match app_keys::app_columns(table, event) {
+                        Some((old, new)) => format!("{CHANGE_FUNCTION}('{literal}', {old}, {new})"),
+                        None => format!("{CHANGE_FUNCTION}('{literal}')"),
+                    }
+                });
                 let condition = match (*table, event) {
                     ("module_config", "DELETE") => {
                         format!("WHEN COALESCE(OLD.key,'') NOT IN ('{COMPUTER_SLEEPS_KEY}','{STORE_TIME_KEY}','{RESTORED_KEY}')")
@@ -464,6 +518,7 @@ impl ChangeFeed {
             let mut capture = capture.lock().unwrap_or_else(|e| e.into_inner());
             capture.open.clear();
             capture.inbox.discard_open();
+            capture.app.open = AppCommitIds::default();
             capture.worktree_launch_changed = false;
             capture.commit_requested = false;
         }))
@@ -517,23 +572,28 @@ impl ChangeFeed {
                 // reached readers, so nothing is sent.
                 capture.open.clear();
                 capture.inbox.discard_open();
+                capture.app.open = AppCommitIds::default();
                 capture.worktree_launch_changed = false;
             }
             std::mem::take(&mut capture.committed)
         };
-        for tables in committed {
-            self.publish(tables);
+        for (tables, app_ids) in committed {
+            self.publish_with_app_ids(tables, &app_ids);
         }
         self.outbox_enqueues.publish_committed(conn);
     }
 
     pub(crate) fn publish(&self, tables: BTreeSet<String>) {
+        self.publish_with_app_ids(tables, &AppCommitIds::default());
+    }
+
+    fn publish_with_app_ids(&self, tables: BTreeSet<String>, app_ids: &AppCommitIds) {
         let seq = self.counter.fetch_add(1, Ordering::SeqCst) + 1;
         let event = ChangeEvent {
             seq,
             tables: Arc::new(tables),
         };
-        self.subscribers.offer(&event);
+        self.subscribers.offer(&event, app_ids);
     }
 }
 

@@ -33,10 +33,18 @@ use prefrontal_core::held_memory::{hash_table, HeldBytes, HeldReport, Meter, Try
 use prefrontal_core::rooms::types::RoomKind;
 use rusqlite::OptionalExtension;
 
-use crate::change_feed::ChangeSubscription;
+use crate::change_feed::{app_input_is_keyed, AppCaptureGuard, ChangeSubscription, ChangeWake};
 use crate::rooms::ListedRoom;
 use crate::store_snapshot::{open_snapshot, StoreSnapshot};
 use crate::{AlfonsoCoreStore, CoreStoreError};
+
+#[cfg(test)]
+mod app_history_tests;
+#[cfg(all(test, feature = "test-support"))]
+mod app_pages_tests;
+pub(crate) mod app_rows;
+mod room_rows;
+mod room_warm;
 
 /// The ops that keep a journal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -99,12 +107,11 @@ const ROOM_LIST_INPUTS: &[&str] = &[
     "primary_session_evidence",
 ];
 
-/// The `RoomList` inputs whose rows belong to one room, so a change to them
-/// moves that room's fingerprint (`rooms::room_list_fingerprints_in`). While
-/// only these change, rooms with an unchanged fingerprint keep their previous
-/// rows. Any other input (agents and their residences, the person's profile,
-/// project registries, residence aliases) can change rows of rooms it does
-/// not name, so a commit to one of them recomputes every listed room.
+/// A feed row in one of these tables names its room. The board listing still
+/// needs all candidates to select each owner's representative. The fingerprint
+/// lets unchanged rooms keep their previous served rows. Other inputs (agent
+/// identity, profiles, projects, residence aliases) can change rooms without
+/// naming them, so they force a fresh projection of every listed room.
 pub(crate) const ROOM_LIST_KEYED_INPUTS: &[&str] = &[
     "rooms",
     "room_events",
@@ -114,11 +121,11 @@ pub(crate) const ROOM_LIST_KEYED_INPUTS: &[&str] = &[
     "room_person_mention_state",
 ];
 
-/// The `PendingAsks` inputs whose rows belong to one ask, so a change to them
-/// moves that ask's change token (`pending_asks_with_tokens_in`): the ask row itself,
-/// its keep-for-later mark, its attachment and replacement rows, the review it
-/// was filed with and that review's rounds, and its parked-permission mark.
-const PENDING_ASK_KEYED_INPUTS: &[&str] = &[
+/// Inputs covered by the per-question token when enumerating the pending set.
+/// The feed cannot always capture their IDs, e.g. a review can lose its old
+/// question link during a conflict replacement, so keyed reads use the feed's
+/// narrower list instead.
+const PENDING_ASK_TOKEN_INPUTS: &[&str] = &[
     "ask_requests",
     "ask_kept_for_later",
     "ask_artifact",
@@ -149,9 +156,9 @@ pub fn pending_ask_receipts_only(tables: &BTreeSet<String>) -> bool {
 /// The longest a `RoomList` or `PendingAsks` baseline row is reused without a
 /// full pass. The fingerprint cannot see every edit: for rooms, an edit or
 /// delete of an event below the head, or a change to a room's stored person
-/// mentions that leaves `room_person_mention_state.through_seq` where it was;
-/// for either op, a write from a connection that publishes nothing. A full pass
-/// at least this often bounds how long such an edit stays unserved.
+/// mentions that leaves `room_person_mention_state` unchanged; for either op,
+/// a write from a connection that publishes nothing. The first evaluation at
+/// or after this age reads all rows, even if its wake names only a few.
 const FULL_PASS_MS: i64 = 60_000;
 
 /// Whether the baseline's last full pass is under `FULL_PASS_MS` old.
@@ -592,9 +599,10 @@ struct WriterState {
     watches: usize,
     idle_since: Option<Instant>,
     running: bool,
-    /// Feed tables taken from the subscription but not yet covered by a
+    app_capture: Option<AppCaptureGuard>,
+    /// Feed wakes taken from the subscription but not yet covered by a
     /// successful evaluation.
-    pending_tables: BTreeSet<String>,
+    pending: ChangeWake,
     dirty: bool,
     last_evaluation: Option<Instant>,
     retry_at: Option<Instant>,
@@ -621,7 +629,18 @@ impl HeldBytes for WriterState {
             + fingerprints
             + self.journal.held_bytes(meter)
             + self.room_pass.held_bytes(meter)
-            + self.pending_tables.held_bytes(meter)
+            + self.pending.tables.held_bytes(meter)
+            + self.pending.app_ids.entities.held_bytes(meter)
+            + self.pending.app_ids.reviews.held_bytes(meter)
+    }
+}
+
+impl WriterState {
+    fn collect_wakes(&mut self, subscription: &ChangeSubscription) {
+        if let Some(wake) = subscription.take() {
+            self.pending.merge(wake);
+            self.dirty = true;
+        }
     }
 }
 
@@ -635,6 +654,8 @@ struct KeyedPass {
     fingerprints: HashMap<String, blake3::Hash>,
     full_at: Option<i64>,
     room_list: Option<Arc<RoomListPass>>,
+    /// None describes a complete replacement; Some describes just these IDs.
+    affected: Option<BTreeSet<String>>,
 }
 
 pub(crate) struct JournalWriter {
@@ -677,7 +698,7 @@ impl JournalWriter {
         Self {
             op,
             config,
-            subscription: store.change_feed().subscribe(Some(op.input_tables())),
+            subscription: store.change_feed().subscribe_journal(op),
             state: Mutex::new(WriterState::default()),
             gate: Mutex::new(()),
             snapshot_pause: Mutex::new(None),
@@ -688,6 +709,33 @@ impl JournalWriter {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn take_evaluation_wake(&self) -> ChangeWake {
+        let mut state = self.lock();
+        state.collect_wakes(&self.subscription);
+        state.dirty = false;
+        std::mem::take(&mut state.pending)
+    }
+
+    fn stop_between_evaluations(&self, state: &mut WriterState) -> bool {
+        // An immediate evaluation can still be applying a patch after the
+        // last watch dropped. Leave its baseline intact until it is done.
+        let _evaluation = match self.gate.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(error)) => error.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return false,
+        };
+        state.running = false;
+        state.app_capture = None;
+        state.journal = Journal::default();
+        state.baseline = None;
+        state.fingerprints.clear();
+        state.full_pass_at = None;
+        state.room_pass = None;
+        state.notices_digest_current = false;
+        state.notices_digest_at = None;
+        true
+    }
+
     /// One evaluation; `then` runs inside its read snapshot.
     fn evaluate<T>(
         &self,
@@ -695,24 +743,17 @@ impl JournalWriter {
         then: impl FnOnce(&JournalEvaluation<'_>) -> T,
     ) -> Result<T, CoreStoreError> {
         let _gate = self.gate.lock().unwrap_or_else(|e| e.into_inner());
-        if self.op == JournalOp::RoomList {
-            store.warm_room_person_mentions(None)?;
-            store.warm_room_person_mentions(Some(RoomKind::Board))?;
-        }
         // Take wakes before the snapshot opens: every event taken here was
         // published after its commit became visible, so the snapshot holds it.
-        // The owed tables and the subscription are taken under one lock, as the
+        // The owed wakes and the subscription are taken under one lock, as the
         // writer thread moves wakes from one to the other, so no wake is ever
         // in neither place for a reader of the state.
-        let tables = {
-            let mut state = self.lock();
-            state.dirty = false;
-            let mut tables = std::mem::take(&mut state.pending_tables);
-            if let Some(wake) = self.subscription.take() {
-                tables.extend(wake.tables);
-            }
-            tables
+        let wake = if self.op == JournalOp::RoomList {
+            self.warm_rooms_and_take_wake(store)?
+        } else {
+            self.take_evaluation_wake()
         };
+        let tables = &wake.tables;
         let pause = self
             .snapshot_pause
             .lock()
@@ -727,20 +768,18 @@ impl JournalWriter {
             }
             let label = store.change_feed().current_seq();
             let snapshot = StoreSnapshot::new(conn);
-            let available = if self.skips_notices_read(&tables) {
+            let available = if self.skips_notices_read(tables) {
                 Ok(self.journal_notices_unread(label))
-            } else if self.skips_pending_asks_read(store, &tables)
-                || self.skips_room_list_read(store, &snapshot, &tables)
-            {
+            } else if self.skips_room_list_read(store, &snapshot, &wake) {
                 Ok(self.journal_unchanged())
             } else {
-                match self.evaluated_rows(store, &snapshot, &tables) {
+                match self.evaluated_rows(store, &snapshot, &wake) {
                     Err(error) => {
                         outcome = Some(Err(error));
                         return Ok(());
                     }
                     Ok((rows, room_list)) => {
-                        self.record(&snapshot, label, rows, room_list, &tables)
+                        self.record(store, &snapshot, label, rows, room_list, &wake)
                     }
                 }
             };
@@ -770,9 +809,9 @@ impl JournalWriter {
         match &outcome {
             Ok(_) => state.retry_at = None,
             Err(_) => {
-                // The changes stay owed: keep their tables and retry later
+                // The changes stay owed: keep their wake and retry later
                 // even if no further commit arrives.
-                state.pending_tables.extend(tables);
+                state.pending.merge(wake);
                 state.dirty = true;
                 state.retry_at = Some(now + self.config.retry_after);
             }
@@ -791,12 +830,21 @@ impl JournalWriter {
         &self,
         store: &AlfonsoCoreStore,
         snapshot: &StoreSnapshot<'_>,
-        tables: &BTreeSet<String>,
+        wake: &ChangeWake,
     ) -> Result<(Option<HashMap<String, Row>>, Option<KeyedPass>), CoreStoreError> {
+        let tables = &wake.tables;
+        let patch = match self.op {
+            JournalOp::PendingAsks => self.keyed_ask_pass(store, snapshot, wake)?,
+            JournalOp::RoomList => self.keyed_room_pass(store, snapshot, wake)?,
+            JournalOp::Notices => None,
+        };
+        if let Some((rows, pass)) = patch {
+            return Ok((Some(rows), Some(pass)));
+        }
         let reusable_inputs: &[&[&str]] = match self.op {
             JournalOp::Notices => return Ok((served_rows(self.op, snapshot)?, None)),
             JournalOp::RoomList => &[ROOM_LIST_KEYED_INPUTS],
-            JournalOp::PendingAsks => &[PENDING_ASK_KEYED_INPUTS, PENDING_ASK_RECEIPT_INPUTS],
+            JournalOp::PendingAsks => &[PENDING_ASK_TOKEN_INPUTS, PENDING_ASK_RECEIPT_INPUTS],
         };
         let now = crate::now_ms();
         let previous = {
@@ -848,6 +896,7 @@ impl JournalWriter {
             fingerprints,
             full_at: previous.is_none().then_some(now),
             room_list,
+            affected: None,
         };
         Ok((Some(rows), Some(pass)))
     }
@@ -911,60 +960,40 @@ impl JournalWriter {
         }
     }
 
-    /// Whether this `PendingAsks` evaluation journals nothing without reading.
-    /// Commits woke it and every table they changed is a receipt input, which
-    /// only a parent-session ask's served record reads, and no ask in the
-    /// baseline has a parent session, so no served row can have changed. A
-    /// commit that could change one (a new parent-session ask, any edit to an
-    /// ask's own rows) changes another input, so that evaluation reads. It
-    /// still reads when there is no baseline yet and once every `FULL_PASS_MS`,
-    /// which bounds how long a write the feed never reported stays unserved.
-    /// The commits must also pass `no_late_wake_beyond`.
-    fn skips_pending_asks_read(&self, store: &AlfonsoCoreStore, tables: &BTreeSet<String>) -> bool {
-        if self.op != JournalOp::PendingAsks || !pending_ask_receipts_only(tables) {
-            return false;
-        }
-        {
-            let state = self.lock();
-            let reusable = state
-                .baseline
-                .as_ref()
-                .is_some_and(|rows| !rows.values().any(|(_, key)| has_parent_session(key)))
-                && full_pass_recent(&state);
-            if !reusable {
-                return false;
-            }
-        }
-        self.no_late_wake_beyond(store, pending_ask_receipts_only)
-    }
-
     /// Whether this `RoomList` evaluation keeps its rows without the
     /// fingerprint query. Commits woke it and every one changed only
     /// `room_members`, whose rows reach a listed row only through each room's
     /// member list (`ListedRoom::members`). The read cursors most of those
     /// commits move are not in that list, so when no listed room's member
-    /// digest moved, no fingerprint did and nothing is journaled; the digests
-    /// cost a small part of the fingerprint query. Otherwise, with no baseline
-    /// yet, or once every `FULL_PASS_MS`, it reads as usual. The commits must
-    /// also pass `no_late_wake_beyond`.
+    /// digest moved, no fingerprint did and nothing is journaled. If the feed
+    /// captured every affected room, the digest query reads only those rooms.
+    /// With no baseline yet, or once every `FULL_PASS_MS`, it reads as usual.
+    /// The commits must also pass `no_late_wake_beyond`.
     fn skips_room_list_read(
         &self,
         store: &AlfonsoCoreStore,
         snapshot: &StoreSnapshot<'_>,
-        tables: &BTreeSet<String>,
+        wake: &ChangeWake,
     ) -> bool {
-        if self.op != JournalOp::RoomList || !members_only(tables) {
+        if self.op != JournalOp::RoomList || !members_only(&wake.tables) {
             return false;
         }
-        let pass = {
+        let (pass, capturing) = {
             let state = self.lock();
             match (&state.baseline, &state.room_pass) {
-                (Some(_), Some(pass)) if full_pass_recent(&state) => Arc::clone(pass),
+                (Some(_), Some(pass)) if full_pass_recent(&state) => {
+                    (Arc::clone(pass), state.app_capture.is_some())
+                }
                 _ => return false,
             }
         };
-        let ids = pass
+        let named = capturing.then(|| room_warm::named_rooms(wake)).flatten();
+        let rooms = pass
             .rooms()
+            .filter(|room| named.is_none_or(|ids| ids.contains(&room.attribution.room_id)))
+            .collect::<Vec<_>>();
+        let ids = rooms
+            .iter()
             .map(|room| room.attribution.room_id.as_str())
             .collect::<Vec<_>>();
         let Ok(current) = snapshot.room_member_digests(&ids) else {
@@ -972,21 +1001,25 @@ impl JournalWriter {
         };
         #[cfg(test)]
         ROOM_MEMBER_CHECKS.with(|count| count.set(count.get() + 1));
-        if pass
-            .rooms()
+        if rooms
+            .iter()
             .any(|room| current.get(&room.attribution.room_id) != Some(&room.members))
         {
             return false;
         }
-        self.no_late_wake_beyond(store, members_only)
+        // A later wake may concern a room whose members weren't read above.
+        if named.is_some() {
+            self.no_late_wake_beyond(store, |_| false)
+        } else {
+            self.no_late_wake_beyond(store, members_only)
+        }
     }
 
-    /// Journaling nothing at the label claims that every commit this snapshot
-    /// holds was taken as a wake. A commit is visible before its writer
-    /// publishes it, so this holds the writer gate (no commit is then waiting
-    /// to be published) and takes the subscription once more. Whatever that
-    /// finds, and whatever the writer thread took meanwhile, stays owed to a
-    /// later evaluation, since its commits may be newer than the snapshot;
+    /// Reusing rows at this label assumes no unseen commit could change them.
+    /// A commit is visible before its writer publishes it, so this holds the
+    /// writer gate and takes the subscription once more, with no completed
+    /// write waiting to publish. These new wakes, including any the writer
+    /// thread already took, stay owed because they may be newer than the snapshot;
     /// tables that `allowed` refuses among them make this evaluation read
     /// instead. A busy writer makes it read too.
     fn no_late_wake_beyond(
@@ -998,12 +1031,9 @@ impl JournalWriter {
             return false;
         };
         let mut state = self.lock();
-        if let Some(late) = self.subscription.take() {
-            state.pending_tables.extend(late.tables);
-            state.dirty = true;
-        }
+        state.collect_wakes(&self.subscription);
         // Everything owed now arrived after this evaluation took its wakes.
-        state.pending_tables.is_empty() || allowed(&state.pending_tables)
+        state.pending.tables.is_empty() || allowed(&state.pending.tables)
     }
 
     /// A `PendingAsks` or `RoomList` evaluation that skipped its read: nothing
@@ -1031,11 +1061,8 @@ impl JournalWriter {
         if !state.running {
             return RoomPassState::Unknown;
         }
-        if let Some(wake) = self.subscription.take() {
-            state.pending_tables.extend(wake.tables);
-            state.dirty = true;
-        }
-        if !state.pending_tables.is_empty() || state.baseline.is_none() {
+        state.collect_wakes(&self.subscription);
+        if !state.pending.tables.is_empty() || state.baseline.is_none() {
             return RoomPassState::Behind;
         }
         match &state.room_pass {
@@ -1048,18 +1075,29 @@ impl JournalWriter {
     /// `label`. Returns whether the set was available in this snapshot.
     fn record(
         &self,
+        store: &AlfonsoCoreStore,
         snapshot: &StoreSnapshot<'_>,
         label: u64,
         rows: Option<HashMap<String, Row>>,
-        room_list: Option<KeyedPass>,
-        tables: &BTreeSet<String>,
+        mut room_list: Option<KeyedPass>,
+        wake: &ChangeWake,
     ) -> Result<bool, CoreStoreError> {
         let Some(rows) = rows else {
             // Nothing was read, so nothing is journaled; the baseline stays
             // and the next available evaluation diffs against it.
-            self.lock().pending_tables.extend(tables.iter().cloned());
+            self.lock().pending.merge(wake.clone());
             return Ok(false);
         };
+        if let Some(affected) = room_list.as_mut().and_then(|pass| pass.affected.take()) {
+            if self.record_app_patch(snapshot, label, rows, room_list.unwrap(), affected)? {
+                return Ok(true);
+            }
+            // A missing baseline cannot be filled with a partial read.
+            // Re-read in the same snapshot at the original evaluation label.
+            let (rows, pass) = self.evaluated_rows(store, snapshot, &ChangeWake::default())?;
+            return self.record(store, snapshot, label, rows, pass, wake);
+        }
+        let tables = &wake.tables;
         let previous = self.lock().baseline.take();
         let Some(previous) = previous else {
             let mut state = self.lock();
@@ -1225,14 +1263,6 @@ fn room_list_rows(
     CoreStoreError,
 > {
     let storage = |error: &dyn std::fmt::Display| CoreStoreError::new(error.to_string());
-    // canPost/canAck are folded into each room's digest. The
-    // permissions are caller-independent because `rooms.watch_for_user` is
-    // operator-only: room_permissions with operator=true ignores which
-    // operator route asks. So a commit that changes them is attributed
-    // to its room instead of journaling a wildcard.
-    let operator = crate::rooms::operator_identity();
-    let mut rows = HashMap::new();
-    let mut fingerprints = HashMap::new();
     // Board winners are ranked by agent; non-board rooms have no agent key.
     // Splitting the sorted stream therefore preserves both lists and their order.
     let (boards, channels) = snapshot
@@ -1241,10 +1271,27 @@ fn room_list_rows(
         .into_iter()
         .partition(|room| room.mode == RoomKind::Board.as_str());
     let pass = RoomListPass { channels, boards };
-    for (kind, listing) in [
-        (None, &pass.channels),
-        (Some(RoomKind::Board), &pass.boards),
-    ] {
+    let (rows, fingerprints) =
+        room_rows_from_fingerprints(snapshot, previous, &pass.channels, &pass.boards)?;
+    Ok((rows, fingerprints, pass))
+}
+
+fn room_rows_from_fingerprints(
+    snapshot: &StoreSnapshot<'_>,
+    previous: Option<(&HashMap<String, Row>, &HashMap<String, blake3::Hash>)>,
+    channels: &[ListedRoom],
+    boards: &[ListedRoom],
+) -> Result<(HashMap<String, Row>, HashMap<String, blake3::Hash>), CoreStoreError> {
+    let storage = |error: &dyn std::fmt::Display| CoreStoreError::new(error.to_string());
+    // canPost/canAck are folded into each room's digest. The
+    // permissions are caller-independent because `rooms.watch_for_user` is
+    // operator-only: room_permissions with operator=true ignores which
+    // operator route asks. So a commit that changes them is attributed
+    // to its room instead of journaling a change that applies to all rooms.
+    let operator = crate::rooms::operator_identity();
+    let mut rows = HashMap::new();
+    let mut fingerprints = HashMap::new();
+    for (kind, listing) in [(None, channels), (Some(RoomKind::Board), boards)] {
         let mut stale = Vec::new();
         for room in listing {
             let room_id = &room.attribution.room_id;
@@ -1285,7 +1332,7 @@ fn room_list_rows(
             );
         }
     }
-    Ok((rows, fingerprints, pass))
+    Ok((rows, fingerprints))
 }
 
 /// The listing a `RoomList` evaluation read: each list the journal keeps, in
@@ -1339,6 +1386,15 @@ fn pending_ask_rows(
         .map_err(|e| storage(&e))?;
     #[cfg(test)]
     PENDING_SET_READS.with(|count| count.set(count.get() + 1));
+    ask_rows_from_tokens(snapshot, asks, previous, receipts_changed)
+}
+
+fn ask_rows_from_tokens(
+    snapshot: &StoreSnapshot<'_>,
+    asks: Vec<(AskRequest, blake3::Hash)>,
+    previous: Option<(&HashMap<String, Row>, &HashMap<String, blake3::Hash>)>,
+    receipts_changed: bool,
+) -> Result<(HashMap<String, Row>, HashMap<String, blake3::Hash>), CoreStoreError> {
     let mut tokens = HashMap::with_capacity(asks.len());
     let mut rows = HashMap::new();
     let mut stale = Vec::new();
@@ -1446,7 +1502,7 @@ thread_local! {
 /// rows keyed to that ask: the ask row, its keep-for-later mark, its attachment
 /// and replacement rows, the review it was filed with and that review's
 /// rounds, whether it is a parked permission ask, and its hire proposal. These
-/// are the `PENDING_ASK_KEYED_INPUTS` (plus `hire_decisions`); any column of
+/// are the `PENDING_ASK_TOKEN_INPUTS` (plus `hire_decisions`); any column of
 /// them the served record reads is in the token.
 const ASK_TOKEN_SELECT: &str = "SELECT a.request_id, a.*,
             (SELECT quote(k.at_ms) || quote(k.note) FROM ask_kept_for_later k
@@ -1689,13 +1745,36 @@ impl AlfonsoCoreStore {
     /// test that looks for newer entries misses.
     #[cfg(test)]
     pub(crate) fn watch_journal_manually(self: &Arc<Self>, op: JournalOp) -> JournalWatch {
+        self.watch_journal_manually_inner(op, true)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn watch_journal_manually_full_enumeration(
+        self: &Arc<Self>,
+        op: JournalOp,
+    ) -> JournalWatch {
+        self.watch_journal_manually_inner(op, false)
+    }
+
+    #[cfg(test)]
+    fn watch_journal_manually_inner(
+        self: &Arc<Self>,
+        op: JournalOp,
+        capture: bool,
+    ) -> JournalWatch {
         let config = *self
             .journals
             .config
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let writer = Arc::new(JournalWriter::new(self, op, config));
-        writer.lock().watches = 1;
+        {
+            let mut state = writer.lock();
+            state.watches = 1;
+            if capture {
+                state.app_capture = self.change_feed().capture_app_ids(op);
+            }
+        }
         JournalWatch {
             store: Arc::clone(self),
             writer,
@@ -1727,6 +1806,7 @@ impl AlfonsoCoreStore {
             let start = !state.running;
             if start {
                 state.running = true;
+                state.app_capture = self.change_feed().capture_app_ids(op);
                 // A fresh start re-reads the set as its new baseline.
                 state.journal = Journal::default();
                 state.baseline = None;
@@ -1749,7 +1829,9 @@ impl AlfonsoCoreStore {
                 .spawn(move || run_writer(weak, thread_writer));
             if let Err(error) = spawned {
                 tracing::warn!(op = op.name(), %error, "journal writer thread did not start");
-                writer.lock().running = false;
+                let mut state = writer.lock();
+                state.running = false;
+                state.app_capture = None;
             }
         }
         JournalWatch {
@@ -1839,22 +1921,18 @@ fn run_writer(store: Weak<AlfonsoCoreStore>, writer: Arc<JournalWriter>) {
         let wait = {
             let mut state = writer.lock();
             let now = Instant::now();
-            if state.watches == 0
+            let idle = state.watches == 0
                 && state
                     .idle_since
-                    .is_some_and(|since| now.saturating_duration_since(since) >= config.idle_stop)
-            {
-                state.running = false;
-                state.journal = Journal::default();
-                state.baseline = None;
-                state.fingerprints.clear();
-                state.full_pass_at = None;
-                state.room_pass = None;
-                state.notices_digest_current = false;
-                state.notices_digest_at = None;
-                return;
-            }
-            if state.dirty {
+                    .is_some_and(|since| now.saturating_duration_since(since) >= config.idle_stop);
+            if idle {
+                if writer.stop_between_evaluations(&mut state) {
+                    return;
+                }
+                config
+                    .min_interval
+                    .clamp(Duration::from_millis(1), Duration::from_secs(1))
+            } else if state.dirty {
                 let paced = state
                     .last_evaluation
                     .map_or(now, |last| last + config.min_interval);
@@ -1868,7 +1946,9 @@ fn run_writer(store: Weak<AlfonsoCoreStore>, writer: Arc<JournalWriter>) {
         };
         if wait.is_zero() {
             let Some(store) = store.upgrade() else {
-                writer.lock().running = false;
+                let mut state = writer.lock();
+                state.running = false;
+                state.app_capture = None;
                 return;
             };
             if let Err(error) = writer.evaluate(&store, |_| ()) {
@@ -1889,11 +1969,7 @@ fn run_writer(store: Weak<AlfonsoCoreStore>, writer: Arc<JournalWriter>) {
             // Take the wake under the state lock: an evaluation, or a watch
             // asking whether the journal is current, then finds it either in
             // the subscription or among the owed tables, never in neither.
-            let mut state = writer.lock();
-            if let Some(wake) = writer.subscription.take() {
-                state.pending_tables.extend(wake.tables);
-                state.dirty = true;
-            }
+            writer.lock().collect_wakes(&writer.subscription);
         }
     }
 }

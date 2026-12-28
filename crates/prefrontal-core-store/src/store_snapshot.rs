@@ -132,6 +132,13 @@ impl<'a> StoreSnapshot<'a> {
         crate::change_journal::pending_ask_with_token_in(self.conn, request_id)
     }
 
+    pub(crate) fn resolve_review_ask_ids(
+        &self,
+        reviews: &std::collections::BTreeSet<String>,
+    ) -> rusqlite::Result<Option<std::collections::BTreeSet<String>>> {
+        crate::change_journal::app_rows::resolve_review_ask_ids_in(self.conn, reviews)
+    }
+
     /// `list_rooms_for_user` in this snapshot, board choice included.
     pub fn rooms_for_user(
         &self,
@@ -156,6 +163,19 @@ impl<'a> StoreSnapshot<'a> {
     /// Both room lists' fingerprints, in the same snapshot and sort order.
     pub(crate) fn all_room_list_fingerprints(&self) -> Result<Vec<ListedRoom>, RoomStoreError> {
         crate::rooms::all_room_list_fingerprints_in(self.conn)
+            .map_err(crate::rooms::room_store_error)
+    }
+
+    pub(crate) fn named_room_list_fingerprints(
+        &self,
+        ids: &std::collections::BTreeSet<String>,
+    ) -> Result<Vec<ListedRoom>, RoomStoreError> {
+        crate::rooms::listing::named_room_list_fingerprints_in(self.conn, ids)
+            .map_err(crate::rooms::room_store_error)
+    }
+
+    pub(crate) fn board_list_fingerprints(&self) -> Result<Vec<ListedRoom>, RoomStoreError> {
+        crate::rooms::listing::board_list_fingerprints_in(self.conn)
             .map_err(crate::rooms::room_store_error)
     }
 

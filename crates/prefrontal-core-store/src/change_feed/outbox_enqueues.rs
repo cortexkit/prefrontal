@@ -1,4 +1,4 @@
-use super::{ChangeEvent, ChangeSubscription, Subscribers};
+use super::{AppCommitIds, ChangeEvent, ChangeSubscription, Subscribers};
 use rusqlite::{hooks::Action, Connection};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
@@ -40,10 +40,13 @@ impl OutboxEnqueues {
         };
         self.inserted.store(false, Relaxed);
         if seq > self.high_water.fetch_max(seq, Relaxed) {
-            self.subscribers.offer(&ChangeEvent {
-                seq: seq as u64,
-                tables: Arc::new(BTreeSet::from(["bus_outbox".to_owned()])),
-            });
+            self.subscribers.offer(
+                &ChangeEvent {
+                    seq: seq as u64,
+                    tables: Arc::new(BTreeSet::from(["bus_outbox".to_owned()])),
+                },
+                &AppCommitIds::default(),
+            );
         }
     }
 }

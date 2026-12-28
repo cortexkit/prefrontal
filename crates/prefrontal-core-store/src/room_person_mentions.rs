@@ -151,16 +151,20 @@ fn backfill_chunk(conn: &Connection, room_id: &str) -> rusqlite::Result<bool> {
 }
 
 impl AlfonsoCoreStore {
+    fn can_warm_person_mentions(&self) -> bool {
+        #[cfg(feature = "test-support")]
+        if legacy_probe() {
+            return false;
+        }
+        // Read-only stores remain readable without persisting derived facts.
+        !matches!(&self.store, crate::CoreConnection::ReadOnly(_))
+    }
+
     pub(crate) fn warm_room_person_mentions(
         &self,
         kind: Option<RoomKind>,
     ) -> Result<(), crate::CoreStoreError> {
-        #[cfg(feature = "test-support")]
-        if legacy_probe() {
-            return Ok(());
-        }
-        // Read-only stores remain readable without persisting derived facts.
-        if matches!(&self.store, crate::CoreConnection::ReadOnly(_)) {
+        if !self.can_warm_person_mentions() {
             return Ok(());
         }
         let rooms = self.with_read(|conn| {
@@ -174,6 +178,36 @@ impl AlfonsoCoreStore {
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok(rows)
         })?;
+        self.backfill_person_mentions(rooms)
+    }
+
+    pub(crate) fn warm_named_room_person_mentions(
+        &self,
+        ids: &std::collections::BTreeSet<String>,
+    ) -> Result<(), crate::CoreStoreError> {
+        if !self.can_warm_person_mentions() {
+            return Ok(());
+        }
+        let rooms = self.with_read(|conn| {
+            let key = names_key(&room_person_mention_names(conn, "")?)?;
+            let ids = serde_json::to_string(ids).map_err(json_err)?;
+            // through_seq is a backfill cursor, not a freshness test. A new
+            // post stores its own mention fact even after backfill completes.
+            let mut stmt = conn.prepare_cached(
+                "SELECT r.room_id FROM json_each(?1) ids
+                   CROSS JOIN rooms r INDEXED BY sqlite_autoindex_rooms_1 ON r.room_id=ids.value
+                   LEFT JOIN room_person_mention_state s ON s.room_id=r.room_id
+                  WHERE s.names_json IS NOT ?2 OR s.complete!=1",
+            )?;
+            let rows = stmt
+                .query_map(params![ids, key], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })?;
+        self.backfill_person_mentions(rooms)
+    }
+
+    fn backfill_person_mentions(&self, rooms: Vec<String>) -> Result<(), crate::CoreStoreError> {
         for room in rooms {
             while !self.with_conn(|conn| backfill_chunk(conn, &room))? {}
         }
