@@ -201,6 +201,51 @@ async fn work_list_campaigns_omit_section_from_filtered_and_continuation_pages()
 }
 
 #[tokio::test]
+async fn work_list_of_one_campaign_says_whether_it_is_unknown_or_has_no_items_yet() {
+    let f = Fixture::new().await;
+    f.state
+        .store
+        .with_board_write_for_test(|conn| {
+            let directory = &f.head.route_origin_path;
+            insert_consult(
+                conn,
+                directory,
+                "ct_review",
+                "spec",
+                "fanout",
+                caller(&f),
+                START,
+            )
+        })
+        .unwrap();
+    let reply = list(&f, json!({"action":"list","id":"ct_review"})).await;
+    assert!(
+        reply
+            .text
+            .starts_with("Campaign ct_review has no work items yet."),
+        "{}",
+        reply.text
+    );
+    // A filter can hide items that do exist.
+    let reply = list(&f, json!({"action":"list","id":"ct_review","waiting":true})).await;
+    assert_eq!(reply.text, "Nothing to list.");
+
+    let error = crate::work_tool_runtime::execute(
+        &f.state,
+        &f.head,
+        &json!({"action":"list","id":"ct_unknown"}),
+        "list-campaigns",
+        START + 60_000,
+    )
+    .await;
+    let shown = match error {
+        Ok(reply) => reply.text,
+        Err(error) => error.message,
+    };
+    assert!(shown.contains("no campaign ct_unknown"), "{shown}");
+}
+
+#[tokio::test]
 async fn work_list_campaigns_leave_empty_head_reply_identical() {
     let f = Fixture::new().await;
     let legacy_value = core_op(

@@ -947,6 +947,21 @@ pub(super) async fn work(
             }
         }
         let structured = value.clone();
+        // "Nothing to list" would hide whether the campaign is unknown here or
+        // only hasn't got its work items yet.
+        let whole = ["waiting", "all"].iter().all(|field| args[*field] != true)
+            && args.get("after").is_none();
+        if let Some(id) =
+            id.filter(|_| whole && value["entries"].as_array().is_none_or(Vec::is_empty))
+        {
+            if !crate::authority::can_read_consult(state, route, id)? {
+                return Err(ErrorBody::new("not_found", format!("no campaign {id}")));
+            }
+            return Ok(ProgramReply::rendered(
+                format!("Campaign {id} has no work items yet. They are created once its spec is accepted. work(action=\"show\", id=\"{id}\") says where it stands."),
+                structured,
+            ));
+        }
         return ProgramReply::rendered(
             text(
                 core_op(
