@@ -356,6 +356,10 @@ async fn a_later_round_of_a_scoped_seat_reopens_its_scope() {
         )
         .unwrap();
     input.session_id = first.session_id.clone();
+    // The session holds its role text and tools; a later round sends its message alone.
+    let mut payload: Value = serde_json::from_str(&input.send_payload_json).unwrap();
+    payload.as_object_mut().unwrap().remove("tools");
+    input.send_payload_json = payload.to_string();
     let mut context: Value =
         serde_json::from_str(input.registry_context_json.as_deref().unwrap_or("{}")).unwrap();
     prefrontal_campaign::consult::repository_session::inherit_session(
