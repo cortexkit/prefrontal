@@ -10,9 +10,8 @@
 //! config, injects SUBC_MODULE_ID, delivers the storage descriptor in
 //! HELLO_ACK.storage, and supervises the child. We only drive the consumer.
 //!
-//! `#[ignore]` by default (shells out to build subc-core in ../subconscious and
-//! binds loopback ports):
-//!   cargo test -p prefrontal-core-module --features fault-seams,test-support --test e2e real_daemon_e2e:: -- --ignored --nocapture --test-threads=1
+//! To reproduce with the sibling service checkout:
+//!   cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --test e2e --run-ignored all real_daemon_e2e::
 
 use crate::common;
 
@@ -215,7 +214,8 @@ async fn start_real_daemon_with_operator_script(
 async fn operator_confirm_log_mode_still_prompts_and_core_obeys_each_answer() {
     let daemon = start_real_daemon_with_operator_script(
         json!({
-            "PREFRONTAL_CORE_PROJECTS_REGISTRY":"disabled"
+            "PREFRONTAL_CORE_PROJECTS_REGISTRY":"disabled",
+            "PREFRONTAL_CORE_DIAGNOSTICS": "1",
         }),
         true,
         Some("approve\ndecline"),
@@ -370,7 +370,7 @@ async fn real_subc_core_supervises_work_graph_and_round_trips() {
 /// and has no module providing `project-identity/v1`: prefrontal-core
 /// declares that capability `need: required`, so the daemon refuses every
 /// `route.open` to it with a retryable `module_warming` before the module
-/// sees the bind. The refusal is asserted exactly as the daemon words it.
+/// sees the bind. The daemon can add structured causes to that refusal.
 ///
 /// This test used to prove the no-entorhinal fallback end to end (a bind
 /// stamped with the provisional directory-derived project id). An enforcing
@@ -404,16 +404,19 @@ async fn real_daemon_without_a_project_identity_provider_refuses_route_open_as_w
         String::from_utf8_lossy(&frame.body)
     );
     let refusal: Value = serde_json::from_slice(&frame.body).unwrap();
+    assert_eq!(refusal["code"], "module_warming", "{refusal}");
     assert_eq!(
-        refusal,
-        json!({
-            "code": "module_warming",
-            "message": format!("module_id '{MODULE_ID}' requires capability 'project-identity/v1', which no registered module provides; retry"),
-            "detail": {
-                "reason": "required_capability_unprovided",
-                "capability": "project-identity/v1"
-            }
-        })
+        refusal["message"],
+        format!("module_id '{MODULE_ID}' requires capability 'project-identity/v1', which no registered module provides; retry"),
+        "{refusal}"
+    );
+    assert_eq!(
+        refusal["detail"]["reason"], "required_capability_unprovided",
+        "{refusal}"
+    );
+    assert_eq!(
+        refusal["detail"]["capability"], "project-identity/v1",
+        "{refusal}"
     );
 
     let _ = std::fs::remove_dir_all(&project_root);
@@ -423,7 +426,7 @@ async fn real_daemon_without_a_project_identity_provider_refuses_route_open_as_w
 #[ignore = "builds subc-core in ../subconscious and binds loopback ports"]
 async fn real_daemon_disabled_registry_opens_route_without_project_identity_provider() {
     let daemon = start_real_daemon_with_module_env(
-        json!({ "PREFRONTAL_CORE_PROJECTS_REGISTRY": "disabled" }),
+        json!({ "PREFRONTAL_CORE_PROJECTS_REGISTRY": "disabled", "PREFRONTAL_CORE_DIAGNOSTICS": "1" }),
         true,
     )
     .await;
@@ -441,7 +444,7 @@ async fn real_daemon_disabled_registry_opens_route_without_project_identity_prov
 #[ignore = "builds subc-core in ../subconscious and binds loopback ports"]
 async fn real_daemon_refuses_route_open_as_warming_until_the_store_steps_are_done() {
     let daemon = start_real_daemon_with_module_env(
-        json!({ "PREFRONTAL_CORE_PROJECTS_REGISTRY": "disabled" }),
+        json!({ "PREFRONTAL_CORE_PROJECTS_REGISTRY": "disabled", "PREFRONTAL_CORE_DIAGNOSTICS": "1" }),
         true,
     )
     .await;
@@ -875,8 +878,9 @@ async fn real_subc_core_serves_ask_on_the_same_surface() {
     let refusal: Value = serde_json::from_slice(&refused.body).unwrap();
     assert_eq!(refusal["code"], "operator_carrier_required", "{refusal}");
 
-    // Answer; then the same answer is idempotent, a different one conflicts.
-    let answered = work_op(
+    // The question was reworded, so a client that doesn't name the revision
+    // cannot tell core which words the person saw before answering.
+    let outdated = work_op(
         &mut consumer,
         operator_channel,
         3,
@@ -884,7 +888,19 @@ async fn real_subc_core_serves_ask_on_the_same_surface() {
         json!({ "requestID": request_id, "answer": "stable" }),
     )
     .await;
-    assert_eq!(answered["ok"], json!(true));
+    assert_eq!(outdated["ok"], false, "{outdated}");
+    assert_eq!(outdated["code"], "ask_revised", "{outdated}");
+
+    // Answer the revised question; the same answer is idempotent, a different one conflicts.
+    let answered = work_op(
+        &mut consumer,
+        operator_channel,
+        33,
+        "ask.persist_answer",
+        json!({ "requestID": request_id, "answer": "stable", "expectedRevision": 2 }),
+    )
+    .await;
+    assert_eq!(answered["ok"], json!(true), "{answered}");
     assert_eq!(answered["alreadyAnswered"], json!(false));
 
     let again = work_op(
@@ -892,7 +908,7 @@ async fn real_subc_core_serves_ask_on_the_same_surface() {
         operator_channel,
         4,
         "ask.persist_answer",
-        json!({ "requestID": request_id, "answer": "stable" }),
+        json!({ "requestID": request_id, "answer": "stable", "expectedRevision": 2 }),
     )
     .await;
     assert_eq!(again["alreadyAnswered"], json!(true));
@@ -902,7 +918,7 @@ async fn real_subc_core_serves_ask_on_the_same_surface() {
         operator_channel,
         5,
         "ask.persist_answer",
-        json!({ "requestID": request_id, "answer": "canary" }),
+        json!({ "requestID": request_id, "answer": "canary", "expectedRevision": 2 }),
     )
     .await;
     assert_eq!(conflict["ok"], json!(false));

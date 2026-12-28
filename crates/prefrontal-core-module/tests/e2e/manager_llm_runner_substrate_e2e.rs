@@ -455,6 +455,7 @@ async fn llm_oneshot_concurrent_sessions_return_their_own_texts() {
     wait_for_llm_runner(&rig).await;
     {
         let mut s = llm.lock().unwrap();
+        s.hold_oneshot_runs = true;
         s.oneshot_text_by_prompt
             .insert("first comments".to_string(), "first text".to_string());
         s.oneshot_text_by_prompt
@@ -462,8 +463,44 @@ async fn llm_oneshot_concurrent_sessions_return_their_own_texts() {
     }
 
     let (_consumer_a, mut sub_a) = open_llm_oneshot(&rig, "first comments", "mock", "m-test").await;
+    // The service only allows one outstanding confirmation per module. Wait for
+    // the first send to reach the runner, but keep its run active during the second.
+    wait_for_active_oneshots(&llm, 1).await;
     let (_consumer_b, mut sub_b) =
         open_llm_oneshot(&rig, "second comments", "mock", "m-test").await;
+    wait_for_active_oneshots(&llm, 2).await;
+    let runs = {
+        let mut s = llm.lock().unwrap();
+        let runs: Vec<_> = s
+            .send_routes
+            .iter()
+            .map(|(root, session)| {
+                (
+                    root.clone(),
+                    session.clone(),
+                    s.active_runs_by_session[session].clone(),
+                )
+            })
+            .collect();
+        for (_, session, run) in &runs {
+            s.status_responses_by_run
+                .insert(run.clone(), json!({"state":"completed"}));
+            s.active_runs_by_session.remove(session);
+        }
+        runs
+    };
+    for (root, session, run) in runs {
+        let session_ref =
+            prefrontal_core_module::bus::broca_run_events::session_ref_for(&root, &session);
+        publish_run_event_for_session(
+            &rig,
+            &session_ref,
+            "run.ended",
+            &run,
+            json!({"terminal":"completed"}),
+        )
+        .await;
+    }
     let first = recv_oneshot(&mut sub_a).await;
     let second = recv_oneshot(&mut sub_b).await;
 
@@ -473,6 +510,20 @@ async fn llm_oneshot_concurrent_sessions_return_their_own_texts() {
     assert_eq!(captured.sends.len(), 2);
     assert_ne!(captured.sends[0]["send_id"], captured.sends[1]["send_id"]);
     assert!(captured.sends.iter().all(|send| send["tools"] == json!([])));
+}
+
+async fn wait_for_active_oneshots(llm: &Arc<Mutex<LlmRunnerState>>, count: usize) {
+    let deadline = Instant::now() + common::READ_TIMEOUT;
+    loop {
+        if llm.lock().unwrap().active_runs_by_session.len() == count {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "expected {count} active one-shot sessions"
+        );
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
 }
 
 // The directory PARAM is accepted for wire compatibility, but the bind root is
@@ -3655,6 +3706,16 @@ pub(super) async fn publish_run_event(
         });
     let session_ref =
         prefrontal_core_module::bus::broca_run_events::session_ref_for(&root, &session);
+    publish_run_event_for_session(rig, &session_ref, kind, run_id, fields).await;
+}
+
+async fn publish_run_event_for_session(
+    rig: &Rig,
+    session_ref: &str,
+    kind: &str,
+    run_id: &str,
+    fields: Value,
+) {
     let seq = RUN_EVENT_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     let names = cortexkit_bus_naming::AccountNames::derive(common::test_bus::TEST_BUS_ACCT)
         .expect("the rig's bus account is a valid name");
@@ -3690,7 +3751,7 @@ pub(super) async fn publish_run_event(
     );
     headers.insert("kind", kind);
     headers.insert("run_id", run_id);
-    headers.insert("session_ref", session_ref.as_str());
+    headers.insert("session_ref", session_ref);
     headers.insert("epoch", epoch);
     headers.insert("seq", seq.to_string().as_str());
     let client = async_nats::connect(rig.daemon.test_bus_url())

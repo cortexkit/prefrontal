@@ -52,7 +52,19 @@ jobs:
       - run: bash scripts/ci/install-nextest.sh
       - name: Install the pinned NATS server for the shared rooms
         run: bash scripts/ci/install-nats-server.sh
+      # On a cold build server the scripted service took 160 seconds to compile.
+      # Build the siblings before the individual tests start their clocks.
+      - name: Build the sibling programs
+        env:
+          PREFRONTAL_GATE_SIBLING_PREBUILD: subconscious:ck-subc,subconscious:ck-subc-under-test,striatum:ck-striatum
+        run: >-
+          cargo nextest run --profile e2e-linux --locked -p prefrontal-test-support
+          --lib --run-ignored all -E 'test(=sibling_cache::tests::gate_prebuild_siblings)'
       - name: Run the tests that start the real programs
+        # The two Model Runner tests build a pinned Broca from a third repository.
         run: |
-          cargo nextest run --locked --no-fail-fast -p prefrontal-core-module \
-            --features prefrontal-core-module/fault-seams,prefrontal-core-module/test-support --test e2e
+          cargo nextest run --profile e2e-linux --test-threads 4 --locked --no-fail-fast \
+            -p prefrontal-core-module \
+            --features prefrontal-core-module/fault-seams,prefrontal-core-module/test-support \
+            --test e2e --run-ignored all \
+            -E 'not (test(=manager_llm_runner_acceptance_e2e::gate_prebuild_pinned_broca) | test(=manager_llm_runner_acceptance_e2e::real_llm_runner_ask_answer_completion_contract))'

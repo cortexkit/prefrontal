@@ -12,8 +12,8 @@
 //! spawn would inherit it — so the assertion watches the one place the leak
 //! used to land.
 //!
-//! `#[ignore]` by default (builds subc-core in ../subconscious):
-//!   cargo test -p prefrontal-core-module --features fault-seams,test-support --test e2e daemon_env_fence_e2e:: -- --ignored --nocapture
+//! To reproduce with the sibling service checkout:
+//!   cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --test e2e --run-ignored all daemon_env_fence_e2e::
 
 use crate::common;
 
@@ -37,7 +37,7 @@ fn daemon_log_present(log_dir: &Path) -> bool {
 }
 
 #[tokio::test]
-#[ignore = "builds and spawns a real ck-subc daemon; run via the e2e gate phase"]
+#[ignore = "builds and spawns a real ck-subc daemon from the sibling checkout"]
 async fn fenced_spawn_writes_no_logs_under_the_process_data_home() {
     let subc_core = prefrontal_test_support::SubcDaemonBinary::build();
     let rig = unique_temp_dir("subc-env-fence");

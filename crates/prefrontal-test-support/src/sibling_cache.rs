@@ -566,14 +566,13 @@ mod tests {
         assert_eq!(count, 4);
     }
 
-    /// The test gate's sibling pre-build (scripts/rust-test-gate.sh, before the
-    /// ignored e2e lane). It builds through the exact helper the e2e rigs call,
-    /// so the gate warms the cache the rigs read instead of a directory nothing
-    /// reads. `PREFRONTAL_GATE_SIBLING_PREBUILD` is a comma-separated list of
+    /// Warm the same build cache that the real-service rigs read, outside their
+    /// individual test deadlines. `PREFRONTAL_GATE_SIBLING_PREBUILD` is a comma-separated list of
     /// `sibling:bin[:checkout]`; without a checkout the sibling is found the way
-    /// `SubcDaemonBinary` finds it. Without the variable this does nothing.
+    /// `SubcDaemonBinary` finds it. `subconscious:ck-subc-under-test` builds the
+    /// scripted service using its separate cache. Without the variable this does nothing.
     #[test]
-    #[ignore = "run by scripts/rust-test-gate.sh to pre-build e2e siblings"]
+    #[ignore = "prebuilds the real-service suite's sibling binaries"]
     fn gate_prebuild_siblings() {
         let Some(spec) = std::env::var_os("PREFRONTAL_GATE_SIBLING_PREBUILD") else {
             return;
@@ -584,6 +583,14 @@ mod tests {
             let (Some(sibling), Some(bin)) = (parts.next(), parts.next()) else {
                 panic!("sibling pre-build entry must be sibling:bin[:checkout], got {entry}");
             };
+            if sibling == "subconscious" && bin == crate::SUBC_TEST_DAEMON_BIN {
+                assert!(
+                    parts.next().is_none(),
+                    "the scripted service uses the sibling checkout"
+                );
+                crate::SubcDaemonBinary::build_with_test_support();
+                continue;
+            }
             let repo = match parts.next() {
                 Some(checkout) => Path::new(checkout)
                     .canonicalize()

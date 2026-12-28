@@ -3,8 +3,8 @@
 //! Worktree lifecycle through a real daemon: a Mason runs in an isolated git worktree,
 //! a dirty parent launches from HEAD with a notice, and finalize removes a clean worktree.
 //!
-//! `#[ignore]` by default (builds subc-core in ../subconscious, binds loopback):
-//!   cargo test -p prefrontal-core-module --features fault-seams,test-support --test e2e manager_worktree_e2e:: -- --ignored --test-threads=1
+//! To reproduce with the sibling service checkout:
+//!   cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --test e2e --run-ignored all manager_worktree_e2e::
 
 use crate::common;
 

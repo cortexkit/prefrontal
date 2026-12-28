@@ -94,7 +94,22 @@ async fn thalamus_pi_attach_over_the_wire_receives_an_inbox_delivery() {
             assert!(output.status.success());
         },
         RUNNER,
-        |path, root| seeded = Some(seed_pi_head_and_notice(path, root)),
+        |path, root| {
+            seeded = Some(seed_pi_head_and_notice(path, root));
+            let pin = prefrontal_core_module::persona_selection_test_support::default_persona_pin(
+                path.parent().unwrap(),
+            );
+            json!({"result": {
+                "generation": 1,
+                "locked": [{"name": pin["name"], "incarnation": pin["incarnation"]}],
+                "ready": [],
+                "active": {
+                    "generation_id": "gen:pi-head:1", "target": "install", "state": "active",
+                    "closure": [pin], "pin_digest": "0".repeat(64),
+                    "created_at_ms": 1, "activated_at_ms": 2,
+                },
+            }})
+        },
     )
     .await;
     let mut runner_state = LlmRunnerState::default();
@@ -153,7 +168,9 @@ async fn thalamus_pi_attach_over_the_wire_receives_an_inbox_delivery() {
             // A successful route reply carries the op's answer under `result`.
             Ok(reply) => break reply["result"].clone(),
             Err(error) => {
-                assert_eq!(error["code"], "no_registry_head", "{error}");
+                // The head is already in the store, but core reads its catalog
+                // persona asynchronously before it can compose the attach plan.
+                assert_eq!(error["code"], "persona_not_ready", "{error}");
                 assert!(tokio::time::Instant::now() < deadline, "{error}");
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 corr += 1;

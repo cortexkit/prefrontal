@@ -9,7 +9,7 @@
 //! carrier or no folder, or a refusal of the runner inside Prefrontal, stops
 //! the chat here as it does on a person's computer.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -253,7 +253,7 @@ fn tool_module_manifest(
 
 /// Every module beside Prefrontal that a quick session needs. The service
 /// launches a stand-in for each, so it can vouch for all of them.
-fn stand_in_manifests(runner: &str) -> Vec<ModuleManifest> {
+fn stand_in_manifests(runner: &str, chat_views_can_forget: bool) -> Vec<ModuleManifest> {
     let repository: Vec<_> = REPOSITORY_TOOLS.iter().map(|(name, _)| *name).collect();
     let mut host = llm_runner_manifest_for(runner);
     let declared = host.capabilities.as_mut().unwrap();
@@ -267,7 +267,15 @@ fn stand_in_manifests(runner: &str) -> Vec<ModuleManifest> {
             &["chat.erase"],
         ),
         tool_module_manifest(CODE_TOOLS, &repository, &[SESSION_NOTICES_V1], &[]),
-        manifest(APP_SERVER, &["app-server/v1"], Vec::new()),
+        manifest(
+            APP_SERVER,
+            &["app-server/v1"],
+            vec![management(if chat_views_can_forget {
+                &["chats.forget"]
+            } else {
+                &["session.head"]
+            })],
+        ),
         manifest(
             ROUTING_PROVIDER_MODULE_ID,
             &["routing/v1"],
@@ -541,6 +549,8 @@ struct Admission {
 }
 
 struct Runner {
+    chat_views_can_forget: bool,
+    forgotten_sessions: Mutex<BTreeSet<String>>,
     module: String,
     /// The proof the service gave to the runner's current launch.
     nonce: Mutex<String>,
@@ -679,7 +689,14 @@ impl Runner {
                 reply
             }
             Some("session.refresh") => self.change(route, &request["params"]).await,
-            Some("session.release") => Ok(json!({"result": {"state": "deleted"}})),
+            Some("session.release") => {
+                assert_eq!(
+                    self.forgotten_sessions.lock().unwrap().contains(&route.identity.session),
+                    self.chat_views_can_forget,
+                    "Chat Views must forget the chat before the runner releases it when it supports that operation"
+                );
+                Ok(json!({"result": {"state": "deleted"}}))
+            }
             _ => Err(refusal("unknown_operation", request.to_string())),
         }
     }
@@ -821,6 +838,15 @@ struct QuickRig {
 
 impl QuickRig {
     async fn start(label: &str, runner: &str, harness: &'static str) -> Self {
+        Self::start_with_chat_views(label, runner, harness, true).await
+    }
+
+    async fn start_with_chat_views(
+        label: &str,
+        runner: &str,
+        harness: &'static str,
+        chat_views_can_forget: bool,
+    ) -> Self {
         let mut installed = Value::Null;
         let (rig, identities) = Rig::start_with_projects_registry_stand_ins_and_packages(
             label,
@@ -834,7 +860,7 @@ impl QuickRig {
                     .unwrap();
                 assert!(output.status.success());
             },
-            &stand_in_manifests(runner),
+            &stand_in_manifests(runner, chat_views_can_forget),
             // The service asks the person to approve each update in place, and
             // it can ask before it changes a module's settings.
             Some(&["approve"; 40].join("\n")),
@@ -847,6 +873,8 @@ impl QuickRig {
         )
         .await;
         let runner = Arc::new(Runner {
+            chat_views_can_forget,
+            forgotten_sessions: Mutex::default(),
             module: runner.into(),
             nonce: Mutex::new(identities[runner].nonce.clone()),
             connection_file: rig.daemon.connection_file.clone(),
@@ -883,7 +911,7 @@ impl QuickRig {
         let connection_file = &rig.daemon.connection_file;
         let mut consumer = connect_consumer(connection_file).await;
         let mut stops = Vec::new();
-        for manifest in stand_in_manifests(&runner.module) {
+        for manifest in stand_in_manifests(&runner.module, runner.chat_views_can_forget) {
             let module = manifest.module_id.clone();
             let nonce = &identities[&module].nonce;
             let stream = hello_supervised_stand_in(connection_file, manifest, nonce).await;
@@ -897,6 +925,21 @@ impl QuickRig {
                 let answer = match serving.as_str() {
                     CONTEXT => context_answer(&route, &request),
                     CODE_TOOLS => repository_answer(&route, &request, &catalogs),
+                    // Chat Views must settle forgetting the tool output before
+                    // the runner removes the messages that identify that output.
+                    APP_SERVER if runner.chat_views_can_forget && request["method"] == "chats.forget" => {
+                        assert!(matches!(&route.principal, Some(Principal::Reserved { module_id }) if module_id == MODULE_ID));
+                        let chat = json!({
+                            "runner": runner.module,
+                            "harness": route.identity.harness,
+                            "session": route.identity.session,
+                        });
+                        assert_eq!(request["params"]["chats"], json!([chat]), "{request}");
+                        runner.forgotten_sessions.lock().unwrap().insert(route.identity.session);
+                        let mut forgotten = chat;
+                        forgotten["outcome"] = json!("already_gone");
+                        Ok(json!({"result": {"forgotten": [forgotten]}}))
+                    }
                     // Prefrontal asks routing whether the chosen runner offers
                     // the model.
                     ROUTING_PROVIDER_MODULE_ID if request["method"] == "route.head_choices" => {
@@ -1251,8 +1294,15 @@ async fn the_person_changes_the_model_of_a_running_session() {
 #[tokio::test]
 #[ignore = "builds subc-core in ../subconscious and binds loopback ports"]
 async fn a_code_session_starts_on_claude_code_and_ends_with_its_scope() {
-    let mut quick =
-        QuickRig::start("quick-session-claude", "thalamus-harness", "claude-code").await;
+    // Older Chat Views versions don't offer chats.forget. They must not block
+    // the runner from releasing the chat or the service from retiring its scope.
+    let mut quick = QuickRig::start_with_chat_views(
+        "quick-session-claude",
+        "thalamus-harness",
+        "claude-code",
+        false,
+    )
+    .await;
     quick
         .open_check_and_delete(CODE, CODE_TEXT, &CONTEXT_TOOLS)
         .await;

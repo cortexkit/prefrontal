@@ -5,7 +5,7 @@
 //! The binary must install a tracing subscriber that makes library warnings
 //! observable on its stderr. Without the subscriber, the event is discarded.
 //!
-//! `#[ignore]` by default:
+//! To reproduce just this test:
 //!   cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --test e2e --run-ignored all core_log_e2e::
 
 use std::time::{Duration, Instant};
@@ -15,7 +15,7 @@ use crate::common::host_rig::{HostState, Rig};
 
 const EXPECTED: &str = prefrontal_core::module_name!(
     "[",
-    "] WARN prefrontal_base::entorhinal_residence: \
+    "] WARN prefrontal_ground::entorhinal_residence: \
      Entorhinal residence watch lost; reconnecting from the last applied cursor"
 );
 

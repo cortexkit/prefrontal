@@ -6,6 +6,7 @@ import json
 import os
 import fnmatch
 import re
+import shlex
 import subprocess
 import tempfile
 from textwrap import dedent
@@ -561,10 +562,19 @@ class ServiceWorkflow(unittest.TestCase):
         self.assertIn("branches: [main, 'next/**']", workflow)
         job = jobs(workflow)["rust-service"]
         self.assertLess(job.index("run: bash scripts/ci/checkout-siblings.sh"), job.index("cargo nextest run"))
-        run = next(step for step in steps(job) if "cargo nextest run" in step)
-        self.assertIn("-p prefrontal-core-module", run)
-        self.assertIn("--test e2e\n", run + "\n")
-        self.assertNotIn(" -E ", run, "every test of this program has to run")
+        prebuild = next(step for step in steps(job) if "gate_prebuild_siblings" in step)
+        self.assertIn("subconscious:ck-subc,subconscious:ck-subc-under-test,striatum:ck-striatum", prebuild)
+        run = steps(job)[-1]
+        self.assertLess(job.index(prebuild), job.index(run))
+        command = shlex.split(run.split("run: |", 1)[1].replace("\\\n", ""))
+        self.assertEqual(command, [
+            "cargo", "nextest", "run", "--profile", "e2e-linux", "--test-threads", "4",
+            "--locked", "--no-fail-fast", "-p", "prefrontal-core-module",
+            "--features", "prefrontal-core-module/fault-seams,prefrontal-core-module/test-support",
+            "--test", "e2e", "--run-ignored", "all",
+            "-E", "not (test(=manager_llm_runner_acceptance_e2e::gate_prebuild_pinned_broca) | "
+            "test(=manager_llm_runner_acceptance_e2e::real_llm_runner_ask_answer_completion_contract))",
+        ], "only the tests that build the pinned Model Runner may be excluded")
         self.assertIn("save-if: false", step_using(job, "Swatinem/rust-cache@"))
         versions = (ROOT / "tests/docker/versions.env").read_text()
         for name in ("SUBCONSCIOUS", "STRIATUM"):

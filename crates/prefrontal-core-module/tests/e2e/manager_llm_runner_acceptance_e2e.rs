@@ -3,6 +3,8 @@
 //! Acceptance lane for the llm-runner worker substrate. Unlike the fast substrate e2e, this
 //! stands up the real `llmr-module-serve` binary from a pinned llm-runner revision and drives the
 //! ask/answer/completion path through the engine's durable `session.read` state.
+//! The real-service workflow excludes these tests because they build the Model Runner
+//! from a third repository.
 
 use crate::common;
 
@@ -188,7 +190,7 @@ fn pinned_llm_runner_binary() -> Option<PathBuf> {
 fn gate_prebuild_pinned_broca() {
     assert!(
         pinned_llm_runner_binary().is_some(),
-        "pinned Broca is required for the E2E gate"
+        "pinned Broca is required for the Model Runner acceptance test"
     );
 }
 
