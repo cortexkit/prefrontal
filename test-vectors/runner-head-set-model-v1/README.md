@@ -14,7 +14,7 @@ The initial binding selects `anthropic / claude-sonnet-4-6` with the default `st
 
 - `changed.json`: changes the model and tier to Opus, variant medium, tier fast; the runner accepts one immediate refresh. `refresh` carries only `generation`, `outcome`, `policy` and `applies_from_next_run`.
 - `unchanged.json`: repeats the accepted selection; `changed` is false and `refresh` is null.
-- `next-step.json`: the choice counts at the next model step.
+- `next-step.json`: the choice counts from the next request to the model, inside the running turn.
 - `next-run.json`: the person chose "after this turn", so the request carries no `model_basis`.
 - `next-run-because-old-basis.json`: the runner accepts the model for the next run because the costs shown are out of date.
 - `unsupported.json`: the session does not support a change during a run, so the model counts from the next run.

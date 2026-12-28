@@ -211,6 +211,12 @@
       "reply": {
         "result": {
           "ask": false,
+          "current": {
+            "model": "second-model",
+            "provider": "example",
+            "service_tier": "fast",
+            "variant": "high"
+          },
           "id": "qs_code_web",
           "model": {
             "model": "example-model",
