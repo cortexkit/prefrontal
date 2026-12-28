@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
-use crate::fetch_plan::capability::discover_for_tags;
+use crate::fetch_plan::capability::{discover_for_tags, ProviderCatalog};
 use crate::persona::role::contract::workers::ResultChannel;
 use crate::persona::role::launch::CatalogRoleLaunch;
 use crate::persona::role::RoleMaterial;
@@ -116,59 +116,21 @@ pub async fn compose<P: PreflightPort>(
     };
     for (index, wanted) in by_provider {
         let provider = &providers[index];
-        let mut params = preflighter.catalog_params(&provider.module, &Map::new());
-        let exclude: Vec<_> = provider
-            .manifest
-            .tools
-            .iter()
-            .filter(|tool| !wanted.contains(&tool.name))
-            .map(|tool| tool.name.as_str())
-            .collect();
-        let tools: Vec<_> = provider
-            .manifest
-            .tools
-            .iter()
-            .filter(|tool| wanted.contains(&tool.name))
-            .cloned()
-            .collect();
-        if !exclude.is_empty() {
-            params.insert("exclude".into(), json!(exclude));
-            let narrowed = preflighter
-                .persona_tool_manifest(
-                    &provider.module,
-                    root,
-                    provider.preset.as_deref().unwrap_or_default(),
-                    &params,
-                    true,
-                )
-                .await
-                .map(|manifest| manifest.for_classic(modules, &provider.module));
-            // The runner fetches the provider's catalog, not just the names in
-            // the plan. Refuse rather than send a grant the provider won't narrow.
-            if !narrowed.is_ok_and(|manifest| {
-                manifest.tools.len() == tools.len()
-                    && tools.iter().all(|tool| manifest.tools.contains(tool))
-            }) {
-                let tag = tags
-                    .iter()
-                    .find(|tag| {
-                        tools
-                            .iter()
-                            .any(|tool| tool.capabilities.iter().any(|cap| cap == **tag))
+        let Some((item, _)) =
+            granted_provider_item(preflighter, modules, root, provider, &wanted).await
+        else {
+            let tag = tags
+                .iter()
+                .find(|tag| {
+                    provider.manifest.tools.iter().any(|tool| {
+                        wanted.contains(&tool.name)
+                            && tool.capabilities.iter().any(|cap| cap == **tag)
                     })
-                    .expect("provider grants come from the role's tags");
-                return Err(role.capability_unavailable(tag));
-            }
-        }
-        spec.tool_items.push(ToolItem {
-            item: PlanItem {
-                provider: provider.module.clone(),
-                preset: provider.preset.clone(),
-                params,
-                optional: false,
-            },
-            tools,
-        });
+                })
+                .expect("provider grants come from the role's tags");
+            return Err(role.capability_unavailable(tag));
+        };
+        spec.tool_items.push(item);
     }
     spec.apply_session_notice_declarations(
         modules,
@@ -201,4 +163,59 @@ pub async fn compose<P: PreflightPort>(
     // that is valid without them.
     build_plan(&draft.spec).map_err(|_| role.invalid_template("reader_plan_invalid"))?;
     Ok((draft, material))
+}
+
+/// A runner fetches the provider's whole reply to the plan item. Refuse a
+/// provider that won't narrow its own catalog to the granted tools.
+pub async fn granted_provider_item<P: PreflightPort>(
+    preflighter: &Preflighter<P>,
+    modules: &[Value],
+    root: &Path,
+    provider: &ProviderCatalog,
+    wanted: &BTreeSet<String>,
+) -> Option<(ToolItem, ProviderCatalog)> {
+    let mut params = preflighter.catalog_params(&provider.module, &Map::new());
+    let (tools, excluded): (Vec<_>, Vec<_>) = provider
+        .manifest
+        .tools
+        .iter()
+        .partition(|tool| wanted.contains(&tool.name));
+    if tools.len() != wanted.len() {
+        return None;
+    }
+    let mut catalog = provider.clone();
+    if !excluded.is_empty() {
+        params.insert(
+            "exclude".into(),
+            json!(excluded.iter().map(|tool| &tool.name).collect::<Vec<_>>()),
+        );
+        catalog.manifest = preflighter
+            .persona_tool_manifest(
+                &provider.module,
+                root,
+                provider.preset.as_deref().unwrap_or_default(),
+                &params,
+                true,
+            )
+            .await
+            .ok()?
+            .for_classic(modules, &provider.module);
+        if catalog.manifest.tools.len() != tools.len()
+            || !tools
+                .into_iter()
+                .all(|tool| catalog.manifest.tools.contains(tool))
+        {
+            return None;
+        }
+    }
+    let item = ToolItem {
+        item: PlanItem {
+            provider: provider.module.clone(),
+            preset: provider.preset.clone(),
+            params,
+            optional: false,
+        },
+        tools: catalog.manifest.tools.clone(),
+    };
+    Some((item, catalog))
 }

@@ -167,7 +167,12 @@ fn provider(schema: Value) -> ProviderCatalog {
                 .collect(),
             catalog_tools: tools
                 .into_iter()
-                .map(|(name, _, schema)| json!({"name":name,"schema":schema}))
+                .map(|(name, cap, schema)| {
+                    json!({
+                        "name": name, "description": format!("Fixture {name}"),
+                        "capabilities": [cap], "input_schema": schema,
+                    })
+                })
                 .collect(),
             catalog_digest: None,
             generation: None,
@@ -457,12 +462,11 @@ async fn panelist_catalog_declarations_decide_session_reuse_and_result_channel()
                 1,
                 &member,
                 SeatPrompt { text, layout },
-                material.role,
+                material,
                 100_000,
                 previous,
                 |layout| Some(json!({"prompt_layout":layout}).to_string()),
                 Some(submit),
-                material.tools,
             )
             .unwrap()
     };

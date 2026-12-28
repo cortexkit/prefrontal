@@ -5,6 +5,9 @@ use crate::fetch_plan::plan::{build_plan, ComposedTool, PlanItem, PlanSpec, Tool
 use crate::fetch_plan::preflight::{Manifest, PreflightPort};
 use crate::sidekick_lane_plan::{self as lane_plan, LanePlanFetch};
 
+#[path = "repository_session/catalog_panelist.rs"]
+mod catalog_panelist;
+
 /// How long one attempt to send waits for a module. The consult drives its seats
 /// one after another and tries a held send again by itself, so this stays short.
 const MODULE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -28,7 +31,7 @@ fn frozen_core(attempt: &LlmAttemptRecord, payload: &Value) -> Result<LanePlanFe
                 tool = tool.with_version(
                     serde_json::from_value(version.clone()).map_err(|error| error.to_string())?,
                 );
-            } else if has_only_core_tools(&context) {
+            } else if uses_frozen_tools(&context) {
                 let version = crate::forwarding_provider::owned_version(&tool.name);
                 tool = tool.with_version(version);
             }
@@ -205,31 +208,20 @@ impl ManagerRuntime {
                     .is_some_and(|name| READS.contains(&name))
             })
             .and_then(|tool| tool["module"].as_str());
-        let core_only = has_only_core_tools(&context(attempt));
-        if core_only
-            && payload["tools"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .any(|tool| {
-                    tool["module"]
-                        .as_str()
-                        .is_none_or(|module| !prefrontal_core::is_self(module))
-                })
-        {
-            return Err("this seat must have only Core-owned tool declarations".into());
-        }
-        let repository = if !core_only {
-            let provider = provider.ok_or("repository_provider_unavailable")?;
-            let port = self.seat_port(attempt)?;
-            Some(repository_item(&port, provider, root).await?)
-        } else {
-            None
-        };
+        let context = context(attempt);
+        let frozen_tools = uses_frozen_tools(&context);
         let core = frozen_core(attempt, payload)?;
         let mut spec = PlanSpec::default();
         spec.non_person = true;
-        spec.tool_items.extend(repository);
+        if frozen_tools {
+            spec.tool_items = self
+                .catalog_panelist_items(root, attempt, payload, &context)
+                .await?;
+        } else {
+            let provider = provider.ok_or("repository_provider_unavailable")?;
+            spec.tool_items
+                .push(repository_item(&self.seat_port(attempt)?, provider, root).await?);
+        }
         if !core.catalog_tools.is_empty() {
             spec.tool_items.push(ToolItem {
                 item: PlanItem::new(
@@ -245,7 +237,7 @@ impl ManagerRuntime {
             });
         }
         // An inline send can go without a system prompt, and core has no text then.
-        if !core.role_text.is_empty() || !core_only {
+        if !core.role_text.is_empty() || !frozen_tools {
             spec.system_text_items.push(PlanItem::new(
                 prefrontal_core::MODULE_ID,
                 "reader",
@@ -365,7 +357,7 @@ struct ReaderFixture(&'static str);
 impl PreflightPort for ReaderFixture {
     fn catalog<'a>(
         &'a self,
-        _: &'a str,
+        module: &'a str,
         _: &'a Path,
         request: Value,
     ) -> std::pin::Pin<
@@ -377,6 +369,11 @@ impl PreflightPort for ReaderFixture {
         >,
     > {
         Box::pin(async move {
+            if let Some(answer) =
+                crate::test_runtime::panels::fixture_provider_catalog(module, &request)
+            {
+                return Ok(answer);
+            }
             assert_eq!(request["params"], json!({}));
             if request.get("preset").is_none() {
                 return Ok(json!({"presets":["head","worker","reader"]}));
@@ -571,5 +568,5 @@ async fn aft_catalog_tp2_reader_lane_keeps_all_eight_repository_tools() {
 }
 
 use prefrontal_campaign::consult::repository_session::{
-    context, has_only_core_tools, plan_origin, required, KEY, READS,
+    context, plan_origin, required, uses_frozen_tools, KEY, READS,
 };

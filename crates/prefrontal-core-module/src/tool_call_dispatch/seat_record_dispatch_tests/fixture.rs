@@ -112,12 +112,15 @@ impl Seats {
                     text: "Review this fixture".into(),
                     layout: json!({}),
                 },
-                material,
+                prefrontal_campaign::campaign::PanelistMaterial {
+                    role: material,
+                    tools: Vec::new(),
+                    grants: Default::default(),
+                },
                 1_000,
                 Err("no_previous_seat"),
                 |layout| Some(json!({"prompt_layout": layout}).to_string()),
                 (self.tool == SeatRecordTool::Claim).then_some(submit),
-                Vec::new(),
             )
             .unwrap()
     }
@@ -184,12 +187,15 @@ impl Seats {
                     text,
                     layout: json!({"mode": "append_only"}),
                 },
-                material,
+                prefrontal_campaign::campaign::PanelistMaterial {
+                    role: material,
+                    tools: Vec::new(),
+                    grants: Default::default(),
+                },
                 1_000,
                 Ok(&previous),
                 |layout| Some(json!({"prompt_layout": layout}).to_string()),
                 (self.tool == SeatRecordTool::Claim).then_some(true),
-                Vec::new(),
             )
             .unwrap()
     }

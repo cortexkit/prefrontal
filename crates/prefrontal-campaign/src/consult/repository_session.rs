@@ -14,7 +14,9 @@ pub const PICTURE_SEAT_ORIGIN: &str = "pictureSeatOrigin";
 /// The attempt has a plan, and goes nowhere without it, because the service
 /// listed a module that the person allowed in their chats when it was first sent.
 pub const MODULE_HOOKS: &str = "moduleHooks";
-pub const CORE_TOOLS: &str = "coreTools";
+const CORE_TOOLS: &str = "coreTools";
+const FROZEN_TOOLS: &str = "frozenTools";
+pub const CATALOG_PANELIST_GRANTS: &str = "catalogPanelistGrants";
 pub const SESSION_SCOPE: &str = "sessionScope";
 const PLAN_ORIGIN: &str = "planOrigin";
 
@@ -112,12 +114,15 @@ pub fn stored_selector(
     .transpose()
 }
 
-/// Whether the attempt's tools are all core's own, so that its plan names no
-/// repository provider.
-pub fn has_only_core_tools(context: &Value) -> bool {
+/// A seat uses its frozen declarations and grants, not the repository reader preset.
+pub fn uses_frozen_tools(context: &Value) -> bool {
     context[KEY][PICTURE_SEAT] == true
         || context[KEY][MODULE_HOOKS] == true
-        || context[KEY][CORE_TOOLS] == true
+        || frozen_tools_marked(context)
+}
+
+fn frozen_tools_marked(context: &Value) -> bool {
+    context[KEY][CORE_TOOLS] == true || context[KEY][FROZEN_TOOLS] == true
 }
 
 /// Let an attempt that opens a session of its own, or moves to another runner,
@@ -134,10 +139,10 @@ pub fn forget_module_hooks(context: &mut Value) {
 }
 
 pub fn forget_session_scope(context: &mut Value) {
-    let core_only = context[KEY][CORE_TOOLS] == true;
+    let frozen_tools = frozen_tools_marked(context);
     if let Some(context) = context.as_object_mut() {
         context.remove(SESSION_SCOPE);
-        if core_only {
+        if frozen_tools {
             context.remove(KEY);
         } else if let Some(repository) = context.get_mut(KEY).and_then(Value::as_object_mut) {
             repository.remove(PLAN_ORIGIN);

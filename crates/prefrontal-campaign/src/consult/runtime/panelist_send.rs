@@ -84,7 +84,15 @@ impl CampaignService {
         surface["system"] = json!(material.role.fixed_prefix());
         surface["tools"] = json!(tools);
         let digest = payload_digest(&payload.to_string()).map_err(ManagerOpError::corrupt)?;
-        if digest == attempt.payload_digest {
+        let grants = if material.grants.is_empty() {
+            Value::Null
+        } else {
+            json!(material.grants)
+        };
+        // A continuation keeps its session's grants. A fresh send prepared by an
+        // older process may have the same declarations but no provider grants yet.
+        let grants_key = repository_session::CATALOG_PANELIST_GRANTS;
+        if digest == attempt.payload_digest && (continued || grants == context[grants_key]) {
             return Ok(ports
                 .store()
                 .get_llm_attempt_lean(&attempt.attempt_id)
@@ -103,6 +111,11 @@ impl CampaignService {
         payload["send_id"] = json!(send_id);
         if let Some(object) = context.as_object_mut() {
             object.remove("brocaSend");
+            if grants.is_null() {
+                object.remove(grants_key);
+            } else {
+                object.insert(grants_key.into(), grants);
+            }
         }
         let mut context = Some(context.to_string());
         if restore_fresh_session_form(&mut payload) {

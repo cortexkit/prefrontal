@@ -145,12 +145,12 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// Record the route before the first send can enter the journal. Core tools,
+    /// Record the route before the first send can enter the journal. Frozen tools,
     /// when present, need a plan on that route; a tool-free seat does not.
     pub fn mark_attempt_for_session_scope(
         &self,
         attempt: &str,
-        core_tools: bool,
+        frozen_tools: bool,
     ) -> Result<Option<String>, CoreStoreError> {
         self.with_conn(|connection| {
             connection.query_row(
@@ -158,13 +158,13 @@ impl AlfonsoCoreStore {
                     CASE WHEN ?2 THEN json_set(COALESCE(registry_context_json,'{}'),
                         '$.repositorySession',json_patch(
                             COALESCE(json_extract(registry_context_json,'$.repositorySession'),'{\"version\":1}'),
-                            '{\"coreTools\":true}'))
+                             '{\"frozenTools\":true}'))
                     ELSE COALESCE(registry_context_json,'{}') END,
                     '$.sessionScope',json('true'))
                  WHERE attempt_id=?1 AND state='prepared' AND sent_at IS NULL
                     AND json_extract(COALESCE(registry_context_json,'{}'),'$.brocaSend.sendId') IS NULL
                  RETURNING registry_context_json",
-                params![attempt, core_tools], |row| row.get(0),
+                params![attempt, frozen_tools], |row| row.get(0),
             ).optional()
         })
     }

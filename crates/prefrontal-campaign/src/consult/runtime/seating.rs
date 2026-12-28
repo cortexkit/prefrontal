@@ -2777,12 +2777,15 @@ impl CampaignService {
                 attempt_n,
                 member,
                 chosen,
-                material,
+                crate::campaign::PanelistMaterial {
+                    role: material,
+                    tools: Vec::new(),
+                    grants: Default::default(),
+                },
                 budget_tokens,
                 previous_session.as_ref().map_err(|rule| *rule),
                 registry_context_json,
                 Some(submit_tool),
-                Vec::new(),
             );
         }
 
@@ -2835,6 +2838,7 @@ impl CampaignService {
                     submit_tool,
                 )?,
                 tools: Vec::new(),
+                grants: Default::default(),
             }
         } else {
             let placement = prefrontal_core::manager::substrate::WorkerPlacement::from_model(
@@ -2863,12 +2867,11 @@ impl CampaignService {
             attempt_n,
             member,
             chosen,
-            material.role,
+            material,
             budget_tokens,
             previous_session.as_ref().map_err(|rule| *rule),
             registry_context_json,
             Some(submit_tool),
-            material.tools,
         )
     }
 
@@ -2885,12 +2888,11 @@ impl CampaignService {
         attempt_n: i64,
         member: &PanelMember,
         chosen: crate::consult::seat_prompt::SeatPrompt,
-        material: prefrontal_base::persona::role::RoleMaterial,
+        material: crate::campaign::PanelistMaterial,
         budget_tokens: usize,
         previous_session: Result<&crate::consult::seat_prompt::PreviousSeatSession, &'static str>,
         registry_context_json: impl Fn(&Value) -> Option<String>,
         submit_tool: Option<bool>,
-        tools: Vec<Value>,
     ) -> Result<LlmAttemptRecord, ManagerOpError> {
         use crate::consult::seat_prompt::{
             continuation_payload, plan_seat_session, SeatSessionPlan,
@@ -2915,8 +2917,8 @@ impl CampaignService {
             &member.prompt_params,
             chosen.text.clone(),
             None,
-            Some(material),
-            Value::Array(tools),
+            Some(material.role),
+            Value::Array(material.tools),
             registry_context_json(&chosen.layout),
             seated_watermark,
         )?;
@@ -2958,11 +2960,16 @@ impl CampaignService {
         let mut layout = chosen.layout;
         layout["session"] = plan.layout(previous_session.ok());
         input.registry_context_json = registry_context_json(&layout);
-        if let Some(tool) = recording {
+        if recording.is_some() || !material.grants.is_empty() {
             let mut context: Value =
                 serde_json::from_str(input.registry_context_json.as_deref().unwrap_or("{}"))
                     .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
-            context["seat_recording"] = json!(tool.tool_name());
+            if let Some(tool) = recording {
+                context["seat_recording"] = json!(tool.tool_name());
+            }
+            if !material.grants.is_empty() {
+                context[repository_session::CATALOG_PANELIST_GRANTS] = json!(material.grants);
+            }
             input.registry_context_json = Some(context.to_string());
         }
         if let (

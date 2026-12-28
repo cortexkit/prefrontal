@@ -17,7 +17,7 @@ pub mod scaffolding;
 mod seams;
 mod service;
 
-pub use ports::{CampaignPass, CampaignPorts, PanelistMaterial};
+pub use ports::{CampaignPass, CampaignPorts, CatalogPanelistGrant, PanelistMaterial};
 pub use service::{CampaignService, OwnedCampaignCx};
 pub const SLOW_SWEEP_MS: u64 = 30_000;
 #[cfg(any(test, feature = "test-support"))]

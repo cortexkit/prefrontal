@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::path::Path;
 use std::pin::Pin;
@@ -26,6 +27,14 @@ pub struct PanelistMaterial {
     pub role: RoleMaterial,
     /// Direct declarations to compare against the tools in the seat's previous session.
     pub tools: Vec<Value>,
+    /// Catalog grants keyed by tool name. The declaration names the provider.
+    pub grants: BTreeMap<String, CatalogPanelistGrant>,
+}
+
+#[derive(Debug, serde::Deserialize, serde::Serialize)]
+pub struct CatalogPanelistGrant {
+    pub preset: Option<String>,
+    pub capability: String,
 }
 
 #[async_trait::async_trait]

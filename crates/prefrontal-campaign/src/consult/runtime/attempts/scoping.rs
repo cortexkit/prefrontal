@@ -45,12 +45,17 @@ impl CampaignService {
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let core_tools = !inline_tools.is_empty() && !repository_session::required(attempt);
-        if core_tools {
+        let frozen_tools = !inline_tools.is_empty() && !repository_session::required(attempt);
+        if frozen_tools {
+            // An inline tool outside the Catalog role path has no saved provider grant.
+            let grants = &context[repository_session::CATALOG_PANELIST_GRANTS];
             if inline_tools.iter().any(|tool| {
                 !tool["module"]
                     .as_str()
                     .is_some_and(prefrontal_core::is_self)
+                    && tool["name"]
+                        .as_str()
+                        .is_none_or(|name| grants.get(name).is_none())
             }) {
                 log_legacy_route(consumer, "inline tools are not Core tools");
                 return Ok(Decision::Keep);
@@ -66,7 +71,7 @@ impl CampaignService {
         }
         let Some(context) = ports
             .store()
-            .mark_attempt_for_session_scope(&attempt.attempt_id, core_tools)
+            .mark_attempt_for_session_scope(&attempt.attempt_id, frozen_tools)
             .map_err(store_error)?
         else {
             return Ok(Decision::Retry);

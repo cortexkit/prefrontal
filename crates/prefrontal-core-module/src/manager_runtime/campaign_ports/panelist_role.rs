@@ -20,6 +20,7 @@ use crate::persona::role::launch::{
 };
 use crate::persona::role::pin::material::PinnedRoleMaterial;
 use crate::persona::wire::{codes, AuthenticatedActor, WireError};
+use prefrontal_campaign::campaign::CatalogPanelistGrant;
 use prefrontal_campaign::seat_record::{seat_record_tool_declaration, SeatRecordTool};
 
 const PANELIST: &str = "athena.panel_member";
@@ -197,6 +198,14 @@ impl ManagerRuntime {
                     &modules,
                 )?;
                 let role = material.material;
+                let mut tools = Vec::new();
+                let mut grants = std::collections::BTreeMap::new();
+                for (name, (declaration, grant)) in material.tools {
+                    tools.push(declaration);
+                    if let Some(grant) = grant {
+                        grants.insert(name, grant);
+                    }
+                }
                 let mut pin = PinnedRoleMaterial::new(
                     PANELIST,
                     role.source_revision_hash(),
@@ -212,7 +221,8 @@ impl ManagerRuntime {
                 (
                     PanelistMaterial {
                         role,
-                        tools: material.tools.into_values().collect(),
+                        tools,
+                        grants,
                     },
                     pin,
                     None,
@@ -237,6 +247,7 @@ impl ManagerRuntime {
                 return Ok(PanelistMaterial {
                     role,
                     tools: Vec::new(),
+                    grants: Default::default(),
                 });
             } else {
                 facts["harness"]["capabilities"]["submit_tool"] = json!(submit_tool);
@@ -268,6 +279,7 @@ impl ManagerRuntime {
                     PanelistMaterial {
                         role,
                         tools: Vec::new(),
+                        grants: Default::default(),
                     },
                     captured.pin,
                     captured.good_revision,
@@ -340,6 +352,8 @@ impl ManagerRuntime {
     }
 }
 
+type PanelistTool = (Value, Option<CatalogPanelistGrant>);
+
 fn compose_catalog_panelist(
     launch: &CatalogRoleLaunch,
     facts: &Value,
@@ -347,7 +361,7 @@ fn compose_catalog_panelist(
     submit_tool: bool,
     providers: &[ProviderCatalog],
     modules: &[Value],
-) -> Result<CatalogLaunchMaterial<Value>, WireError> {
+) -> Result<CatalogLaunchMaterial<PanelistTool>, WireError> {
     let served = ServedTools::from_catalog_modules(modules);
     let core_tools = served
         .tools()
@@ -371,19 +385,26 @@ fn compose_catalog_panelist(
                 .map(|tool| {
                     (
                         tool.name.clone(),
-                        core_declaration(
-                            serde_json::to_value(tool).expect("catalog tool serializes"),
+                        (
+                            core_declaration(
+                                serde_json::to_value(tool).expect("catalog tool serializes"),
+                            ),
+                            None,
                         ),
                     )
                 })
                 .collect::<Vec<_>>();
             for provider in providers {
-                declarations.extend(
-                    provider
-                        .declarations(tag, None)
-                        .into_iter()
-                        .filter_map(|tool| Some((tool["name"].as_str()?.to_owned(), tool))),
-                );
+                declarations.extend(provider.declarations(tag, None).into_iter().filter_map(
+                    |tool| {
+                        let name = tool["name"].as_str()?.to_owned();
+                        let grant = CatalogPanelistGrant {
+                            preset: provider.preset.clone(),
+                            capability: tag.into(),
+                        };
+                        Some((name, (tool, Some(grant))))
+                    },
+                ));
             }
             // Recording is part of the structured seat contract, not a tag grant.
             // A contract declaration must not make an unserved tag look served.
@@ -392,14 +413,17 @@ fn compose_catalog_panelist(
                 declarations.retain(|(name, _)| name != record.tool_name());
                 declarations.push((
                     record.tool_name().into(),
-                    seat_record_tool_declaration(record),
+                    (seat_record_tool_declaration(record), None),
                 ));
             }
             declarations
         },
         |name| {
             let tool = worker_catalog_tool(name).expect("panelist contract tool is registered");
-            core_declaration(serde_json::to_value(tool).expect("catalog tool serializes"))
+            (
+                core_declaration(serde_json::to_value(tool).expect("catalog tool serializes")),
+                None,
+            )
         },
     )
 }

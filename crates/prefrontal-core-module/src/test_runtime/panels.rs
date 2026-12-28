@@ -24,6 +24,21 @@ pub fn fixture_providers() -> Option<Vec<ProviderCatalog>> {
     PROVIDERS.with(|providers| providers.borrow().clone())
 }
 
+pub fn fixture_provider_catalog(module: &str, request: &Value) -> Option<Value> {
+    let provider = fixture_providers()?
+        .into_iter()
+        .find(|provider| provider.module == module)?;
+    assert_eq!(request["preset"].as_str(), provider.preset.as_deref());
+    let exclude = request["params"]["exclude"].as_array();
+    let tools: Vec<_> = provider
+        .manifest
+        .catalog_tools
+        .into_iter()
+        .filter(|tool| !exclude.is_some_and(|exclude| exclude.contains(&tool["name"])))
+        .collect();
+    Some(json!({"tools": tools}))
+}
+
 pub fn install_paused_panel_run(
     rt: &ManagerRuntime,
     attempt: &LlmAttemptRecord,

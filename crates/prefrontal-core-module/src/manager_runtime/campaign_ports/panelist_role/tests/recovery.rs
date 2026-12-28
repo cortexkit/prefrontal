@@ -11,6 +11,8 @@ use super::*;
 use crate::runtime_tests::spec_campaign::campaign_scaffolding::install_cancel_probe_script;
 use crate::test_runtime::panels::PROVIDERS;
 
+mod scoped;
+
 pub(super) struct Providers;
 
 impl Providers {
@@ -64,13 +66,13 @@ fn start_consult(rt: &ManagerRuntime, id: &str, member: &PanelMember) -> Consult
 }
 
 fn restart(original: &ManagerRuntime) -> Arc<ManagerRuntime> {
-    let mut restarted = ManagerRuntime::new_with_sqlite_path(
+    let mut restarted = ManagerRuntime::new_with_cooldown_for_tests(
         original.store.clone(),
         original.core_ctx.connection_file.clone(),
         original.core_ctx.sqlite_path.clone(),
         original.core_ctx.project_root.clone(),
-    )
-    .fenced_for_tests();
+        original.core_ctx.route_cooldown_recorder.clone(),
+    );
     let epoch = super::super::super::now_ms();
     let start = tokio::time::Instant::now();
     restarted.set_consult_recovery_clock_for_tests(Arc::new(move || {
