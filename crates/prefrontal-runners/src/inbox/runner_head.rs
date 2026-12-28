@@ -450,6 +450,13 @@ fn failed_run_refusal(status: &Value, proves_start: bool) -> Option<ErrorBody> {
     {
         return None;
     }
+    // A runner that says whether the turn began knows it from its own delivery record,
+    // earlier attempts included. `unknown` forbids a second send as `yes` does.
+    match error["detail"]["causes"][0]["started"].as_str() {
+        Some("no") => return admission_run_refusal(error),
+        Some(_) => return None,
+        None => {}
+    }
     if spending_placement_run_error(error) {
         return admission_run_refusal(error);
     }

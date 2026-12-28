@@ -1383,6 +1383,46 @@ async fn a_waiting_message_refused_at_its_start_for_any_reason_is_sent_again() {
     }
 }
 
+/// The four programs of Third-Party Harnesses leave the delivery out also when they ended
+/// while handing the message over. Only their own word on the start proves anything.
+#[tokio::test]
+async fn a_queued_failure_of_another_program_is_sent_again_only_when_it_never_started() {
+    for (started, code, expected) in [
+        (Some("no"), "provider.internal", ItemState::Pending),
+        (Some("no"), "account_selection_final", ItemState::Pending),
+        (
+            Some("yes"),
+            "account_selection_final",
+            ItemState::Unconfirmed,
+        ),
+        (
+            Some("unknown"),
+            "account_selection_final",
+            ItemState::Unconfirmed,
+        ),
+        (None, "provider.internal", ItemState::Unconfirmed),
+    ] {
+        let (f, sender, clock) = setup_on_runner("opencode2", "thalamus-harness");
+        let item = f.sibling();
+        *sender.reply.lock().unwrap() = Ok(json!({"state":"pending","submission_id":"sub-run"}));
+        *sender.status.lock().unwrap() =
+            Some(json!({"state":"finished","reason":"error","run_id":"ended"}));
+        let mut run = json!({
+            "state":"error","undelivered_steers":[],
+            "usage":{"steps":0,"unreported_steps":0,"by_model":[]},
+            "error":{"class":"permanent","provider_code":code,"message":"it ended"},
+        });
+        if let Some(started) = started {
+            run["error"]["detail"] = json!({"causes":[{
+                "module":"llm-runner","code":"no_account_fits","group":"other","started":started,
+            }]});
+        }
+        *sender.result.lock().unwrap() = Ok(run);
+        send_at(&f, &clock, "head", 10).await.unwrap();
+        assert_eq!(f.item(&item).state, expected, "{started:?}/{code}");
+    }
+}
+
 /// The same code ends a run that never started and one that did, and `run.status` counts no
 /// step in either. Only the delivery that `session.send_status` names tells them apart.
 #[tokio::test]
