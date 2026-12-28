@@ -63,8 +63,12 @@ pub(crate) fn dispatch_with_authority(
     } = store
         .board_review_page(stamped, cursor, PAGE_CAP)
         .map_err(storage_error)?;
-    let (rows, continuation) =
-        crate::task_lifecycle::work_list::board_delivery_page(executions, cursor, PAGE_CAP);
+    let (rows, continuation) = crate::task_lifecycle::work_list::board_delivery_page(
+        executions,
+        cursor,
+        PAGE_CAP,
+        |task| contexts.get(task)?.context.launch_base.as_deref(),
+    );
     let mut items = Vec::with_capacity(rows.len());
     for row in rows {
         // The store read the context of every row this page can list.

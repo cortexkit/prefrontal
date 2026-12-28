@@ -9,8 +9,8 @@ use prefrontal_core::directory_key;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{
-    err, row_to_unsettled_execution, UnsettledWorkContext, UnsettledWorkExecution,
-    WorkGraphStoreError, UNSETTLED_EXECUTION_PREDICATE,
+    err, row_to_unsettled_execution, UnsettledWorkExecution, WorkGraphStoreError,
+    UNSETTLED_EXECUTION_PREDICATE,
 };
 use crate::agent_registry::ResolveSessionAgent;
 use crate::change_feed::ChangeFeed;
@@ -87,6 +87,28 @@ pub struct BoardReviewPage {
     pub executions: Vec<BoardReviewExecution>,
     /// The context of each execution on the requested page, by background task id.
     pub contexts: HashMap<String, BoardReviewContext>,
+}
+
+/// The owner and dependents of one unsettled execution, for readers that nudge
+/// the head who must settle it. The owning head is the session that launched
+/// the background task; its agent is resolved by the caller.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnsettledWorkContext {
+    pub title: String,
+    pub campaign_id: Option<String>,
+    pub parent_session_id: Option<String>,
+    /// The branch that the work started from and is merged into, as named at the
+    /// launch or by the campaign.
+    pub launch_base: Option<String>,
+    /// Campaign items with a `blocks` edge from this item that are neither done
+    /// nor cancelled, as `(item_id, title)` ordered by item id. A cancelled
+    /// dependent no longer waits; a done one has already moved past the edge.
+    pub blocks: Vec<(String, String)>,
+    /// Pending slices released by settling this slice, including transitive
+    /// followers whose other dependencies are already done or released with it.
+    pub unblocks: usize,
+    /// At most four campaign-local aliases, ordered lexically.
+    pub unblocks_aliases: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -586,18 +608,20 @@ fn unsettled_work_context_conn(
     work_item_id: &str,
     background_task_id: &str,
 ) -> rusqlite::Result<Option<UnsettledWorkContext>> {
-    let Some((title, campaign_id, parent_session_id)) = connection
-        .prepare_cached(
+    let Some((title, campaign_id, parent_session_id, launch_base)) = connection
+        .prepare_cached(concat!(
             "SELECT wi.title,wi.campaign_id,
                     (SELECT t.parent_session_id FROM manager_task t
-                      WHERE t.background_task_id=?2)
-               FROM work_items wi WHERE wi.id=?1",
-        )?
+                      WHERE t.background_task_id=?2),",
+            crate::work_list::launch_base_sql!(),
+            " FROM work_items wi WHERE wi.id=?1",
+        ))?
         .query_row(params![work_item_id, background_task_id], |row| {
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, Option<String>>(1)?,
                 row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
             ))
         })
         .optional()?
@@ -620,6 +644,7 @@ fn unsettled_work_context_conn(
         title,
         campaign_id,
         parent_session_id: parent_session_id.filter(|session| !session.is_empty()),
+        launch_base,
         blocks,
         unblocks,
         unblocks_aliases,

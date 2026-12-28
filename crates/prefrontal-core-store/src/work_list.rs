@@ -23,6 +23,16 @@ pub const PAGE_SIZE: usize = 50;
 const MAX_ITEM_ID_BYTES: usize = 256;
 const BASE_SQL: &str = include_str!("work_list.sql");
 const PAGE_SQL: &str = include_str!("work_list_page.sql");
+/// For a query that reads `work_items` as `wi`.
+macro_rules! launch_base_sql {
+    () => {
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/work_item_launch_base.sql"
+        ))
+    };
+}
+pub(crate) use launch_base_sql;
 const RANKED_COLUMNS: usize = 9;
 
 // A lone link is already the selection unless dispatch history or a saved
@@ -225,10 +235,11 @@ fn page_cte(base_sql: &str) -> String {
 }
 
 fn page_projection_sql(page_sql: &str, selections_parameter: usize) -> String {
+    let projection = PAGE_SQL.replace("{launch_base}", launch_base_sql!());
     format!(
         "{page_sql}, selected_delivery AS (
                  SELECT key,value FROM json_each(?{selections_parameter})
-             ) {PAGE_SQL}"
+             ) {projection}"
     )
 }
 

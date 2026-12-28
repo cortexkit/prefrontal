@@ -74,7 +74,9 @@ use spec_state::spec_graph_state_conn;
 #[cfg(test)]
 pub(crate) use unsettled::unsettled_executions_sql_variants;
 pub(crate) use unsettled::BoardReviewCache;
-pub use unsettled::{BoardReviewContext, BoardReviewExecution, BoardReviewPage};
+pub use unsettled::{
+    BoardReviewContext, BoardReviewExecution, BoardReviewPage, UnsettledWorkContext,
+};
 
 pub(crate) fn work_item_for_execution_conn(
     conn: &Connection,
@@ -396,25 +398,6 @@ pub struct UnsettledWorkExecution {
     /// that invented `1` were wrong for any second dispatch.
     pub settlement_generation: Option<i64>,
     pub follow_up_failure: Option<String>,
-}
-
-/// The owner and dependents of one unsettled execution, for readers that nudge
-/// the head who must settle it. The owning head is the session that launched
-/// the background task; its agent is resolved by the caller.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UnsettledWorkContext {
-    pub title: String,
-    pub campaign_id: Option<String>,
-    pub parent_session_id: Option<String>,
-    /// Campaign items with a `blocks` edge from this item that are neither done
-    /// nor cancelled, as `(item_id, title)` ordered by item id. A cancelled
-    /// dependent no longer waits; a done one has already moved past the edge.
-    pub blocks: Vec<(String, String)>,
-    /// Pending slices released by settling this slice, including transitive
-    /// followers whose other dependencies are already done or released with it.
-    pub unblocks: usize,
-    /// At most four campaign-local aliases, ordered lexically.
-    pub unblocks_aliases: Vec<String>,
 }
 
 /// Maximum number of stale work executions normalized in one recovery pass.

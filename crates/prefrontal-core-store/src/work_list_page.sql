@@ -95,6 +95,5 @@ SELECT p.id,p.review_status,p.type,p.review_execution_id,p.key,p.at,p.priority,
   (SELECT json_group_array(alias) FROM (
     SELECT substr(alias,1,64) AS alias FROM released r WHERE r.root_id=p.id ORDER BY r.alias,r.id LIMIT 4
   )) AS unblocks_aliases,p.review_state,p.has_declaration,p.git_admin_id,
-  (SELECT CASE WHEN json_valid(wi.run_defaults_json) AND json_type(wi.run_defaults_json,'$.base')='text'
-    THEN json_extract(wi.run_defaults_json,'$.base') END FROM work_items wi WHERE wi.id=p.id) AS launch_base
+  (SELECT {launch_base} FROM work_items wi WHERE wi.id=p.id) AS launch_base
 FROM projection p ORDER BY p.priority,p.at DESC,p.key DESC

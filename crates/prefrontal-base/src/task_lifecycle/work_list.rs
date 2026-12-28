@@ -190,13 +190,22 @@ pub(crate) struct BoardDelivery {
 
 /// A spent Git budget does not end a flow page early: use cached verdicts and
 /// classify uncached rows as unknown, without changing the continuation.
-pub(crate) fn board_delivery_page(
+/// `launch_base` names the branch that a task's work is merged into, if it isn't the
+/// one that is checked out in the repository.
+pub(crate) fn board_delivery_page<'a>(
     executions: Vec<BoardReviewExecution>,
     cursor: Option<(i64, &str)>,
     limit: usize,
+    launch_base: impl Fn(&str) -> Option<&'a str>,
 ) -> (Vec<BoardDelivery>, Option<String>) {
-    let (page, continuation) =
-        pick_waiting_page(executions, cursor, Duration::from_secs(4), limit, false);
+    let (page, continuation) = pick_waiting_page(
+        executions,
+        cursor,
+        Duration::from_secs(4),
+        limit,
+        false,
+        launch_base,
+    );
     let rows = page
         .into_iter()
         .map(|row| BoardDelivery {
@@ -275,12 +284,13 @@ impl WaitingExecution for UnsettledWorkExecution {
     }
 }
 
-fn pick_waiting_page<T: WaitingExecution>(
+fn pick_waiting_page<'a, T: WaitingExecution>(
     executions: Vec<T>,
     cursor: Option<(i64, &str)>,
     budget: Duration,
     limit: usize,
     cut_at_budget: bool,
+    launch_base: impl Fn(&str) -> Option<&'a str>,
 ) -> (Vec<WaitingExecutionProjection<T>>, Option<String>) {
     let mut executions = executions
         .into_iter()
@@ -307,7 +317,12 @@ fn pick_waiting_page<T: WaitingExecution>(
                         // A spent budget still permits a cache hit, but not a cold probe.
                         let item_deadline = deadline.min(Instant::now() + Duration::from_secs(1));
                         probe
-                            .facts(&worktree, input.task, None, item_deadline)
+                            .facts(
+                                &worktree,
+                                input.task,
+                                launch_base(input.task),
+                                item_deadline,
+                            )
                             .unwrap_or_else(|()| {
                                 timed_out = true;
                                 None
@@ -388,7 +403,8 @@ fn waiting_execution_rows_with_budget(
     cut_at_budget: bool,
 ) -> Result<WaitingPage, String> {
     let cursor = parse_waiting_cursor(after)?;
-    let (page, continuation) = pick_waiting_page(executions, cursor, budget, limit, cut_at_budget);
+    let (page, continuation) =
+        pick_waiting_page(executions, cursor, budget, limit, cut_at_budget, |_| None);
     Ok(WaitingPage {
         rows: render_waiting_page(page, now),
         continuation,
@@ -1333,6 +1349,39 @@ mod launch_base_tests {
                 want.item
             );
         }
+
+        // A slice names no base itself; its campaign names the branch for all slices.
+        store
+            .with_board_write_for_test(|conn| {
+                conn.execute_batch(
+                    "INSERT INTO consult(consult_id,consult_kind,caller_kind,caller_directory,prompt_json,
+                       resolved_scope_json,phase,created_at,updated_at,caller_origin_dir,caller_project_id,
+                       caller_project_id_provisional)
+                       VALUES('ct_plan','spec','primary','/repo','{}','{}','dispatch',1,1,'/repo','project_fixture',0);
+                     INSERT INTO campaign(campaign_id,phase,created_at,updated_at,integration_ref)
+                       VALUES('ct_plan','dispatch',1,1,'after-011');
+                     UPDATE work_items SET campaign_id='ct_plan',run_defaults_json=NULL
+                       WHERE id='wi_merge';",
+                )?;
+                // The list finds slices through the folder of their campaign.
+                conn.execute(
+                    "UPDATE consult SET caller_directory=?1 WHERE consult_id='ct_plan'",
+                    [&dir],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let (slices, rendered_slice) = read_list(&store, &dir);
+        let slice = slices
+            .iter()
+            .find(|entry| entry["id"] == "wi_merge")
+            .unwrap();
+        assert_eq!(slice["integrationRef"], "after-011");
+        assert_eq!(slice["readyToSettle"], true);
+        assert_eq!(
+            detail_of(&rendered_slice, "wi_merge"),
+            "merged into after-011 · ready to settle with merged_ref \"after-011\""
+        );
 
         // Moving the launch base branch invalidates the cached base verdict.
         git_with("git", &repo, &["checkout", "-q", "after-011"]);

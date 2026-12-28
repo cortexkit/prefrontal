@@ -335,6 +335,38 @@ fn merged_delivery_names_owner_ref_campaign_and_the_slice_still_waiting_on_it() 
 }
 
 #[test]
+fn a_slice_that_is_on_its_campaigns_branch_is_merged() {
+    let repo = Repo::new();
+    let fixture = fixture();
+    repo.git(&["branch", "campaign/split"]);
+    let slice = repo.delivery("split-slice");
+    repo.git(&["branch", "-f", "campaign/split", "split-slice"]);
+    create_item(&fixture, "wi_split_slice", "Split slice", Some("s1"));
+    fixture
+        .conn
+        .execute_batch(
+            "INSERT INTO consult(consult_id,consult_kind,caller_kind,caller_directory,prompt_json,
+               resolved_scope_json,phase,created_at,updated_at,caller_origin_dir,caller_project_id,
+               caller_project_id_provisional)
+             VALUES('ct_hygiene','spec','primary','/repo','{}','{}','dispatch',1,1,'/repo','project_fixture',0);
+             INSERT INTO campaign(campaign_id,phase,created_at,updated_at,integration_ref)
+             VALUES('ct_hygiene','dispatch',1,1,'campaign/split');",
+        )
+        .unwrap();
+    execute(
+        &fixture,
+        "wi_split_slice",
+        "bg_split_slice",
+        Some(&slice),
+        9_000_000,
+        true,
+    );
+    let reply = call(&fixture.store, request(GLOBAL_FLOW, None)).unwrap();
+    assert_eq!(reply["items"][0]["delivery"], "merged");
+    assert_eq!(reply["items"][0]["merged_ref"], "campaign/split");
+}
+
+#[test]
 fn settling_unblocks_excludes_unrelated_blockers_and_bounds_aliases() {
     let fixture = fixture();
     create_item(&fixture, "wi_root", "Root", Some("s2"));
