@@ -434,10 +434,14 @@ pub fn run_status_prewrite_refusal(status: &Value) -> Option<ErrorBody> {
     if status["state"] != "error" {
         return None;
     }
-    failed_run_refusal(status)
+    failed_run_refusal(status, false)
 }
 
-fn failed_run_refusal(status: &Value) -> Option<ErrorBody> {
+/// Why a run that names no delivery never started, when its own record proves that.
+/// `waited` says that the message stood in the runner's queue: `session.send_status` names
+/// the delivery of such a message as soon as its run starts. A direct answer can leave it
+/// out for a run that has started, so there only some codes count.
+fn failed_run_refusal(status: &Value, waited: bool) -> Option<ErrorBody> {
     let error = &status["error"];
     if error["message_written"] == true
         || error["detail"]["message_written"] == true
@@ -451,8 +455,9 @@ fn failed_run_refusal(status: &Value) -> Option<ErrorBody> {
     if let Some(refusal) = prewrite_run_refusal(error) {
         return Some(refusal);
     }
-    let refusal = admission_run_refusal(error)
-        .filter(|body| wait_refusal_code(&body.code) || unusable_model_code(&body.code))?;
+    let refusal = admission_run_refusal(error).filter(|body| {
+        waited || wait_refusal_code(&body.code) || unusable_model_code(&body.code)
+    })?;
     // At routing admission there are no steps and no selected credential.
     // A provider's own quota error can have zero finished steps after a write.
     if status["usage"]["steps"].as_u64() != Some(0)
@@ -545,6 +550,13 @@ pub fn final_refusal(reply: &Result<Value, ErrorBody>) -> Option<&ErrorBody> {
 /// The runner took nothing, and the same request may be accepted later.
 fn refused_for_now(body: &ErrorBody) -> bool {
     is_prewrite(body) || temporary_refusal(&body.code) || restoring_retry_ms(body).is_some()
+}
+
+/// The runner says that the same request would be refused again.
+fn permanent_refusal(body: &ErrorBody) -> bool {
+    body.detail
+        .as_ref()
+        .is_some_and(|detail| detail["class"] == "permanent")
 }
 
 fn session_refusal(body: &ErrorBody) -> bool {
@@ -1148,7 +1160,7 @@ impl RunnerHeadAdapter {
                             ReceiptOutcome::Unsent(ReturnCause::Backoff)
                         }
                         None if unreceipted_failed_run(&status) => {
-                            let refusal = if let Some(refusal) = failed_run_refusal(&status) {
+                            let refusal = if let Some(refusal) = failed_run_refusal(&status, true) {
                                 Some(refusal)
                             } else if let Some(run_id) = status["run_id"].as_str() {
                                 bounded_receipt_rpc(self.sender.run_status(head, run_id))
@@ -1163,7 +1175,8 @@ impl RunnerHeadAdapter {
                                             )
                                         })
                                     })
-                                    .and_then(run_status_prewrite_refusal)
+                                    .filter(|status| status["state"] == "error")
+                                    .and_then(|status| failed_run_refusal(status, true))
                             } else {
                                 None
                             };
@@ -1542,10 +1555,10 @@ impl RunnerHeadAdapter {
             self.stamp_for_followup(id, now).await;
             return Ok(());
         }
-        if let Some(refusal) = failed_run_refusal(send) {
+        let direct_reply = source == "session.send";
+        if let Some(refusal) = failed_run_refusal(send, !direct_reply) {
             return self.record_prewrite_refusal(id, &refusal, now);
         }
-        let direct_reply = source == "session.send";
         let mut rpc_outcome = format!("{source}:failed_without_receipt;run.status:not_requested");
         if let Some(run_id) = send["run_id"].as_str() {
             if direct_reply {
@@ -1558,7 +1571,10 @@ impl RunnerHeadAdapter {
                     }) {
                         return Ok(());
                     }
-                    if let Some(refusal) = run_status_prewrite_refusal(&status) {
+                    if let Some(refusal) = (status["state"] == "error")
+                        .then(|| failed_run_refusal(&status, !direct_reply))
+                        .flatten()
+                    {
                         return self.record_prewrite_refusal(id, &refusal, now);
                     }
                     rpc_outcome =
@@ -1618,10 +1634,7 @@ impl RunnerHeadAdapter {
             spending_placement_send_refusal(&body.code, body.detail.as_ref())
                 || account_wait_code(&body.code)
                 || unusable_model_code(&body.code)
-                || body
-                    .detail
-                    .as_ref()
-                    .is_some_and(|detail| detail["class"] == "permanent")
+                || permanent_refusal(body)
         })
     }
 
@@ -1665,6 +1678,7 @@ impl RunnerHeadAdapter {
     ) -> Result<(), prefrontal_core_store::CoreStoreError> {
         if spending_placement_send_refusal(&refusal.code, refusal.detail.as_ref())
             || unusable_model_code(&refusal.code)
+            || permanent_refusal(refusal)
         {
             return self.record_unstarted_refusal(id, refusal.clone(), now);
         }
