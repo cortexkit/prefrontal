@@ -7,9 +7,162 @@ use crate::scope_owner::upgrade_readiness::{
 use crate::upgrade_readiness::ReadinessOwner;
 use std::sync::OnceLock;
 
-type Attempt<'a> = Option<(&'a str, &'a OnceLock<bool>)>;
+type Attempt<'a> = Option<(&'a str, &'a OnceLock<bool>, bool)>;
 
 impl LlmRunnerConsumer {
+    /// [`Self::call_typed`] on a route opened under `scope` when there is
+    /// one, through the scoped [`Self::send_call`] path.
+    pub(super) async fn call_typed_in<T: serde::de::DeserializeOwned>(
+        &self,
+        project_root: &Path,
+        session: &str,
+        scope: Option<&subc_client_rs::ScopeSelector>,
+        method: &str,
+        params: Value,
+    ) -> Result<T, LlmRunnerConsumerError> {
+        self.call_typed_in_after_journal(project_root, session, scope, method, params, false)
+            .await
+    }
+
+    pub(super) async fn call_typed_in_after_journal<T: serde::de::DeserializeOwned>(
+        &self,
+        project_root: &Path,
+        session: &str,
+        scope: Option<&subc_client_rs::ScopeSelector>,
+        method: &str,
+        mut params: Value,
+        mut newly_journaled: bool,
+    ) -> Result<T, LlmRunnerConsumerError> {
+        let Some(scope) = scope else {
+            return self.call_typed(project_root, session, method, params).await;
+        };
+        let input = params.clone();
+        let send_id = params
+            .get("send_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned();
+        if method == OP_SESSION_SEND {
+            let durable = self
+                .worker_store
+                .as_ref()
+                .map(|store| store.pending_attempt_broca_request(session, &send_id))
+                .transpose()
+                .map_err(|error| msg(error.to_string()))?
+                .flatten()
+                .and_then(|raw| serde_json::from_str::<RecordedSend>(&raw).ok());
+            let cached = self
+                .raw_send_requests
+                .lock()
+                .await
+                .get(&(project_root.to_owned(), session.to_owned()))
+                .and_then(|sends| sends.get(&send_id))
+                .filter(|recorded| recorded.input == input)
+                .cloned();
+            if let Some(recorded) = durable {
+                params = Arc::unwrap_or_clone(recorded.request);
+            } else if let Some(recorded) = cached {
+                params = recorded.wire;
+            } else {
+                let description = self.role_description(self.connection_epoch()).await;
+                service_tier::project(&mut params, description.as_deref());
+                account_routing::project(&mut params, description.as_deref());
+                self.raw_send_requests
+                    .lock()
+                    .await
+                    .entry((project_root.to_owned(), session.to_owned()))
+                    .or_default()
+                    .insert(
+                        send_id.clone(),
+                        RawSendRequest {
+                            input: input.clone(),
+                            wire: params.clone(),
+                        },
+                    );
+                if let Some(store) = &self.worker_store {
+                    let recorded = RecordedSend {
+                        send_id: send_id.clone(),
+                        request: params.clone().into(),
+                        project_root: Some(project_root.to_owned()),
+                        scope: Some(RecordedScope::capture(scope)),
+                    };
+                    newly_journaled |= store
+                        .record_attempt_pending_broca_request(
+                            session,
+                            &send_id,
+                            &serde_json::to_string(&recorded).expect("recorded send serializes"),
+                        )
+                        .map_err(|error| msg(error.to_string()))?;
+                }
+            }
+        }
+        let (sent, result) = service_tier::send_with_fallback(params, |params| {
+            // Box the scoped retry to keep it off the awaiting caller's stack.
+            crate::heap_future::heap_future(|| {
+                self.send_call_inner(
+                    project_root,
+                    session,
+                    Some(scope),
+                    method,
+                    params,
+                    true,
+                    newly_journaled,
+                )
+            })
+        })
+        .await;
+        if method == OP_SESSION_SEND && sent != input {
+            self.raw_send_requests
+                .lock()
+                .await
+                .entry((project_root.to_owned(), session.to_owned()))
+                .or_default()
+                .insert(
+                    send_id.clone(),
+                    RawSendRequest {
+                        input,
+                        wire: sent.clone(),
+                    },
+                );
+            if let Some(store) = self.worker_store.as_ref() {
+                let recorded = RecordedSend {
+                    send_id: send_id.clone(),
+                    request: sent.into(),
+                    project_root: Some(project_root.to_owned()),
+                    scope: Some(RecordedScope::capture(scope)),
+                };
+                store
+                    .record_attempt_pending_broca_request(
+                        session,
+                        &recorded.send_id,
+                        &serde_json::to_string(&recorded).expect("recorded send serializes"),
+                    )
+                    .map_err(|error| msg(error.to_string()))?;
+            }
+        }
+        if method == OP_SESSION_SEND {
+            // A known receipt or refusal needs no replay of the cached wire request.
+            // Keep it for ambiguous outcomes, when an older runner may need a resend.
+            let resolved = match &result {
+                Ok(bytes) => self
+                    .decode_live_reply::<LlmRunnerSendResponse>(method, bytes)
+                    .await
+                    .is_ok_and(|response| {
+                        !matches!(response, LlmRunnerSendResponse::Pending { .. })
+                    }),
+                Err(
+                    CallError::Module(_) | CallError::NotSent(_) | CallError::StaleRouteHandle(_),
+                ) => true,
+                Err(_) => false,
+            };
+            if resolved {
+                self.forget_raw_send(project_root, session, &send_id).await;
+            }
+        }
+        let bytes = result.map_err(|error| mapped_read_call_error(method, error))?;
+        self.decode_live_reply(method, &bytes).await
+    }
+
     pub(super) fn managed_call(
         &self,
         target: RouteTarget,
@@ -386,7 +539,7 @@ impl LlmRunnerConsumer {
         attempt: Attempt<'_>,
     ) -> Option<tokio::sync::MutexGuard<'_, BTreeMap<(PathBuf, String, String), Option<Value>>>>
     {
-        if attempt.is_some_and(|(_, prior)| prior.get().is_none()) {
+        if attempt.is_some_and(|(_, prior, _)| prior.get().is_none()) {
             Some(self.send_evidence.lock().await)
         } else {
             None
@@ -406,9 +559,14 @@ impl LlmRunnerConsumer {
         if method == OP_SESSION_SEND {
             service_items::ShortSendFence::check_before_send()?;
         }
-        if let (Some((send_id, prior)), Some(mut guard)) = (attempt, guard) {
-            let accepted =
-                self.begin_send_evidence_locked(project_root, session, send_id, &mut guard)?;
+        if let (Some((send_id, prior, newly_journaled)), Some(mut guard)) = (attempt, guard) {
+            let accepted = self.begin_send_evidence_locked(
+                project_root,
+                session,
+                send_id,
+                &mut guard,
+                newly_journaled,
+            )?;
             let _ = prior.set(accepted);
         }
         Ok(())
@@ -424,10 +582,11 @@ impl LlmRunnerConsumer {
         method: &str,
         params: Value,
     ) -> Result<Vec<u8>, CallError> {
-        self.send_call_inner(project_root, session, scope, method, params, false)
+        self.send_call_inner(project_root, session, scope, method, params, false, false)
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn send_call_inner(
         &self,
         project_root: &Path,
@@ -436,10 +595,12 @@ impl LlmRunnerConsumer {
         method: &str,
         params: Value,
         owner_waits_for_outage: bool,
+        newly_journaled: bool,
     ) -> Result<Vec<u8>, CallError> {
         let send_id = params["send_id"].as_str().unwrap_or_default().to_owned();
         let prior = OnceLock::new();
-        let attempt = (method == OP_SESSION_SEND).then_some((send_id.as_str(), &prior));
+        let attempt =
+            (method == OP_SESSION_SEND).then_some((send_id.as_str(), &prior, newly_journaled));
         let deadline = upgrade_readiness::deadline(super::send_restart::timeout_for_send(
             method == OP_SESSION_SEND,
         ));

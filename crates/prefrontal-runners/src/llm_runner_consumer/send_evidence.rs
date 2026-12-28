@@ -282,7 +282,7 @@ impl LlmRunnerConsumer {
     ) -> Result<bool, CallError> {
         let key = (root.to_owned(), session.to_owned(), send_id.to_owned());
         let prior = self.send_evidence.lock().await.get(&key).cloned();
-        let may_have_accepted = self.prepare_send_evidence(session, send_id, prior)?;
+        let may_have_accepted = self.prepare_send_evidence(session, send_id, prior, false)?;
         self.send_evidence.lock().await.insert(key, None);
         Ok(may_have_accepted)
     }
@@ -293,10 +293,12 @@ impl LlmRunnerConsumer {
         session: &str,
         send_id: &str,
         evidence: &mut BTreeMap<(PathBuf, String, String), Option<Value>>,
+        newly_journaled: bool,
     ) -> Result<bool, CallError> {
         let key = (root.to_owned(), session.to_owned(), send_id.to_owned());
         let prior = evidence.get(&key).cloned();
-        let may_have_accepted = self.prepare_send_evidence(session, send_id, prior)?;
+        let may_have_accepted =
+            self.prepare_send_evidence(session, send_id, prior, newly_journaled)?;
         evidence.insert(key, None);
         Ok(may_have_accepted)
     }
@@ -306,6 +308,7 @@ impl LlmRunnerConsumer {
         session: &str,
         send_id: &str,
         prior: Option<Option<Value>>,
+        newly_journaled: bool,
     ) -> Result<bool, CallError> {
         let stored_refusal = self
             .worker_store
@@ -316,6 +319,8 @@ impl LlmRunnerConsumer {
             .flatten();
         let may_have_accepted = match prior {
             Some(evidence) => evidence.is_none(),
+            // A journal entry written for this call cannot prove an earlier send.
+            None if newly_journaled => false,
             None => {
                 if let Some(store) = self.worker_store.as_ref() {
                     store

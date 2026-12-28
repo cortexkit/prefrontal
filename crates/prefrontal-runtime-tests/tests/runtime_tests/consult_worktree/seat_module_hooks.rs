@@ -7,7 +7,7 @@ use crate::module_hook_fixture::{
     allow, assert_guarded, list, runs_hooks, GUARD, NEEDED_GROUP, NEEDY, SILENT,
 };
 use prefrontal_core::consult::{
-    ConsultKind, ConsultPhase, ConsultStore, LlmAttemptRecord, LlmAttemptState,
+    AttemptTrigger, ConsultKind, ConsultPhase, ConsultStore, LlmAttemptRecord, LlmAttemptState,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -30,7 +30,11 @@ pub(super) fn seat(
         [&reader.attempt_id],
     )
     .unwrap();
-    let round = if phase == ConsultPhase::Fanout { 0 } else { -1 };
+    let round = if matches!(phase, ConsultPhase::Fanout | ConsultPhase::Merge) {
+        0
+    } else {
+        -1
+    };
     conn.execute(
         "UPDATE consult SET phase=?1,round=?2 WHERE consult_id=?3",
         rusqlite::params![phase.token(), round, reader.consult_id],
@@ -43,6 +47,7 @@ pub(super) fn seat(
                 prefrontal_campaign::seat_record::SeatRecordTool::Finding
             )
         ]),
+        ConsultPhase::Merge => json!([prefrontal_campaign::spec::emit_section_tool_declaration()]),
         _ => json!([]),
     };
     let input = rt
@@ -191,13 +196,165 @@ async fn without_a_yes_a_seat_sends_the_same_bytes_as_without_the_module() {
             }
             let sent = drive(&rt, &attempt).await;
             assert_eq!(sent.state, LlmAttemptState::Sent, "{:?}", sent.error_json);
-            assert!(broca.scoped_calls.lock().unwrap().is_empty());
+            assert!(broca
+                .scoped_calls
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(_, request, _)| request["method"] == "session.send"));
             let send = sends(&broca).remove(0);
-            assert!(send.get("plan").is_none(), "{send}");
+            if phase == ConsultPhase::Fanout {
+                assert_eq!(send["plan"]["step_transform_items"], json!([]));
+                assert!(send["plan"].get("user_grants").is_none(), "{send}");
+            } else {
+                assert!(send.get("plan").is_none(), "{send}");
+            }
             bytes.push(send.to_string());
         }
         assert_eq!(bytes[0], bytes[1], "{phase:?}");
     }
+}
+
+#[tokio::test]
+async fn consult_scope_uses_the_frozen_inline_surface_for_core_tools() {
+    for (phase, subject) in [
+        (ConsultPhase::Fanout, "slot0:mock/model"),
+        (ConsultPhase::Merge, "aggregator"),
+        (
+            ConsultPhase::Merge,
+            prefrontal_core_store::SPEC_RULING_APPLICATION_SUBJECT,
+        ),
+    ] {
+        let (rt, attempt, broca) = seat(ConsultKind::Spec, phase, subject);
+        let inline: Value = serde_json::from_str(&attempt.send_payload_json).unwrap();
+        let sent = drive(&rt, &attempt).await;
+        assert_eq!(
+            sent.state,
+            LlmAttemptState::Sent,
+            "{subject}: {:?}",
+            sent.error_json
+        );
+        let calls = broca.scoped_calls.lock().unwrap();
+        let (_, request, selector) = calls
+            .iter()
+            .find(|(_, request, _)| request["method"] == "session.send")
+            .unwrap();
+        let row = rt
+            .store
+            .session_scope_for_ref(&selector.scope_ref)
+            .unwrap()
+            .unwrap();
+        let parent = rt
+            .store
+            .session_scope_for_ref(&row.parent.unwrap().scope_ref)
+            .unwrap()
+            .unwrap();
+        assert_eq!(parent.agent_id.as_deref(), Some("repository-owner"));
+        let planned = &request["params"];
+        assert!(planned.get("tools").is_none() && planned.get("system").is_none());
+        let plan = &planned["plan"];
+        let mut stamp = crate::outbound_scope::test_stamp(None);
+        stamp.scope_ref = selector.scope_ref.clone();
+        stamp.scope_epoch = selector.scope_epoch;
+        let catalog = rt
+            .repository_session_catalog(
+                &attempt.session_id,
+                Some(&stamp),
+                &json!({
+                    "preset":"reader", "params": plan["tool_items"][0]["params"],
+                    "composition": plan["composition"],
+                    "system_text": {"preset":"reader", "params":{"role":attempt.session_id}}
+                }),
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(catalog["system_text"]["text"], inline["system"]);
+        let surface = |tools: &Value| {
+            tools
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tool| json!([tool["name"], tool["description"], tool["input_schema"]]))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(surface(&catalog["tools"]), surface(&inline["tools"]));
+        drop(calls);
+        rt.store
+            .transition_llm_attempt(
+                &attempt.attempt_id,
+                AttemptTrigger::ReplyRejected,
+                sent.next_action_at,
+            )
+            .unwrap();
+        assert!(rt
+            .store
+            .session_scope_for_attempt_session(&attempt.session_id)
+            .unwrap()
+            .unwrap()
+            .removed_at
+            .is_some());
+        assert!(rt
+            .repository_session_catalog(
+                &attempt.session_id,
+                Some(&stamp),
+                &json!({"preset":"reader","params":{}})
+            )
+            .unwrap()
+            .is_err());
+    }
+}
+
+#[tokio::test]
+async fn consult_scope_does_not_change_the_route_of_an_already_sent_attempt() {
+    use prefrontal_base::test_support::runner::ScriptedBroca;
+    let (rt, attempt, _) = seat(ConsultKind::Verdict, ConsultPhase::Classify, "");
+    rt.store
+        .transition_llm_attempt(
+            &attempt.attempt_id,
+            AttemptTrigger::SendAcknowledged,
+            attempt.next_action_at,
+        )
+        .unwrap();
+    let broca = ScriptedBroca::new(Arc::new(|_, request| {
+        Box::pin(async move {
+            match request["method"].as_str().unwrap() {
+                "run.status" => Err(serde_json::from_value(
+                    json!({"code":"expired", "message":"session expired"}),
+                )
+                .unwrap()),
+                method => panic!("the previous send must only be read, not sent again: {method}"),
+            }
+        })
+    }));
+    rt.work
+        .set_llm_runner_consumer_for_test(broca.consumer_with_store(rt.store.clone()));
+    let sent = reread(&rt, &attempt.attempt_id);
+    // Install the receipt for a request that was already sent without a scope.
+    let consumer = broca.consumer_with_store(rt.store.clone());
+    rt.campaign
+        .record_consult_send_receipt(
+            rt.campaign_ports(),
+            &rt.core_ctx.project_root,
+            &consumer,
+            &sent,
+            &serde_json::from_value(json!({"state":"active", "run_id":"old-run"})).unwrap(),
+        )
+        .await
+        .unwrap();
+    let settled = drive(&rt, &reread(&rt, &attempt.attempt_id)).await;
+    assert_eq!(settled.state, LlmAttemptState::Failed);
+    assert!(broca.scoped_calls.lock().unwrap().is_empty());
+    assert!(broca
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .any(|(_, _, request)| request["method"] == "run.status"));
+    assert!(rt
+        .store
+        .session_scope_for_attempt_session(&attempt.session_id)
+        .unwrap()
+        .is_none());
 }
 
 #[tokio::test(start_paused = true)]

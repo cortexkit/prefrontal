@@ -448,10 +448,10 @@ impl CampaignService {
             Ok(request) => request,
             Err(_) => return false,
         };
-        let scope = if !scripted && consult_attempt_needs_repository_scope(attempt) {
+        let scope = if !scripted {
             match self.consult_attempt_scope_ready(ports, root, attempt).await {
-                Ok(Some(scope)) => Some(scope),
-                _ => return false,
+                Ok(scope) => scope,
+                Err(_) => return false,
             }
         } else {
             None

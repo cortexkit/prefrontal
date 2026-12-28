@@ -309,6 +309,9 @@ impl Rig {
     fn new(phase: ConsultPhase, subject: &str, reply: Value, answers: &[Answer]) -> Self {
         let recorder = Arc::new(FakeRouteCooldownRecorder::default());
         let rt = runtime_with_cooldown_recorder(recorder.clone());
+        rt.store
+            .register_inbox_test_head("consult-owner", "opencode", "parent")
+            .unwrap();
         let consult = create_runtime_consult(&rt, CONSULT, &[]);
         // Ahead of the store's own clock, so nothing it stamps is in this rig's future.
         let start = now_ms() + 600_000;

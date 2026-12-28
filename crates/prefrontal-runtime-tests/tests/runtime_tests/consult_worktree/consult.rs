@@ -7444,6 +7444,9 @@ async fn late_verdict_recovery_probes_its_candidates_side_by_side() {
 #[tokio::test]
 async fn recovery_due_lane_sends_due_attempts_of_different_consults_side_by_side() {
     let rt = runtime();
+    rt.store
+        .register_inbox_test_head("consult-owner", "opencode", "parent")
+        .unwrap();
     // Eight decoys sort first and fill the recovery page, so only the due lane
     // works the attempts below.
     for n in 0..8 {
@@ -9575,6 +9578,9 @@ async fn host_refused_consult_attempt_fails_permanently_without_successor_or_res
 #[tokio::test]
 async fn refused_consult_send_waits_without_grace_or_replacement_and_retries_at_hint() {
     let rt = runtime();
+    rt.store
+        .register_inbox_test_head("consult-owner", "opencode", "parent")
+        .unwrap();
     let id = "attempt-refused-wait";
     let consult_id = consult_with_due_classify_attempt(&rt, "ct-refused-wait", id);
     *rt.campaign.consult_probe_script.lock().unwrap() = None;

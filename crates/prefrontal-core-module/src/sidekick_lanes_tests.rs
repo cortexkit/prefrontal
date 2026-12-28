@@ -118,6 +118,7 @@ async fn every_review_group_and_retry_binds_a_distinct_session_to_its_task_posit
         progress: SidekickProgress::new("sk_task_bindings", "binding-caller"),
     };
     let (stop, _) = tokio::sync::watch::channel(false);
+    bind_caller_scope(&manager, &call.caller_session);
     let backend = BrocaLanesBackend::new(
         manager.clone(),
         &call,
@@ -952,6 +953,9 @@ fn backend_call(
     root: PathBuf,
     tasks: Vec<Task>,
 ) -> (SidekickCall, Arc<tokio::sync::watch::Sender<bool>>) {
+    if tasks.iter().any(|task| matches!(task, Task::Review { .. })) {
+        bind_caller_scope(manager, "backend-caller");
+    }
     let id = format!("sk_backend_{}", mint_uuid_like().replace('-', ""));
     manager
         .store
@@ -1769,6 +1773,10 @@ async fn head_review_range_resolves_in_linked_worktree_of_caller_repo() {
     manager
         .store
         .register_inbox_test_head("review-head", "broca", session)
+        .unwrap();
+    manager
+        .store
+        .register_head_session_scope("review-head", now_ms())
         .unwrap();
     manager
         .shared_projects_consumer()
@@ -4667,7 +4675,7 @@ fn bind_caller_scope(manager: &ManagerRuntime, caller: &str) {
     rusqlite::Connection::open(path)
         .unwrap()
         .execute(
-            "INSERT INTO session_scope(scope_ref,kind,scope_epoch,harness,agent_id,bound_session,created_at,updated_at)
+            "INSERT OR IGNORE INTO session_scope(scope_ref,kind,scope_epoch,harness,agent_id,bound_session,created_at,updated_at)
              VALUES ('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','head',1,'opencode','agent',?1,1,1)",
             [format!("opencode:{caller}")],
         )
@@ -5187,7 +5195,7 @@ async fn assert_sidekick_review_reader_fallback(
         .open(SessionKind { slot, attempt: 1 }, &route, root)
         .await
         .unwrap_or_else(|error| panic!("{}: {}", error.code, error.message));
-    assert_eq!(review.scope.is_some(), third_party);
+    assert!(review.scope.is_some());
     let plan = &review.plan.as_ref().expect("review read grant").value;
     let text_item = &plan["system_text_items"][0];
     let catalog = manager

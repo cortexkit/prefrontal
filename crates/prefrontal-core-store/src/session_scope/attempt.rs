@@ -1,7 +1,14 @@
-//! Durable worker scopes for repository-reading consult attempts.
+//! Durable worker scopes for consult attempts.
 use super::{load_by, refresh_agent_scope_tx, resolve_worker_parent, SessionScopeRow};
 use crate::{AlfonsoCoreStore, CoreStoreError};
 use rusqlite::{params, Connection, OptionalExtension};
+
+const ATTEMPT_SCOPE_INPUT: &str = "FROM llm_attempt a
+    JOIN consult c ON c.consult_id = a.consult_id
+    LEFT JOIN work_owner o ON o.kind = 'consult' AND o.id = c.consult_id
+    LEFT JOIN consult p ON c.consult_role = 'partition_child' AND p.consult_id = c.parent_consult_id
+    LEFT JOIN work_owner po ON po.kind = 'consult' AND po.id = p.consult_id
+    WHERE a.attempt_id = ?1";
 
 /// Terminal attempts cannot send again. Reconciliation also handles a core
 /// restart between settling an attempt and withdrawing its scope.
@@ -138,6 +145,40 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// Record the route before the first send can enter the journal. Core tools,
+    /// when present, need a plan on that route; a tool-free seat does not.
+    pub fn mark_attempt_for_session_scope(
+        &self,
+        attempt: &str,
+        core_tools: bool,
+    ) -> Result<Option<String>, CoreStoreError> {
+        self.with_conn(|connection| {
+            connection.query_row(
+                "UPDATE llm_attempt SET registry_context_json=json_set(
+                    CASE WHEN ?2 THEN json_set(COALESCE(registry_context_json,'{}'),
+                        '$.repositorySession',json_patch(
+                            COALESCE(json_extract(registry_context_json,'$.repositorySession'),'{\"version\":1}'),
+                            '{\"coreTools\":true}'))
+                    ELSE COALESCE(registry_context_json,'{}') END,
+                    '$.sessionScope',json('true'))
+                 WHERE attempt_id=?1 AND state='prepared' AND sent_at IS NULL
+                    AND json_extract(COALESCE(registry_context_json,'{}'),'$.brocaSend.sendId') IS NULL
+                 RETURNING registry_context_json",
+                params![attempt, core_tools], |row| row.get(0),
+            ).optional()
+        })
+    }
+
+    /// No owner is different from an owner whose live scope isn't available yet.
+    pub fn attempt_has_scope_owner(&self, attempt: &str) -> Result<bool, CoreStoreError> {
+        self.with_read(|connection| {
+            connection.prepare(&format!(
+                "SELECT 1 {ATTEMPT_SCOPE_INPUT}
+                   AND COALESCE(o.agent_id, po.agent_id, c.caller_session, p.caller_session) IS NOT NULL"
+            ))?.exists([attempt])
+        })
+    }
+
     /// Register an attempt's session under its owning agent's primary-session
     /// scope, storing its checkout in the same transaction. A missing parent
     /// returns `None`; callers must wait rather than send without a scope.
@@ -150,21 +191,16 @@ impl AlfonsoCoreStore {
     ) -> Result<Option<SessionScopeRow>, CoreStoreError> {
         self.with_conn(|connection| {
             let tx = connection.unchecked_transaction()?;
-            // Internal partitions have no caller session of their own. Their
-            // repository readers still belong to the parent consult's owner.
-            let attempt: Option<(String, Option<String>, Option<String>, String, String)> = tx.query_row(
-                "SELECT a.session_id, COALESCE(o.agent_id, po.agent_id),
+            let attempt: Option<(String, Option<String>, Option<String>, String, String, bool)> = tx.query_row(
+                &format!("SELECT a.session_id, COALESCE(o.agent_id, po.agent_id),
                         COALESCE(c.caller_session, p.caller_session),
                         COALESCE(json_extract(a.registry_context_json,'$.workerPlacement.harness'),'broca'),
-                        COALESCE(json_extract(a.registry_context_json,'$.workerPlacement.module'),'broca') FROM llm_attempt a
-                 JOIN consult c ON c.consult_id = a.consult_id
-                 LEFT JOIN work_owner o ON o.kind = 'consult' AND o.id = c.consult_id
-                 LEFT JOIN consult p ON c.consult_role = 'partition_child' AND p.consult_id = c.parent_consult_id
-                 LEFT JOIN work_owner po ON po.kind = 'consult' AND po.id = p.consult_id
-                 WHERE a.attempt_id = ?1 AND a.state IN ('prepared','sent','canceling')",
-                [attempt_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?)),
+                        COALESCE(json_extract(a.registry_context_json,'$.workerPlacement.module'),'broca'),
+                        json_extract(a.registry_context_json,'$.sessionScope') IS 'continued'
+                 {ATTEMPT_SCOPE_INPUT} AND a.state IN ('prepared','sent','canceling')"),
+                [attempt_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
             ).optional()?;
-            let Some((session, owner, caller, harness, runner)) = attempt else { return Ok(None); };
+            let Some((session, owner, caller, harness, runner, continued)) = attempt else { return Ok(None); };
             let placement = prefrontal_core::manager::substrate::WorkerPlacement::new(&runner, Some(&harness));
             let harness = super::ScopeHarness::parse_worker(&placement.harness)?;
             let parent = if let Some(owner) = owner {
@@ -175,8 +211,10 @@ impl AlfonsoCoreStore {
             };
             let Some(parent) = parent else { return Ok(None); };
             match load_by(&tx, "attempt_session", &session)? {
-                Some(row) if row.removed_at.is_some() => return Ok(None),
-                Some(row) if row.harness != harness => {
+                Some(row) if row.removed_at.is_some() && !continued => return Ok(None),
+                // Settling a turn closes its scope. A later turn of that same
+                // session uses the same reference under a new live epoch.
+                Some(row) if row.removed_at.is_some() || row.harness != harness => {
                     super::begin_next_epoch(&tx, &row.scope_ref, harness, Some(&session), Some(&parent), now)?;
                 }
                 Some(row) => {

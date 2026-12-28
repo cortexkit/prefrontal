@@ -2981,27 +2981,11 @@ impl CampaignService {
                 .get_llm_attempt_lean(&previous.attempt_id)
                 .map_err(ManagerOpError::store)?
             {
-                let prior_context = repository_session::context(&prior);
-                let marker = &prior_context[repository_session::KEY];
-                if marker[repository_session::PICTURE_SEAT] == true
-                    && (prior_context["pictureDelivery"]["opened"] == true
-                        || marker[repository_session::PICTURE_SEAT_ORIGIN].is_string())
-                {
-                    let mut inherited = marker.clone();
-                    if inherited
-                        .get(repository_session::PICTURE_SEAT_ORIGIN)
-                        .is_none()
-                    {
-                        inherited[repository_session::PICTURE_SEAT_ORIGIN] =
-                            json!(prior.attempt_id);
-                    }
-                    let mut context: Value = serde_json::from_str(
-                        input.registry_context_json.as_deref().unwrap_or("{}"),
-                    )
-                    .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
-                    context[repository_session::KEY] = inherited;
-                    input.registry_context_json = Some(context.to_string());
-                }
+                let mut context: Value =
+                    serde_json::from_str(input.registry_context_json.as_deref().unwrap_or("{}"))
+                        .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
+                repository_session::inherit_session(&mut context, &prior);
+                input.registry_context_json = Some(context.to_string());
             }
             input.payload_digest = payload_digest(&input.send_payload_json)
                 .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;

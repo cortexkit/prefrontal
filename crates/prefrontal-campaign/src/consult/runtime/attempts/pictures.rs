@@ -229,7 +229,7 @@ impl CampaignService {
             return Ok(None);
         }
         let recorded = context.get("pictureDelivery");
-        let unscoped_fallback = picture_seat && !repository_session::required(attempt);
+        let unscoped_fallback = picture_seat && scope.is_none();
         let can_adopt = consumer.adopt_open_advertised().await;
         if !can_adopt && !unscoped_fallback {
             // A retry can move a picture seat to a runner that takes no pictures. It has
@@ -319,7 +319,11 @@ impl CampaignService {
         if progress.opened {
             session.remember_opened();
         }
-        if picture_seat && !progress.opened && !module_hooks {
+        if picture_seat
+            && !progress.opened
+            && !module_hooks
+            && !repository_session::scope_marked(&context)
+        {
             let inline = serde_json::from_str(inline).map_err(LlmRunnerConsumerError::Json)?;
             return Ok(Some(PictureSend {
                 payload: render_pictures(inline, &pictures, None),

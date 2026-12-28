@@ -287,3 +287,39 @@ async fn continued_seat_round_records_on_its_own_attempt() {
     assert!(seats.rows(&first).is_empty());
     module.shutdown().await;
 }
+
+#[tokio::test]
+async fn consult_scope_record_tools_dispatch_for_the_planned_seat() {
+    for (tool, arguments) in [
+        (SeatRecordTool::Claim, claim()),
+        (SeatRecordTool::Finding, finding("scoped reviewer")),
+    ] {
+        let seats = Seats::new(tool);
+        let attempt = seats.prepare(0, true);
+        let stamp = seats.plan_scope(&attempt).await;
+        let sent = seats.sent(&attempt);
+        let mut module = seats.start().await;
+        let route = module
+            .bind_route(
+                no_project_broca_bind(94, &runner_wire_session(&sent.session_id)).with_scope(stamp),
+            )
+            .await;
+        assert_recorded(
+            &call(&mut module, route, tool.tool_name(), arguments.clone()).await,
+            "only",
+        );
+        let rows = seats.rows(&sent);
+        assert_eq!(rows.len(), 1);
+        seats
+            .state
+            .store
+            .transition_llm_attempt(&sent.attempt_id, AttemptTrigger::ReplyRejected, now())
+            .unwrap();
+        assert_refusal(
+            call(&mut module, route, tool.tool_name(), arguments).await,
+            "attempt_settled",
+        );
+        assert_eq!(seats.rows(&sent), rows);
+        module.shutdown().await;
+    }
+}

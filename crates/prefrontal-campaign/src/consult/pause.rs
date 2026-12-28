@@ -73,7 +73,9 @@ impl CampaignService {
             .map_err(ManagerOpError::store)?
             .ok_or_else(|| pause_error("not_found", "No consult has this id."))?;
         let root = consult_attempt_session_bind(attempt, &consult.caller_directory);
-        match self.work.llm_runner_consumer_for_session(&attempt.session_id).await?.run_result(&root,&attempt.session_id,run).await {
+        let scope = super::repository_session::stored_selector(ports.store(), &attempt.session_id)
+            .map_err(|error| ManagerOpError::executor(error.to_string()))?;
+        match self.work.llm_runner_consumer_for_placement(&Self::consult_worker_placement(attempt)).await?.run_result_in(&root,&attempt.session_id,run,scope.as_ref()).await {
             Ok(result) => Ok(Some(result)),
             Err(prefrontal_base::llm_runner_consumer::LlmRunnerConsumerError::Module {code,..})
                 if matches!(code.as_str(),"not_found"|"unknown_run") => Ok(None),

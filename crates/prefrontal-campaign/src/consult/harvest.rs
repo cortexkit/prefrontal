@@ -365,8 +365,16 @@ impl CampaignService {
         if let Some(result) = cached {
             return Ok(Some(result));
         }
-        self.read_consult_attempt_run_result(root, consumer, scripted, &attempt.session_id, run)
-            .await
+        let scope = repository_session::stored_selector(ports.store(), &attempt.session_id)?;
+        self.read_consult_attempt_run_result(
+            root,
+            consumer,
+            scripted,
+            &attempt.session_id,
+            run,
+            scope.as_ref(),
+        )
+        .await
     }
 
     /// Broca's `run.result` for one consult attempt's run. The inner `None` means a
@@ -382,7 +390,7 @@ impl CampaignService {
         run_id: &str,
     ) -> Option<Option<LlmRunnerRunResult>> {
         match self
-            .read_consult_attempt_run_result(root, consumer, scripted, session_id, run_id)
+            .read_consult_attempt_run_result(root, consumer, scripted, session_id, run_id, None)
             .await
         {
             Ok(result) => result.map(Some),
@@ -400,6 +408,7 @@ impl CampaignService {
         scripted: bool,
         session_id: &str,
         run_id: &str,
+        scope: Option<&subc_client_rs::ScopeSelector>,
     ) -> Result<Option<LlmRunnerRunResult>, LlmRunnerConsumerError> {
         if scripted {
             #[cfg(any(test, feature = "test-support"))]
@@ -420,7 +429,7 @@ impl CampaignService {
         }
         consumer
             .expect("live harvest requires a runner consumer")
-            .run_result(root, session_id, run_id)
+            .run_result_in(root, session_id, run_id, scope)
             .await
             .map(Some)
     }
@@ -723,7 +732,12 @@ impl CampaignService {
         // A successful read proves the interrupted session still has its history.
         if snapshot.is_none() {
             let consumer = consumer.ok_or("interrupted attempt has no session snapshot")?;
-            match consumer.read_snapshot(root, &attempt.session_id).await {
+            let scope = repository_session::stored_selector(ports.store(), &attempt.session_id)
+                .map_err(|error| error.to_string())?;
+            match consumer
+                .read_snapshot_in(root, &attempt.session_id, scope.as_ref())
+                .await
+            {
                 Ok(_) => {}
                 Err(error) if run_status_error_shows_session_gone(&error) => return Ok(false),
                 Err(error) => return Err(error.to_string()),
@@ -1182,11 +1196,15 @@ impl CampaignService {
         } else if let Some(script) = script.as_ref() {
             Some(script.read.clone())
         } else {
-            match consumer
+            let scope = repository_session::stored_selector(ports.store(), &attempt.session_id);
+            let read = match scope {
+                Ok(scope) => consumer
                 .expect("live harvest requires an Broca consumer")
-                .read_snapshot(root, &attempt.session_id)
-                .await
-            {
+                    .read_snapshot_in(root, &attempt.session_id, scope.as_ref())
+                    .await,
+                Err(error) => Err(error),
+            };
+            match read {
                 Ok(snapshot) => Some(snapshot),
                 Err(error) if handle_runner_outage(&error) => return Handled,
                 Err(error) => {
