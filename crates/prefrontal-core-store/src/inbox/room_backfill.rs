@@ -25,6 +25,20 @@ const PICK_ROOM: &str =
 mod tests;
 
 impl AlfonsoCoreStore {
+    /// Include ranges whose room history is not available on this computer
+    /// yet: restoring that history can resume the backfill without changing
+    /// any pending inbox item.
+    pub fn inbox_has_unfinished_room_facts(&self, head: &str) -> Result<bool, CoreStoreError> {
+        self.with_read(|c| {
+            c.prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM room_members INDEXED BY room_members_inbox_backfill_idx
+                WHERE agent_id=?1 AND agent_id IS NOT NULL
+                  AND inbox_backfill_seq<inbox_backfill_through_seq)",
+            )?
+            .query_row([head], |row| row.get(0))
+        })
+    }
+
     /// Run backfill steps for `target` until nothing is left or `budget` is
     /// spent. Each step writes `room_members`, an inbox input, so leaving the
     /// rest to later passes made every step trigger another whole pass.

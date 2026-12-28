@@ -200,8 +200,10 @@ mod startup_indexes;
 pub use startup_indexes::sql_for_deferred_indexes;
 mod statement_cache;
 use statement_cache::size_statement_caches;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod statement_count;
+#[cfg(feature = "test-support")]
+pub use statement_count::{measure_pooled_reads_for_test, PooledReadCost};
 pub mod store_set_back;
 pub mod store_snapshot;
 #[cfg(test)]

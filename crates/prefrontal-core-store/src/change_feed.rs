@@ -38,6 +38,7 @@ pub type ChangeWaker = Arc<dyn Fn() + Send + Sync>;
 
 mod inbox;
 mod outbox_enqueues;
+pub use inbox::InboxMarks;
 
 /// The row of `module_config` that keeps when the computer slept. It is no setting, and it is
 /// written while nothing else happens, so its writes aren't reported: they would wake every
@@ -410,7 +411,7 @@ impl ChangeFeed {
                 Ok(rusqlite::types::Null)
             },
         )?;
-        self.install_inbox_item_function(conn)?;
+        self.install_inbox_target_function(conn)?;
         // Views (such as `agent` on cut stores) are skipped: their writes land
         // in base tables, which carry their own triggers when observed.
         let existing = conn
@@ -426,11 +427,8 @@ impl ChangeFeed {
             let literal = table.replace('\'', "''");
             for (suffix, event) in [("i", "INSERT"), ("u", "UPDATE"), ("d", "DELETE")] {
                 let trigger = quote_identifier(&format!("{CHANGE_FUNCTION}_{suffix}_{table}"));
-                let touch = if *table == "inbox_item" {
-                    inbox::item_touch_sql(event)
-                } else {
-                    format!("{CHANGE_FUNCTION}('{literal}')")
-                };
+                let touch = inbox::target_touch_sql(table, event)
+                    .unwrap_or_else(|| format!("{CHANGE_FUNCTION}('{literal}')"));
                 let condition = match (*table, event) {
                     ("module_config", "DELETE") => {
                         format!("WHEN COALESCE(OLD.key,'') NOT IN ('{COMPUTER_SLEEPS_KEY}','{STORE_TIME_KEY}','{RESTORED_KEY}')")

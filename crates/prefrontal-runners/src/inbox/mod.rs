@@ -17,6 +17,7 @@ pub mod follow_up;
 mod head_text;
 pub mod manifest;
 pub mod module_post;
+mod parked;
 pub mod phone;
 mod photos;
 pub mod recovery;

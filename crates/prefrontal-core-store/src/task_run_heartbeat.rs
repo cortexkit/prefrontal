@@ -1321,7 +1321,7 @@ impl AlfonsoCoreStore {
                     overlay_revision,
                 }) => {
                     if wakes_inbox {
-                        self.background_pass_changed(crate::background_pass::PassOwner::Inbox)?;
+                        self.wake_inbox_pass();
                     }
                     return Ok((true, overlay_revision));
                 }

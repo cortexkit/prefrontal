@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use crate::{
     change_feed::{ChangeFeed, ChangeSubscription, ChangeWaker},
+    inbox::InboxTarget,
     AlfonsoCoreStore, CoreStoreError,
 };
 
@@ -256,11 +257,25 @@ impl AlfonsoCoreStore {
             .unwrap_or_else(|e| e.into_inner()))
     }
 
-    /// Activity and catalog inputs share the in-memory checkpoint with table
-    /// inputs. Boot repair covers changes lost with the old process.
+    /// An external input names no particular reader, so invalidate every
+    /// parked inbox target as well as waking the pass.
     pub fn background_pass_changed(&self, owner: PassOwner) -> Result<(), CoreStoreError> {
+        if owner == PassOwner::Inbox {
+            self.change_feed().mark_inbox_changed(None);
+        }
         self.background_passes.owner(owner).changed();
         Ok(())
+    }
+
+    pub fn inbox_changed_for(&self, target: &InboxTarget) {
+        self.change_feed().mark_inbox_changed(Some(target));
+        self.background_passes.owner(PassOwner::Inbox).changed();
+    }
+
+    /// Wake selection without marking heads. Workers are never parked, and
+    /// parked heads compare their own bound session's activity in memory.
+    pub fn wake_inbox_pass(&self) {
+        self.background_passes.owner(PassOwner::Inbox).changed();
     }
 
     pub fn background_pass_set_waker(&self, owner: PassOwner, waker: ChangeWaker) {
@@ -309,12 +324,16 @@ const INBOX_INPUTS: &[&str] = &[
     "inbox_move_hold_claim",
     "inbox_fold_post",
     "inbox_item",
+    "inbox_receipt",
     "inbox_release",
     "inbox_release_member",
     "inbox_target_refusal",
     "inbox_follow_up_cutoff",
     "agent",
     "agent_identity_replica_agent",
+    "agent_move_freeze",
+    "agent_move_incoming",
+    "agent_move_tombstone",
     "agent_residence",
     "agent_runtime",
     "agent_placement",
@@ -324,6 +343,7 @@ const INBOX_INPUTS: &[&str] = &[
     "manager_task_pause",
     "manager_task",
     "runner_head_binding",
+    "runner_head_delivery_refusals",
     "runner_head_first_send",
     "session_scope",
     // `runner_head_observation` is deliberately absent: its intake cursor
@@ -348,6 +368,7 @@ const INBOX_INPUTS: &[&str] = &[
     "tool_permission_notice",
     "peer_messages",
     "room_events",
+    "room_hub_store",
     "room_members",
     "room_residence_alias",
     "rooms",
@@ -608,6 +629,7 @@ mod tests {
             matches!(notice, CoreNoticeOutcome::Inserted { .. }),
             "{notice:?}"
         );
+        store.change_feed().take_inbox_marks();
         let revision = || store.background_pass_checkpoint(Inbox).unwrap().revision;
         let before = revision();
         for frame in 0..200 {
@@ -634,6 +656,8 @@ mod tests {
             )
             .unwrap();
         assert_eq!(revision(), before + 2);
+        let marks = store.change_feed().take_inbox_marks();
+        assert!(!marks.everybody && marks.targets.is_empty());
     }
 
     #[test]
@@ -779,6 +803,7 @@ mod tests {
             "inbox_item" => {
                 ",target_kind TEXT DEFAULT 'head',target_id TEXT DEFAULT 'a',state TEXT DEFAULT 'pending'"
             }
+            "room_members" => ",agent_id TEXT,inbox_backfill_seq INTEGER,inbox_backfill_through_seq INTEGER",
             "module_config" => ",key TEXT",
             _ => "",
         };

@@ -42,6 +42,16 @@ pub struct PauseAwareReadiness {
     store: std::sync::Arc<prefrontal_core_store::AlfonsoCoreStore>,
 }
 
+const HEAD_ASK_PAUSE_FAMILIES: &[&str] = &["ask_wake", "parent_question_reminder"];
+const HEAD_STALL_HOLD_FAMILIES: &[&str] = &["worker_stall_notice", "owned_execution_stall"];
+
+/// A pending head item in one of these families depends on worker state that
+/// can change independently of that head. In particular, the stall reminder's
+/// result grace period has no deadline in the readiness result.
+pub(super) fn head_needs_fresh_worker_state(family: &str) -> bool {
+    HEAD_ASK_PAUSE_FAMILIES.contains(&family) || HEAD_STALL_HOLD_FAMILIES.contains(&family)
+}
+
 impl PauseAwareReadiness {
     pub fn new(store: std::sync::Arc<prefrontal_core_store::AlfonsoCoreStore>) -> Self {
         Self { store }
@@ -51,11 +61,7 @@ impl PauseAwareReadiness {
         use prefrontal_core::ask::store::AskStore;
         let task = match &item.target {
             prefrontal_core_store::inbox::InboxTarget::Worker(task) => Some(task.clone()),
-            _ if matches!(
-                item.family.as_str(),
-                "ask_wake" | "parent_question_reminder"
-            ) =>
-            {
+            _ if HEAD_ASK_PAUSE_FAMILIES.contains(&item.family.as_str()) => {
                 item.source["key"].as_str().and_then(|ask| {
                     AskStore::get(self.store.as_ref(), ask)
                         .ok()
@@ -88,6 +94,9 @@ impl super::scheduler::FamilyReadiness for PauseAwareReadiness {
             }
             _ => None,
         };
+        debug_assert!(
+            stall_task.is_none() || HEAD_STALL_HOLD_FAMILIES.contains(&item.family.as_str())
+        );
         if self.held_by_owner_pause(item)
             || stall_task.is_some_and(|task| {
                 crate::awaited_work_state::holds_stall_reminders(&self.store, task, now)

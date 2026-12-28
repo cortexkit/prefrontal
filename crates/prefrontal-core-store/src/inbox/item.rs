@@ -27,7 +27,7 @@ pub enum InboxTarget {
 }
 
 impl InboxTarget {
-    fn parts(&self) -> (&str, &str) {
+    pub(crate) fn parts(&self) -> (&str, &str) {
         match self {
             Self::Head(id) => ("head", id),
             Self::Worker(id) => ("worker", id),

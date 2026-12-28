@@ -7,7 +7,6 @@ use std::{
 };
 
 use prefrontal_core_store::{
-    background_pass::PassOwner,
     inbox::{
         account_gate::{AccountCheckSnapshot, AccountWaitSnapshot, CheckedAttempt},
         ClaimReply, InboxRelease, InboxTarget, REFUSAL_RETRY_MS,
@@ -144,7 +143,10 @@ impl Drop for Flight {
             state.flights.remove(head);
         }
         drop(state);
-        let _ = self.store.background_pass_changed(PassOwner::Inbox);
+        for head in &self.heads {
+            self.store
+                .inbox_changed_for(&InboxTarget::Head(head.clone()));
+        }
     }
 }
 

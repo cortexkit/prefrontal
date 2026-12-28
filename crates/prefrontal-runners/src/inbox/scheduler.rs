@@ -33,6 +33,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::manifest::runner_delivery::{carries_person_words, claimed_group, Group};
+pub use super::parked::{InboxParkingMetrics, SharedSchedulerPass};
+use super::parked::{Parked, Parking, PassState, Reconsider, Visit};
 use super::render::{self, RenderMode, TemplateCatalog};
 use super::runner_head::TOOL_RESULT_PROMPT_MAX_BYTES;
 
@@ -396,7 +398,9 @@ struct PassTiming {
 /// hold lines already logged and the account check.
 #[derive(Default)]
 pub struct SchedulerState {
-    pub(super) scheduler_pass: Arc<tokio::sync::Mutex<Option<CompletedPass>>>,
+    pub(super) scheduler_pass: Arc<tokio::sync::Mutex<PassState>>,
+    pub(super) parking_invalidated: std::sync::atomic::AtomicBool,
+    pub(super) parking_metrics: std::sync::Mutex<InboxParkingMetrics>,
     pub(super) hold_logs: HoldLogs,
     pub(super) account_gate: std::sync::OnceLock<Arc<super::account_gate::AccountGate>>,
 }
@@ -420,10 +424,6 @@ pub struct SplitSelection<'a> {
     pub includes: &'a (dyn Fn(&InboxTarget) -> bool + Sync),
     pub pending: &'a std::sync::Mutex<std::collections::HashSet<String>>,
     pub final_side: bool,
-    /// When the first side began, for the final side. A delivery time that
-    /// passed in between belongs to a target that the final side may not
-    /// select, so it is still reported and causes another pass at once.
-    pub clocks_since: Option<i64>,
 }
 
 /// Kept across scheduler passes, but not across core boots.
@@ -631,36 +631,63 @@ impl InboxScheduler {
     /// Include each pending item's delivery, expiration, and readiness deadlines.
     /// Event-only holds intentionally contribute no deadline.
     pub fn next_action_at(&self, now_ms: i64) -> Result<Option<i64>, InboxError> {
-        self.next_action_at_with_readiness(now_ms, &mut HashMap::new())
+        self.next_action_at_with_readiness(now_ms, &mut HashMap::new(), None, None)
     }
 
     fn next_action_at_with_readiness(
         &self,
         now_ms: i64,
         readiness: &mut HashMap<String, Readiness>,
+        mut parking: Option<&mut Parking>,
+        split: Option<SplitSelection<'_>>,
     ) -> Result<Option<i64>, InboxError> {
         let mut next = None;
-        for target in self.store.inbox_scheduler_targets()? {
-            let items = self.store.inbox_pending_items_shared(&target)?;
-            let wait = self.store.inbox_account_wait(&target)?;
-            let evidence = self.account_continuations(&target, &items, None)?;
-            let current = evidence
-                .as_ref()
-                .and_then(|current| current.pending_claimable());
-            for item in items.iter().filter(|item| Self::schedulable(item, current)) {
-                let times =
-                    std::iter::once(prefrontal_core_store::inbox::account_gate::delivery_due_at(
-                        item,
-                        wait.as_ref(),
-                    ))
-                    .chain(item.notice.expires_at_ms)
-                    .map(|at| i64::try_from(at).unwrap_or(i64::MAX))
-                    .chain(self.known_readiness(item, now_ms, readiness)?.next_due_ms());
-                next = next
-                    .into_iter()
-                    .chain(times.filter(|at| *at > now_ms))
-                    .min();
+        let targets = self.store.inbox_scheduler_targets()?;
+        for target in &targets {
+            if split.is_some_and(|split| !split.final_side && !(split.includes)(target)) {
+                continue;
             }
+            let at = if let Some(at) = parking.as_deref().and_then(|p| p.deadline(target, now_ms)) {
+                at
+            } else {
+                let at = self.target_deadline(target, now_ms, readiness)?;
+                if let Some(parking) = parking.as_deref_mut() {
+                    parking.remember_deadline(target, at);
+                }
+                at
+            };
+            next = next.into_iter().chain(at).min();
+        }
+        if let Some(parking) = parking {
+            parking.retain(&targets);
+        }
+        Ok(next)
+    }
+
+    fn target_deadline(
+        &self,
+        target: &InboxTarget,
+        now_ms: i64,
+        readiness: &mut HashMap<String, Readiness>,
+    ) -> Result<Option<i64>, InboxError> {
+        let items = self.store.inbox_pending_items_shared(target)?;
+        let wait = self.store.inbox_account_wait(target)?;
+        let evidence = self.account_continuations(target, &items, None)?;
+        let current = evidence
+            .as_ref()
+            .and_then(|current| current.pending_claimable());
+        let mut next = None;
+        for item in items.iter().filter(|item| Self::schedulable(item, current)) {
+            let times = std::iter::once(
+                prefrontal_core_store::inbox::account_gate::delivery_due_at(item, wait.as_ref()),
+            )
+            .chain(item.notice.expires_at_ms)
+            .map(|at| i64::try_from(at).unwrap_or(i64::MAX))
+            .chain(self.known_readiness(item, now_ms, readiness)?.next_due_ms());
+            next = next
+                .into_iter()
+                .chain(times.filter(|at| *at > now_ms))
+                .min();
         }
         Ok(next)
     }
@@ -713,6 +740,7 @@ impl InboxScheduler {
             &mut Vec::new(),
             &mut HashMap::new(),
             None,
+            None,
         )
     }
 
@@ -729,6 +757,7 @@ impl InboxScheduler {
             &mut Vec::new(),
             &mut HashMap::new(),
             Some(checked),
+            None,
         )
     }
 
@@ -740,13 +769,23 @@ impl InboxScheduler {
         holds: &mut Vec<PendingHold>,
         readiness: &mut HashMap<String, Readiness>,
         checked: Option<&prefrontal_core_store::inbox::account_gate::AccountCheckSnapshot>,
+        mut visit: Option<&mut Visit<'_>>,
     ) -> Result<Result<PendingDelivery, NoClaim>, InboxError> {
-        let request = match self
-            .plan_target_with_holds(target, user_input, now_ms, holds, true, readiness)?
-        {
+        let request = match self.plan_target_with_holds(
+            target,
+            user_input,
+            now_ms,
+            holds,
+            true,
+            readiness,
+            visit.as_deref_mut(),
+        )? {
             Ok(request) => request,
             Err(reason) => return Ok(Err(reason)),
         };
+        if let Some(visit) = visit {
+            visit.ready(target, holds.iter().map(|hold| hold.item().family.as_str()));
+        }
         let ride_only = request.ride_only_ids.clone();
         let reply = if self.head_catalog.is_some() {
             self.store
@@ -781,6 +820,7 @@ impl InboxScheduler {
             &mut Vec::new(),
             false,
             &mut HashMap::new(),
+            None,
         )
     }
 
@@ -820,6 +860,7 @@ impl InboxScheduler {
         holds: &mut Vec<PendingHold>,
         record_holds: bool,
         readiness: &mut HashMap<String, Readiness>,
+        mut visit: Option<&mut Visit<'_>>,
     ) -> Result<Result<InboxClaim, NoClaim>, InboxError> {
         if record_holds {
             self.store.inbox_backfill_room_facts_for_pass(
@@ -891,19 +932,34 @@ impl InboxScheduler {
         // Ride-only work stays in core even during a known running turn.
         let runner_head = kind == TargetKind::Head
             && residence.harness == super::runner_head::RUNNER_HEAD_ADAPTER;
+        let mut parked = None;
         let activity = if runner_head {
             match target {
-                InboxTarget::Head(head) => self
-                    .store
-                    .runner_head_observation(head)
-                    .ok()
-                    .filter(|reading| reading.busy == Some(true))
-                    .map(|reading| TargetActivity {
-                        idle: false,
-                        boot_id: module_boot_id().to_owned(),
-                        sequence: reading.observed_at_ms.unwrap_or(0),
-                        capabilities: Value::Object(Default::default()),
-                    }),
+                InboxTarget::Head(head) => {
+                    let reading = self.store.runner_head_observation(head).ok();
+                    if let Some(visit) = visit.as_deref() {
+                        if let Some(session) = residence.address["session"].as_str().filter(|_| {
+                            evidence.is_none()
+                                && wait.is_none()
+                                && reading
+                                    .as_ref()
+                                    .is_some_and(|r| r.account_wait_continuation.is_none())
+                                && items.iter().all(|item| {
+                                    !super::family_b::head_needs_fresh_worker_state(&item.family)
+                                })
+                        }) {
+                            parked = Some(Parked::new(session, visit.tracker, now_ms));
+                        }
+                    }
+                    reading
+                        .filter(|reading| reading.busy == Some(true))
+                        .map(|reading| TargetActivity {
+                            idle: false,
+                            boot_id: module_boot_id().to_owned(),
+                            sequence: reading.observed_at_ms.unwrap_or(0),
+                            capabilities: Value::Object(Default::default()),
+                        })
+                }
                 InboxTarget::Worker(_) => None,
             }
         } else {
@@ -930,6 +986,11 @@ impl InboxScheduler {
             hold.clock_sensitive =
                 readiness != Readiness::Ready || item.source.get("wake_policy").is_some();
             if readiness.is_not_ready() {
+                // A plain peer hold means its agent could not be read, not
+                // that a known quiet-time clock is still running.
+                if item.family == "peer_message" && readiness == Readiness::NotReady {
+                    parked = None;
+                }
                 hold.reason = Some(self.families.not_ready_reason(item, now_ms));
                 continue;
             }
@@ -953,6 +1014,19 @@ impl InboxScheduler {
             candidates.push(item);
         }
         if runner_head && !wake_ready {
+            if let (InboxTarget::Head(head), Some(visit), Some(mut parked)) =
+                (target, visit.take(), parked)
+            {
+                if !items.is_empty() && !self.store.inbox_has_unfinished_room_facts(head)? {
+                    // The release side can clear a timed layer after this pass
+                    // has taken its marks. Revisit at expiry even before the
+                    // layer's removal is published to the next pass.
+                    if dnd.is_active() {
+                        parked.dnd_expiry = self.store.inbox_dnd_next_expiry()?;
+                    }
+                    visit.parked = Some(parked);
+                }
+            }
             return Ok(Err(NoClaim::NothingReady));
         }
         let mut activity = activity;
@@ -1411,56 +1485,57 @@ impl InboxScheduler {
         })
     }
 
-    /// One pass over every target with pending items: abandon attempts left
-    /// claimed or ready for 60 seconds, then claim and deliver what is ready.
+    /// Sweep expired work, and visit targets whose pending work might be ready.
     pub async fn run_shared_pass(
         &self,
         state: &SchedulerState,
         tracker: &crate::session_activity::SessionActivityTracker,
         now_ms: i64,
     ) -> Result<PassReport, InboxError> {
-        prefrontal_core_store::inbox::read_cache::with_inbox_pass_reads_async(
-            &self.store,
-            self.run_shared_pass_with_reads(state, tracker, now_ms, None),
-        )
-        .await
+        let mut pass = state.begin_pass(&self.store).await;
+        let result = self
+            .run_shared_pass_in(&mut pass, tracker, now_ms, None)
+            .await;
+        if result.as_ref().is_ok_and(|report| {
+            report.failures == 0 && report.next_due.as_ref().is_none_or(Result::is_ok)
+        }) {
+            pass.finish();
+        }
+        result
     }
 
     /// Run one side of selection around runner receipt follow-up. Neither side
-    /// can reuse or publish a coalesced whole pass. Only the final side needs
-    /// the policy deadline walk, after receipt writes are visible.
-    pub async fn run_shared_pass_where(
+    /// can reuse or publish a coalesced whole pass. Each side must finish the
+    /// deadlines of any heads it parks before another pass can use them.
+    pub async fn run_shared_pass_in(
         &self,
-        state: &SchedulerState,
+        pass: &mut SharedSchedulerPass<'_>,
         tracker: &crate::session_activity::SessionActivityTracker,
         now_ms: i64,
-        split: SplitSelection<'_>,
+        split: Option<SplitSelection<'_>>,
     ) -> Result<PassReport, InboxError> {
         prefrontal_core_store::inbox::read_cache::with_inbox_pass_reads_async(
             &self.store,
-            self.run_shared_pass_with_reads(state, tracker, now_ms, Some(split)),
+            self.run_shared_pass_with_reads(pass, tracker, now_ms, split),
         )
         .await
     }
 
     async fn run_shared_pass_with_reads(
         &self,
-        state: &SchedulerState,
+        pass: &mut SharedSchedulerPass<'_>,
         tracker: &crate::session_activity::SessionActivityTracker,
         now_ms: i64,
         split: Option<SplitSelection<'_>>,
     ) -> Result<PassReport, InboxError> {
-        // Runtime builds a fresh scheduler for each invocation, so the gate
-        // belongs to its shared state. Waiters recheck all inputs: an arrival
-        // or receipt during the preceding pass must not be swallowed.
-        let mut completed = state.scheduler_pass.lock().await;
         let completed_revision = self.store.inbox_scheduler_revision()?;
         prefrontal_core_store::inbox::read_cache::refresh_inbox_readiness_inputs(&self.store)?;
         let revision = self.store.inbox_pass_read_revision();
         let activity = *tracker.subscribe_changes().borrow();
         let incarnation = self.store.change_feed().incarnation();
         if split.is_none()
-            && completed.as_ref().is_some_and(|last| {
+            && !pass.has_marks
+            && pass.state.completed.as_ref().is_some_and(|last| {
                 last.incarnation == incarnation
                     && last.revision == completed_revision
                     && last.activity == activity
@@ -1474,10 +1549,15 @@ impl InboxScheduler {
         }
         // Clear first so a failure cannot cache a pass that never reached
         // selection and the durable sweeps.
-        *completed = None;
+        pass.state.completed = None;
         let mut readiness = HashMap::new();
-        let (mut report, timing) =
-            self.run_pass_with_logs(now_ms, &state.hold_logs, &mut readiness, split)?;
+        let (mut report, timing) = self.run_pass_with_reads(
+            now_ms,
+            pass.hold_logs,
+            &mut readiness,
+            split,
+            Some((&mut pass.state.parking, tracker)),
+        )?;
         // The deadline walk can reuse a target's pending rows until a commit
         // changes those rows, even if selection claimed work for another target.
         // Admission decisions also depend on inputs besides the pending rows.
@@ -1488,15 +1568,12 @@ impl InboxScheduler {
             readiness.clear();
             prefrontal_core_store::inbox::read_cache::invalidate_inbox_pass_context();
         }
-        let policy_due = if split.is_none_or(|split| split.final_side) {
-            let since = split.and_then(|split| split.clocks_since);
-            self.next_action_at_with_readiness(
-                since.map_or(now_ms, |since| since.min(now_ms)),
-                &mut readiness,
-            )
-        } else {
-            Ok(None)
-        };
+        let policy_due = self.next_action_at_with_readiness(
+            now_ms,
+            &mut readiness,
+            Some(&mut pass.state.parking),
+            split,
+        );
         report.next_due = Some(
             policy_due
                 .map(|at| timing.runner_deadline.into_iter().chain(at).min())
@@ -1515,7 +1592,7 @@ impl InboxScheduler {
             // Retain the revision from BEFORE the pass. Self-writes can cause
             // an extra pass, but an external write during selection cannot be
             // mistaken for work that this pass already considered.
-            *completed = Some(CompletedPass {
+            pass.state.completed = Some(CompletedPass {
                 incarnation: incarnation.to_owned(),
                 revision: completed_revision,
                 activity,
@@ -1528,19 +1605,9 @@ impl InboxScheduler {
 
     /// Claim and deliver using the activity already observed by core.
     pub fn run_pass(&self, now_ms: i64) -> Result<PassReport, InboxError> {
-        self.run_pass_with_logs(now_ms, &self.hold_logs, &mut HashMap::new(), None)
-            .map(|(report, _)| report)
-    }
-
-    fn run_pass_with_logs(
-        &self,
-        now_ms: i64,
-        hold_logs: &HoldLogs,
-        readiness: &mut HashMap<String, Readiness>,
-        split: Option<SplitSelection<'_>>,
-    ) -> Result<(PassReport, PassTiming), InboxError> {
         prefrontal_core_store::inbox::read_cache::with_inbox_pass_reads(&self.store, || {
-            self.run_pass_with_reads(now_ms, hold_logs, readiness, split)
+            self.run_pass_with_reads(now_ms, &self.hold_logs, &mut HashMap::new(), None, None)
+                .map(|(report, _)| report)
         })
     }
 
@@ -1550,6 +1617,10 @@ impl InboxScheduler {
         hold_logs: &HoldLogs,
         readiness: &mut HashMap<String, Readiness>,
         split: Option<SplitSelection<'_>>,
+        mut parking: Option<(
+            &mut Parking,
+            &crate::session_activity::SessionActivityTracker,
+        )>,
     ) -> Result<(PassReport, PassTiming), InboxError> {
         // Items no claim will reach (for a finished worker, already expired,
         // or room folds already acknowledged by a room read)
@@ -1562,6 +1633,13 @@ impl InboxScheduler {
                 + self.store.inbox_reconcile_unconfirmed(now_ms)?.total(),
             ..PassReport::default()
         };
+        if report.swept > 0 {
+            // A sweep can retire a parked row after this pass has collected
+            // the affected targets. The sweeps report counts, not identities.
+            if let Some((parking, _)) = &mut parking {
+                parking.invalidate_all();
+            }
+        }
         let targets = self.store.inbox_scheduler_targets()?;
         let mut pending_ids = std::collections::HashSet::new();
         let mut timing = PassTiming::default();
@@ -1569,11 +1647,38 @@ impl InboxScheduler {
             if split.is_some_and(|split| !(split.includes)(target)) {
                 continue;
             }
+            let mut visit = if let Some((parking, tracker)) = &mut parking {
+                let enabled = parking.enabled();
+                match parking.reconsider(target, tracker, now_ms) {
+                    Reconsider::Parked(parked) => {
+                        timing.clock_sensitive |=
+                            parked.clock_sensitive(now_ms.saturating_add(COALESCE_MS));
+                        pending_ids.extend(parked.items.iter().cloned());
+                        continue;
+                    }
+                    Reconsider::Visit(reason) => enabled.then_some(Visit {
+                        tracker,
+                        parked: None,
+                        reason,
+                        missed_wakes: &mut parking.counts.missed_wakes,
+                    }),
+                }
+            } else {
+                None
+            };
             // One target's failure (an unreadable agent row, a store error)
             // must not stop delivery to the others.
             let mut holds = Vec::new();
             let outcome = self
-                .claim_target_with_holds(target, false, now_ms, &mut holds, readiness, None)
+                .claim_target_with_holds(
+                    target,
+                    false,
+                    now_ms,
+                    &mut holds,
+                    readiness,
+                    None,
+                    visit.as_mut(),
+                )
                 .and_then(|claim| match claim {
                     Ok(pending) => self.deliver_with_holds(pending, now_ms, &mut holds).map(Ok),
                     Err(reason) => Ok(Err(reason)),
@@ -1632,21 +1737,30 @@ impl InboxScheduler {
                     .and_then(|current| current.pending_claimable());
                 holds.retain(|hold| Self::schedulable(hold.item(), current));
             }
+            let mut park = visit.and_then(|visit| visit.parked);
             for hold in holds {
                 let through = i128::from(now_ms.saturating_add(COALESCE_MS));
                 let due = i128::from(hold.due_at_ms);
-                timing.clock_sensitive |= hold.clock_sensitive
+                let clock_sensitive = hold.clock_sensitive
                     || (due > i128::from(now_ms) && due <= through)
                     || hold
                         .item()
                         .notice
                         .expires_at_ms
                         .is_some_and(|at| i128::from(at) <= through);
+                timing.clock_sensitive |= clock_sensitive;
+                if let Some(parked) = &mut park {
+                    parked.items.insert(hold.item().item_id.clone());
+                    parked.clock_sensitive |= clock_sensitive;
+                }
                 pending_ids.insert(hold.item().item_id.clone());
                 hold_logs.log_item(
                     hold.item(),
                     hold.reason.as_deref().unwrap_or(&pending_reason),
                 );
+            }
+            if let (Some((parking, _)), Some(parked)) = (parking.as_mut(), park) {
+                parking.park(target, parked);
             }
         }
         if let Some(split) = split {
@@ -1678,6 +1792,10 @@ impl InboxScheduler {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "parked_tests.rs"]
+mod parked_tests;
 
 #[cfg(test)]
 mod busy_note_tests {

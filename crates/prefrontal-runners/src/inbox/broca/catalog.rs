@@ -6,7 +6,6 @@
 //! `not_delivered` status. Everything here is off until a trust reader is
 //! supplied. A hold recorded earlier then stays held and sends nothing.
 
-use prefrontal_core_store::background_pass::PassOwner;
 use prefrontal_core_store::inbox::worker_catalog::{
     WorkerCatalogChange, WorkerCatalogDisposition, WorkerCatalogHold, WorkerCatalogProof,
     WorkerCatalogRefusal, WorkerCatalogState,
@@ -534,7 +533,7 @@ impl BrocaWorkerAdapter {
             }
         }
         if released {
-            self.store.background_pass_changed(PassOwner::Inbox)?;
+            self.store.wake_inbox_pass();
         }
         Ok(())
     }

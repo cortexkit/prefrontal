@@ -239,6 +239,51 @@ async fn a_notice_that_comes_due_during_a_slow_receipt_goes_out_in_the_next_pass
 }
 
 #[test]
+fn inbox_scheduler_parallel_pass_visits_parked_head_while_receipt_waits() {
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    executor.block_on(async {
+        let mut f = Fixture::new(1, false).await;
+        f.register("parallel");
+        let target = InboxTarget::Head("head-parallel".into());
+        f.rt.store.inbox_insert(
+            &InboxContext::core("fixture_notice", Attention::Ride),
+            &target,
+            &Notice::new("ride", Content::text("wait for a wake"), Attention::Ride),
+            &[], now_ms(),
+        ).unwrap().unwrap();
+
+        let rt = f.rt.clone();
+        rt.inbox.scheduler_state().take_parking_metrics();
+        let script = f.script.clone();
+        let first = HEAD_SENDER.scope(script.clone(), rt.run_inbox_scheduler_pass_checked());
+        tokio::pin!(first);
+        tokio::time::timeout(HANG_GUARD, async {
+            tokio::select! {
+                result = &mut first => panic!("first pass completed before its receipt: {result:?}"),
+                sent = async { script.entered.notified().await; f.next_send().await } => assert_eq!(sent.head, ORDINARY),
+            }
+        }).await.unwrap();
+        assert_eq!(rt.inbox.scheduler_state().take_parking_metrics().pending, 2);
+
+        f.enqueue("parallel", "arrived during receipt");
+        tokio::time::timeout(HANG_GUARD, async {
+            tokio::select! {
+                result = &mut first => panic!("first pass completed before its receipt: {result:?}"),
+                second = f.pass() => assert!(!second.2),
+            }
+        }).await.expect("second pass must not wait for the first pass's runner receipt");
+        assert_eq!(f.next_send().await.head, "head-parallel");
+
+        script.release.close();
+        let (_, _, failed) = tokio::time::timeout(HANG_GUARD, first).await.unwrap();
+        assert!(!failed);
+    });
+}
+
+#[test]
 fn slow_runner_receipt_does_not_block_an_unrelated_head() {
     let executor = tokio::runtime::Builder::new_current_thread()
         .enable_all()

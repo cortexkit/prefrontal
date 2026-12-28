@@ -91,6 +91,8 @@ impl ReadLedger {
             counter,
             page_size,
             misses: unsafe { cache_misses(conn.handle()) },
+            #[cfg(feature = "test-support")]
+            _measurement: crate::statement_count::ReaderSample::start(conn),
         }
     }
 }
@@ -100,6 +102,8 @@ pub(crate) struct ReadSample<'a> {
     counter: Counter,
     page_size: u64,
     misses: i32,
+    #[cfg(feature = "test-support")]
+    _measurement: Option<crate::statement_count::ReaderSample<'a>>,
 }
 
 impl Drop for ReadSample<'_> {

@@ -500,7 +500,33 @@ where
 pub async fn serve_with_clock<F, Fut, Clock>(
     store: Arc<AlfonsoCoreStore>,
     owner: PassOwner,
+    pass: F,
+    clock: Clock,
+) where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<Option<i64>, String>>,
+    Clock: Fn() -> i64,
+{
+    serve_with_summary_and_clock(store, owner, pass, String::new, clock).await;
+}
+
+pub async fn serve_with_summary<F, Fut>(
+    store: Arc<AlfonsoCoreStore>,
+    owner: PassOwner,
+    pass: F,
+    summary: impl FnMut() -> String,
+) where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<Option<i64>, String>>,
+{
+    serve_with_summary_and_clock(store, owner, pass, summary, crate::relay_custody::now_ms).await;
+}
+
+async fn serve_with_summary_and_clock<F, Fut, Clock>(
+    store: Arc<AlfonsoCoreStore>,
+    owner: PassOwner,
     mut pass: F,
+    mut summary: impl FnMut() -> String,
     clock: Clock,
 ) where
     F: FnMut() -> Fut,
@@ -529,11 +555,12 @@ pub async fn serve_with_clock<F, Fut, Clock>(
         let now = clock();
         if now >= summary_at {
             eprintln!(
-                "[{PREFRONTAL_MODULE_ID}] recovery-loop summary owner={} passes={} elapsed_ms={} window_ms={}",
+                "[{PREFRONTAL_MODULE_ID}] recovery-loop summary owner={} passes={} elapsed_ms={} window_ms={}{}",
                 owner.name(),
                 state.passes,
                 state.elapsed_ms,
-                now.saturating_sub(window_at)
+                now.saturating_sub(window_at),
+                summary(),
             );
             state.passes = 0;
             state.elapsed_ms = 0;

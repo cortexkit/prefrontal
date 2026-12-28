@@ -204,13 +204,11 @@ impl InboxService {
 
     pub fn runner_head_inbox_boundary(&self, agent_id: &str) {
         if self.runner_queue_state.mark_due(agent_id) {
-            if let Err(error) = self
-                .ctx
+            self.ctx
                 .store
-                .background_pass_changed(prefrontal_core_store::background_pass::PassOwner::Inbox)
-            {
-                tracing::warn!(%error, "could not wake inbox owner for a runner receipt");
-            }
+                .inbox_changed_for(&prefrontal_core_store::inbox::InboxTarget::Head(
+                    agent_id.to_owned(),
+                ));
         }
         self.kick_runner_head_inbox(agent_id);
     }

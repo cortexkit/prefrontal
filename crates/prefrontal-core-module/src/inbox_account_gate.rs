@@ -108,9 +108,10 @@ async fn run_pass_at(
             clocks_since: None,
         };
         let (receipts, early) = tokio::join!(biased; receipts, select_deliveries(
-            state, tracker, scheduler, &releases, subphase, &clock, Some(early_scope),
+            store, state, tracker, scheduler, &releases, subphase, &clock, Some(early_scope),
         ));
         let mut late = select_deliveries(
+            store,
             state,
             tracker,
             scheduler,
@@ -127,6 +128,8 @@ async fn run_pass_at(
         .await;
         late.rows += early.rows;
         late.failed |= early.failed;
+        // The late side does not select early targets. If one became due
+        // while the receipt was pending, its early clock must start another pass.
         late.due = late
             .due
             .into_iter()
@@ -137,7 +140,10 @@ async fn run_pass_at(
         (late, receipts)
     } else {
         (
-            select_deliveries(state, tracker, scheduler, &releases, subphase, &clock, None).await,
+            select_deliveries(
+                store, state, tracker, scheduler, &releases, subphase, &clock, None,
+            )
+            .await,
             Ok(()),
         )
     };
@@ -153,6 +159,9 @@ async fn run_pass_at(
             selection.failed = true;
             eprintln!("[inbox] account-check scheduling failed: {error}");
         }
+    }
+    if selection.failed || receipts.is_err() {
+        state.invalidate_parking();
     }
     (
         selection.rows,
@@ -172,6 +181,7 @@ struct Selection {
 }
 
 async fn select_deliveries(
+    store: &AlfonsoCoreStore,
     state: &SchedulerState,
     tracker: &SessionActivityTracker,
     scheduler: &InboxScheduler,
@@ -180,6 +190,7 @@ async fn select_deliveries(
     clock: &(impl Fn() -> i64 + Sync),
     scope: Option<SplitSelection<'_>>,
 ) -> Selection {
+    let mut pass = state.begin_pass(store).await;
     let mut failed = false;
     let mut next_due = None;
     // Process items held together during Sleep before selecting ordinary deliveries.
@@ -204,19 +215,14 @@ async fn select_deliveries(
         }
     };
     let mut pass_deadline = None;
-    let scheduled = match store_labelled(subphase("schedule"), async {
-        if let Some(scope) = scope {
-            scheduler
-                .run_shared_pass_where(state, tracker, clock(), scope)
-                .await
-        } else {
-            scheduler.run_shared_pass(state, tracker, clock()).await
-        }
-    })
+    let scheduled = match store_labelled(
+        subphase("schedule"),
+        scheduler.run_shared_pass_in(&mut pass, tracker, clock(), scope),
+    )
     .await
     {
         Ok(report) => {
-            failed |= report.failures > 0;
+            failed |= report.failures > 0 || report.next_due.as_ref().is_some_and(Result::is_err);
             pass_deadline = report.next_due;
             report.swept + report.claimed
         }
@@ -226,6 +232,9 @@ async fn select_deliveries(
             0
         }
     };
+    if !failed {
+        pass.finish();
+    }
     Selection {
         rows: released + scheduled,
         policy_due: pass_deadline,
@@ -596,6 +605,88 @@ mod tests {
                 )
                 .unwrap();
         }
+    }
+
+    #[tokio::test]
+    async fn inbox_scheduler_clock_elapsed_during_receipt_arms_one_more_pass() {
+        let mut f = Fixture::new(false);
+        let head = f.bind("early-clock", "opencode2");
+        assert!(f
+            .store
+            .record_runner_head_observation(
+                &head,
+                &RunnerHeadObservation {
+                    busy: Some(true),
+                    observed_at_ms: Some(START),
+                    ..Default::default()
+                }
+            )
+            .unwrap());
+        let due = START + 10_000;
+        f.post(&head.agent_id, "after receipt wait", "fixture_notice", due);
+        let deferred = HashSet::from(["other-head".into()]);
+        let (unblock, blocked) = tokio::sync::oneshot::channel();
+        let receipt = async {
+            blocked.await.unwrap();
+            Ok(())
+        };
+        tokio::pin!(receipt);
+        let (first, ()) = tokio::join!(biased;
+            run_pass_at(&f.store, f.inbox.scheduler_state(), &f.tracker, &f.scheduler,
+                Arc::clone(&f.releases), &str::to_owned, || f.clock.load(Ordering::SeqCst),
+                Some((&deferred, receipt.as_mut()))),
+            async {
+                let early = f.inbox.scheduler_state().take_parking_metrics();
+                assert_eq!((early.passes, early.visited()), (1, 1));
+                f.advance(due + 1);
+                unblock.send(()).unwrap();
+            },
+        );
+        assert!(!first.3);
+        assert!(first.4.is_ok());
+        assert_eq!(first.0, 0);
+        assert_eq!(
+            first
+                .2
+                .into_iter()
+                .chain(first.1.and_then(Result::unwrap))
+                .min(),
+            Some(due)
+        );
+
+        let next = f.pass().await;
+        assert!(next.is_none_or(|at| at > due + 1));
+        assert_eq!(f.send().await.target, InboxTarget::Head(head.agent_id));
+        let next = f.pass().await;
+        assert!(next.is_none_or(|at| at > due + 1));
+        assert!(f.sends.try_recv().is_err());
+    }
+
+    #[tokio::test]
+    async fn inbox_account_discovery_cost_for_33_heads() {
+        let f = Fixture::new(true);
+        let heads = (0..33)
+            .map(|i| f.bind(&format!("account-head-{i:02}"), "opencode2"))
+            .collect::<Vec<_>>();
+        for head in &heads {
+            f.post(&head.agent_id, "pending", "fixture_notice", FUTURE);
+        }
+        let measure = || {
+            prefrontal_core_store::measure_pooled_reads_for_test(|| {
+                f.inbox
+                    .scheduler_state()
+                    .schedule_account_checks(&f.store, &f.scheduler, &f.releases, &[], START)
+                    .unwrap()
+            })
+        };
+        let (none, no_wait) = measure();
+        f.reserve(&heads[0], FUTURE, "selected");
+        f.continuation(&heads[0], FUTURE);
+        let (one, one_wait) = measure();
+        eprintln!("inbox AccountGate::collect, 33 pending heads: no wait {no_wait:?}; one future wait {one_wait:?}");
+        assert_eq!((none, one), (None, Some(FUTURE)));
+        assert_eq!(no_wait.statements, 1 + 2 * 33);
+        assert!(one_wait.statements > no_wait.statements);
     }
 
     #[tokio::test]

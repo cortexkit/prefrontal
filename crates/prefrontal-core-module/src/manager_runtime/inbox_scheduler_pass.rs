@@ -12,6 +12,21 @@ impl ManagerRuntime {
         use prefrontal_core::write_ledger::{
             current_store_label, store_labelled, with_store_label,
         };
+        struct ClearOnFailure<'a> {
+            state: &'a crate::inbox::scheduler::SchedulerState,
+            succeeded: bool,
+        }
+        impl Drop for ClearOnFailure<'_> {
+            fn drop(&mut self) {
+                if !self.succeeded {
+                    self.state.invalidate_parking();
+                }
+            }
+        }
+        let mut parking = ClearOnFailure {
+            state: self.inbox.scheduler_state(),
+            succeeded: false,
+        };
         let parent_label = current_store_label().unwrap_or_else(|| "inbox_scheduler".into());
         let subphase = |step: &str| format!("{parent_label}:{step}");
         if let Some(deadline) = self.store.automatic_work_wait_until(now_ms()) {
@@ -201,6 +216,7 @@ impl ManagerRuntime {
         let (next_due, clock_failed) =
             self.inbox_pass_clocks(&scheduler, &broca, pass_deadline, next_due, subphase);
         failed |= clock_failed;
+        parking.succeeded = !failed;
         (rows, next_due, failed)
     }
 }

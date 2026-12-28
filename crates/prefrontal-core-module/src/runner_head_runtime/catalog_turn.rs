@@ -9,7 +9,6 @@ use crate::llm_runner_consumer::{
     LlmRunnerDeliveredAs, LlmRunnerLineageRunState as RunState, LlmRunnerSendReply,
     LlmRunnerSendResponse, RunStatusEnvelope, CALL_TIMEOUT,
 };
-use prefrontal_core_store::background_pass::PassOwner;
 use prefrontal_core_store::inbox::head_catalog::{
     HeadCatalogChange, HeadCatalogHold, HeadCatalogKind, HeadCatalogPolicyRecord, HeadCatalogScope,
     HeadCatalogState, HEAD_CATALOG_SNAPSHOT_VERSION,
@@ -122,12 +121,12 @@ impl<'a> HeadCatalog<'a> {
             .map_err(|error| error.to_string())
     }
 
-    fn wake(&self) -> Result<(), String> {
+    fn wake(&self) {
         self.runtime
             .store
-            .background_pass_changed(PassOwner::Inbox)
-            .map_err(|error| error.to_string())?;
-        Ok(())
+            .inbox_changed_for(&prefrontal_core_store::inbox::InboxTarget::Head(
+                self.scope.agent_id.clone(),
+            ));
     }
 
     fn retire(&self, row: &HeadCatalogHold, now: i64) -> Result<(), String> {
@@ -138,7 +137,7 @@ impl<'a> HeadCatalog<'a> {
             .map_err(|error| error.to_string())?
             == HeadCatalogChange::Applied
         {
-            self.wake()?;
+            self.wake();
         }
         Ok(())
     }
@@ -184,7 +183,7 @@ impl<'a> HeadCatalog<'a> {
             .map_err(|error| error.to_string())?
             == HeadCatalogChange::Applied
         {
-            self.wake()?;
+            self.wake();
         }
         Ok(())
     }

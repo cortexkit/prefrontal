@@ -215,9 +215,7 @@ impl RunnerHeadAdapter {
             now,
         )?;
         if result == HeadCatalogChange::Applied {
-            self.store.background_pass_changed(
-                prefrontal_core_store::background_pass::PassOwner::Inbox,
-            )?;
+            self.store.inbox_changed_for(&attempt.target);
         }
         Ok(())
     }
@@ -443,9 +441,7 @@ impl RunnerHeadAdapter {
                 .inbox_head_catalog_dispose(&row, queried_send, &disposition, now)?
                 == HeadCatalogChange::Applied
             {
-                self.store.background_pass_changed(
-                    prefrontal_core_store::background_pass::PassOwner::Inbox,
-                )?;
+                self.store.inbox_changed_for(&attempt.target);
                 if unknown && final_probe {
                     self.catalog_ambiguous(id, now, true)?;
                 }
@@ -502,9 +498,7 @@ impl RunnerHeadAdapter {
             {
                 return Ok(true);
             }
-            self.store.background_pass_changed(
-                prefrontal_core_store::background_pass::PassOwner::Inbox,
-            )?;
+            self.store.inbox_changed_for(&attempt.target);
         }
         self.catalog_ambiguous(id, now, true)?;
         Ok(true)

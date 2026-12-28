@@ -1080,7 +1080,7 @@ impl AlfonsoCoreStore {
             bindings.insert(binding.agent_id.clone(), binding_key);
         }
         if wakes_inbox {
-            self.background_pass_changed(crate::background_pass::PassOwner::Inbox)?;
+            self.inbox_changed_for(&crate::inbox::InboxTarget::Head(binding.agent_id.clone()));
         }
         Ok(true)
     }
@@ -1331,7 +1331,7 @@ impl AlfonsoCoreStore {
         })?;
         let inbox_changed = inbox_changed.ok_or(RunnerHeadAdmissionError::ConfigurationChanged)?;
         if inbox_changed {
-            self.background_pass_changed(crate::background_pass::PassOwner::Inbox)?;
+            self.inbox_changed_for(&crate::inbox::InboxTarget::Head(binding.agent_id.clone()));
         }
         self.runner_head_binding(&binding.agent_id)?
             .ok_or_else(|| store_error("runner head binding vanished after its write").into())

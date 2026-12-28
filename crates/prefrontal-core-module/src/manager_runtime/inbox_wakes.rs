@@ -105,8 +105,8 @@ impl ManagerRuntime {
     }
 
     /// Own inbox recovery independently of the residual recovery cadence.
-    /// Activity changes are not tables, so translate the watch into the same
-    /// durable revision used by source-table triggers.
+    /// Translate activity changes into an owner wake without invalidating
+    /// parked targets whose own activity has not changed.
     pub fn spawn_inbox_owner(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
         let rt = Arc::clone(self);
         tokio::spawn(async move {
@@ -114,31 +114,50 @@ impl ManagerRuntime {
             let activity_store = Arc::clone(&rt.store);
             let activity_wakes = async move {
                 while activity.changed().await.is_ok() {
-                    if let Err(error) = activity_store.background_pass_changed(PassOwner::Inbox) {
-                        eprintln!("[inbox] activity change checkpoint failed: {error}");
-                    }
+                    activity_store.wake_inbox_pass();
                 }
             };
             let trust_wakes = Arc::clone(&rt).wake_inbox_on_catalog_changes();
             let held_sidekicks = Arc::clone(&rt).serve_held_sidekick_lanes();
             let store = Arc::clone(&rt.store);
-            let owner = crate::background_owner::serve(store, PassOwner::Inbox, move || {
-                let rt = Arc::clone(&rt);
-                async move {
-                    match rt
-                        .run_cadence_pass("inbox_scheduler", rt.run_inbox_scheduler_pass_checked())
-                        .await
-                    {
-                        Some((_, next, false)) => Ok(next),
-                        Some((_, _, true)) => {
-                            Err("inbox pass failed; input revision remains unacknowledged".into())
-                        }
-                        None => {
-                            Err("inbox pass panicked; input revision remains unacknowledged".into())
+            let summary_runtime = Arc::clone(&rt);
+            let owner = crate::background_owner::serve_with_summary(
+                store,
+                PassOwner::Inbox,
+                move || {
+                    let rt = Arc::clone(&rt);
+                    async move {
+                        match rt
+                            .run_cadence_pass(
+                                "inbox_scheduler",
+                                rt.run_inbox_scheduler_pass_checked(),
+                            )
+                            .await
+                        {
+                            Some((_, next, false)) => Ok(next),
+                            Some((_, _, true)) => {
+                                Err("inbox pass failed; input revision remains unacknowledged"
+                                    .into())
+                            }
+                            None => {
+                                Err("inbox pass panicked; input revision remains unacknowledged"
+                                    .into())
+                            }
                         }
                     }
-                }
-            });
+                },
+                move || {
+                    let metrics = summary_runtime
+                        .inbox
+                        .scheduler_state()
+                        .take_parking_metrics();
+                    format!(
+                    " scheduler_passes={} targets_pending={} targets_visited={} named={} everybody={} deadline={} safety_net={} never_parked={} missed_wakes={}",
+                    metrics.passes, metrics.pending, metrics.visited(), metrics.named, metrics.everybody,
+                    metrics.deadline, metrics.safety_net, metrics.never_parked, metrics.missed_wakes,
+                )
+                },
+            );
             tokio::select! { _ = activity_wakes => {}, _ = trust_wakes => {}, _ = held_sidekicks => {}, _ = owner => {} }
         })
     }

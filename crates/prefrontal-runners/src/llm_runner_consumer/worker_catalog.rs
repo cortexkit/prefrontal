@@ -469,9 +469,7 @@ pub fn edit_records<T>(
         }
         if unblocked {
             // Messages for this worker waited for its continuation.
-            store
-                .background_pass_changed(prefrontal_core_store::background_pass::PassOwner::Inbox)
-                .map_err(|e| e.to_string())?;
+            store.wake_inbox_pass();
         }
         return Ok(Some(value));
     }
