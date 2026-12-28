@@ -4,6 +4,7 @@
 //! record.
 
 pub(crate) mod default_branch;
+mod foreign_evidence_checkout;
 mod integration;
 #[cfg(test)]
 mod ops_campaign_pin_tests;

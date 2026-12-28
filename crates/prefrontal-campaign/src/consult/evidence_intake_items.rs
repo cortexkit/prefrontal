@@ -3,6 +3,7 @@ use super::runtime::foreign_evidence_git;
 use super::runtime::size_refusal_listing;
 use super::runtime::{
     freeze_repository_evidence_from_source, freeze_repository_evidence_with_images,
+    EvidenceCheckout,
 };
 use crate::consult::service_items::EvidenceIncludeRecord;
 use crate::consult::service_items::ForeignEvidenceSource;
@@ -551,7 +552,7 @@ pub(crate) fn freeze_evidence_includes_with_images(
             head.trim(),
             &ranges,
             directory,
-            false,
+            EvidenceCheckout::Local,
             images.as_deref_mut(),
         );
         let includes = match includes.and_then(|includes| {

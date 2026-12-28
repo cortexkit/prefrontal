@@ -2778,9 +2778,21 @@ pub fn freeze_repository_evidence_from_source(
     directory: bool,
     live: bool,
 ) -> Result<Vec<FrozenEvidenceInclude>, ManagerOpError> {
+    let checkout = if live {
+        EvidenceCheckout::Live
+    } else {
+        EvidenceCheckout::Foreign
+    };
     freeze_repository_evidence_with_images(
-        repository, requested, head_sha, ranges, directory, live, None,
+        repository, requested, head_sha, ranges, directory, checkout, None,
     )
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum EvidenceCheckout {
+    Local,
+    Foreign,
+    Live,
 }
 
 pub(crate) fn freeze_repository_evidence_with_images(
@@ -2789,9 +2801,11 @@ pub(crate) fn freeze_repository_evidence_with_images(
     head_sha: &str,
     ranges: &[(u32, u32)],
     directory: bool,
-    live: bool,
+    checkout: EvidenceCheckout,
     mut images: Option<&mut ImageBudget>,
 ) -> Result<Vec<FrozenEvidenceInclude>, ManagerOpError> {
+    let live = matches!(checkout, EvidenceCheckout::Live);
+    let foreign = matches!(checkout, EvidenceCheckout::Foreign);
     let relative = requested.strip_prefix(repository).map_err(|_| {
         evidence_intake_error(
             "evidence_path_refused",
@@ -2885,7 +2899,7 @@ pub(crate) fn freeze_repository_evidence_with_images(
         // read from disk, so its files are read from disk too. A directory the
         // commit does track still expands through the tree only, so ignored
         // build output inside a tracked directory never rides along.
-        for (path, symlink) in untracked_directory_files(repository, requested)? {
+        for (path, symlink) in untracked_directory_files(repository, requested, foreign)? {
             if symlink {
                 frozen.push(skipped_evidence_include(
                     format!("{namespace}/{path}"),
@@ -2963,6 +2977,11 @@ pub(crate) fn freeze_repository_evidence_with_images(
                         original.display()
                     ),
                 ));
+            }
+            if let Some(parent) = canonical.parent().filter(|_| foreign) {
+                for directory in parent.ancestors().take_while(|path| *path != repository) {
+                    refuse_nested_evidence_checkout(directory)?;
+                }
             }
             if let Some(reason) =
                 crate::spec::slice_evidence::refused_secret(&canonical.to_string_lossy())
@@ -3120,18 +3139,32 @@ pub(crate) fn freeze_repository_evidence_with_images(
     Ok(frozen)
 }
 
+fn refuse_nested_evidence_checkout(directory: &Path) -> Result<(), ManagerOpError> {
+    match directory.join(".git").symlink_metadata() {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        _ => Err(evidence_intake_error(
+            "evidence_path_refused",
+            format!("{}: TODO_HEAD_TEXT_1", directory.display()),
+        )),
+    }
+}
+
 /// The files under `directory`, which the pinned commit does not track, as
 /// repository-relative paths in sorted order, each paired with whether it is a
 /// symlink. Symlinks are listed, never followed, matching how directory
 /// includes treat tracked symlinks; nested `.git` directories are git's own
 /// bookkeeping, not evidence, and are left out.
-pub fn untracked_directory_files(
+fn untracked_directory_files(
     repository: &Path,
     directory: &Path,
+    foreign: bool,
 ) -> Result<Vec<(String, bool)>, ManagerOpError> {
     let mut found = Vec::new();
     let mut pending = vec![prefrontal_core::stored_path::resolve_stored_path(directory)];
     while let Some(current) = pending.pop() {
+        if foreign && current != repository {
+            refuse_nested_evidence_checkout(&current)?;
+        }
         let entries = std::fs::read_dir(&current).map_err(|error| {
             evidence_intake_error(
                 "evidence_path_refused",

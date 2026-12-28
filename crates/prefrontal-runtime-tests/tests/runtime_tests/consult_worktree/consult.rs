@@ -17976,6 +17976,258 @@ async fn evidence_registered_sibling_prompt_and_absolute_include_are_frozen_and_
 }
 
 #[tokio::test]
+async fn evidence_foreign_worktrees_freeze_their_own_contents_and_provenance() {
+    let runtime = runtime();
+    let caller = prepare_evidence_test_repo(&runtime, "caller")
+        .canonicalize()
+        .unwrap();
+    let primary = sibling_evidence_repo(&runtime, "sibling");
+    register_foreign_evidence_roots(&runtime, &caller, Some(&primary));
+    let first = linked_evidence_checkout(&primary, "first");
+    let second = linked_evidence_checkout(&primary, "second");
+    std::fs::create_dir(first.join("branch-docs")).unwrap();
+    std::fs::write(first.join("branch-docs/only.md"), "only on the branch\n").unwrap();
+    for (checkout, text) in [
+        (&first, "first committed\n"),
+        (&second, "second committed\n"),
+    ] {
+        std::fs::write(checkout.join("contract.md"), text).unwrap();
+        evidence_git(checkout, &["add", "."]);
+        evidence_git(checkout, &["commit", "-qm", "worktree evidence"]);
+    }
+    std::fs::write(first.join("contract.md"), "first edited\n").unwrap();
+    let caller_pin = evidence_git(&caller, &["rev-parse", "HEAD"]);
+    std::fs::write(caller.join("README.md"), "new caller head\n").unwrap();
+    evidence_git(&caller, &["add", "README.md"]);
+    evidence_git(
+        &caller,
+        &[
+            "-c",
+            "user.name=Evidence Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "-qm",
+            "move caller head",
+        ],
+    );
+
+    let mut params = evidence_test_params(&runtime, &caller, "Review the attachments");
+    params["evidence"] = json!({"ref": caller_pin, "include": [
+        primary.join("contract.md"), first.join("contract.md"), second.join("contract.md"),
+        first.join("branch-docs"),
+    ]});
+    let params = serde_json::from_value(params).unwrap();
+    let snapshot = runtime
+        .campaign
+        .prepare_athena_evidence(runtime.campaign_ports(), &params, None)
+        .await
+        .unwrap();
+    assert_eq!(snapshot.head_sha, caller_pin);
+    assert_eq!(snapshot.includes.len(), 4);
+    assert_eq!(
+        snapshot
+            .includes
+            .iter()
+            .map(|file| &file.record.path)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        4
+    );
+    for (checkout, name, text, freeze) in [
+        (
+            &primary,
+            "contract.md",
+            "sibling contract before fire\n",
+            "commit",
+        ),
+        (&first, "contract.md", "first edited\n", "bytes"),
+        (&second, "contract.md", "second committed\n", "commit"),
+        (
+            &first,
+            "branch-docs/only.md",
+            "only on the branch\n",
+            "commit",
+        ),
+    ] {
+        let path = checkout.join(name);
+        let (file, source) = snapshot
+            .includes
+            .iter()
+            .find_map(|file| {
+                let source = file.record.foreign.as_ref()?;
+                (Path::new(&source.original_path) == path).then_some((file, source))
+            })
+            .unwrap();
+        assert_eq!(file.bytes, text.as_bytes());
+        assert_eq!(source.repository, checkout.to_str().unwrap());
+        assert_eq!(
+            source.head_sha,
+            evidence_git(checkout, &["rev-parse", "HEAD"])
+        );
+        assert_eq!(source.freeze, freeze);
+    }
+}
+
+fn linked_evidence_checkout(primary: &Path, name: &str) -> PathBuf {
+    let checkout = primary.parent().unwrap().join(name);
+    evidence_git(
+        primary,
+        &["worktree", "add", "-qb", name, checkout.to_str().unwrap()],
+    );
+    checkout.canonicalize().unwrap()
+}
+
+fn register_foreign_evidence_roots(
+    runtime: &ManagerRuntime,
+    caller: &Path,
+    foreign: Option<&Path>,
+) {
+    let roots = std::iter::once(caller)
+        .chain(foreign)
+        .map(|path| (path.to_path_buf(), "workspace".into()))
+        .collect();
+    runtime
+        .core_ctx
+        .projects_consumer
+        .store(Arc::new(EvidenceProjects { roots }));
+}
+
+async fn assert_foreign_evidence_refused(
+    runtime: &ManagerRuntime,
+    caller: &Path,
+    path: &Path,
+) -> String {
+    let mut params = evidence_test_params(runtime, caller, "Review the attachment");
+    params["evidence"] = json!({"include": [path]});
+    let params = serde_json::from_value(params).unwrap();
+    let error = runtime
+        .campaign
+        .prepare_athena_evidence(runtime.campaign_ports(), &params, None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "evidence_path_refused");
+    assert!(error.message.contains(path.to_str().unwrap()), "{error:?}");
+    error.message
+}
+
+#[tokio::test]
+async fn evidence_foreign_worktree_rejects_a_copied_git_pointer() {
+    let runtime = runtime();
+    let caller = prepare_evidence_test_repo(&runtime, "caller")
+        .canonicalize()
+        .unwrap();
+    let primary = sibling_evidence_repo(&runtime, "sibling");
+    register_foreign_evidence_roots(&runtime, &caller, Some(&primary));
+    let legitimate = linked_evidence_checkout(&primary, "legitimate");
+    let impostor = primary.parent().unwrap().join("impostor");
+    std::fs::create_dir(&impostor).unwrap();
+    std::fs::copy(legitimate.join(".git"), impostor.join(".git")).unwrap();
+    std::fs::write(impostor.join("contract.md"), "not an approved checkout\n").unwrap();
+    assert_eq!(
+        evidence_git(&impostor, &["rev-parse", "--git-common-dir"]),
+        evidence_git(&legitimate, &["rev-parse", "--git-common-dir"])
+    );
+
+    assert_foreign_evidence_refused(&runtime, &caller, &impostor.join("contract.md")).await;
+}
+
+#[tokio::test]
+async fn evidence_foreign_worktree_requires_its_primary_registration_and_identity() {
+    let runtime = runtime();
+    let caller = prepare_evidence_test_repo(&runtime, "caller")
+        .canonicalize()
+        .unwrap();
+    let primary = sibling_evidence_repo(&runtime, "sibling");
+    let checkout = linked_evidence_checkout(&primary, "linked");
+    let source = checkout.join("contract.md");
+    register_foreign_evidence_roots(&runtime, &caller, None);
+    let reason = assert_foreign_evidence_refused(&runtime, &caller, &source).await;
+    assert!(
+        reason.contains("not in an Entorhinal-registered project"),
+        "{reason}"
+    );
+
+    register_foreign_evidence_roots(&runtime, &caller, Some(&primary));
+    std::fs::write(
+        primary.join(".git/cortexkit-root-incarnation"),
+        "b".repeat(64),
+    )
+    .unwrap();
+    let reason = assert_foreign_evidence_refused(&runtime, &caller, &source).await;
+    assert!(reason.contains("root_replaced"), "{reason}");
+}
+
+#[tokio::test]
+async fn evidence_foreign_worktree_accepts_a_live_lock_but_refuses_a_missing_checkout() {
+    let runtime = runtime();
+    let caller = prepare_evidence_test_repo(&runtime, "caller")
+        .canonicalize()
+        .unwrap();
+    let primary = sibling_evidence_repo(&runtime, "sibling");
+    register_foreign_evidence_roots(&runtime, &caller, Some(&primary));
+    let checkout = linked_evidence_checkout(&primary, "locked");
+    evidence_git(&primary, &["worktree", "lock", checkout.to_str().unwrap()]);
+    let source = checkout.join("contract.md");
+    let mut params = evidence_test_params(&runtime, &caller, "Review the attachment");
+    params["evidence"] = json!({"include": [source]});
+    let ack = runtime
+        .campaign
+        .athena_consult_op(runtime.owned_campaign_ports(), params.clone())
+        .await
+        .unwrap();
+    let mut refire: AthenaConsultParams = serde_json::from_value(params).unwrap();
+    refire.evidence_reused_from = Some(ack["consultId"].as_str().unwrap().to_string());
+    refire.evidence_include_inherited = vec![source.to_string_lossy().into_owned()];
+
+    std::fs::remove_file(&source).unwrap();
+    let kept = runtime
+        .campaign
+        .prepare_athena_evidence(runtime.campaign_ports(), &refire, None)
+        .await
+        .unwrap();
+    assert_eq!(kept.includes[0].bytes, b"sibling contract before fire\n");
+
+    std::fs::remove_dir_all(&checkout).unwrap();
+    let error = runtime
+        .campaign
+        .prepare_athena_evidence(runtime.campaign_ports(), &refire, None)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "evidence_path_refused");
+    assert!(
+        error.message.contains(checkout.to_str().unwrap()),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn evidence_foreign_submodule_cannot_use_its_superproject_approval() {
+    let runtime = runtime();
+    let caller = prepare_evidence_test_repo(&runtime, "caller")
+        .canonicalize()
+        .unwrap();
+    let primary = sibling_evidence_repo(&runtime, "sibling");
+    let origin = sibling_evidence_repo(&runtime, "module-origin");
+    register_foreign_evidence_roots(&runtime, &caller, Some(&primary));
+    evidence_git(
+        &primary,
+        &[
+            "-c",
+            "protocol.file.allow=always",
+            "submodule",
+            "add",
+            "--",
+            origin.to_str().unwrap(),
+            "module",
+        ],
+    );
+    evidence_git(&primary, &["commit", "-qm", "tracked submodule"]);
+
+    assert_foreign_evidence_refused(&runtime, &caller, &primary.join("module/contract.md")).await;
+}
+
+#[tokio::test]
 async fn evidence_foreign_dirty_repo_freezes_only_named_clean_files_from_head() {
     let runtime = runtime();
     let a = prepare_evidence_test_repo(&runtime, "caller")
@@ -18097,6 +18349,39 @@ fn evidence_foreign_directory_expands_only_head_tracked_files() {
         .find(|include| include.record.path.ends_with("/.gitignore"))
         .unwrap();
     assert_eq!(ignore.record.foreign.as_ref().unwrap().freeze, "commit");
+}
+
+#[tokio::test]
+async fn evidence_foreign_untracked_directory_refuses_nested_repository() {
+    let runtime = runtime();
+    let caller = prepare_evidence_test_repo(&runtime, "caller")
+        .canonicalize()
+        .unwrap();
+    let sibling = sibling_evidence_repo(&runtime, "sibling");
+    let directory = sibling.join("drafts");
+    let nested = sibling_evidence_repo(&runtime, "sibling/drafts/nested");
+    runtime
+        .core_ctx
+        .projects_consumer
+        .store(Arc::new(EvidenceProjects {
+            roots: vec![
+                (caller.clone(), "workspace".into()),
+                (sibling, "workspace".into()),
+            ],
+        }));
+    let mut params = evidence_test_params(&runtime, &caller, "Review the attachment");
+    params["evidence"] = json!({"include": [directory]});
+
+    let error = runtime
+        .campaign
+        .athena_consult_op(runtime.owned_campaign_ports(), params)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "evidence_path_refused");
+    assert!(
+        error.message.contains(nested.to_str().unwrap()),
+        "{error:?}"
+    );
 }
 
 #[tokio::test]

@@ -1155,10 +1155,12 @@ impl CampaignService {
         foreign_root: &Path,
     ) -> Result<(), String> {
         use prefrontal_base::projects_consumer::{ProjectAdmission, ProjectResolveVia};
+        let approval_root = super::foreign_evidence_checkout::approval_root(foreign_root)?;
+        let approval_root = approval_root.to_string_lossy();
         let consumer = ports.projects_consumer();
         let foreign = tokio::time::timeout(
             prefrontal_base::projects_consumer::PROJECTS_CONSUMER_TIMEOUT,
-            consumer.resolve_admission(&foreign_root.to_string_lossy(), None),
+            consumer.resolve_admission(&approval_root, None),
         )
         .await
         .map_err(|_| "project registry unavailable".to_string())?;
@@ -1184,8 +1186,8 @@ impl CampaignService {
         // against its on-disk token, using the secondary-root launch checks.
         prefrontal_base::task_lifecycle::launch_admission::admit(
             &self.ctx.projects_consumer,
-            &foreign_root.to_string_lossy(),
-            Some(&foreign_root.to_string_lossy()),
+            &approval_root,
+            Some(&approval_root),
             true,
             false,
             None,
@@ -1280,27 +1282,15 @@ impl CampaignService {
                         .map_err(|error| format!("path cannot be resolved: {error}"))?
                 };
                 let foreign_root = if let Some(source) = saved {
-                    source.repository.clone()
+                    PathBuf::from(&source.repository)
                 } else {
                     let directory = if canonical.is_dir() {
-                        canonical.clone()
+                        canonical.as_path()
                     } else {
-                        canonical
-                            .parent()
-                            .ok_or("path has no parent")?
-                            .to_path_buf()
+                        canonical.parent().ok_or("path has no parent")?
                     };
-                    String::from_utf8(
-                        foreign_evidence_git(&directory, &["rev-parse", "--show-toplevel"])
-                            .map_err(|_| "path is outside any registered repository".to_string())?,
-                    )
-                    .map_err(|_| "repository root is not UTF-8".to_string())?
-                    .trim()
-                    .to_string()
+                    super::foreign_evidence_checkout::checkout_root(directory)?
                 };
-                let foreign_root = PathBuf::from(foreign_root)
-                    .canonicalize()
-                    .map_err(|e| e.to_string())?;
                 let registry_started = std::time::Instant::now();
                 self.admit_foreign_evidence_root(ports, workspace.as_deref(), &foreign_root)
                     .await?;
@@ -1332,7 +1322,7 @@ impl CampaignService {
                     &head,
                     &ranges,
                     canonical.is_dir(),
-                    false,
+                    EvidenceCheckout::Foreign,
                     images.as_deref_mut(),
                 )
                 .and_then(|files| {
@@ -3237,7 +3227,7 @@ use crate::consult::runtime::AthenaConsultParams;
 use crate::consult::runtime::AthenaEvidenceParams;
 use crate::consult::runtime::SelectedSuccessorRoute;
 use crate::consult::runtime::{
-    freeze_evidence_includes_with_images, freeze_repository_evidence_with_images,
+    freeze_evidence_includes_with_images, freeze_repository_evidence_with_images, EvidenceCheckout,
 };
 use crate::spec::runtime::draft_reference_from_prompt;
 use crate::spec::runtime::frozen_attempt_route_key;
