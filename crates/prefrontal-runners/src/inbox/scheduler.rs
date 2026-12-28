@@ -420,6 +420,10 @@ pub struct SplitSelection<'a> {
     pub includes: &'a (dyn Fn(&InboxTarget) -> bool + Sync),
     pub pending: &'a std::sync::Mutex<std::collections::HashSet<String>>,
     pub final_side: bool,
+    /// When the first side began, for the final side. A delivery time that
+    /// passed in between belongs to a target that the final side may not
+    /// select, so it is still reported and causes another pass at once.
+    pub clocks_since: Option<i64>,
 }
 
 /// Kept across scheduler passes, but not across core boots.
@@ -1485,7 +1489,11 @@ impl InboxScheduler {
             prefrontal_core_store::inbox::read_cache::invalidate_inbox_pass_context();
         }
         let policy_due = if split.is_none_or(|split| split.final_side) {
-            self.next_action_at_with_readiness(now_ms, &mut readiness)
+            let since = split.and_then(|split| split.clocks_since);
+            self.next_action_at_with_readiness(
+                since.map_or(now_ms, |since| since.min(now_ms)),
+                &mut readiness,
+            )
         } else {
             Ok(None)
         };

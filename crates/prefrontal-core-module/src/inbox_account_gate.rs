@@ -100,10 +100,12 @@ async fn run_pass_at(
         };
         let early = |target: &InboxTarget| !deferred(target);
         let pending = std::sync::Mutex::default();
+        let began = clock();
         let early_scope = SplitSelection {
             includes: &early,
             pending: &pending,
             final_side: false,
+            clocks_since: None,
         };
         let (receipts, early) = tokio::join!(biased; receipts, select_deliveries(
             state, tracker, scheduler, &releases, subphase, &clock, Some(early_scope),
@@ -119,6 +121,7 @@ async fn run_pass_at(
                 includes: &deferred,
                 pending: &pending,
                 final_side: true,
+                clocks_since: Some(began),
             }),
         )
         .await;

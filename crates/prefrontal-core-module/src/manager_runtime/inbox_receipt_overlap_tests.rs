@@ -147,6 +147,12 @@ impl Fixture {
     }
 
     fn enqueue(&self, session: &str, key: &str) -> String {
+        self.enqueue_at(session, key, None)
+    }
+
+    fn enqueue_at(&self, session: &str, key: &str, deliver_after_ms: Option<i64>) -> String {
+        let mut notice = Notice::new(key, Content::text("Fixture notice"), Attention::Wake);
+        notice.deliver_after_ms = deliver_after_ms.map(|at| at.try_into().unwrap());
         let target = InboxTarget::Head(format!("head-{session}"));
         let id = self
             .rt
@@ -154,7 +160,7 @@ impl Fixture {
             .inbox_insert(
                 &InboxContext::core("fixture_notice", Attention::Wake),
                 &target,
-                &Notice::new(key, Content::text("Fixture notice"), Attention::Wake),
+                &notice,
                 &[],
                 now_ms(),
             )
@@ -181,6 +187,55 @@ impl Fixture {
             .expect("scheduler must reach the scripted sender")
             .unwrap()
     }
+}
+
+/// The first selection saw this notice before its time, and the second one
+/// covers only the heads whose receipts were awaited.
+#[tokio::test]
+async fn a_notice_that_comes_due_during_a_slow_receipt_goes_out_in_the_next_pass() {
+    let mut f = Fixture::new(1, true).await;
+    f.register("later");
+    let due = now_ms() + 400;
+    f.enqueue_at("later", "later", Some(due));
+    let script = f.script.clone();
+    let pass = {
+        let rt = f.rt.clone();
+        let script = script.clone();
+        tokio::spawn(HEAD_SENDER.scope(script, async move {
+            rt.run_inbox_scheduler_pass_checked().await
+        }))
+    };
+    tokio::time::timeout(HANG_GUARD, script.entered.notified())
+        .await
+        .unwrap();
+    assert_eq!(f.next_send().await.head, ORDINARY);
+    assert!(
+        now_ms() < due,
+        "the first selection must run before the due time"
+    );
+    while now_ms() <= due {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    script.release.close();
+    let (_, next, failed) = tokio::time::timeout(HANG_GUARD, pass)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!failed);
+    assert!(
+        next.is_some_and(|at| at <= due),
+        "the passed time must still ask for a pass: {next:?}, due {due}"
+    );
+
+    let started = now_ms();
+    let (_, next, failed) = f.pass().await;
+    assert!(!failed);
+    assert!(
+        next.is_none_or(|at| at > started),
+        "a passed time asks only once: {next:?}, due {due}"
+    );
+    // The first pass also sends for the head whose receipt was retracted.
+    while f.next_send().await.head != "head-later" {}
 }
 
 #[test]
