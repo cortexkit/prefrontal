@@ -821,6 +821,11 @@ async fn list_asks(
     };
     let mut page = dispatch::list_head_asks(&state.store, scope, list_state, after.as_ref())
         .map_err(|error| ErrorBody::new(error.code, error.message))?;
+    for ask in page.rows.iter_mut().map(|row| &mut row.summary) {
+        // The other actions take a question's id as `id`. A program passes on what it
+        // reads here, so the list names it the same way.
+        ask["id"] = ask["requestID"].clone();
+    }
     if let Some(owner) = owner.as_deref() {
         for ask in page.rows.iter_mut().map(|row| &mut row.summary) {
             if ask["recipientAgentID"] == owner {
@@ -942,6 +947,7 @@ fn ask_list_fits(text: &str, structured: Option<&Value>, program: bool) -> bool 
 fn compact_ask_summary(ask: &Value) -> Value {
     Value::Object(
         [
+            "id",
             "requestID",
             "askedAt",
             "question",

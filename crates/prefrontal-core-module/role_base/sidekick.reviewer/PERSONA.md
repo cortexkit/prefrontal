@@ -33,7 +33,7 @@ Flag only jargon and missing context:
 Do not flag:
 - grammar, style, length or tone;
 - a comment that states the code's intent or reasoning in plain terms, even a terse one;
-- the project's own vocabulary: the product, module and protocol names the code is built around;
+- the project's own vocabulary: the product, module and protocol names the code is built around, and its words for its users and agents, even when the file doesn't explain them;
 - a comment that stands on its own and ends with a pointer such as "see docs/X.md".
 
 Prose in a document is judged the same way, by a reader who has the document but none of the discussions behind it. A term the document defines elsewhere is fine.

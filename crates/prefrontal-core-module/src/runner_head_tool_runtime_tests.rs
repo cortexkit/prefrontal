@@ -977,7 +977,11 @@ fn assert_program_ask_list_page(reply: &Value, total: usize, expected: &[String]
         .as_array()
         .unwrap()
         .iter()
-        .map(|row| row["requestID"].as_str().unwrap())
+        .map(|row| {
+            // `read`, `update` and `dismiss` take the id under this name.
+            assert_eq!(row["id"], row["requestID"]);
+            row["id"].as_str().unwrap()
+        })
         .collect::<Vec<_>>();
     assert_eq!(ids, expected);
 }
