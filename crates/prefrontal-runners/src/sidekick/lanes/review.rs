@@ -127,7 +127,9 @@ fn schema() -> Value {
                 "required": ["path", "line", "quote", "reason"],
                 "properties": {
                     "path": {"type": "string"},
-                    "line": {"type": "integer", "minimum": 0},
+                    // No `minimum`: Anthropic refuses a whole request whose answer
+                    // schema bounds a number. The reader below refuses a negative line.
+                    "line": {"type": "integer"},
                     "quote": {"type": "string"},
                     "reason": {"type": "string"},
                     "suggestion": {"type": "string"}
@@ -188,5 +190,8 @@ mod tests {
         let flag = &schema["properties"]["flags"]["items"];
         assert_eq!(flag["additionalProperties"], false);
         assert_eq!(flag["required"], json!(["path", "line", "quote", "reason"]));
+        assert_eq!(flag["properties"]["line"], json!({"type": "integer"}));
+        assert!(!CONTRACT
+            .reply_parses(r#"{"flags":[{"path":"a","line":-1,"quote":"q","reason":"r"}]}"#));
     }
 }
