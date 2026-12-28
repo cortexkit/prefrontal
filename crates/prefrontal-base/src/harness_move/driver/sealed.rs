@@ -905,10 +905,14 @@ impl Driver<'_> {
             return Ok(());
         };
         let app = progress(row);
+        // A refused import staged nothing, so there is nothing to undo. Don't ask:
+        // a runner may refuse an abort for a session that it never had, and the
+        // Fonso would stay paused although its old chat is untouched.
+        let refused = app.call_replies.get(&SwitchCall::Import) == Some(&json!(false));
         if app.attempted_calls.contains(&SwitchCall::Import)
+            && !refused
             && !app.call_replies.contains_key(&SwitchCall::AbortDestination)
         {
-            // A refused import staged nothing. The abort is then a no-op.
             let call = SwitchCall::AbortDestination;
             let request = self.move_call(call);
             if !self

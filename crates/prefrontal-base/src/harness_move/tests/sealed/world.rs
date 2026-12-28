@@ -467,23 +467,30 @@ impl SealedRunner for World {
         chat: &Chat,
         request: &SealedMoveCall,
     ) -> CallResult<Answer<(), Refused>> {
-        Ok(self
-            .call("abort", |state| {
-                state.once(&request.request_key, &(chat, request), |state| {
-                    if state
-                        .chats
-                        .get(&chat.session)
-                        .is_some_and(|chat| chat.staged)
-                    {
-                        state.chats.remove(&chat.session);
-                    } else if let Some(chat) = state.chats.get_mut(&chat.session) {
-                        assert!(!chat.left);
-                        chat.frozen_by.take_if(|by| *by == request.move_id);
-                    }
+        self.call("abort", |state| {
+            // Model Runner 0.4.296 refuses the abort of a chat it never had.
+            let repeated = state.answers.contains_key(&request.request_key);
+            if !repeated && !state.chats.contains_key(&chat.session) {
+                return Err(CallFailure::OwnerRefused {
+                    code: "harness_move_not_permitted".into(),
+                    message: "only the session's owner may do this".into(),
                 });
-                Answer::Accepted(())
-            })
-            .await)
+            }
+            state.once(&request.request_key, &(chat, request), |state| {
+                if state
+                    .chats
+                    .get(&chat.session)
+                    .is_some_and(|chat| chat.staged)
+                {
+                    state.chats.remove(&chat.session);
+                } else if let Some(chat) = state.chats.get_mut(&chat.session) {
+                    assert!(!chat.left);
+                    chat.frozen_by.take_if(|by| *by == request.move_id);
+                }
+            });
+            Ok(Answer::Accepted(()))
+        })
+        .await
     }
 
     async fn install_sealed_view(

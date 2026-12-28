@@ -523,6 +523,9 @@ async fn a_refused_import_stops_before_the_commit_and_the_chat_works_on() {
         // The abort of the old chat drops the package with the freeze.
         assert!(rig.made("export") && !rig.made("release_package"));
         assert_eq!(rig.world.state().chats.len(), 1);
+        // Only the old chat is let go. Nothing was staged at the destination.
+        let calls = rig.world.state().calls.clone();
+        assert_eq!(calls.iter().filter(|call| *call == "abort").count(), 1);
     }
 }
 
