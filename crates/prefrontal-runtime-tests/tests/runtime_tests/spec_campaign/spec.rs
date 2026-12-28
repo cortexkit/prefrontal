@@ -5232,7 +5232,7 @@ Run one more review round to confirm the new import steps, the combined shopping
             Some(&assessment(vec![3, 2], vec![], Verdict::FoldAndMint, None)),
             &[3, 2],
             &findings,
-            &vec![None; findings.len()],
+            &[Some("R1-F1".to_owned())],
             &known,
         )
         .expect("the fold is usable; only the verdict was wrong");
@@ -5242,6 +5242,14 @@ Run one more review round to confirm the new import steps, the combined shopping
             .assessment
             .read
             .contains("module downgrade fold_with_open_blocker"));
+        assert!(
+            context
+                .assessment
+                .read
+                .contains("blocking findings (R1-F1)"),
+            "the owner must see which findings are open: {}",
+            context.assessment.read
+        );
         assert_eq!(
             owner_loop_boundary_action(&context, 4, None, None, None),
             OwnerLoopBoundaryAction::Continue

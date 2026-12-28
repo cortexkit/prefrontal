@@ -1696,6 +1696,35 @@ pub fn parse_owner_loop_assessment_shape(
     Ok(assessment)
 }
 
+/// The blocking findings that only another review can close, by the ids that
+/// the round's report shows.
+fn open_blocker_ids(ledger: &RoundLedger, stamped_ids: &[Option<String>]) -> Vec<String> {
+    let supplied = ledger
+        .findings
+        .iter()
+        .filter(|finding| finding.chair_supply)
+        .filter_map(|finding| finding.blocking_cluster_id.as_deref())
+        .collect::<BTreeSet<_>>();
+    ledger
+        .findings
+        .iter()
+        .enumerate()
+        .filter(|(_, finding)| {
+            finding
+                .blocking_cluster_id
+                .as_deref()
+                .is_some_and(|cluster| !supplied.contains(cluster))
+        })
+        .map(|(index, finding)| {
+            stamped_ids
+                .get(index)
+                .cloned()
+                .flatten()
+                .unwrap_or_else(|| finding.id.clone())
+        })
+        .collect()
+}
+
 pub fn parse_owner_loop_assessment(
     raw: Option<&Value>,
     trajectory_prefix: &[u32],
@@ -1731,8 +1760,10 @@ pub fn parse_owner_loop_assessment(
         // decision ledger and the chair see it was the module's, not the model's.
         assessment.verdict = Verdict::Continue;
         assessment.continue_rounds = Some(assessment.continue_rounds.unwrap_or(0).max(1));
+        let open = open_blocker_ids(&ledger, stamped_ids);
         assessment.read.push_str(&format!(
-            " [module downgrade {reason}: the fold is kept and the campaign continues one round because a non-chair-supply blocker is still open]"
+            " [module downgrade {reason}: FOLD_AND_MINT became CONTINUE. This round raised blocking findings ({}). The folded text may answer them, but no review has read that text yet, so it needs one more round before anything is built. When the campaign has no round left, its owner decides about that round.]",
+            open.join(", ")
         ));
         validation = validate_assessment(&assessment, &ledger);
     }
