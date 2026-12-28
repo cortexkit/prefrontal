@@ -50,6 +50,8 @@ jobs:
           # The CI workflow's build saves this cache.
           save-if: false
       - run: bash scripts/ci/install-nextest.sh
+      - name: Install the pinned NATS server for the shared rooms
+        run: bash scripts/ci/install-nats-server.sh
       - name: Run the tests that start the real programs
         run: |
           cargo nextest run --locked --no-fail-fast -p prefrontal-core-module \
