@@ -857,7 +857,7 @@ mod tests {
         let message = assert_refusal(
             subc_client_rs::OperatorConfirmError::PresenceBusy,
             "operator_presence_unavailable",
-            "another prompt of Agent Coordination is still open",
+            "other such prompts still wait for an answer",
         );
         assert!(!message.contains("phone"), "{message}");
     }
@@ -928,7 +928,7 @@ mod tests {
             ("operator_declined", "declined this request"),
             ("operator_declined", "holding new confirmation prompts"),
             ("operator_presence_unavailable", "returned no answer"),
-            ("operator_presence_unavailable", "returned no answer"),
+            ("operator_presence_unavailable", "other such prompts"),
             (
                 "operator_request_not_permitted",
                 "refused to ask the operator",
@@ -1778,11 +1778,11 @@ pub(super) fn refusal(
                 waited.as_secs()
             ),
         ),
-        // The service shows one prompt of a module at a time, on every device alike, so
-        // another device doesn't help here.
+        // The service takes one prompt of a module at a time and a few altogether, on every
+        // device alike, so another device doesn't help here.
         OperatorConfirmError::PresenceBusy => error_outcome(
             "operator_presence_unavailable",
-            "this needs \"Verify it's you\", but another prompt of Agent Coordination is still open, so this one wasn't shown; nothing was changed. Try again when the open one is answered.",
+            "this needs \"Verify it's you\", but other such prompts still wait for an answer, so this one wasn't shown; nothing was changed. Try again when they're answered.",
         ),
         // The client's error enum is non-exhaustive: a newer reason still
         // refuses, and its own text is the best description available.
