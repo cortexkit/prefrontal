@@ -610,7 +610,9 @@ fn sealed_and_open_reads_of_one_chat_agree() {
             (places, answer)
         };
         let (open, sealed) = (read(open), read(sealed));
-        assert!(!open.0.is_empty() && open.1.is_some(), "{harness}: {open:?}");
+        assert!(!open.0.is_empty(), "{harness}");
+        // The Antigravity sample ends in a call and holds no answer.
+        assert_eq!(open.1.is_some(), harness != "antigravity", "{harness}");
         assert_eq!(open, sealed, "{harness}");
     }
 }
