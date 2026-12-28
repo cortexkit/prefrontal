@@ -668,8 +668,8 @@ pub const EXCLUDED_ROWS: &[FamilyRow] = &[
             // Applies the runner's advertised service tier to a send already composed
             // by its caller, then hands it to the scoped send path.
             site(
-                "crates/prefrontal-runners/src/llm_runner_consumer/mod.rs",
-                "LlmRunnerConsumer::call_typed_in",
+                "crates/prefrontal-runners/src/llm_runner_consumer/readiness.rs",
+                "LlmRunnerConsumer::call_typed_in_after_journal",
                 "OP_SESSION_SEND",
             ),
             // Selects the deadline for the caller's request without adding session text.
