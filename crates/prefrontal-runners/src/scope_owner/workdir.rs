@@ -1,5 +1,6 @@
 //! Descriptive scope location metadata, never an admission or ownership input.
 use super::*;
+use crate::projects_consumer::{ProjectsConsumer, ProjectsResolveResult};
 use futures_util::{stream, StreamExt, TryStreamExt};
 use prefrontal_core::manager::store::ManagerTaskStore;
 
@@ -70,6 +71,39 @@ async fn canonical_workdir(workdir: &str) -> String {
     .ok()
     .flatten()
     .unwrap_or_else(|| workdir.to_owned())
+}
+
+/// The registered project that work in `folder` counts for; the outer `None` means
+/// that the registry didn't answer. A linked Git checkout (a worker's, a review's
+/// evidence folder, or one that a Fonso made) isn't registered itself, so it counts
+/// for its repository's project. Without that, a project's spending limit and its
+/// list of allowed providers would miss all work done in such a folder.
+pub(super) async fn folder_project(
+    projects: &dyn ProjectsConsumer,
+    folder: &str,
+) -> Option<Option<String>> {
+    let registered = |reply: ProjectsResolveResult| {
+        (reply.via.as_deref() != Some("implicit"))
+            .then_some(reply.project_id)
+            .and_then(scope_project_id)
+    };
+    let own = registered(projects.resolve(folder).await?);
+    if own.is_some() {
+        return Some(own);
+    }
+    let checkout = std::path::PathBuf::from(folder);
+    // Reads two small files, but the folder can lie on a slow volume.
+    let repository = tokio::task::spawn_blocking(move || {
+        let main = prefrontal_ground::knowhow::main_checkout_root(&checkout)?;
+        std::fs::canonicalize(main).ok()
+    })
+    .await
+    .ok()
+    .flatten();
+    match repository.as_deref().and_then(std::path::Path::to_str) {
+        Some(repository) => projects.resolve(repository).await.map(registered),
+        None => Some(None),
+    }
 }
 
 /// A codemode run and a flow read act in their head's folder, so they take its
@@ -339,13 +373,7 @@ impl<P: ScopeSyncPort> ScopeOwner<P> {
                     return Ok(false);
                 }
                 if let Some(projects) = &self.projects_consumer {
-                    record.project_id = projects
-                        .load()
-                        .resolve(&folder)
-                        .await
-                        .filter(|reply| reply.via.as_deref() != Some("implicit"))
-                        .map(|reply| reply.project_id)
-                        .filter(|id| subc_protocol::scope::validate_project_id(id).is_ok());
+                    record.project_id = folder_project(&*projects.load(), &folder).await.flatten();
                 }
             }
             return Ok(false);
@@ -390,13 +418,10 @@ impl<P: ScopeSyncPort> ScopeOwner<P> {
             // A planned worktree is not on disk yet. Its source repository is
             // the same project; keep the future workdir but resolve its id at
             // that source, rather than stamping a new implicit project.
-            record.project_id = projects
-                .load()
-                .resolve(source.as_deref().unwrap_or(&workdir))
-                .await
-                .filter(|reply| reply.via.as_deref() != Some("implicit"))
-                .map(|reply| reply.project_id)
-                .filter(|id| subc_protocol::scope::validate_project_id(id).is_ok());
+            record.project_id =
+                folder_project(&*projects.load(), source.as_deref().unwrap_or(&workdir))
+                    .await
+                    .flatten();
         }
         Ok(false)
     }

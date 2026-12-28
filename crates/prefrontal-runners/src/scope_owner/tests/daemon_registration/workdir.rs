@@ -49,7 +49,9 @@ impl ProjectsConsumer for Entorhinal {
                 }
                 .into(),
                 via: Some(
-                    if mode == "implicit" {
+                    if mode == "implicit"
+                        || (mode == "only_this_folder" && !same_directory(path, &self.path))
+                    {
                         "implicit"
                     } else {
                         "registered"
@@ -976,6 +978,46 @@ async fn planned_worker_workdir_keeps_its_path_but_resolves_project_at_the_sourc
     assert_workdir(stamp.workdir.as_deref(), future.to_str().unwrap());
     assert_eq!(stamp.project_id.as_deref(), Some("project-for-workdir"));
     assert_queries(&f.projects, &f.root);
+}
+
+/// Entorhinal knows the repository, not the checkouts beside it. A worker's lookup and a
+/// review's evidence run in such a checkout, and their spending counts for the project.
+#[tokio::test]
+async fn a_linked_checkout_counts_for_the_project_of_its_repository() {
+    let f = LocationFixture::new("linked-checkout", "opencode", "only_this_folder").await;
+    let worker = f.worker();
+    let beside = f.fixture.scratch.path().join("beside");
+    let checkout = beside.join("checkout");
+    let unrelated = beside.join("unrelated");
+    std::fs::create_dir_all(Path::new(&f.root).join(".git/worktrees/checkout")).unwrap();
+    std::fs::create_dir_all(&checkout).unwrap();
+    std::fs::create_dir_all(&unrelated).unwrap();
+    std::fs::write(
+        checkout.join(".git"),
+        format!("gitdir: {}/.git/worktrees/checkout\n", f.root),
+    )
+    .unwrap();
+    f.fixture.sql(
+        "UPDATE manager_task SET worktree_json=?1 WHERE background_task_id='worker'",
+        &[&json!({"path":checkout,"repoRoot":"/other-folder"}).to_string()],
+    );
+    let owner = f.owner(true);
+    f.sync(&owner).await;
+    let stamp = f.stamp(&worker.scope_ref).await;
+    assert_workdir(stamp.workdir.as_deref(), checkout.to_str().unwrap());
+    assert_eq!(stamp.project_id.as_deref(), Some("project-for-workdir"));
+
+    // Routing's own scopes follow the same rule.
+    let owner = Arc::new(owner);
+    for (folder, project) in [(&checkout, Some("project-for-workdir")), (&unrelated, None)] {
+        let mut scope =
+            crate::routing_operation_scope::OperationScope::begin_with_owner(owner.clone(), folder)
+                .await
+                .unwrap();
+        let stamp = f.stamp(&scope.selector.scope_ref).await;
+        assert_eq!(stamp.project_id.as_deref(), project, "{folder:?}");
+        scope.finish().await;
+    }
 }
 
 #[tokio::test]
