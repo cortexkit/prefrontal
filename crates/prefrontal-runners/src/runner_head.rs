@@ -65,7 +65,11 @@ pub const OP_INSTALL_VIEW: &str = "runner_head.install_view";
 pub const OP_SET_MODEL: &str = "runner_head.set_model";
 pub const OP_FLUSH: &str = "runner_head.flush";
 pub const OP_PENDING_CHANGES: &str = "runner_head.pending_changes";
+pub const OP_MODEL_CHANGE_COSTS: &str = "runner_head.model_change_costs";
 pub const OP_LOCATE: &str = "runner_head.locate";
+
+#[path = "runner_head_model_moment.rs"]
+pub mod model_moment;
 /// Compose the head's plan exactly as [`OP_ADOPT`] would and record it for an
 /// offline export step: the export replays the first compaction Setup the
 /// runner will send at `harness.host_start`, so it needs the exact plan and

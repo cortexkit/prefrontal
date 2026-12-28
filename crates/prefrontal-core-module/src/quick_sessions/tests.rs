@@ -34,6 +34,8 @@ struct Fixture {
     changes: Mutex<Vec<Value>>,
     /// What the runner answers to the next ones, instead of taking them.
     change_answers: Mutex<std::collections::VecDeque<Result<Value, subc_client_rs::CallError>>>,
+    model_reads: Mutex<Vec<(String, Value)>>,
+    model_read_answers: Mutex<std::collections::VecDeque<Reply>>,
     /// What the runner says became of a change, one for each time it's asked.
     change_fates: Mutex<std::collections::VecDeque<ChangeFate>>,
     /// The model of the runner's session, and the number of its last change.
@@ -398,14 +400,28 @@ impl SessionPort for Fixture {
         }
     }
 
+    async fn model_change_read(&self, _: &StoredSession, method: &str, params: Value) -> Reply {
+        self.model_reads
+            .lock()
+            .unwrap()
+            .push((method.into(), params));
+        self.model_read_answers
+            .lock()
+            .unwrap()
+            .pop_front()
+            .expect("unexpected model read")
+    }
+
     async fn change(
         &self,
         row: &StoredSession,
         params: Value,
-    ) -> Result<(), super::model::ChangeError> {
-        // The contract's own strict reader.
+    ) -> Result<Option<String>, super::model::ChangeError> {
+        // The published role's strict reader predates the model-moment members.
+        let mut legacy = params.clone();
+        assert!(model_moment::ModelMoment::take(&mut legacy).is_ok());
         let request: cortexkit_role_llm_runner::session_change::RefreshRequest =
-            serde_json::from_value(params.clone()).unwrap();
+            serde_json::from_value(legacy).unwrap();
         assert_eq!(request.policy, "immediately");
         assert_eq!(request.plan["compaction_item"]["provider"], CONTEXT);
         self.changes.lock().unwrap().push(params.clone());
@@ -1443,6 +1459,10 @@ async fn quick_sessions_vectors_match_serving_handlers() {
     assert_eq!(lost["reply"]["code"], OPEN_UNCONFIRMED, "{lost}");
     refusals.push(lost);
     samples.insert("refusals.json", json!(refusals));
+    samples.insert(
+        "model-moment.json",
+        model::moment_samples(&mut module, paired, &paired_label, &fixture).await,
+    );
     module.shutdown().await;
     assert_samples("quick-sessions-v1", samples);
 }

@@ -59,7 +59,10 @@ use subc_protocol::ErrorBody;
 pub use typed_status::{status, NOT_ADOPTED};
 use unsendable::Unaccepted;
 
-use crate::runner_head::RunnerHeadPort;
+use crate::runner_head::{
+    model_moment::{self, ModelMoment},
+    RunnerHeadPort,
+};
 
 /// Overlay only permissions on the accepted plan: no provider fetch or text changes.
 /// With no new `notice_yield` capability answer from `role.describe`, retain the
@@ -1103,6 +1106,48 @@ pub async fn refresh(
         false,
         PlanWait::FreePoints,
         ReplyMode::Full,
+        None,
+    )
+    .await
+    .map(FinishedPass::into_reply)
+}
+
+pub enum ChosenModelPlan<'a> {
+    Existing(&'a Value),
+    Composed(&'a crate::fetch_plan::plan::FetchPlan),
+}
+
+/// Send the operator's model choice immediately without asking the runner to rebuild its input.
+pub async fn refresh_chosen_model(
+    store: &AlfonsoCoreStore,
+    binding: &RunnerHeadBinding,
+    port: &dyn RunnerHeadPort,
+    plan: ChosenModelPlan<'_>,
+    moment: Option<&ModelMoment>,
+    now: i64,
+) -> Result<RefreshOutcome, ErrorBody> {
+    let (plan, composition) = match plan {
+        ChosenModelPlan::Existing(plan) => (plan, None),
+        ChosenModelPlan::Composed(plan) => (&plan.value, Some(plan)),
+    };
+    refresh_inner(
+        store,
+        binding,
+        port,
+        Some(plan),
+        composition,
+        Some(Policy::Immediately),
+        false,
+        now,
+        false,
+        false,
+        false,
+        None,
+        None,
+        false,
+        PlanWait::FreePoints,
+        ReplyMode::Full,
+        moment,
     )
     .await
     .map(FinishedPass::into_reply)
@@ -1134,6 +1179,7 @@ pub async fn refresh_options(
         true,
         PlanWait::FreePoints,
         ReplyMode::None,
+        None,
     )
     .await
     .map(|_| ())
@@ -1198,6 +1244,7 @@ pub async fn refresh_composed_enrolling(
         false,
         wait,
         flush_policy.map_or(ReplyMode::Full, ReplyMode::Flush),
+        None,
     )
     .await
     .map(FinishedPass::into_reply)
@@ -1300,7 +1347,7 @@ async fn reconcile_inner(
     let binding = current_incarnation(store, binding)?;
     refresh_inner(
         store, &binding, port, None, None, None, false, now, false, false, false, None, None,
-        false, wait, reply,
+        false, wait, reply, None,
     )
     .await
 }
@@ -1328,6 +1375,7 @@ pub async fn flush_current(
         false,
         PlanWait::FreePoints,
         ReplyMode::Flush(Policy::Immediately),
+        None,
     )
     .await
     .map(FinishedPass::into_reply)
@@ -1404,6 +1452,7 @@ pub async fn refetch_provider(
         false,
         PlanWait::FreePoints,
         ReplyMode::Full,
+        None,
     )
     .await
     .map(|pass| Some(pass.into_reply()))
@@ -1439,6 +1488,7 @@ async fn refresh_inner(
     option_only: bool,
     wait: PlanWait,
     reply_mode: ReplyMode,
+    moment: Option<&ModelMoment>,
 ) -> Result<FinishedPass, ErrorBody> {
     let attempt = move || {
         refresh_attempt(
@@ -1458,6 +1508,7 @@ async fn refresh_inner(
             option_only,
             wait,
             reply_mode,
+            moment,
         )
     };
     match attempt().await {
@@ -1485,6 +1536,7 @@ async fn refresh_attempt(
     option_only: bool,
     wait: PlanWait,
     reply_mode: ReplyMode,
+    moment: Option<&ModelMoment>,
 ) -> Result<FinishedPass, ErrorBody> {
     let mut pass = Pass::load(store, binding)?;
     let explicit_baseline = if reply_mode.explicit_next_view() {
@@ -1903,7 +1955,11 @@ async fn refresh_attempt(
         }
     }
     // Identical plan bytes do not prove the pending refresh fetched the changed tool.
-    if !changed && !text_unavailable && (refetch.is_none() || composition.is_none()) {
+    if moment.is_none()
+        && !changed
+        && !text_unavailable
+        && (refetch.is_none() || composition.is_none())
+    {
         if let Some(pending) = pass.already_pending(reply_mode, &key, fingerprints, now)? {
             return Ok(pending);
         }
@@ -2032,6 +2088,7 @@ async fn refresh_attempt(
         Policy::OnPrefixRebuild
     };
     let internal_only_fallback = (stale.is_none()
+        && moment.is_none()
         && composition.is_some()
         && !flush
         && policy != Policy::OnNextView
@@ -2110,6 +2167,8 @@ async fn refresh_attempt(
             refetch: refetch.map(|provider| vec![provider.to_owned()]),
             flush: Some(flush),
             internal_only_fallback,
+            model_from: moment.map(|moment| moment.from.clone()),
+            model_basis: moment.and_then(|moment| moment.basis.clone()),
             ..SavedRequest::default()
         }),
         policy: Some(policy),
@@ -2379,6 +2438,7 @@ async fn send_refresh(
                 force_immediate,
                 end_wait,
                 reply_mode,
+                row.request.as_ref().expect("reserved request"),
             )
             .await;
         }
@@ -2447,6 +2507,7 @@ async fn retry_stale_refresh(
     force_immediate: bool,
     end_wait: bool,
     reply: ReplyMode,
+    saved: &SavedRequest,
 ) -> Result<FinishedPass, ErrorBody> {
     let Some(plan) = port
         .recompose_plan(&pass.binding, refused_plan, true)
@@ -2454,7 +2515,7 @@ async fn retry_stale_refresh(
     else {
         return Err(refusal.clone());
     };
-    let (policy, wait) = if force_immediate {
+    let (policy, wait) = if force_immediate || saved.model_from.is_some() {
         (Some(Policy::Immediately), PlanWait::FreePoints)
     } else if end_wait || saved_policy == Policy::OnNextView {
         // The recomposed plan may touch a different set of surfaces.
@@ -2481,13 +2542,14 @@ async fn retry_stale_refresh(
         false,
         wait,
         reply,
+        ModelMoment::saved(saved).as_ref(),
     ))
     .await
 }
 
 /// The saved system note belongs to the generation; recovery repeats it unchanged.
 fn refresh_params(request: &SessionRefresh, saved: &SavedRequest) -> Value {
-    match &saved.system_note {
+    let mut params = match &saved.system_note {
         Some(note) => {
             let mut request = cortexkit_role_llm_runner::plan_notes::PlanNotesRefreshRequest::from(
                 request.clone(),
@@ -2497,7 +2559,13 @@ fn refresh_params(request: &SessionRefresh, saved: &SavedRequest) -> Value {
             json!(request)
         }
         None => refresh_send_params(request.clone(), saved.required),
-    }
+    };
+    model_moment::write_params(
+        &mut params,
+        saved.model_from.as_deref(),
+        saved.model_basis.as_deref(),
+    );
+    params
 }
 
 fn error_field(error: &ErrorBody) -> Option<&str> {

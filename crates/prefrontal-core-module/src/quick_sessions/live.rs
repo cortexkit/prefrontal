@@ -535,7 +535,27 @@ impl SessionPort for QuickRuntime<'_> {
         )
     }
 
-    async fn change(&self, row: &StoredSession, params: Value) -> Result<(), ChangeError> {
+    async fn model_change_read(&self, row: &StoredSession, method: &str, params: Value) -> Reply {
+        self.call(
+            row,
+            &row.runner,
+            json!({"method":method,"params":params}),
+            method != "role.describe",
+            false,
+        )
+        .await
+        .map(|answer| answer.get("result").cloned().unwrap_or(answer))
+        .map_err(|error| match error {
+            CallError::Module(error) => error,
+            _ => refusal("host_unavailable"),
+        })
+    }
+
+    async fn change(
+        &self,
+        row: &StoredSession,
+        params: Value,
+    ) -> Result<Option<String>, ChangeError> {
         personas::check_archive(row, self.0.persona.catalog_consumer())
             .map_err(ChangeError::Refused)?;
         let generation = params["generation"].clone();
@@ -640,14 +660,16 @@ pub(super) fn read_change(
     row: &StoredSession,
     generation: &Value,
     answer: Result<Value, CallError>,
-) -> Result<(), ChangeError> {
+) -> Result<Option<String>, ChangeError> {
     use cortexkit_role_llm_runner::{
         errors::GENERATION_STALE,
         head_selection::{UNSUPPORTED_MODEL, UNSUPPORTED_TIER},
         session_change::GenerationStaleDetail,
     };
     let error = match answer {
-        Ok(answer) if answer["result"]["accepted_generation"] == *generation => return Ok(()),
+        Ok(answer) if answer["result"]["accepted_generation"] == *generation => {
+            return Ok(model_moment::actual(&answer["result"]).map(str::to_owned));
+        }
         Err(CallError::Module(error)) => error,
         Err(CallError::NotSent(_)) => {
             return Err(ChangeError::Refused(refusal("host_unavailable")))

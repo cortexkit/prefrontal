@@ -110,6 +110,7 @@ async fn zero_wait_selects_the_rung_on_the_first_send() {
             false,
             PlanWait::from_settings(&json!({"plans":{"apply_at_next_view_after_hours":0}})),
             ReplyMode::None,
+            None,
         )
         .await
         .unwrap();
@@ -250,6 +251,7 @@ async fn zero_wait_retries_the_refused_rung_on_the_same_generation() {
         false,
         wait,
         ReplyMode::None,
+        None,
     )
     .await
     .unwrap();

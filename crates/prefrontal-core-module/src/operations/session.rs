@@ -111,6 +111,13 @@ pub(super) static SESSION_SET_MODEL: Row = Row {
     ..mutate("session.set_model")
 };
 
+pub(super) static SESSION_MODEL_CHANGE_COSTS: Row = Row {
+    through: Through::Nothing,
+    paired: Paired::AppAndPhone(115),
+    terminal: Terminal::Served,
+    ..query(prefrontal_base::runner_head::model_moment::COSTS)
+};
+
 pub(super) static SESSION_DESCRIBE: Row = Row {
     description: Some("Describe a session to a module that serves it"),
     terminal: Terminal::Served,

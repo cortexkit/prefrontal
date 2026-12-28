@@ -98,6 +98,97 @@ pub(super) async fn samples(
     json!({"changed":changed,"notice":notice,"same_model":same,"refusals":refusals})
 }
 
+pub(super) async fn moment_samples(
+    module: &mut ModuleHarness,
+    route: RouteHandle,
+    label: &Value,
+    fixture: &Fixture,
+) -> Value {
+    const COSTS: &str = "session.model_change_costs";
+    let id = "qs_code_web";
+    let describe = json!({"capabilities":["head_selection","session_change","mid_run_model"]});
+    let ready = |supported| json!({"state":"ready","baseline":{"session_capabilities":{"mid_run_model":supported}}});
+    let first = json!({"provider":"example","model":"example-model","service_tier":"standard"});
+    let costs = json!({"model":second(), "current":first, "ask":true,"basis":"run-3/model-1",
+        "run_id":"run-3","next_step":[{"code":"reasoning_lost"}],"next_run":[]});
+    fixture.model_read_answers.lock().unwrap().extend([
+        Ok(describe.clone()),
+        Ok(ready(true)),
+        Ok(costs.clone()),
+        Ok(describe.clone()),
+        Ok(ready(true)),
+        Ok(json!({"capabilities":["session_change"]})),
+        Ok(describe),
+        Ok(ready(false)),
+    ]);
+    let asked = exchange(module, route, label, COSTS, params(id, second())).await;
+    let mut expected = costs.clone();
+    expected["id"] = json!(id);
+    assert_eq!(asked["reply"]["result"], expected);
+
+    fixture.changes.lock().unwrap().clear();
+    fixture.change_answers.lock().unwrap().extend([
+        lost(),
+        module_error("generation_stale", json!({"accepted": NOW + 5})),
+        Ok(json!({"result":{"accepted_generation":NOW+6,"model_from":"next_step"}})),
+    ]);
+    let changed = exchange(
+        module,
+        route,
+        label,
+        SET,
+        json!({"id":id,"model":second(),
+        "model_from":"next_step","model_basis":costs["basis"]}),
+    )
+    .await;
+    assert_eq!(
+        changed["reply"]["result"]["model_from"], "next_step",
+        "{changed}"
+    );
+    assert_eq!(changed["reply"]["result"]["changed"], true);
+    let sent = std::mem::take(&mut *fixture.changes.lock().unwrap());
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[0]["model_from"], "next_step");
+    assert_eq!(sent[0]["model_basis"], costs["basis"]);
+    assert_eq!(
+        serde_json::to_vec(&sent[0]).unwrap(),
+        serde_json::to_vec(&sent[1]).unwrap()
+    );
+    let mut renumbered = sent[0].clone();
+    renumbered["generation"] = json!(NOW + 6);
+    assert_eq!(renumbered, sent[2]);
+
+    let fallback = exchange(module, route, label, COSTS, params(id, first.clone())).await;
+    assert_eq!(
+        fallback["reply"]["result"],
+        json!({"id":id,"model":first,"ask":false,"next_step":[],"next_run":[]})
+    );
+    let deferred = exchange(
+        module,
+        route,
+        label,
+        SET,
+        json!({"id":id,"model":first,
+        "model_from":"next_step","model_basis":costs["basis"]}),
+    )
+    .await;
+    assert_eq!(deferred["reply"]["result"]["model_from"], "next_run");
+    let sent = std::mem::take(&mut *fixture.changes.lock().unwrap());
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].get("model_from").is_none());
+    assert!(sent[0].get("model_basis").is_none());
+    let reads = std::mem::take(&mut *fixture.model_reads.lock().unwrap());
+    assert_eq!(
+        reads
+            .iter()
+            .filter(|(method, _)| method == COSTS)
+            .map(|(_, params)| params)
+            .collect::<Vec<_>>(),
+        [&json!({"model":second()})]
+    );
+    json!({"supported":{"costs":asked,"change":changed},"unsupported":{"costs":fallback,"change":deferred}})
+}
+
 struct Opened {
     service: Service,
     fixture: Fixture,

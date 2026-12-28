@@ -1,5 +1,6 @@
 //! Changing the model of a quick session that already runs.
 use super::*;
+use prefrontal_base::runner_head::{declares_group, model_moment::ModelMoment};
 
 use cortexkit_role_llm_runner::{
     capabilities::{HEAD_SELECTION, SESSION_CHANGE},
@@ -23,6 +24,7 @@ pub(super) enum ChangeError {
 pub(super) struct Sent {
     pub(super) plan_id: Option<String>,
     pub(super) generation: u64,
+    pub(super) model_from: Option<String>,
 }
 
 /// The session `row` with another model.
@@ -41,19 +43,28 @@ fn stored_generation(generation: u64) -> i64 {
 }
 
 impl Service {
-    /// Give a session another model from its next message on. The runner stays
-    /// the authority: the row changes only after the runner took the change.
-    pub(super) async fn set_model(&self, params: Value, port: &dyn SessionPort) -> Reply {
+    /// The row changes only after the runner takes the new plan.
+    pub(super) async fn set_model(&self, mut params: Value, port: &dyn SessionPort) -> Reply {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct SetModel {
             id: String,
             model: ModelRef,
         }
-        let input: SetModel =
-            serde_json::from_value(params).map_err(|_| refusal("invalid_params"))?;
+        let invalid_moment = || {
+            ErrorBody::new("invalid_params", "Send id and model, and optionally model_from (next_step or next_run) and a non-empty model_basis only with next_step.")
+        };
+        let moment = ModelMoment::take(&mut params).map_err(|_| invalid_moment())?;
+        let invalid = || {
+            if moment.is_some() {
+                invalid_moment()
+            } else {
+                refusal("invalid_params")
+            }
+        };
+        let input: SetModel = serde_json::from_value(params).map_err(|_| invalid())?;
         if !input.model.is_valid() {
-            return Err(refusal("invalid_params"));
+            return Err(invalid());
         }
         // A deletion takes the same lock, so it can't start in between.
         let _session = self.lock("session", &input.id).await;
@@ -82,16 +93,57 @@ impl Service {
         // same model goes to the runner, too: a person can have picked another
         // one in the harness since.
         let plan = port.prepare(&next, CHANGE_GROUPS).await.map_err(refuse)?;
+        let send_moment =
+            if moment.is_some() && supports_model_moment(&row, port).await.unwrap_or(false) {
+                moment.as_ref()
+            } else {
+                None
+            };
         // A "no" counts at once here, because the next change gets a higher number
         // and the runner then refuses the lost one if it still arrives. Until that
         // change goes out the lost one can still be taken, so it stays open.
         for change in not_taken {
             self.forget_change(&row, Some(&change.plan_id), port)?;
         }
-        let sent = self.send_change(&next, plan, after, port).await?;
+        let sent = self
+            .send_change(&next, plan, after, send_moment, port)
+            .await?;
         self.finish_change(&row, &next, &sent, port)?;
         let changed = row_model(&shown).selection() != row_model(&next).selection();
-        Ok(json!({"session": self.listed(&next.id, port)?, "changed": changed}))
+        let mut reply = json!({"session": self.listed(&next.id, port)?, "changed": changed});
+        if moment.is_some() {
+            model_moment::write_reply(&mut reply, send_moment.and(sent.model_from.as_deref()));
+        }
+        Ok(reply)
+    }
+
+    pub(super) async fn model_change_costs(&self, params: Value, port: &dyn SessionPort) -> Reply {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Costs {
+            id: String,
+            model: ModelRef,
+        }
+        let input: Costs = serde_json::from_value(params).map_err(|_| refusal("invalid_params"))?;
+        if !input.model.is_valid() {
+            return Err(refusal("invalid_params"));
+        }
+        let row = self.changeable(&input.id)?;
+        let mut reply = if supports_model_moment(&row, port).await? {
+            port.model_change_read(
+                &row,
+                model_moment::COSTS,
+                json!({"model": input.model.selection()}),
+            )
+            .await?
+        } else {
+            model_moment::unsupported_costs(&input.model)
+        };
+        if !reply.is_object() {
+            return Err(refusal("host_unavailable"));
+        }
+        reply["id"] = json!(input.id);
+        Ok(reply)
     }
 
     /// The session `id`, unless it's being deleted.
@@ -118,6 +170,7 @@ impl Service {
         row: &StoredSession,
         plan: Value,
         after: Option<i64>,
+        moment: Option<&ModelMoment>,
         port: &dyn SessionPort,
     ) -> Result<Sent, ErrorBody> {
         let Value::Object(plan) = plan else {
@@ -129,11 +182,15 @@ impl Service {
         let now = after.map_or(now, |after| now.max(after.saturating_add(1)));
         let mut generation = u64::try_from(now).unwrap_or_default();
         let request = |generation| {
-            json!(RefreshRequest::new(
+            let mut params = json!(RefreshRequest::new(
                 plan.clone(),
                 rungs::IMMEDIATELY,
                 generation
-            ))
+            ));
+            if let Some(moment) = moment {
+                moment.write(&mut params);
+            }
+            params
         };
         let describe = |generation| {
             self.describe_plan(row, &request(generation), stored_generation(generation))
@@ -143,10 +200,11 @@ impl Service {
         let mut renumbered = false;
         let error = loop {
             match port.change(row, request(generation)).await {
-                Ok(()) => {
+                Ok(model_from) => {
                     return Ok(Sent {
                         plan_id,
                         generation,
+                        model_from,
                     })
                 }
                 Err(ChangeError::Uncertain) if !lost => lost = true,
@@ -194,6 +252,22 @@ impl Service {
                 .finish_quick_session_change(next, new_model, sent.plan_id.as_deref(), now)
         })
     }
+}
+
+async fn supports_model_moment(
+    row: &StoredSession,
+    port: &dyn SessionPort,
+) -> Result<bool, ErrorBody> {
+    let describe = port
+        .model_change_read(row, "role.describe", json!({}))
+        .await?;
+    if !declares_group(&describe, model_moment::GROUP) {
+        return Ok(false);
+    }
+    let baseline = port
+        .model_change_read(row, model_moment::BASELINE, json!({}))
+        .await?;
+    Ok(model_moment::session_supports(&baseline))
 }
 
 /// The refusals of an opening say that no session started. Here the session

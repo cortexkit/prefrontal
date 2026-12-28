@@ -246,6 +246,7 @@ pub async fn apply_composed(
         false,
         PlanWait::FreePoints,
         ReplyMode::Full,
+        None,
     )
     .await;
     keep_attempt(store, marked)?;

@@ -34,6 +34,7 @@ daemon and runners; it does not open a chat or change a live store.
   `session_unknown`, `model_unavailable`, `host_unavailable` (the runner didn't take the change), `change_unconfirmed`
   (its answer got lost, so it can have taken the change) and `invalid_params`.
   After each of them but `change_unconfirmed` the session keeps its model.
+- `model-moment.json` shows a costs read and a model choice for a session that can change at the next step, and for one that cannot.
 - `folder.json` shows the Chat Views folder read for a project session, a projectless session, and an unknown session.
 - `watch.json` shows a change, a reconnect, and a deletion.
 - `delete.json` shows the deletion reply.
@@ -76,10 +77,12 @@ keeps its persona's prompt and capability chain from open even after the
 package changes or is removed. If frozen material is missing when Prefrontal
 serves the prompt, it refuses with `session_persona_archive_missing`.
 
-`session.set_model {id, model}` gives a running session another model from its
-next message on; a run in progress finishes with the old one. It takes the same
-model object as an open and checks it the same way. The runner, the harness and
-the persona stay. A repeat is harmless, so it has no request key. After
+`session.set_model {id, model}` takes the same model object as an open and checks it the same way.
+By default a run in progress finishes with the old model. `session.model_change_costs {id, model}`
+reads what a change would cost. Send `model_from: "next_step"` with the returned `basis` as
+`model_basis` to ask for a change during the run, or `model_from: "next_run"` to wait. If the
+request names a moment, the reply says which moment counts. The runner, the harness and
+the persona stay. The request has no request key. After
 `change_unconfirmed` nobody knows yet whether the runner took the change.
 Prefrontal asks the runner until it answers: several times in the first half
 minute, then with pauses that double up to ten minutes, and also before the

@@ -83,6 +83,13 @@ pub(super) static RUNNER_HEAD_PENDING_CHANGES: Row = Row {
     ..query(prefrontal_base::runner_head::OP_PENDING_CHANGES)
 };
 
+pub(super) static RUNNER_HEAD_MODEL_CHANGE_COSTS: Row = Row {
+    paired: Paired::AppAndPhone(114),
+    terminal: Terminal::Served,
+    plain: Some(plain::MODULE_HEALTH),
+    ..query(prefrontal_base::runner_head::OP_MODEL_CHANGE_COSTS)
+};
+
 pub(super) static RUNNER_HEAD_LOCATE: Row = query(prefrontal_base::runner_head::OP_LOCATE);
 
 pub(super) static RUNNER_HEAD_STATUS: Row = Row {

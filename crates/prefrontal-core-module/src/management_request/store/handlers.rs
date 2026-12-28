@@ -356,6 +356,7 @@ pub(crate) fn call(
         | HeadReaderBoard
         | RunnerHeadFlush
         | RunnerHeadPendingChanges
+        | RunnerHeadModelChangeCosts
         | RunnerHeadLocate
         | RunnerHeadStatus
         | SinkDigest
@@ -438,6 +439,7 @@ pub(crate) fn call(
         | RestoreHere
         | SessionSetPersonas
         | SessionSetModel
+        | SessionModelChangeCosts
         | QuickSessionFolder
         | AgentChatSwitches
         | AgentSleep

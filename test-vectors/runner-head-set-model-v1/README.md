@@ -14,6 +14,11 @@ The initial binding selects `anthropic / claude-sonnet-4-6` with the default `st
 
 - `changed.json`: changes the model and tier to Opus, variant medium, tier fast; the runner accepts one immediate refresh. `refresh` carries only `generation`, `outcome`, `policy` and `applies_from_next_run`.
 - `unchanged.json`: repeats the accepted selection; `changed` is false and `refresh` is null.
+- `next-step.json`: the choice counts at the next model step.
+- `next-run-because-old-basis.json`: the runner accepts the model for the next run because the costs shown are out of date.
+- `unsupported.json`: the session does not support a change during a run, so the model counts from the next run.
+- `costs.json`: the runner gives the costs and a `basis` to send back with `next_step`.
+- `costs-unsupported.json`: there are no costs to show when the runner does not support the choice.
 - `refused-operator-required.json`: a non-operator receives `operator_required`.
 - `refused-invalid-shape.json`: an extra model field receives `invalid_params`.
 - `refused-blank-field.json`: a blank provider receives `invalid_params`.
@@ -39,7 +44,7 @@ Fixture IDs and stored records are fixed before the handlers run. After model
 selection, the pending request's stored timestamp is set to 3 ms before the
 details handler runs, so its pending clock is deterministic.
 No reply field is normalized; unexpected field or byte changes fail verification.
-`SHA256SUMS` covers all sixteen JSON files in filename order.
+`SHA256SUMS` covers the JSON files in filename order.
 
 ## Reproduce
 
@@ -47,7 +52,7 @@ Run from the repository root:
 
 ```sh
 UPDATE_RUNNER_HEAD_SET_MODEL_VECTORS=1 cargo nextest run --locked \
-  -p prefrontal-core-module --lib --bins \
+  -p prefrontal-runtime-tests --test others \
   -E 'test(/runner_head_set_model_vectors_match_real_handlers/)'
 ```
 

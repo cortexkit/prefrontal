@@ -173,6 +173,10 @@ struct SelectionPort {
 
 #[async_trait]
 impl RunnerHeadPort for SelectionPort {
+    fn declared_capabilities(&self) -> Option<Vec<String>> {
+        crate::runner_head::declared_groups(&self.describe)
+    }
+
     fn declared_service_tiers(&self, provider: &str) -> Option<Value> {
         crate::runner_head::declared_service_tiers(&self.describe, provider)
     }
@@ -610,6 +614,11 @@ mod vectors {
 
         include!("runner_head_flush_batch_tests.rs");
     }
+    mod model_moment {
+        use super::*;
+
+        include!("runner_head_model_moment_tests.rs");
+    }
     use std::sync::Arc;
     use std::sync::atomic::AtomicBool;
     use std::sync::atomic::AtomicUsize;
@@ -1041,7 +1050,8 @@ mod vectors {
                 serde_json::to_value(refusal).unwrap(),
             );
         }
-        assert_eq!(vectors.len(), 16);
+        model_moment::samples(&mut vectors).await;
+        assert_eq!(vectors.len(), 21);
 
         let update = std::env::var_os("UPDATE_RUNNER_HEAD_SET_MODEL_VECTORS").is_some();
         let root = update.then(|| std::env::var_os("RUNNER_HEAD_SET_MODEL_VECTORS_OUTPUT")).flatten()

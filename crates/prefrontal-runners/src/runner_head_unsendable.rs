@@ -23,6 +23,9 @@ pub(super) enum Unaccepted {
 /// declare. Such a request must never be sent.
 pub(super) fn undeclared_use(row: &JournalEntry, port: &dyn RunnerHeadPort) -> Option<ErrorBody> {
     let saved = row.request.as_ref()?;
+    if saved.model_from.is_some() && !model_moment::port_declares(port) {
+        return Some(error(model_moment::GROUP));
+    }
     if saved.refetch.is_some() && !declares_tool_versions(port) {
         return Some(error("the runner no longer declares tool_versions, so it can't fetch a provider's tools again on request; the refresh is not sent"));
     }
@@ -75,16 +78,20 @@ pub(super) async fn settle_unaccepted(
         .map_err(error)?
         .ok_or_else(stale_binding)?;
     let saved = entry.request.clone().unwrap_or_default();
+    let lost_model_moment = saved.model_from.is_some() && !model_moment::port_declares(port);
     // The caller's own composed plan already carries a required change, and
     // `required_generation` still marks that plan as required.
     let required = saved.required == Some(true);
-    if !required || (has_composed_plan && port.declares_refresh_relaunch()) {
+    // An ordinary recompose reads the last accepted model. If the choice was
+    // never accepted, recompose from the saved plan unless the caller has a newer one.
+    let replace_model = lost_model_moment && !has_composed_plan;
+    if !replace_model && (!required || (has_composed_plan && port.declares_refresh_relaunch())) {
         give_up(pass, &entry, now)?;
         return Ok(Unaccepted::GivenUp);
     }
     // Without refresh_relaunch the runner can't be told that a change is
     // required, and sending it as an ordinary one would weaken a restriction.
-    if !port.declares_refresh_relaunch() {
+    if required && !port.declares_refresh_relaunch() {
         return Err(refusal);
     }
     // Compose first: if that fails, the reservation stays and keeps the change in force.
@@ -95,6 +102,9 @@ pub(super) async fn settle_unaccepted(
     let immediate = force_immediate || entry.policy == Some(Policy::Immediately);
     let enroll =
         pass.binding.plan["compaction_item"].is_null() && !plan["compaction_item"].is_null();
+    let moment = model_moment::port_declares(port)
+        .then(|| ModelMoment::saved(&saved))
+        .flatten();
     Box::pin(refresh_inner(
         pass.store,
         &pass.binding,
@@ -112,6 +122,7 @@ pub(super) async fn settle_unaccepted(
         saved.option_only == Some(true),
         wait,
         reply_mode,
+        moment.as_ref(),
     ))
     .await
     .map(Unaccepted::Replaced)

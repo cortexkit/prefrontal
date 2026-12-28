@@ -82,6 +82,10 @@ pub struct RefreshRequest {
     pub flush: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub internal_only_fallback: Option<Policy>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_from: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_basis: Option<String>,
 }
 
 /// Preserve runner replies and capability declarations, including their protocol extensions.

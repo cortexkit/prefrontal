@@ -54,6 +54,9 @@ mod thalamus_turn_end_word;
 #[path = "runner_head_refresh_journal_tests.rs"]
 pub mod journal;
 
+#[path = "runner_head_refresh_model_moment_tests.rs"]
+mod model_moment_tests;
+
 #[cfg(test)]
 #[path = "runner_head_schema_refresh_tests.rs"]
 mod schema_refresh;

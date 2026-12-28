@@ -5,7 +5,10 @@ use std::{
 };
 
 use prefrontal_base::{catalog_consumer::CatalogConsumer, llm_runner_consumer::session_retention};
-use prefrontal_base::{persona::quick_session, runner_head::ModelRef};
+use prefrontal_base::{
+    persona::quick_session,
+    runner_head::{model_moment, ModelRef},
+};
 use prefrontal_core_store::{
     quick_sessions::{DeleteStep, ListedSession, RequestState, SessionChange, StoredSession},
     AlfonsoCoreStore, CoreStoreError,
@@ -77,6 +80,7 @@ pub(super) async fn serve(
     let port = quick.fixture.get().map_or(port, |fixture| fixture.as_ref());
     let reply = match method {
         LIST => quick.list(params, port),
+        model_moment::COSTS => quick.model_change_costs(params, port).await,
         PERSONAS => quick.personas(params, state.manager.persona.catalog_consumer()),
         SET_PERSONAS => quick.set_personas(params, state.manager.persona.catalog_consumer()),
         SET_MODEL => {
@@ -695,8 +699,14 @@ trait SessionPort: Send + Sync {
     async fn offered(&self, row: &StoredSession) -> Result<(), ErrorBody>;
     /// The session's plan. The runner has to declare every group in `needs`.
     async fn prepare(&self, row: &StoredSession, needs: &[&str]) -> Result<Value, ErrorBody>;
-    /// Send the open session's runner another plan for its next message.
-    async fn change(&self, row: &StoredSession, params: Value) -> Result<(), model::ChangeError>;
+    /// Read the runner's model-change capability or costs without preparing a plan.
+    async fn model_change_read(&self, row: &StoredSession, method: &str, params: Value) -> Reply;
+    /// Send another plan and return when the runner says its model will count.
+    async fn change(
+        &self,
+        row: &StoredSession,
+        params: Value,
+    ) -> Result<Option<String>, model::ChangeError>;
     /// What became of the change with the number `generation`. Asking changes
     /// nothing.
     async fn change_fate(&self, row: &StoredSession, generation: u64) -> ChangeFate;

@@ -3,7 +3,9 @@ use crate::operator_app_authority::{operator_desktop, operator_route, LOCAL_DESK
 use crate::operator_confirmation::CONFIRMED_TERMINAL_ACTOR;
 use prefrontal_core_module::agent_registry_ops::OP_SET_PERSONA;
 use prefrontal_core_module::manager_runtime::ManagerRuntime;
-use prefrontal_core_module::runner_head::{OP_FLUSH, OP_PENDING_CHANGES, OP_SET_MODEL};
+use prefrontal_core_module::runner_head::{
+    OP_FLUSH, OP_MODEL_CHANGE_COSTS, OP_PENDING_CHANGES, OP_SET_MODEL,
+};
 use serde_json::Value;
 use subc_protocol::ErrorBody;
 
@@ -105,6 +107,11 @@ pub(super) async fn dispatch(
         OP_PENDING_CHANGES => {
             runtime
                 .runner_head_pending_changes(params, maintenance)
+                .await
+        }
+        OP_MODEL_CHANGE_COSTS => {
+            runtime
+                .runner_head_model_change_costs(params, maintenance)
                 .await
         }
         OP_FLUSH => {

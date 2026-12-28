@@ -1,0 +1,189 @@
+{
+  "supported": {
+    "change": {
+      "frame": "response",
+      "reply": {
+        "result": {
+          "changed": true,
+          "model_from": "next_step",
+          "session": {
+            "activity": "working",
+            "computer": {
+              "id": "example-computer",
+              "name": "Example Computer"
+            },
+            "created_at_ms": 1800000000000,
+            "folder": "/Projects/Example",
+            "harness": "opencode2",
+            "id": "qs_code_web",
+            "last_activity_at_ms": 1800000090000,
+            "model": {
+              "model": "second-model",
+              "provider": "example",
+              "service_tier": "fast",
+              "variant": "high"
+            },
+            "open_request_key": "open-code_web",
+            "persona": "@cortexkit/persona-session-code-web",
+            "persona_incarnation": "41414141414141414141414141414141",
+            "persona_version": "1.0.0",
+            "project_id": "proj_example",
+            "runner": "thalamus-harness",
+            "session": "quick-session-code_web",
+            "title": "Hello"
+          }
+        }
+      },
+      "request": {
+        "method": "session.set_model",
+        "params": {
+          "id": "qs_code_web",
+          "model": {
+            "model": "second-model",
+            "provider": "example",
+            "service_tier": "fast",
+            "variant": "high"
+          },
+          "model_basis": "run-3/model-1",
+          "model_from": "next_step"
+        }
+      },
+      "route": {
+        "harness": "fed-app:example",
+        "principal": "reserved:callosum",
+        "surface": "management"
+      }
+    },
+    "costs": {
+      "frame": "response",
+      "reply": {
+        "result": {
+          "ask": true,
+          "basis": "run-3/model-1",
+          "current": {
+            "model": "example-model",
+            "provider": "example",
+            "service_tier": "standard"
+          },
+          "id": "qs_code_web",
+          "model": {
+            "model": "second-model",
+            "provider": "example",
+            "service_tier": "fast",
+            "variant": "high"
+          },
+          "next_run": [],
+          "next_step": [
+            {
+              "code": "reasoning_lost"
+            }
+          ],
+          "run_id": "run-3"
+        }
+      },
+      "request": {
+        "method": "session.model_change_costs",
+        "params": {
+          "id": "qs_code_web",
+          "model": {
+            "model": "second-model",
+            "provider": "example",
+            "service_tier": "fast",
+            "variant": "high"
+          }
+        }
+      },
+      "route": {
+        "harness": "fed-app:example",
+        "principal": "reserved:callosum",
+        "surface": "management"
+      }
+    }
+  },
+  "unsupported": {
+    "change": {
+      "frame": "response",
+      "reply": {
+        "result": {
+          "changed": true,
+          "model_from": "next_run",
+          "session": {
+            "activity": "working",
+            "computer": {
+              "id": "example-computer",
+              "name": "Example Computer"
+            },
+            "created_at_ms": 1800000000000,
+            "folder": "/Projects/Example",
+            "harness": "opencode2",
+            "id": "qs_code_web",
+            "last_activity_at_ms": 1800000090000,
+            "model": {
+              "model": "example-model",
+              "provider": "example",
+              "service_tier": "standard"
+            },
+            "open_request_key": "open-code_web",
+            "persona": "@cortexkit/persona-session-code-web",
+            "persona_incarnation": "41414141414141414141414141414141",
+            "persona_version": "1.0.0",
+            "project_id": "proj_example",
+            "runner": "thalamus-harness",
+            "session": "quick-session-code_web",
+            "title": "Hello"
+          }
+        }
+      },
+      "request": {
+        "method": "session.set_model",
+        "params": {
+          "id": "qs_code_web",
+          "model": {
+            "model": "example-model",
+            "provider": "example",
+            "service_tier": "standard"
+          },
+          "model_basis": "run-3/model-1",
+          "model_from": "next_step"
+        }
+      },
+      "route": {
+        "harness": "fed-app:example",
+        "principal": "reserved:callosum",
+        "surface": "management"
+      }
+    },
+    "costs": {
+      "frame": "response",
+      "reply": {
+        "result": {
+          "ask": false,
+          "id": "qs_code_web",
+          "model": {
+            "model": "example-model",
+            "provider": "example",
+            "service_tier": "standard"
+          },
+          "next_run": [],
+          "next_step": []
+        }
+      },
+      "request": {
+        "method": "session.model_change_costs",
+        "params": {
+          "id": "qs_code_web",
+          "model": {
+            "model": "example-model",
+            "provider": "example",
+            "service_tier": "standard"
+          }
+        }
+      },
+      "route": {
+        "harness": "fed-app:example",
+        "principal": "reserved:callosum",
+        "surface": "management"
+      }
+    }
+  }
+}

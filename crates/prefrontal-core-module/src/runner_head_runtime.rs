@@ -48,6 +48,7 @@ mod history_port;
 #[path = "import_run/mod.rs"]
 mod import_run;
 mod imported_chat;
+mod model_change_costs;
 mod move_wait;
 pub(crate) mod option_delivery;
 mod plan_control_binding;
@@ -1210,10 +1211,12 @@ impl ManagerRuntime {
 
     pub async fn runner_head_set_model_using(
         &self,
-        params: Value,
+        mut params: Value,
         operator: bool,
         backend: &dyn RunnerHeadStartBackend,
     ) -> Result<Value, ErrorBody> {
+        use crate::runner_head::model_moment::{self, ModelMoment};
+        use crate::runner_head_refresh::{refresh_chosen_model, ChosenModelPlan};
         use cortexkit_role_llm_runner::capabilities;
         if !operator {
             return Err(refuse(
@@ -1227,9 +1230,23 @@ impl ManagerRuntime {
             agent_id: String,
             model: crate::runner_head::ModelRef,
         }
-        let request: Request = serde_json::from_value(params).map_err(|_| refuse("invalid_params", "Send agent_id and model: {provider, model, variant?, service_tier?}, with no other fields. service_tier is standard, fast or ultrafast."))?;
+        let invalid_moment = || {
+            refuse("invalid_params", "Send agent_id and model: {provider, model, variant?, service_tier?}, and optionally model_from (next_step or next_run) and a non-empty model_basis only with next_step. service_tier is standard, fast or ultrafast.")
+        };
+        let moment = ModelMoment::take(&mut params).map_err(|_| invalid_moment())?;
+        let request: Request = serde_json::from_value(params).map_err(|_| {
+            if moment.is_some() {
+                invalid_moment()
+            } else {
+                model_change_costs::invalid_params()
+            }
+        })?;
         if request.agent_id.trim().is_empty() || !request.model.is_valid() {
-            return Err(refuse("invalid_params", "agent_id, provider and model can't be blank, and neither can variant when it's sent."));
+            return Err(if moment.is_some() {
+                invalid_moment()
+            } else {
+                model_change_costs::blank_model()
+            });
         }
         let _guard = crate::runner_head_refresh::head_lock(&request.agent_id).await;
         self.refuse_change_of_moving_runner_head(&request.agent_id)?;
@@ -1241,12 +1258,7 @@ impl ManagerRuntime {
             model: request.model.clone(),
         };
         let target = backend.target(&adopt).await?;
-        if target.native_session != binding.native_session {
-            return Err(refuse(
-                "runner_head_scope_mismatch",
-                "This head moved to another session since core recorded its runner, so the change wasn't sent. Try again.",
-            ));
-        }
+        model_change_costs::check_target(&binding, &target)?;
         if !declares_group(&target.describe, capabilities::HEAD_SELECTION) {
             return Err(refuse(
                 "runner_head_head_selection_unadvertised",
@@ -1264,12 +1276,27 @@ impl ManagerRuntime {
             .await?;
         let model = request.model.selection();
         let previous = crate::runner_head::binding_model(&binding)?;
-        if previous.selection() == model {
-            return Ok(
-                json!({"agent_id":request.agent_id, "model":model, "changed":false, "refresh":null}),
-            );
+        let send_moment = if moment.is_some()
+            && declares_group(&target.describe, model_moment::GROUP)
+            && target
+                .port
+                .call(model_moment::BASELINE, json!({}))
+                .await
+                .as_ref()
+                .is_ok_and(model_moment::session_supports)
+        {
+            moment.as_ref()
+        } else {
+            None
+        };
+        let same_model = previous.selection() == model;
+        if same_model && send_moment.is_none() {
+            let mut reply = json!({"agent_id":request.agent_id, "model":model, "changed":false, "refresh":null});
+            if moment.is_some() {
+                model_moment::write_reply(&mut reply, None);
+            }
+            return Ok(reply);
         }
-        let policy = Some(crate::runner_head_refresh::Policy::Immediately);
         let newest_before = self
             .store
             .typed_runner_head(&request.agent_id)
@@ -1283,25 +1310,27 @@ impl ManagerRuntime {
             // Reuse the accepted items instead of repeating scoped authorization
             // preflights, and update only the runner and persona selections.
             let mut plan = binding.plan.clone();
-            plan["model"] = model;
-            for item in plan["system_text_items"].as_array_mut().into_iter().flatten() {
-                if item["provider"].as_str().is_some_and(prefrontal_core::is_self) {
-                    if let Some(params) = item.get_mut("params").and_then(Value::as_object_mut) {
-                        params.insert("model".into(), request.model.plan_model().to_value());
+            if !same_model {
+                plan["model"] = model;
+                for item in plan["system_text_items"].as_array_mut().into_iter().flatten() {
+                    if item["provider"].as_str().is_some_and(prefrontal_core::is_self) {
+                        if let Some(params) = item.get_mut("params").and_then(Value::as_object_mut) {
+                            params.insert("model".into(), request.model.plan_model().to_value());
+                        }
                     }
                 }
             }
-            crate::runner_head_refresh::refresh(
-                &self.store, &binding, target.port.as_ref(), &plan,
-                policy, false, crate::clock::now_ms(),
+            refresh_chosen_model(
+                &self.store, &binding, target.port.as_ref(), ChosenModelPlan::Existing(&plan),
+                send_moment, crate::clock::now_ms(),
             ).await
         } else {
             let plan = backend
                 .compose(&adopt, &target, !binding.plan["compaction_item"].is_null())
                 .await?;
-            crate::runner_head_refresh::refresh_composed(
-                &self.store, &binding, target.port.as_ref(), &plan,
-                policy, false, crate::clock::now_ms(),
+            refresh_chosen_model(
+                &self.store, &binding, target.port.as_ref(), ChosenModelPlan::Composed(&plan),
+                send_moment, crate::clock::now_ms(),
             ).await
         }
             .map_err(|mut error| {
@@ -1346,9 +1375,12 @@ impl ManagerRuntime {
             "policy": status["policy"],
             "applies_from_next_run": status["reply"]["applies_from_next_run"],
         });
-        Ok(
-            json!({"agent_id":request.agent_id, "model":model, "changed":changed, "refresh":refresh}),
-        )
+        let mut reply = json!({"agent_id":request.agent_id, "model":model, "changed":changed, "refresh":refresh});
+        if moment.is_some() {
+            let actual = send_moment.and_then(|_| model_moment::actual(&status["reply"]));
+            model_moment::write_reply(&mut reply, actual);
+        }
+        Ok(reply)
     }
 
     /// Refuse a refresh of a head whose residence no longer names the session

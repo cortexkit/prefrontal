@@ -233,6 +233,7 @@ pub(crate) async fn serve(
         | HeadReaderBoard
         | RunnerHeadFlush
         | RunnerHeadPendingChanges
+        | RunnerHeadModelChangeCosts
         | RunnerHeadStatus
         | SinkDigest
         | SinkStatus
@@ -313,6 +314,7 @@ pub(crate) async fn serve(
         | ChatHosts
         | SessionSetPersonas
         | SessionSetModel
+        | SessionModelChangeCosts
         | QuickSessionFolder
         | RestoreHere
         | AgentChatSwitches

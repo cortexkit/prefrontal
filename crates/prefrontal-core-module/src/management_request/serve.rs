@@ -13,10 +13,14 @@ pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
         ProjectRemovalReview | ProjectRemovalStatus | ProjectRemovalDeletedChats => {
             heap_future(|| app_operation::project_removal(request)).await
         }
-        SessionOpen | SessionList | SessionWatch | SessionDelete | SessionPersonas
-        | SessionSetPersonas | SessionSetModel => {
-            heap_future(|| app_operation::quick_session(request)).await
-        }
+        SessionOpen
+        | SessionList
+        | SessionWatch
+        | SessionDelete
+        | SessionPersonas
+        | SessionSetPersonas
+        | SessionSetModel
+        | SessionModelChangeCosts => heap_future(|| app_operation::quick_session(request)).await,
         QuickSessionFolder => heap_future(|| app_operation::quick_session_folder(request)).await,
         RestoreHere => crate::restored_start::here(
             &request.state.store,
@@ -121,9 +125,11 @@ pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
         HeadReaderGrant | HeadReaderEnd | HeadReaderList | HeadReaderBoard => {
             heap_future(|| runner_heads::head_reader(request)).await
         }
-        RunnerHeadSetModel | RunnerHeadFlush | RunnerHeadPendingChanges | AgentSetPersona => {
-            heap_future(|| runner_heads::maintenance(request)).await
-        }
+        RunnerHeadSetModel
+        | RunnerHeadFlush
+        | RunnerHeadPendingChanges
+        | RunnerHeadModelChangeCosts
+        | AgentSetPersona => heap_future(|| runner_heads::maintenance(request)).await,
         RunnerHeadRefresh => heap_future(|| runner_heads::refresh(request)).await,
 
         // User-facing and authorship operations.

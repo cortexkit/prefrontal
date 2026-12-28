@@ -130,6 +130,7 @@ impl Service {
         port: &dyn SessionPort,
     ) -> Result<(), ErrorBody> {
         let sent = model::Sent {
+            model_from: None,
             plan_id: None,
             generation: 0,
         };
@@ -247,6 +248,7 @@ impl Service {
         let fate = port.change_fate(row, number(lowest)).await;
         if let ChangeFate::Taken(model) = &fate {
             let sent = model::Sent {
+                model_from: None,
                 plan_id: Some(change.plan_id.clone()),
                 generation: number(change.generation),
             };
