@@ -826,5 +826,17 @@
     "category": "home-path",
     "sha256": "990ae5f144617e0ba32c3dbcdab6d707530c364c3e482caecbf80be0a30b5ede",
     "reason": "Approvals' card tests use the invented home folder of Zoe; the reader pins the producer's exact bytes."
+  },
+  {
+    "path": "test-vectors/broca-queue-errors-v1/refused.session.send_status.result.json",
+    "category": "execution-id",
+    "sha256": "e2e1c3ba6926b01ec2b5661dc9a89bfddeaf69ff476a6d672265628b899cc753",
+    "reason": "Model Runner's recorded answer from a throwaway service with a stand-in provider; the run id is part of the exact bytes and names no real run."
+  },
+  {
+    "path": "test-vectors/broca-queue-errors-v1/started.session.send_status.result.json",
+    "category": "execution-id",
+    "sha256": "cfa17a03772470aee52daa0968ca79620b65944dd9099398891718ee48a0f724",
+    "reason": "Model Runner's recorded answer from a throwaway service with a stand-in provider; the run id is part of the exact bytes and names no real run."
   }
 ]
