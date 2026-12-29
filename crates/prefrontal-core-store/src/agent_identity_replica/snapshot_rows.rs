@@ -6,21 +6,24 @@ use super::{put_claim, AgentRole, EncodedAgent, IdentityAgent, IdentityClaim, Id
 
 pub(super) struct StoredAgent {
     pub(super) live: bool,
+    pub(super) supervisor: Option<String>,
     head_project: Option<String>,
 }
 
 pub(super) fn read_agents(c: &Connection) -> rusqlite::Result<BTreeMap<String, StoredAgent>> {
-    c.prepare(
+    c.prepare(concat!(
         "SELECT agent_id,terminal_reason IS NULL,
-                CASE WHEN role='head' AND terminal_reason IS NULL THEN project_id END
-         FROM agent_identity_replica_agent",
-    )?
+                CASE WHEN role='head' AND terminal_reason IS NULL THEN project_id END, ",
+        super::team_notice::previous_supervisor_sql!(),
+        " FROM agent_identity_replica_agent"
+    ))?
     .query_map([], |r| {
         Ok((
             r.get(0)?,
             StoredAgent {
                 live: r.get(1)?,
                 head_project: r.get(2)?,
+                supervisor: r.get(3)?,
             },
         ))
     })?
