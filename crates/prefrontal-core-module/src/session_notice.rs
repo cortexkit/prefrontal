@@ -276,7 +276,7 @@ impl Notice {
                     return Err(invalid("expires_at_ms"));
                 }
                 // Older Cingulate releases may omit these markers.
-                for marker in ["phone_only", "via_worker"] {
+                for marker in ["phone_only", "via_worker", "local_desktop"] {
                     if self
                         .fields
                         .get(marker)
@@ -284,6 +284,15 @@ impl Notice {
                     {
                         return Err(invalid(marker));
                     }
+                }
+                if self.fields.get("devices").is_some_and(|devices| {
+                    devices.as_array().is_none_or(|devices| {
+                        devices
+                            .iter()
+                            .any(|device| device.as_str().is_none_or(str::is_empty))
+                    })
+                }) {
+                    return Err(invalid("devices"));
                 }
                 if card_kind == "rich_ui" {
                     if self.fields["device"]
@@ -898,8 +907,9 @@ impl ManagerRuntime {
                 })
         };
         let already_accepted = read_accepted().ok()?;
-        // A rich UI is bound to one phone. Intersect that binding with any
-        // retry filter so redispatch cannot widen the original audience.
+        // A rich UI is bound to one phone, and some cards name the phones that may
+        // answer them. Intersect that with any retry filter so redispatch cannot
+        // widen the original audience.
         let opening = if id.starts_with("el_") && kind == PushKind::Retraction {
             self.store
                 .tool_permission_notice_in_round(id, "escalated", notice.round)
@@ -909,20 +919,19 @@ impl ManagerRuntime {
         } else {
             None
         };
-        let card_device = if kind == PushKind::Retraction {
+        let card_only = if kind == PushKind::Retraction {
             opening.as_ref()
         } else {
             Some(notice)
         }
         .filter(|_| id.starts_with("el_"))
-        .and_then(|opening| opening.fields["device"].as_str())
-        .and_then(|device| device.strip_prefix("fed-phone:"));
-        let card_only = card_device.map(|fingerprint| {
-            if only.is_none_or(|phones| phones.contains(fingerprint)) {
-                std::collections::HashSet::from([fingerprint.to_owned()])
-            } else {
-                std::collections::HashSet::new()
-            }
+        .and_then(|opening| card_phones(&opening.fields))
+        .map(|phones| {
+            phones
+                .into_iter()
+                .filter(|phone| only.is_none_or(|only| only.contains(*phone)))
+                .map(str::to_owned)
+                .collect::<std::collections::HashSet<_>>()
         });
         let card = (id.starts_with("el_") && kind == PushKind::Delivery).then(|| ElicitationCard {
             card_kind: notice.fields["card_kind"].as_str().unwrap_or_default(),
@@ -1365,6 +1374,16 @@ pub const ENDED_SEAT_PERMISSION_MESSAGE: &str = "The worker that asked has alrea
 /// too old to say so itself. Such a Cingulate accepts a vault, manifest-binding
 /// or config-plan approval only as a phone-signed statement.
 const PHONE_ONLY_CARD_KINDS: &[&str] = &["secret_use", "config_plan", "manifest_binding"];
+
+/// The phones that a card names as the only ones that can answer it. An empty list means that
+/// no phone can.
+fn card_phones(fields: &serde_json::Value) -> Option<Vec<&str>> {
+    if let Some(phones) = fields["devices"].as_array() {
+        return Some(phones.iter().filter_map(Value::as_str).collect());
+    }
+    let phone = fields["device"].as_str()?.strip_prefix("fed-phone:")?;
+    Some(vec![phone])
+}
 
 /// Whether only the phone can answer this escalated card. Such a card always
 /// pushes to the phone, whatever presence says, or it would wait on a desktop

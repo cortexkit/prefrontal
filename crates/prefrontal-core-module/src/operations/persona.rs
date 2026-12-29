@@ -12,7 +12,11 @@ pub(super) static PERSONA_SAVE: Row = Row {
 pub(super) static PERSONA_SAVE_FOR_AGENT: Row = Row {
     // This operation uses the handler’s own caller admission.
     through: Through::PlainWrites,
-    shown: Some(Shown::new("TODO_HEAD_TEXT", Group::Agents, 48)),
+    shown: Some(Shown::new(
+        "Save a persona and give it to a Fonso",
+        Group::Agents,
+        48,
+    )),
     paired: Paired::AppAndPhone(116),
     terminal: Terminal::Served,
     ..mutate(prefrontal_core_module::persona_authoring::SAVE_FOR_AGENT)
