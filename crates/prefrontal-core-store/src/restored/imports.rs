@@ -27,7 +27,8 @@ pub(super) fn settle(
     let rows = tx.execute(
         "UPDATE import_run_row SET state='failed', waiting_on=NULL, revision=revision+1,
              step=CASE WHEN agent_id IS NULL AND chat_session IS NOT NULL THEN 'check' ELSE step END,
-             failure_json=json_object('code',?1,'message',?2,'detail',NULL,'failed_call',NULL,
+              failure_json=json_object('code',?1,'message',?2,'detail',NULL,'failed_call',
+                  CASE WHEN agent_id IS NOT NULL AND step='history' THEN 'history' END,
                  'retryable',json(CASE WHEN agent_id IS NOT NULL AND step='history' THEN 'true' ELSE 'false' END),
                  'retry_keeps_attempt',json(CASE WHEN agent_id IS NOT NULL AND step='history' THEN 'true' ELSE 'false' END))
          WHERE import_id IN (SELECT import_id FROM import_run WHERE state='running')

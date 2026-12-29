@@ -381,6 +381,12 @@ async fn a_restored_chat_whose_project_is_missing_here_can_be_deleted() {
         .unwrap();
     let id = "qs_chat";
     let old = "/srv/old/project";
+    let occupied = PathBuf::from(own_folder::spelling(&state.store, "qs_chat-restored-2").unwrap());
+    std::fs::create_dir_all(&occupied).unwrap();
+    let file = occupied.join("notes.md");
+    std::fs::write(&file, b"from the last restore").unwrap();
+    let empty = occupied.with_file_name("qs_chat-restored-3");
+    std::fs::create_dir(&empty).unwrap();
     state
         .store
         .with_board_write_for_test(|conn| {
@@ -402,10 +408,12 @@ async fn a_restored_chat_whose_project_is_missing_here_can_be_deleted() {
         json!({"deleted":true})
     );
     let row = state.store.quick_session(id).unwrap().unwrap();
-    assert_eq!((row.project_id, row.scope_epoch), (None, 2));
+    assert_eq!((row.project_id, row.scope_epoch), (None, 4));
     assert!(row.own_folder && Path::new(&row.folder).is_dir());
     service.cleanup_delete(id, &fixture).await;
     assert!(state.store.quick_session(id).unwrap().is_none());
     assert!(!Path::new(&row.folder).exists());
     assert!(!Path::new(old).exists());
+    assert_eq!(std::fs::read(&file).unwrap(), b"from the last restore");
+    assert!(empty.is_dir());
 }

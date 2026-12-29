@@ -275,12 +275,16 @@ impl ManagerRuntime {
         if let Some(deadline) = self.store.automatic_work_wait_until(now) {
             return Some(deadline.min(now.saturating_add(5_000)));
         }
+        let Ok(requests) = self.store.deferred_catalog_hire_starts() else {
+            return Some(CatalogHireRetryDeadline::after_first_failure(now).at);
+        };
         self.resume_deferred_catalog_hires_using(
             checks,
             self,
             |binding, note| async move { self.runner_head_send_for_hire(&binding, note).await },
             retries,
             now_ms,
+            requests,
         )
         .await
     }
@@ -292,20 +296,18 @@ impl ManagerRuntime {
         send: F,
         retries: &mut HashMap<String, CatalogHireRetryDeadline>,
         now: impl Fn() -> i64,
+        requests: Vec<DeferredCatalogHire>,
     ) -> Option<i64>
     where
         F: Fn(RunnerHeadBinding, Value) -> Fut,
         Fut: Future<Output = Result<Value, ErrorBody>>,
     {
-        let Ok(requests) = self.store.deferred_catalog_hire_starts() else {
-            return Some(CatalogHireRetryDeadline::after_first_failure(now()).at);
-        };
         retries.retain(|key, _| requests.iter().any(|hire| &hire.request.request_key == key));
         for DeferredCatalogHire {
             request,
-            package,
             proposer,
             failed_attempts,
+            ..
         } in requests
         {
             let key = &request.request_key;
@@ -321,14 +323,7 @@ impl ManagerRuntime {
                 continue;
             }
             if self
-                .try_deferred_catalog_hire(
-                    &request,
-                    &package,
-                    proposer.as_deref(),
-                    checks,
-                    backend,
-                    &send,
-                )
+                .try_deferred_catalog_hire(&request, proposer.as_deref(), checks, backend, &send)
                 .await
             {
                 *deadline = deadline.after_failure(now());
@@ -343,7 +338,6 @@ impl ManagerRuntime {
     async fn try_deferred_catalog_hire<F, Fut>(
         &self,
         request: &HireRequest,
-        package: &str,
         proposer: Option<&str>,
         checks: &dyn HireChecks,
         backend: &dyn RunnerHeadStartBackend,
@@ -365,25 +359,20 @@ impl ManagerRuntime {
         let (Some(agent), Some(launch)) = (&request.agent_id, &request.launch) else {
             return false;
         };
-        let Ok(configuration) = self.store.agent_configuration(agent) else {
-            return true;
-        };
-        if self
-            .store
-            .get_agent_row(agent)
-            .is_ok_and(|row| row.is_none_or(|row| row.terminal.is_some()))
-        {
-            return self.store.finish_deferred_catalog_hire(key, true).is_err();
+        match self.store.get_agent_row(agent) {
+            Err(_) => return true,
+            Ok(row) if row.as_ref().is_none_or(|row| row.terminal.is_some()) => {
+                return self.store.finish_deferred_catalog_hire(key, true).is_err();
+            }
+            _ => {}
         }
-        let replaced = configuration.is_none_or(|row| row.persona_id != package);
-        // A chat that already runs goes on with the persona that replaced its own.
-        let started = self.store.runner_head_binding(agent).is_ok_and(|binding| {
-            binding.is_some_and(|binding| {
-                binding.host_started_at_ms.is_some() || binding.adopted_at_ms.is_some()
-            })
-        });
-        let result = if replaced && !started {
-            Err((HireStep::D, persona::persona_retracted(package)))
+        let (package, retracted) = match self.store.deferred_catalog_hire_persona(key, agent) {
+            Ok(Some(current)) => current,
+            Ok(None) => return false,
+            Err(_) => return true,
+        };
+        let result = if retracted {
+            Err((HireStep::D, persona::persona_retracted(&package)))
         } else {
             match self.check_configured_head_ready(agent) {
                 // Catalog changes wake deferred hires when the fence clears or the persona is published.
@@ -425,6 +414,7 @@ impl ManagerRuntime {
             step,
             &failure,
             terminal,
+            (failure.code == "persona_retracted").then_some(package.as_str()),
             now_ms(),
         ) {
             Ok(proposer) => {

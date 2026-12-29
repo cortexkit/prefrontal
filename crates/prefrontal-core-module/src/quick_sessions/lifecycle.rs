@@ -106,12 +106,14 @@ impl Service {
                 scope_epoch: row.scope_epoch,
                 own: true,
             };
-            let folder = own_folder::create_restored(&self.store, id, session.scope_epoch)
-                .map_err(|error| own_folder::folder_error(id, error))?;
-            self.changed(id, false, || {
-                self.store.bind_restored_quick_folder(&session, &folder)
-            })?;
-            prefrontal_core_module::scope_owner::scope_set_changed();
+            if let Some(folder) = own_folder::create_restored(&self.store, &session)
+                .map_err(|error| own_folder::folder_error(id, error))?
+            {
+                self.changed(id, false, || {
+                    self.store.bind_restored_quick_folder(&session, &folder)
+                })?;
+                prefrontal_core_module::scope_owner::scope_set_changed();
+            }
             row = match self.store.quick_session(id).map_err(store_error)? {
                 Some(row) => row,
                 None => return self.save(key, deleted),

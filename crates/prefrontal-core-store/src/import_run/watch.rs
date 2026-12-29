@@ -46,6 +46,10 @@ impl Brought {
             return None;
         }
         let done = row.calls.get("knowledge")?.reply.as_ref()?.get("done")?;
+        Self::from_done(done)
+    }
+
+    fn from_done(done: &Value) -> Option<Self> {
         let count = |kind: &str| {
             let copied = done.get(kind)?.as_u64()?;
             let present = done.get("already_present")?.get(kind)?.as_u64()?;
@@ -85,9 +89,32 @@ impl From<&ImportRow> for ImportRowSnapshot {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportRunSnapshot {
+    pub import_id: String,
+    pub projects: Vec<FrozenProject>,
+    pub state: ImportRunState,
+    pub started_at_ms: i64,
+    pub ended_at_ms: Option<i64>,
+    pub rows: Vec<ImportRowSnapshot>,
+}
+
+impl From<ImportRun> for ImportRunSnapshot {
+    fn from(run: ImportRun) -> Self {
+        Self {
+            import_id: run.import_id,
+            projects: run.projects,
+            state: run.state,
+            started_at_ms: run.started_at_ms,
+            ended_at_ms: run.ended_at_ms,
+            rows: run.rows.iter().map(ImportRowSnapshot::from).collect(),
+        }
+    }
+}
+
 pub enum ImportChange {
     Row(ImportRowSnapshot),
-    Run(ImportRun),
+    Run(ImportRunSnapshot),
 }
 
 // Well above a run's ordinary transitions without retries. A stalled client
@@ -195,15 +222,118 @@ impl ImportFeed {
     }
 }
 
+fn read_run_snapshot(row: &Row<'_>) -> rusqlite::Result<ImportRunSnapshot> {
+    Ok(ImportRunSnapshot {
+        import_id: row.get("import_id")?,
+        projects: read_json(row, "frozen_projects_json")?,
+        state: row.get("state")?,
+        started_at_ms: row.get("started_at_ms")?,
+        ended_at_ms: row.get("ended_at_ms")?,
+        rows: Vec::new(),
+    })
+}
+
+pub(super) const APP_ROWS: &str = "SELECT r.import_id, r.row_id, r.project_id, r.role, r.chat_harness, r.chat_session,
+           r.step, r.state, r.agent_id, r.supervisor_agent_id, r.waiting_on, r.failure_json,
+           r.name_override, r.tag_override, r.converting_json,
+           CASE WHEN r.step='prepare' OR (r.step='check' AND r.agent_id IS NULL) THEN 1
+                WHEN r.role IS NULL THEN 0 ELSE json_type(r.calls_json,'$.prepare') IS NOT NULL END AS uses_prepare,
+           CASE WHEN r.failure_json IS NOT NULL THEN json_extract(r.binding_json,'$.runner_module') END AS failed_runner,
+           CASE WHEN r.role IS NULL AND r.state='done' THEN r.calls_json -> '$.knowledge.reply.done' END AS brought
+      FROM json_each(?1) ids CROSS JOIN import_run_row r ON r.import_id=ids.value
+     ORDER BY r.import_id,r.ordinal";
+
+fn read_row_snapshot(row: &Row<'_>) -> rusqlite::Result<ImportRowSnapshot> {
+    let role: Option<ImportRole> = row.get("role")?;
+    Ok(ImportRowSnapshot {
+        row_id: row.get("row_id")?,
+        project_id: row.get("project_id")?,
+        role,
+        chat: if role.is_some() {
+            Some(ImportChat {
+                harness: row.get("chat_harness")?,
+                session: row.get("chat_session")?,
+            })
+        } else {
+            None
+        },
+        step: row.get("step")?,
+        uses_prepare: row.get("uses_prepare")?,
+        state: row.get("state")?,
+        agent_id: row.get("agent_id")?,
+        supervisor_agent_id: row.get("supervisor_agent_id")?,
+        waiting_on: row.get("waiting_on")?,
+        failure: read_optional_json(row, "failure_json")?,
+        failed_runner_module: row.get("failed_runner")?,
+        name_override: row.get("name_override")?,
+        tag_override: row.get("tag_override")?,
+        brought: read_optional_json::<Value>(row, "brought")?
+            .as_ref()
+            .and_then(Brought::from_done),
+        converting: read_optional_json(row, "converting_json")?,
+    })
+}
+
+fn app_rows(c: &Connection, runs: &mut [ImportRunSnapshot]) -> rusqlite::Result<()> {
+    if runs.is_empty() {
+        return Ok(());
+    }
+    let indices: BTreeMap<_, _> = runs
+        .iter()
+        .enumerate()
+        .map(|(i, r)| (r.import_id.clone(), i))
+        .collect();
+    let ids = encode_json(&indices.keys().collect::<Vec<_>>())?;
+    let mut statement = c.prepare_cached(APP_ROWS)?;
+    let mut rows = statement.query([ids])?;
+    while let Some(row) = rows.next()? {
+        let id: String = row.get("import_id")?;
+        runs[indices[&id]].rows.push(read_row_snapshot(row)?);
+    }
+    Ok(())
+}
+
+pub(super) fn load_snapshot(
+    c: &Connection,
+    id: &str,
+) -> rusqlite::Result<Option<ImportRunSnapshot>> {
+    let mut run = c.query_row(
+        "SELECT import_id, frozen_projects_json, state, started_at_ms, ended_at_ms FROM import_run WHERE import_id=?1",
+        [id], read_run_snapshot,
+    ).optional()?;
+    if let Some(run) = &mut run {
+        app_rows(c, std::slice::from_mut(run))?;
+    }
+    Ok(run)
+}
+
 impl AlfonsoCoreStore {
+    pub fn import_snapshot(&self, id: &str) -> Result<Option<ImportRunSnapshot>, CoreStoreError> {
+        self.with_read(|conn| load_snapshot(conn, id))
+    }
+
+    /// Return the running import first, then at most ten terminal imports.
+    pub fn list_import_runs(&self) -> Result<Vec<ImportRunSnapshot>, CoreStoreError> {
+        self.with_read(|conn| {
+            let mut list = conn.prepare_cached(
+                "SELECT import_id, frozen_projects_json, state, started_at_ms, ended_at_ms FROM import_run
+                 ORDER BY (state='running') DESC, ended_at_ms DESC, started_at_ms DESC, import_id DESC
+                 LIMIT (10 + (SELECT count(*) FROM import_run WHERE state='running'))",
+            )?;
+            let mut runs = list.query_map([], read_run_snapshot)?.collect::<rusqlite::Result<Vec<_>>>()?;
+            app_rows(conn, &mut runs)?;
+            Ok(runs)
+        })
+    }
+
     /// Read and register under the same writer gate that orders publication, so
     /// no commit can appear in both the initial snapshot and the live stream.
     pub fn watch_import_run(
         &self,
         id: &str,
-    ) -> Result<Option<(ImportRun, ImportWatch)>, CoreStoreError> {
+    ) -> Result<Option<(ImportRunSnapshot, ImportWatch)>, CoreStoreError> {
         self.with_conn(|conn| {
-            Ok(load_run(conn, id)?.map(|run| (run, self.import_feed.subscribe(id))))
+            Ok(load_snapshot(conn, id)?.map(|run| (run, self.import_feed.subscribe(id))))
         })
     }
 }

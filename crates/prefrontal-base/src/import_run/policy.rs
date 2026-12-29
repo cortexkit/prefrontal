@@ -412,24 +412,24 @@ pub fn retry_row(
     now_ms: i64,
 ) -> Result<Result<ImportRow, ImportRefusal>, CoreStoreError> {
     loop {
-        let Some(run) = store.import_run(import_id)? else {
+        let Some(state) = store.import_run_state(import_id)? else {
             return Ok(Err(refusal("import_not_found")));
         };
-        if run.state == ImportRunState::Stopped {
+        if state == ImportRunState::Stopped {
             if let Some(other) = store
-                .list_import_runs()?
-                .into_iter()
-                .find(|r| r.state == ImportRunState::Running && r.import_id != import_id)
+                .running_import_id()?
+                .filter(|other| other != import_id)
             {
                 return Ok(Err(ImportRefusal {
                     code: "import_in_progress",
-                    detail: json!({"importId": other.import_id}),
+                    detail: json!({"importId": other}),
                 }));
             }
         }
-        let Some(row) = run.rows.iter().find(|row| row.row_id == row_id) else {
+        let Some(row) = store.import_row(import_id, row_id)? else {
             return Ok(Err(refusal("row_not_found")));
         };
+        let row = &row;
         let Some(stopped) = row
             .failure
             .as_ref()

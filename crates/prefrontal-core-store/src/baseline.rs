@@ -247,6 +247,10 @@ pub const AFTER: &[(&str, &[Migration])] = &[
                 version: 7,
                 statements: include_str!("../migrations/943_quick_session_restore_folder.sql"),
             },
+            Migration {
+                version: 8,
+                statements: include_str!("../migrations/953_quick_session_restore_epoch.sql"),
+            },
         ],
     ),
     (

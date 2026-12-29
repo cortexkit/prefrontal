@@ -71,6 +71,10 @@ struct Lost {
 
 impl Lost {
     async fn new(fates: impl IntoIterator<Item = SendFate>) -> Self {
+        Self::start(fates, false).await.0
+    }
+
+    async fn start(fates: impl IntoIterator<Item = SendFate>, picked: bool) -> (Self, Value) {
         let (handler, root) = initialized_handler_at();
         let state = handler.state().unwrap();
         let catalog = install_session_catalog(&state, &root).await;
@@ -79,18 +83,28 @@ impl Lost {
             fates: Mutex::new(fates.into_iter().collect()),
             ..Default::default()
         };
+        let request = if picked {
+            let path = root.join("picked");
+            std::fs::create_dir(&path).unwrap();
+            picked_request("lost", &path)
+        } else {
+            without_project("lost")
+        };
         let opened = service(&state)
-            .open(without_project("lost"), &fixture, Some(&catalog))
+            .open(request.clone(), &fixture, Some(&catalog))
             .await;
         assert_eq!(opened.unwrap_err().code, OPEN_UNCONFIRMED);
         let row = state.store.pending_quick_session_open("lost").unwrap();
         let folder = PathBuf::from(row.unwrap().folder);
         assert!(folder.is_dir());
-        Self {
-            state,
-            fixture,
-            folder,
-        }
+        (
+            Self {
+                state,
+                fixture,
+                folder,
+            },
+            request,
+        )
     }
 
     /// Settle it as the next process does at its start.
@@ -316,26 +330,52 @@ fn only_a_runner_that_knows_nothing_of_a_send_proves_that_it_never_got_it() {
 
 /// The first message arrived and the session wrote a file, but the answer got
 /// lost. The app repeats the request, and that attempt fails on this computer.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_refused_repeat_keeps_a_session_that_the_runner_already_started() {
-    let lost = Lost::new([SendFate::Taken]).await;
+    for picked in [false, true] {
+        refused_repeats(picked).await;
+    }
+}
+
+async fn refused_repeats(picked: bool) {
+    let (lost, request) = Lost::start([SendFate::Taken], picked).await;
     let file = lost.folder.join("notes.md");
     std::fs::write(&file, b"written by the session").unwrap();
-    *lost.fixture.first_send_error.lock().unwrap() =
-        Some(FirstSendError::Refused(refusal("persona_unavailable")));
-
-    let repeated = service(&lost.state)
-        .open(without_project("lost"), &lost.fixture, None)
-        .await;
-    assert_eq!(repeated.unwrap_err().code, OPEN_UNCONFIRMED);
-    assert!(lost.pending());
+    let store = &lost.state.store;
+    let frozen = || {
+        store
+            .saved_quick_session_first_send("qs_lost")
+            .unwrap()
+            .unwrap()
+    };
+    let original = frozen();
+    let scopes = store.live_quick_session_scopes().unwrap();
+    let next = Service::new(Arc::clone(store));
+    for error in [
+        FirstSendError::Refused(refusal("session_persona_archive_missing")),
+        FirstSendError::BackupUnsupported,
+        FirstSendError::SpendingWaitRefused(SpendingWait::CheckUnavailable),
+    ] {
+        *lost.fixture.first_send_error.lock().unwrap() = Some(error);
+        let repeated = next.open(request.clone(), &lost.fixture, None).await;
+        assert_eq!(repeated.unwrap_err().code, OPEN_UNCONFIRMED);
+        assert!(lost.pending());
+        assert_eq!(frozen(), original);
+        assert_eq!(store.live_quick_session_scopes().unwrap(), scopes);
+    }
+    assert_eq!(lost.sends(), 4);
 
     lost.settle().await;
     assert!(!lost.pending());
     assert_eq!(std::fs::read(&file).unwrap(), b"written by the session");
     let listed = service(&lost.state)
-        .open(without_project("lost"), &lost.fixture, None)
+        .open(request, &lost.fixture, None)
         .await
         .unwrap();
     assert_eq!(listed["session"]["folder"], json!(lost.folder));
+    assert_eq!(listed["session"]["id"], "qs_lost");
+    assert_eq!(
+        next.list(json!({}), &lost.fixture).unwrap(),
+        json!({"sessions":[listed["session"]]})
+    );
 }

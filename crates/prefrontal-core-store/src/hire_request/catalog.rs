@@ -15,6 +15,22 @@ pub struct DeferredCatalogHire {
     pub failed_attempts: u32,
 }
 
+fn deferred_persona(
+    c: &Connection,
+    key: &str,
+    agent: &str,
+) -> rusqlite::Result<Option<(String, bool)>> {
+    c.query_row(
+        "SELECT d.package,
+                NOT EXISTS (SELECT 1 FROM agent_configuration a WHERE a.agent_id=d.agent_id AND a.persona_id=d.package)
+                AND NOT EXISTS (SELECT 1 FROM runner_head_binding b WHERE b.agent_id=d.agent_id
+                                AND (b.host_started_at_ms IS NOT NULL OR b.adopted_at_ms IS NOT NULL))
+           FROM catalog_hire_deferred_start d WHERE d.request_key=?1 AND d.agent_id=?2 AND d.state='waiting'",
+        params![key, agent],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    ).optional()
+}
+
 pub(super) fn encode<T: Serialize>(value: &T) -> rusqlite::Result<String> {
     serde_json::to_string(value)
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
@@ -121,6 +137,15 @@ impl AlfonsoCoreStore {
         self.with_read(|c| c.query_row("SELECT EXISTS(SELECT 1 FROM catalog_hire_deferred_start WHERE agent_id=?1 AND state='waiting')", [agent], |r| r.get(0)))
     }
 
+    /// The current package and whether it was replaced before the chat started.
+    pub fn deferred_catalog_hire_persona(
+        &self,
+        key: &str,
+        agent: &str,
+    ) -> Result<Option<(String, bool)>, CoreStoreError> {
+        self.with_read(|c| deferred_persona(c, key, agent))
+    }
+
     pub fn record_deferred_catalog_hire_failure(
         &self,
         key: &str,
@@ -128,10 +153,18 @@ impl AlfonsoCoreStore {
         step: HireStep,
         failure: &HireFailure,
         terminal: bool,
+        retracted_package: Option<&str>,
         now: i64,
     ) -> Result<Option<String>, CoreStoreError> {
         self.with_conn(|c| {
             let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
+            // The person can choose a replacement while the starter is checking
+            // the runner. Only settle the retraction the starter actually saw.
+            if let Some(expected) = retracted_package {
+                if !deferred_persona(&tx, key, agent)?.is_some_and(|(package, retracted)| retracted && package == expected) {
+                    return Err(rusqlite::Error::QueryReturnedNoRows);
+                }
+            }
             if tx.execute(
                 "UPDATE catalog_hire_deferred_start SET state=?2,failed_attempts=failed_attempts+1,last_error=?3,last_error_detail=?5
                  WHERE request_key=?1 AND agent_id=?4 AND state='waiting'",

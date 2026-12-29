@@ -300,7 +300,7 @@ impl Service {
         })
     }
 
-    pub(in crate::app_operation) async fn lock(
+    pub(crate) async fn lock(
         &self,
         namespace: &str,
         key: &str,
@@ -485,7 +485,7 @@ impl Service {
         let plan_id = self.describe_plan(&row, &send, port.now_ms())?;
         self.count_first_send(&key);
         let mut result = port.send(&row, send.clone()).await;
-        if matches!(result, Err(FirstSendError::BackupUnsupported)) {
+        if !repeated && matches!(result, Err(FirstSendError::BackupUnsupported)) {
             if let Some(retry) = session_retention::without_backup(&send) {
                 // The refusal happened before the write. Freeze the downgraded
                 // request before dispatch in case its reply is lost.
@@ -500,9 +500,11 @@ impl Service {
             Ok(_) => self.finish_open(&key, &row, plan_id, port),
             // This attempt was refused, perhaps before it reached the runner. That
             // says nothing about an earlier one, so `settle_open` asks the runner.
-            Err(FirstSendError::Refused(_) | FirstSendError::BackupUnsupported) if repeated => {
-                Err(refusal(OPEN_UNCONFIRMED))
-            }
+            Err(
+                FirstSendError::Refused(_)
+                | FirstSendError::BackupUnsupported
+                | FirstSendError::SpendingWaitRefused(_),
+            ) if repeated => Err(refusal(OPEN_UNCONFIRMED)),
             // A refusal is final; a lost reply instead keeps the exact request
             // for the next open to replay with the same runner send id.
             // Without one, `settle_open` asks the runner about that id.
