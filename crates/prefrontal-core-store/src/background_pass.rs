@@ -28,10 +28,11 @@ pub enum PassOwner {
     CampaignMaintenance,
     RoutingReport,
     QueuedLaunch,
+    RoomFanout,
 }
 
 impl PassOwner {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Inbox,
         Self::Consult,
         Self::Provider,
@@ -45,6 +46,7 @@ impl PassOwner {
         Self::RoutingReport,
         Self::QueuedLaunch,
         Self::CampaignMaintenance,
+        Self::RoomFanout,
     ];
 
     pub const fn name(self) -> &'static str {
@@ -62,6 +64,7 @@ impl PassOwner {
             Self::RoutingReport => "routing_report",
             Self::QueuedLaunch => "queued_launch",
             Self::CampaignMaintenance => "campaign_maintenance",
+            Self::RoomFanout => "room_post_fanout",
         }
     }
 }
@@ -71,6 +74,17 @@ pub struct PassCheckpoint {
     pub revision: i64,
     pub processed_revision: i64,
     pub next_due_ms: Option<i64>,
+    pub input_pending_since_ms: Option<i64>,
+    pub last_finished_ms: Option<i64>,
+    pub lifecycle: PassLifecycle,
+    pub completions: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PassLifecycle {
+    NotStarted,
+    Running { started_ms: i64 },
+    Exited { completed_passes: u64 },
 }
 
 impl PassCheckpoint {
@@ -82,18 +96,55 @@ impl PassCheckpoint {
 struct MemoryOwner {
     checkpoint: Mutex<PassCheckpoint>,
     waker: Mutex<Option<ChangeWaker>>,
+    safety_waker: Mutex<Option<ChangeWaker>>,
+    track_input_age: bool,
 }
 
 impl MemoryOwner {
     fn changed(&self) {
-        self.checkpoint
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .revision += 1;
+        let mut checkpoint = self.checkpoint.lock().unwrap_or_else(|e| e.into_inner());
+        checkpoint.revision += 1;
+        let first_pending = self.track_input_age && checkpoint.input_pending_since_ms.is_none();
+        if first_pending {
+            checkpoint.input_pending_since_ms = Some(crate::now_ms());
+        }
+        drop(checkpoint);
+        self.wake_owner();
+        if first_pending {
+            self.wake_safety();
+        }
+    }
+
+    fn wake_owner(&self) {
         let wake = self.waker.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(wake) = wake {
             wake();
         }
+    }
+
+    fn wake_safety(&self) {
+        let wake = self
+            .safety_waker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(wake) = wake {
+            wake();
+        }
+    }
+}
+
+/// Keeps the in-memory owner status current, including cancellation or unwind.
+pub struct ActivePassOwner(Arc<MemoryOwner>);
+
+impl Drop for ActivePassOwner {
+    fn drop(&mut self) {
+        let mut state = self.0.checkpoint.lock().unwrap_or_else(|e| e.into_inner());
+        state.lifecycle = PassLifecycle::Exited {
+            completed_passes: state.completions,
+        };
+        drop(state);
+        self.0.wake_safety();
     }
 }
 
@@ -133,14 +184,20 @@ impl Default for BackgroundPasses {
         Self {
             owners: PassOwner::ALL
                 .iter()
-                .map(|_| {
+                .map(|owner| {
                     Arc::new(MemoryOwner {
                         checkpoint: Mutex::new(PassCheckpoint {
                             revision: 0,
                             processed_revision: -1,
                             next_due_ms: None,
+                            input_pending_since_ms: None,
+                            last_finished_ms: None,
+                            lifecycle: PassLifecycle::NotStarted,
+                            completions: 0,
                         }),
                         waker: Mutex::new(None),
+                        safety_waker: Mutex::new(None),
+                        track_input_age: matches!(owner, PassOwner::Inbox | PassOwner::RoomFanout),
                     })
                 })
                 .collect(),
@@ -287,27 +344,55 @@ impl AlfonsoCoreStore {
             .unwrap_or_else(|e| e.into_inner()) = Some(waker);
     }
 
+    pub fn background_pass_set_safety_waker(&self, owner: PassOwner, waker: ChangeWaker) {
+        *self
+            .background_passes
+            .owner(owner)
+            .safety_waker
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(waker);
+    }
+
+    pub fn background_pass_started(&self, owner: PassOwner, now: i64) -> ActivePassOwner {
+        let owner = Arc::clone(self.background_passes.owner(owner));
+        owner
+            .checkpoint
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .lifecycle = PassLifecycle::Running { started_ms: now };
+        owner.wake_safety();
+        ActivePassOwner(owner)
+    }
+
     /// Never acknowledge inputs which arrived while the pass was running.
     pub fn background_pass_finished(
         &self,
         owner: PassOwner,
-        revision: i64,
+        captured: PassCheckpoint,
         next_due_ms: Option<i64>,
+        finished_ms: i64,
     ) -> Result<bool, CoreStoreError> {
-        let mut checkpoint = self
-            .background_passes
-            .owner(owner)
-            .checkpoint
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let owner = self.background_passes.owner(owner);
+        let mut checkpoint = owner.checkpoint.lock().unwrap_or_else(|e| e.into_inner());
+        // A safety pass and its owner can overlap. An older reader must not
+        // replace a deadline already recorded by the first completed pass.
+        if checkpoint.completions != captured.completions {
+            return Ok(false);
+        }
         // A known clock must remain armed even if a newer input needs another
         // pass. Updating the clock does not acknowledge that newer revision.
         checkpoint.next_due_ms = next_due_ms;
-        if checkpoint.revision != revision {
-            return Ok(false);
+        checkpoint.last_finished_ms = Some(finished_ms);
+        checkpoint.completions += 1;
+        let acknowledged = checkpoint.revision == captured.revision;
+        if acknowledged {
+            checkpoint.processed_revision = captured.revision;
+            checkpoint.input_pending_since_ms = None;
         }
-        checkpoint.processed_revision = revision;
-        Ok(true)
+        drop(checkpoint);
+        owner.wake_owner();
+        owner.wake_safety();
+        Ok(acknowledged)
     }
 }
 
@@ -380,6 +465,7 @@ impl PassOwner {
             Self::Inbox => INBOX_INPUTS,
             Self::Consult => CONSULT_INPUTS,
             Self::CampaignMaintenance => CAMPAIGN_MAINTENANCE_INPUTS,
+            Self::RoomFanout => crate::room_hub::RoomHubPass::PostFanout.input_tables(),
             _ => &[],
         }
     }
@@ -531,7 +617,7 @@ mod tests {
         let before = s.background_pass_checkpoint(Inbox).unwrap();
         assert!(before.due(100));
         assert!(s
-            .background_pass_finished(Inbox, before.revision, Some(200))
+            .background_pass_finished(Inbox, before, Some(200), 100)
             .unwrap());
         let after = s.background_pass_checkpoint(Inbox).unwrap();
         assert!(!after.due(199));
@@ -547,7 +633,7 @@ mod tests {
         let captured = s.background_pass_checkpoint(Consult).unwrap();
         s.background_pass_changed(Consult).unwrap();
         assert!(!s
-            .background_pass_finished(Consult, captured.revision, None)
+            .background_pass_finished(Consult, captured, None, 100)
             .unwrap());
         let after = s.background_pass_checkpoint(Consult).unwrap();
         assert_eq!(after.processed_revision, -1);
@@ -560,7 +646,7 @@ mod tests {
         let before = s.background_pass_checkpoint(Consult).unwrap();
         s.background_pass_changed(Consult).unwrap();
         assert!(!s
-            .background_pass_finished(Consult, before.revision, Some(100))
+            .background_pass_finished(Consult, before, Some(100), 0)
             .unwrap());
         let after = s.background_pass_checkpoint(Consult).unwrap();
         assert_eq!(after.next_due_ms, Some(100));
@@ -569,12 +655,40 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_fanout_safety_pass_cannot_replace_the_owners_checkpoint() {
+        let s = fresh();
+        let owner = s.background_pass_started(RoomFanout, 100);
+        let older = s.background_pass_checkpoint(RoomFanout).unwrap();
+        s.background_pass_changed(RoomFanout).unwrap();
+        let newer = s.background_pass_checkpoint(RoomFanout).unwrap();
+        assert!(newer.input_pending_since_ms.is_some());
+        assert!(s
+            .background_pass_finished(RoomFanout, newer, Some(250), 150)
+            .unwrap());
+        assert!(!s
+            .background_pass_finished(RoomFanout, older, None, 175)
+            .unwrap());
+        drop(owner);
+        let after = s.background_pass_checkpoint(RoomFanout).unwrap();
+        assert_eq!(
+            after.lifecycle,
+            PassLifecycle::Exited {
+                completed_passes: 1
+            }
+        );
+        assert_eq!(after.last_finished_ms, Some(150));
+        assert_eq!(after.input_pending_since_ms, None);
+        assert!(!after.due(249));
+        assert!(after.due(250));
+    }
+
+    #[test]
     fn checkpoint_completion_and_private_inputs_write_nothing_and_emit_no_table_event() {
         let s = fresh();
         let feed = s.change_feed().subscribe(None);
         let before = s.with_conn(|c| Ok(c.total_changes())).unwrap();
         let checkpoint = s.background_pass_checkpoint(Inbox).unwrap();
-        s.background_pass_finished(Inbox, checkpoint.revision, Some(200))
+        s.background_pass_finished(Inbox, checkpoint, Some(200), 100)
             .unwrap();
         s.background_pass_changed(Inbox).unwrap();
         assert_eq!(s.with_conn(|c| Ok(c.total_changes())).unwrap(), before);
@@ -663,6 +777,11 @@ mod tests {
     #[test]
     fn every_campaign_maintenance_input_commit_invalidates_memory_without_checkpoint_writes() {
         assert_all_input_commits(CampaignMaintenance);
+    }
+
+    #[test]
+    fn room_fanout_input_commit_invalidates_memory_without_checkpoint_writes() {
+        assert_all_input_commits(RoomFanout);
     }
 
     #[test]

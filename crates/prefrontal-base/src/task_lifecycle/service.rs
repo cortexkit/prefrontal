@@ -3011,6 +3011,26 @@ impl WorkService {
         self.worker_session_refused_send_due(session).is_some()
     }
 
+    /// The stall ladder checks refused sends and runner outages together. They
+    /// use the same task row, so only validate and load that row once.
+    pub(crate) fn worker_session_delivery_blocked(&self, session: &str) -> bool {
+        match self.worker_reads.by_session(&self.ctx.store, session) {
+            Ok(Some(reading)) => {
+                self.worker_refused_send_due(&reading.task, &reading.state)
+                    .is_some()
+                    || Self::runner_outage(
+                        reading.substrate.as_deref(),
+                        reading.task_state.as_deref(),
+                        reading.session_id.as_deref(),
+                        reading.progress_json.as_deref(),
+                    )
+            }
+            Ok(None) => false,
+            // A full row can fail to hydrate even when its progress is readable.
+            Err(_) => self.runner_outage_for_session(session),
+        }
+    }
+
     /// `Some` when the session's worker waits on a refused send or an account wait,
     /// holding the earliest retry time the wait names.
     pub fn worker_session_refused_send_due(&self, session: &str) -> Option<Option<i64>> {
@@ -4164,15 +4184,28 @@ impl WorkService {
             .flatten()
             .as_ref()
             .is_some_and(|task| {
-                WorkerSubstrate::parse(task.substrate.as_deref())
-                    .is_some_and(|substrate| substrate.is_llm_runner())
-                    && crate::task_lifecycle::runner_wait::for_progress(
-                        task.task_state.as_deref(),
-                        task.session_id.as_deref(),
-                        task.progress_json.as_deref(),
-                    )
-                    .is_some()
+                Self::runner_outage(
+                    task.substrate.as_deref(),
+                    task.task_state.as_deref(),
+                    task.session_id.as_deref(),
+                    task.progress_json.as_deref(),
+                )
             })
+    }
+
+    fn runner_outage(
+        substrate: Option<&str>,
+        task_state: Option<&str>,
+        session_id: Option<&str>,
+        progress_json: Option<&str>,
+    ) -> bool {
+        WorkerSubstrate::parse(substrate).is_some_and(|substrate| substrate.is_llm_runner())
+            && crate::task_lifecycle::runner_wait::for_progress(
+                task_state,
+                session_id,
+                progress_json,
+            )
+            .is_some()
     }
 
     /// Forget a session's failing-read record once none of its unreadable clocks runs.
