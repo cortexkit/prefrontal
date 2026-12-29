@@ -8,7 +8,7 @@ use std::{
 
 use cortexkit_role_agent_inbox::post::{Attention, Content, Notice};
 use prefrontal_core_store::{
-    inbox::{dnd::DndLayerKey, read_metrics::measure_inbox_reads, InboxContext, InboxTarget},
+    inbox::{read_metrics::measure_inbox_reads, DndLayerKey, InboxContext, InboxTarget},
     ScratchDir,
 };
 use serde_json::{json, Value};
