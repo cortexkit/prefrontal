@@ -319,6 +319,7 @@ async fn direct_browser_pin_keeps_cerebellum_and_the_knowhow_pointer() {
         providers,
         &BTreeSet::from([tag]),
         &mut selection,
+        false,
     )
     .await
     .unwrap();
@@ -428,6 +429,7 @@ async fn agent_configuration_head_plan_fetches_only_selected_direct_tools() {
         providers,
         &configured_capabilities(&lists, &stored),
         &mut selection,
+        false,
     )
     .await
     .unwrap();
@@ -531,6 +533,7 @@ async fn agent_configuration_head_plan_resolves_mandatory_capability_after_provi
             providers,
             &configured_capabilities(&lists, &[]),
             &mut selection,
+            false,
         )
         .await
         .unwrap();
@@ -607,6 +610,7 @@ async fn agent_configuration_head_plan_keeps_served_tools_when_a_saved_name_is_o
         providers,
         &configured_capabilities(&lists, &stored),
         &mut selection,
+        false,
     )
     .await
     .unwrap();
@@ -697,6 +701,7 @@ async fn apply_saved_choices(
         providers,
         &configured_capabilities(&lists, stored),
         &mut selection,
+        false,
     )
     .await
     .unwrap();

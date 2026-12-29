@@ -265,9 +265,11 @@ fn local_defaults(
     package: &prefrontal_core_store::local_persona::LocalPersona,
     lists: &mut PersonaLists,
 ) -> Result<(), ErrorBody> {
-    let embedded = extends_builtin(package.body["extends"].as_str());
+    let parent = package.body["extends"].as_str();
+    let embedded = extends_builtin(parent);
     lists.protected_head_tools |= embedded;
     lists.private_catalog_defaults = !embedded;
+    lists.private_catalog_base = parent.is_some_and(super::model::is_catalog);
     if let Some(resolved) = prefrontal_base::persona::private::resolved_dependencies(package)? {
         lists.protected_head_tools |= resolved.packages.iter().any(|(name, version)| {
             prefrontal_base::fetch_plan::head_tool_groups::protected_catalog_base(name, version)
@@ -376,6 +378,7 @@ pub(super) fn from_revision(payload: &SourceRevisionPayload) -> Result<PersonaLi
                 .as_ref()
                 .is_some_and(protected_catalog_pin),
         private_catalog_defaults: false,
+        private_catalog_base: false,
         embedded_capability_defaults: manifest.embedded_capability_defaults,
         flows: manifest.flows,
         catalog_flows: manifest.catalog_flows,
