@@ -1136,7 +1136,7 @@ impl WorkService {
         event: TaskTransitionEvent,
         terminal_reason: &str,
         last_error: Option<String>,
-        run_failure: Option<super::run_failure::RunFailure>,
+        run_failure: Option<Box<super::run_failure::RunFailure>>,
     ) -> bool {
         if self.worker_session_is_paused(session_id) {
             return false;
@@ -1160,7 +1160,7 @@ impl WorkService {
                 terminal_reason,
                 last_error,
                 false,
-                run_failure.as_ref(),
+                run_failure.as_deref(),
             )
         })
         .await
@@ -1351,7 +1351,7 @@ impl WorkService {
         error: Option<String>,
         class: RetryableSessionErrorClass,
         response_deadline: bool,
-        run_failure: Option<super::run_failure::RunFailure>,
+        run_failure: Option<Box<super::run_failure::RunFailure>>,
         new_occurrence: bool,
         now: i64,
     ) -> bool {
@@ -1470,7 +1470,7 @@ impl WorkService {
             state.pending_runner_failure = run_failure
                 .as_ref()
                 .filter(|failure| failure.matches(fresh))
-                .and_then(super::run_failure::RunFailure::for_scheduled_resume);
+                .and_then(|failure| failure.for_scheduled_resume());
             state.scheduled_class = Some(class);
             state.response_deadline = response_deadline;
             state.landed_at = None;

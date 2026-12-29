@@ -526,7 +526,7 @@ impl WorkService {
             .await
     }
 
-    pub(super) async fn refresh_mason_nudge_contract_at(
+    pub async fn refresh_mason_nudge_contract_at(
         &self,
         ports: &dyn WorkPorts,
         task: &ManagerTaskRecord,

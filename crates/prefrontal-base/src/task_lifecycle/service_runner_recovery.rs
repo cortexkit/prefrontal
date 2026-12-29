@@ -1427,7 +1427,7 @@ impl WorkService {
             let causes = prefrontal_core::manager::runner_causes::RunnerCauses::from_value(
                 wait.runner_causes.as_ref()?,
             )?;
-            Some(RunFailure::new(&task, causes))
+            Some(Box::new(RunFailure::new(&task, causes)))
         };
         // The effect dispatcher freezes the first attempted request and reuses its
         // id after ambiguous transport failures. Only a new admission asks routing;
