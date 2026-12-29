@@ -1,4 +1,4 @@
-use super::*;
+use super::{wrap_up::SPEND_LIMIT, *};
 use crate::harness_move::{ports::CallResult, start::harness_title};
 use prefrontal_core::causes::{switch, Cause};
 use prefrontal_core_store::user_notice::{own::*, UserNoticeContent};
@@ -107,13 +107,10 @@ fn pause_texts(code: &str) -> PauseTexts {
 }
 
 pub fn stopped_cause(stopped: &SwitchStopped) -> Cause {
-    if stopped.code == SwitchStopCode::SummarySpendLimit {
-        return switch::switch_summary_spend_limit(
-            stopped
-                .detail
-                .as_ref()
-                .and_then(|d| d["resets_at_ms"].as_u64()),
-        );
+    if let Some(detail) = stopped.detail.as_ref().filter(|detail| {
+        stopped.code == SwitchStopCode::WrapUpFailed && detail["reason"] == SPEND_LIMIT
+    }) {
+        return switch::switch_summary_spend_limit(detail["resets_at_ms"].as_u64());
     }
     match stopped.stall() {
         Some(AppSwitchStall::WrapUp) => switch::switch_summary_stalled(),
