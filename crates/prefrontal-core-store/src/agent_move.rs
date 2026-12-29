@@ -3,6 +3,7 @@
 mod abandon;
 mod accepted_handoffs;
 mod apply;
+mod ask_extras;
 mod board;
 mod chat_switches;
 mod delegated_work;
@@ -82,6 +83,7 @@ pub enum MoveAdvanced {
 }
 
 pub use apply::{MoveBindingPlan, MoveCollision, MoveContent};
+pub use ask_extras::{AskExtras, PreviousOutcome};
 pub use chat_switches::{ChatName, ChatSwitch};
 #[cfg(any(test, feature = "test-support"))]
 pub use delegated_work::seed_open_work;
@@ -156,6 +158,10 @@ pub struct MoveHeader {
     /// sources omit them; the agent then can't read or answer them by id.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peer_messages: Vec<crate::fed_handoff::PortablePeerMessage>,
+    /// By question id, what the carried questions have besides their rows. Left out
+    /// when none has any, and by older sources.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub ask_extras: std::collections::BTreeMap<String, AskExtras>,
 }
 
 /// A runner keeps a chat under the scope that opened it, follows only later
@@ -580,6 +586,7 @@ fn begin(
         chat_switches: Vec::new(),
         accepted_handoffs: Default::default(),
         peer_messages: Vec::new(),
+        ask_extras: Default::default(),
     };
     if header.carries_configuration() {
         let current = ChatName {
@@ -605,6 +612,11 @@ fn begin(
     }
     if header.carries_configuration() {
         header.peer_messages = waiting_messages::export(tx, agent, &members)?;
+        let asks = members
+            .iter()
+            .filter(|(table, _)| *table == "ask_requests")
+            .map(|(_, key)| key.as_str());
+        header.ask_extras = ask_extras::export(tx, asks)?;
     }
     if header.counts.contains_key("inbox_item")
         && tx.query_row(

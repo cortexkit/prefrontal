@@ -23,6 +23,9 @@ pub(super) fn seed(rig: &Rig) {
                 ('head','first','{"revision":1}',20),('head','second','{"revision":2}',45),
                 ('other','keep','{"revision":1}',20);
             INSERT INTO ask_kept_for_later(request_id,at_ms,note) VALUES ('head-ask',40,'tomorrow'),('other-ask',30,NULL);
+            UPDATE ask_kept_for_later SET by='asker' WHERE request_id='head-ask';
+            UPDATE ask_requests SET attachments_revised_at_ms=39 WHERE request_id='head-ask';
+            INSERT INTO ask_previous_outcome VALUES ('head-ask','dismissed',NULL,37,'Not needed yet','asker',38,2);
             INSERT INTO ask_stale_nudge VALUES ('head-ask','head','head',35),('other-ask','head','other',25);"#,
     );
 }
@@ -161,6 +164,28 @@ async fn configuration_and_keep_for_later_round_trip_in_format_three() {
         )
         .unwrap(),
         ("head-ask".into(), 40, "tomorrow".into())
+    );
+    assert_eq!(
+        conn.query_row(
+            "SELECT k.by,a.attachments_revised_at_ms,p.outcome,p.answer,p.at_ms,p.note,p.reopened_by,
+                    p.reopened_at_ms,p.revision
+             FROM ask_requests a JOIN ask_kept_for_later k USING(request_id)
+             JOIN ask_previous_outcome p USING(request_id)",
+            [],
+            |r| Ok((
+                (r.get::<_, String>(0)?, r.get::<_, i64>(1)?),
+                (r.get::<_, String>(2)?, r.get::<_, Option<String>>(3)?, r.get::<_, i64>(4)?),
+                (r.get::<_, String>(5)?, r.get::<_, String>(6)?),
+                (r.get::<_, i64>(7)?, r.get::<_, i64>(8)?),
+            ))
+        )
+        .unwrap(),
+        (
+            ("asker".into(), 39),
+            ("dismissed".into(), None, 37),
+            ("Not needed yet".into(), "asker".into()),
+            (38, 2)
+        )
     );
     assert_eq!(
         conn.query_row(
