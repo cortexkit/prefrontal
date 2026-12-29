@@ -186,7 +186,12 @@ impl WorkService {
         now: i64,
     ) -> Option<Value> {
         let task = self.ctx.store.get_task(task_id).ok().flatten()?;
-        let status = ports.cached_broca_status(&task, task.session_id.as_deref()?, now)?;
+        let status = ports.cached_broca_status(
+            &task,
+            &self.worker_reads.run_state(&task),
+            task.session_id.as_deref()?,
+            now,
+        )?;
         if status.run_id.as_deref() != Some(run_id) || !status.runner_wait_at(now) {
             return None;
         }

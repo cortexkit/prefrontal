@@ -1,5 +1,6 @@
 use super::super::tests::runtime;
 use super::*;
+use crate::llm_runner_consumer::LlmRunnerLineageRunState;
 use crate::runtime_tests::consult_worktree::consult::{
     artifact_child, create_runtime_consult, FakeRouteCooldownRecorder,
 };

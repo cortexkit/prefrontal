@@ -11322,7 +11322,7 @@ async fn idle_mason_paused_or_own_open_ask_does_not_notify() {
     // An idle episode of before the pause stays in the row, which a pause freezes.
     paused
         .work
-        .edit_running_task_progress("bg_idle_notice", 1_999, |progress| {
+        .edit_running_task_progress("bg_idle_notice", None, 1_999, |progress| {
             progress.insert("idleWait".into(), json!({"since": 1_000}));
             true
         });
@@ -11566,6 +11566,15 @@ async fn idle_mason_active_run_or_finished_worker_stops_notices() {
     resumed.recover_idle_masons(901_001, None).await;
     let idle_task = resumed.store.get_task("bg_idle_notice").unwrap().unwrap();
     assert!(crate::worker_liveness::idle_wait::display(&idle_task, 901_001).is_some());
+    let notice = resumed
+        .store
+        .inbox_core_item_by_source(
+            "worker_stall_notice",
+            "key",
+            "idle-mason:bg_idle_notice:1000:0",
+        )
+        .unwrap()
+        .unwrap();
 
     // Run `run-2` is now active in core's run state; the cached Idle status for
     // `run-1` still matches `status_run_id()` (`latest_run_id` is `run-1`), while
@@ -11587,6 +11596,71 @@ async fn idle_mason_active_run_or_finished_worker_stops_notices() {
     assert!(crate::worker_liveness::idle_wait::display(&task, now).is_none());
     let progress: Value = serde_json::from_str(task.progress_json.as_deref().unwrap()).unwrap();
     assert!(progress.get("idleWait").is_none(), "{progress}");
+    use prefrontal_core_store::inbox::{ActivityObservation, ClaimReply, ClaimTrigger, InboxClaim};
+    let claim_at = notice.created_at_ms + 1_000;
+    let residence = resumed
+        .store
+        .inbox_target_residence(&notice.target)
+        .unwrap()
+        .unwrap();
+    let reply = resumed
+        .store
+        .inbox_claim(&InboxClaim {
+            target: notice.target,
+            candidate_ids: vec![notice.item_id.clone()],
+            trigger: ClaimTrigger::Wake,
+            expected_residence_epoch: residence.epoch,
+            observation: ActivityObservation {
+                boot_id: "idle-episode-ended".into(),
+                sequence: claim_at,
+                idle: true,
+                capabilities: json!({}),
+            },
+            ride_only_ids: vec![],
+            now_ms: claim_at,
+        })
+        .unwrap();
+    assert!(!matches!(reply, ClaimReply::Claimed(_)), "{reply:?}");
+    let retired = resumed
+        .store
+        .inbox_core_item_by_source(
+            "worker_stall_notice",
+            "key",
+            "idle-mason:bg_idle_notice:1000:0",
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(retired.retired_reason.as_deref(), Some("obsolete"));
+}
+
+#[tokio::test]
+async fn recovery_idle_mason_active_cache_hit_reuses_the_run_without_the_writer() {
+    let (rt, _) = idle_mason_fixture();
+    let id = "bg_idle_notice";
+    let now = 901_001;
+    let run = json!({"active_run_id":"run-live", "latest_run_id":"run-old"}).to_string();
+    rt.store
+        .set_task_substrate_run_json(id, Some(&run), now)
+        .unwrap();
+    let reading = rt.work.worker_reads.by_id(&rt.store, id).unwrap().unwrap();
+    rt.remember_broca_status(
+        &reading.task,
+        &crate::llm_runner_consumer::LlmRunnerStatusSnapshot {
+            state: Some(crate::llm_runner_consumer::LlmRunnerLineageRunState::Active),
+            run_id: Some("run-live".into()),
+            ..Default::default()
+        },
+        now,
+    );
+    let writes = rt.store.writer_access_call_count();
+    let parses = prefrontal_base::work_run_state::WORK_RUN_STATE_PARSES.with(std::cell::Cell::get);
+    rt.recover_idle_masons_from(now + 1, &[reading.task.clone()])
+        .await;
+    assert_eq!(rt.store.writer_access_call_count(), writes);
+    assert_eq!(
+        prefrontal_base::work_run_state::WORK_RUN_STATE_PARSES.with(std::cell::Cell::get),
+        parses
+    );
 }
 
 /// The recovery loop lists every live task once, for its store snapshot
@@ -13911,7 +13985,7 @@ async fn auth_required_pause_clears_an_existing_idle_mason_episode() {
     let (rt, _) = idle_mason_fixture();
     let now = 901_001;
     rt.work
-        .edit_running_task_progress("bg_idle_notice", now - 1, |progress| {
+        .edit_running_task_progress("bg_idle_notice", None, now - 1, |progress| {
             progress.insert("idleWait".into(), json!({"since":1_000}));
             true
         });
@@ -22072,7 +22146,6 @@ fn assert_stall_watch_is_report_only(rt: &ManagerRuntime, task_id: &str) {
 #[tokio::test]
 async fn settling_workers_releases_run_and_inbox_observations() {
     use crate::llm_runner_consumer::{LlmRunnerLineageRunState, LlmRunnerStepStatus};
-    use crate::task_lifecycle::work_delivery_items::TerminalTail;
     use prefrontal_core_store::inbox::{InboxResidence, InboxTarget};
     let rt = runtime();
     let adapter = rt.inbox.inbox_broca_adapter();
@@ -22116,17 +22189,35 @@ async fn settling_workers_releases_run_and_inbox_observations() {
             )
             .is_some());
         assert_eq!(counts(), (baseline.0 + 1, baseline.1 + 1, baseline.2 + 1));
-        rt.work
-            .run_terminal_tail(
-                rt.work_context().ports,
-                TerminalTail {
-                    task_id: task,
-                    session_id: Some(session),
-                    abort_id: "missing-effect".into(),
-                    orphan_abort: None,
+        let row = rt
+            .store
+            .record_task(
+                &RecordTaskInput {
+                    background_task_id: task.clone(),
+                    task_state: Some("running".into()),
+                    status_snapshot: "running".into(),
+                    ..Default::default()
                 },
+                now,
             )
-            .await;
+            .unwrap();
+        rt.store
+            .set_task_session(&task, &session, row.row_version, now)
+            .unwrap();
+        rt.work
+            .transition_with_intents(
+                rt.work_context().ports,
+                &task,
+                TaskTransitionEvent::SessionError,
+                &[],
+                None,
+                false,
+                false,
+                None,
+                |u| u.terminal_reason = Some("session_error".into()),
+            )
+            .await
+            .unwrap();
         assert_eq!(counts(), baseline);
     }
 }

@@ -10,6 +10,29 @@ use prefrontal_core_module::projects_consumer::{
 };
 use std::{future::Future, pin::Pin};
 
+#[tokio::test]
+async fn work_prompt_surfaces_a_closed_seat_instead_of_reporting_an_answer() {
+    let (handler, route) =
+        crate::bind_identity_tests::session_state_fixture_with_manager("pi", true, |_| {}).await;
+    let state = handler.state().unwrap();
+    let closed = "The worker that asked has already finished, so core closed its question and passed your answer to no one. Nothing more is needed.";
+    let reply = execute_with_call_stub(
+        &state,
+        &route,
+        &json!({"action":"prompt", "id":"acc_example", "prompt":"deny"}),
+        "late-permission",
+        1,
+        Box::new(move |method, params| {
+            assert_eq!(method, "manager.prompt");
+            assert_eq!(params["backgroundTaskId"], "acc_example");
+            Some(Ok(json!({"ok":true,"message":closed})))
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(reply.text, closed);
+}
+
 /// Routing that only lists models: a spec start or refire reads the model list
 /// before it calls Athena, and refuses when routing can't give one.
 fn catalog_routing(manager: &mut ManagerRuntime) {

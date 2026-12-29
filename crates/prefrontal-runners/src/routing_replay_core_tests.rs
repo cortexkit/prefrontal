@@ -665,7 +665,8 @@ async fn project_connections_and_followups_survive_record_restart_without_root_i
         routing_json: Some(restored.to_string()),
         ..Default::default()
     };
-    restore_task_project(&recorder, &task);
+    let recorder: Arc<dyn RouteCooldownRecorder> = Arc::new(recorder);
+    let scoped = task_recorder(&recorder, &task);
     recorder
         .set_decision_outcome("decision-B", RouteOutcome::Completed, None)
         .await
@@ -678,10 +679,6 @@ async fn project_connections_and_followups_survive_record_restart_without_root_i
         .await
         .unwrap_err()
         .contains("unknown_decision"));
-    let scoped = task_recorder(
-        &(Arc::new(recorder) as Arc<dyn RouteCooldownRecorder>),
-        &task,
-    );
     scoped
         .record_cooldown(RouteCooldownUpdate {
             route_key: "provider/model-b".into(),

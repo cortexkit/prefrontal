@@ -287,58 +287,11 @@ pub fn persist_selection_project(record: &mut Value, selection: &RouteSelectResu
     }
 }
 
-pub fn restore_task_project(
-    recorder: &dyn RouteCooldownRecorder,
-    task: &prefrontal_core::manager::task_record::ManagerTaskRecord,
-) {
-    let Some(record) = task
-        .routing_json
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-    else {
-        return;
-    };
-    restore_decision_projects(
-        recorder,
-        record["project_id"].as_str(),
-        [
-            record["decisionID"].as_str(),
-            record["selectionDecisionID"].as_str(),
-            Some(task.background_task_id.as_str()),
-        ],
-    );
-}
-
-fn restore_decision_projects(
-    recorder: &dyn RouteCooldownRecorder,
-    project: Option<&str>,
-    decisions: [Option<&str>; 3],
-) {
-    for decision in decisions.into_iter().flatten() {
-        recorder.restore_decision_project(decision, project);
-    }
-}
-
 pub fn task_recorder(
     recorder: &Arc<dyn RouteCooldownRecorder>,
     task: &prefrontal_core::manager::task_record::ManagerTaskRecord,
 ) -> Arc<dyn RouteCooldownRecorder> {
-    restore_task_project(recorder.as_ref(), task);
-    let project = task
-        .routing_json
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-        .and_then(|record| record["project_id"].as_str().map(str::to_owned));
-    let recorder = project
-        .as_deref()
-        .and_then(|project| recorder.for_project(project))
-        .unwrap_or_else(|| recorder.clone());
-    let context = task
-        .routing_json
-        .as_deref()
-        .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-        .unwrap_or(Value::Null);
-    recorded_scope_recorder(recorder, &context)
+    context_recorder(recorder, task.routing_json.as_deref())
 }
 
 /// Follow-ups use the connection identity recorded with a decision. The
@@ -355,7 +308,12 @@ pub fn context_recorder_for_value(
     metadata: &Value,
 ) -> Arc<dyn RouteCooldownRecorder> {
     let project = metadata["project_id"].as_str();
-    for key in ["decisionID", "decisionId", "routing_decision"] {
+    for key in [
+        "decisionID",
+        "decisionId",
+        "routing_decision",
+        "selectionDecisionID",
+    ] {
         if let Some(decision) = metadata[key].as_str() {
             recorder.restore_decision_project(decision, project);
         }
@@ -1767,9 +1725,12 @@ pub struct LazyRoutingCooldownRecorder {
     spending_project: Option<Option<String>>,
 }
 
-/// The project each routing decision was made for, by decision id or task.
+/// Recently used decision projects. Older decisions use the durable registration;
+/// task and panel operations also carry their own saved routing context.
 #[derive(Default)]
 pub struct DecisionProjects(std::sync::Mutex<std::collections::HashMap<String, String>>);
+
+const MAX_DECISION_PROJECTS: usize = 1024;
 
 impl prefrontal_core::held_memory::HoldsMemory for DecisionProjects {
     fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
@@ -1890,6 +1851,11 @@ impl LazyRoutingCooldownRecorder {
         })
     }
 
+    fn task_project(&self, task_id: &str) -> Option<String> {
+        let store = self.report_store.lock().unwrap().clone()?;
+        store.task_routing_project(task_id).ok().flatten()
+    }
+
     async fn lease_params(&self, params: &Value) -> Result<RoutingLease, String> {
         let project = params
             .get("settings")
@@ -1908,7 +1874,7 @@ impl LazyRoutingCooldownRecorder {
                 } else {
                     params["session"]
                         .as_str()
-                        .and_then(|id| self.decision_project(id))
+                        .and_then(|id| self.task_project(id))
                 }
             });
         self.lease_project(project.as_deref()).await
@@ -2435,6 +2401,9 @@ impl RouteCooldownRecorder for LazyRoutingCooldownRecorder {
             .unwrap_or_else(|p| p.into_inner());
         match project_id {
             Some(project) => {
+                if projects.len() >= MAX_DECISION_PROJECTS && !projects.contains_key(decision) {
+                    projects.clear();
+                }
                 projects.insert(decision.to_owned(), project.to_owned());
             }
             None => {
@@ -2655,7 +2624,7 @@ impl RouteCooldownRecorder for LazyRoutingCooldownRecorder {
                 input
                     .task_id
                     .as_deref()
-                    .and_then(|task| self.decision_project(task))
+                    .and_then(|task| self.task_project(task))
             });
             let lease = self
                 .lease_project(project.as_deref())

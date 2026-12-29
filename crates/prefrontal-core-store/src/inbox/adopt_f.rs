@@ -352,6 +352,24 @@ pub(crate) fn post_tx(
     insert_for_resolved_session_tx(tx, target, session, &notice, now)
 }
 
+fn idle_notice_since(task: &str, key: &str) -> Option<i64> {
+    let (since, _) = key
+        .strip_prefix("idle-mason:")?
+        .strip_prefix(task)?
+        .strip_prefix(':')?
+        .split_once(':')?;
+    since.parse().ok()
+}
+
+fn idle_has_newer_activity(c: &Connection, task: &str, since: i64) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM manager_task_run_heartbeat WHERE background_task_id=?1
+          AND (last_active_status_at>?2 OR last_control_event_at>?2))",
+        params![task, since],
+        |r| r.get(0),
+    )
+}
+
 fn stall_key_current(progress: &Value, task: &str, key: &str) -> bool {
     let Some(parts) = key.strip_prefix(&format!("worker-stall-{task}-")) else {
         return true;
@@ -487,6 +505,12 @@ pub(super) fn current(c: &Connection, item: &InboxItem) -> rusqlite::Result<bool
             Ok(parked || (running_or_finalizing && hold.is_null()))
         }
         "worker_stall_notice" => {
+            let key = item.source["key"].as_str().unwrap_or("");
+            if let Some(since) = idle_notice_since(task, key) {
+                return Ok(active
+                    && progress["idleWait"]["since"].as_i64() == Some(since)
+                    && !idle_has_newer_activity(c, task, since)?);
+            }
             let stored = &item.source["stall_episode"];
             let live = &progress["stallWatch"]["verdict"];
             Ok(active
@@ -496,7 +520,7 @@ pub(super) fn current(c: &Connection, item: &InboxItem) -> rusqlite::Result<bool
                     crate::task_run_heartbeat::model_content_at(c, task)?,
                     item.created_at_ms,
                 )
-                && stall_key_current(&progress, task, item.source["key"].as_str().unwrap_or(""))
+                && stall_key_current(&progress, task, key)
                 && (stored.is_null()
                     || (stored["toolKey"] == live["toolKey"]
                         && stored["since"] == live["since"]
@@ -557,17 +581,23 @@ pub(super) fn current(c: &Connection, item: &InboxItem) -> rusqlite::Result<bool
     }
 }
 
-/// A head can start a turn after bytes were frozen. Retire a now-stale
-/// correction before the sending compare-and-set can authorize a wire call.
+/// A turn can start after bytes were frozen. Retire a stale correction or idle
+/// notice before the sending compare-and-set can authorize a wire call.
 pub(super) fn reserve_attempt(tx: &Transaction<'_>, id: &str, now: i64) -> rusqlite::Result<bool> {
     for item_id in attempt::member_ids(tx, id)? {
         let Some(item) = load_item(tx, &item_id)? else {
             continue;
         };
-        if matches!(
-            item.family.as_str(),
-            "board_correction_nudge" | "reasoning_stop_nudge"
-        ) && !current(tx, &item)?
+        let idle_notice = item.family == "worker_stall_notice"
+            && item.source["key"]
+                .as_str()
+                .is_some_and(|key| key.starts_with("idle-mason:"));
+        if (idle_notice
+            || matches!(
+                item.family.as_str(),
+                "board_correction_nudge" | "reasoning_stop_nudge"
+            ))
+            && !current(tx, &item)?
         {
             attempt::retire(tx, &item, "obsolete", now)?;
             return Ok(false);
@@ -655,6 +685,29 @@ impl AlfonsoCoreStore {
             if let (Some(task),Some(expected))=(task,payload["worker_run"].as_i64()) {
                 let same:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM manager_task WHERE background_task_id=?1 AND COALESCE(started_at,time_created)=?2)",params![task,expected],|r|r.get(0))?;
                 if !same { return Ok(CoreNoticeOutcome::Unresolved{reason:"source_obsolete"}); }
+            }
+            if let ("worker_stall_notice", Some(task), Some(idle)) = (family, task, payload.pointer("/stall_watch/idle_wait")) {
+                let obsolete = CoreNoticeOutcome::Unresolved { reason: "source_obsolete" };
+                let (Some(version), Some(since)) = (idle["version"].as_i64(), idle_notice_since(task, key)) else { return Ok(obsolete); };
+                let current: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM manager_task t
+                     WHERE background_task_id=?1 AND row_version=?2 AND task_state='running' AND finalized_at IS NULL
+                     AND NOT EXISTS(SELECT 1 FROM manager_task_pause p WHERE p.background_task_id=t.background_task_id AND p.resumed_at IS NULL))",
+                     params![task,version], |r| r.get(0))?;
+                if !current || idle["next"]["since"].as_i64() != Some(since) || idle_has_newer_activity(&tx, task, since)? {
+                    return Ok(obsolete);
+                }
+                // The episode is internal bookkeeping, not part of the notice payload.
+                let mut payload = payload.clone();
+                payload["stall_watch"] = Value::Null;
+                let result = post_tx(&tx, family, key, Some(task), session, &payload, now)?;
+                if !matches!(result, CoreNoticeOutcome::Unresolved { reason: "rate_limited" | "source_obsolete" }) {
+                    tx.execute("UPDATE manager_task SET progress_json=json_set(
+                         CASE WHEN json_valid(progress_json) THEN progress_json ELSE '{}' END,'$.idleWait',json(?2)),
+                         row_version=row_version+1, time_updated=?3 WHERE background_task_id=?1",
+                         params![task,idle["next"].to_string(),now])?;
+                }
+                tx.commit_input()?;
+                return Ok(result);
             }
             // The watch snapshot and its renotify ledger belong to the same
             // commit as the notice. Otherwise the next tool's notice could
