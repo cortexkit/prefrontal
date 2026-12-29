@@ -2007,14 +2007,7 @@
     {
       "code": "work_waits_for_paid_choice_more",
       "as": "sentence",
-      "about": "The text below the title of `work_waits_for_paid_choice`. The page is in Alfonso; use its name there.",
-      "values": [
-        {
-          "name": "plans",
-          "type": "names",
-          "optional": true
-        }
-      ]
+      "about": "The text below the title of `work_waits_for_paid_choice`. The page is in Alfonso; use its name there."
     },
     {
       "code": "work_waits_for_room",
