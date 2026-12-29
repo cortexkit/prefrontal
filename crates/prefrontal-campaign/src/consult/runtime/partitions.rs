@@ -3,6 +3,40 @@
 use super::*;
 use prefrontal_core::consult::types::PartitionAssessmentRecord;
 
+pub(super) fn partition_review_paragraph(
+    store: &dyn ConsultStore,
+    consult: &ConsultRecord,
+) -> Result<Option<String>, ManagerOpError> {
+    if consult.role != ConsultRole::PartitionChild {
+        return Ok(None);
+    }
+    let parent_id = consult
+        .parent_consult_id
+        .as_deref()
+        .ok_or_else(|| ManagerOpError::corrupt("partition child has no parent"))?;
+    let record = store
+        .get_partition_planning_decision(parent_id)
+        .map_err(ManagerOpError::store)?
+        .ok_or_else(|| ManagerOpError::corrupt("partition parent has no planning decision"))?;
+    let PartitionPlanningDecision::Promoted { plan } = record.decision else {
+        return Err(ManagerOpError::corrupt(
+            "partition parent has no promoted plan",
+        ));
+    };
+    let partition_id = consult
+        .partition_id
+        .ok_or_else(|| ManagerOpError::corrupt("partition child has no partition id"))?;
+    let files: Vec<String> =
+        serde_json::from_str(&consult.resolved_scope_json).map_err(|error| {
+            ManagerOpError::corrupt(format!("invalid partition file fence: {error}"))
+        })?;
+    let part_count = plan.partitions.len();
+    let background_files = plan.background_files.unwrap_or_default();
+    Ok(Some(format!(
+        "TODO_HEAD_TEXT: part {partition_id} of {part_count}; files: {files:?}; background: {background_files:?}"
+    )))
+}
+
 impl CampaignService {
     /// After classify, AUDIT/DESIGN_REVIEW consults run the deterministic splitter.
     /// Returns Some(advanced) when the consult was promoted to a partition parent

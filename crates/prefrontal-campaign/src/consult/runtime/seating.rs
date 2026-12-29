@@ -2791,6 +2791,7 @@ impl CampaignService {
             );
         }
 
+        let part = partition_review_paragraph(ports.store().as_ref(), &snapshot.consult)?;
         let chosen = crate::consult::seat_prompt::choose_seat_prompt(
             &snapshot.consult.consult_id,
             snapshot.consult.round,
@@ -2800,8 +2801,12 @@ impl CampaignService {
             |previous| {
                 let view = increment_view();
                 let correction_digest = with_request_notes(&view.package, view.correction_digest);
+                let with_part = part
+                    .as_ref()
+                    .filter(|part| !previous.contains(part.as_str()))
+                    .map(|part| format!("{previous}\n\n{part}"));
                 Ok::<_, ManagerOpError>(crate::consult::seat_prompt::athena_appended_prompt(
-                    previous,
+                    with_part.as_deref().unwrap_or(previous),
                     &view.package,
                     &correction_digest,
                     snapshot.consult.round,
@@ -2811,14 +2816,18 @@ impl CampaignService {
             || {
                 let view = full_view();
                 let correction_digest = with_request_notes(&view.package, view.correction_digest);
-                Ok(member_consult_prompt(
+                let prompt = member_consult_prompt(
                     &snapshot.consult.prompt_json,
                     snapshot.consult.panel_context.as_deref(),
                     &view.package,
                     &correction_digest,
                     snapshot.consult.round,
                     forced_final,
-                ))
+                );
+                Ok(match &part {
+                    Some(part) => format!("{part}\n\n{prompt}"),
+                    None => prompt,
+                })
             },
         )?;
         let (provider, model_id) = split_route_key(&member.route_key)?;
