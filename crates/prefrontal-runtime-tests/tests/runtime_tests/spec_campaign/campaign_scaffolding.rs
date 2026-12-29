@@ -31781,6 +31781,7 @@ Read the following references.
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &pass,
+            &project_report_folder(&rt),
             Some(&ruling_pass_reply()),
             now_ms(),
         ));
