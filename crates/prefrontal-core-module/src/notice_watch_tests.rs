@@ -38,20 +38,22 @@ async fn say_notice_app_real_handler_samples() {
     };
     let now = now_ms();
     let key = Some("release:review");
+    let plain = prefrontal_ground::display_tags::plain;
     let content = |text: &str, level: &str, key: Option<&str>| UserNoticeContent {
         words_json: None,
-        title: text.to_owned(),
+        title: plain(text),
         body: Some(text.to_owned()),
         severity: level.to_owned(),
         key: key.map(str::to_owned),
         attachments: None,
     };
+    let tagged = "Report is saved: <LinkCard href=\"https://example.test/reports/7\" title=\"Read the report\" />";
     let mut changes = Vec::new();
     let mut keyed_id = None;
     for (index, (call_key, text, level, deliver, row_key)) in [
         ("say-desktop", "Review is ready", "attention", Delivery::Desktop, key),
         ("say-phone", "Build needs input", "attention", Delivery::Phone, None),
-        ("say-info", "Report is saved", "info", Delivery::None, None),
+        ("say-info", tagged, "info", Delivery::None, None),
         ("say-update", "Review is ready again", "attention", Delivery::None, key),
     ]
     .into_iter()
@@ -69,7 +71,7 @@ async fn say_notice_app_real_handler_samples() {
                     session_id: "session-example".into(),
                     call_key: call_key.into(),
                     collapse_id: row_key.unwrap_or(call_key).into(),
-                    excerpt: text.into(),
+                    excerpt: plain(text),
                     deliver,
                 },
                 now + index as i64,
@@ -84,6 +86,13 @@ async fn say_notice_app_real_handler_samples() {
         let row = &change["changed"][0]["row"]["notices"][0];
         assert_eq!(row["id"], receipt.id);
         assert_eq!(row["requestedSeverity"], level);
+        assert_eq!(row["body"], plain(text));
+        assert_eq!(
+            row.get("taggedBody"),
+            (text == tagged)
+                .then(|| json!({"text": tagged, "dialect": "rich-ui/1"}))
+                .as_ref()
+        );
         assert_eq!(
             row["message"],
             json!({"runner":"runner-example","harness":"harness-example",

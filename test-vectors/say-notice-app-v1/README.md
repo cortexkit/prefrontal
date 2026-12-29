@@ -8,6 +8,11 @@ an info notice, a keyed update suppressed because the message is already visible
 in chat, and that key's `done` resolution. The list reply matches the final watch
 page.
 
+`body` and `resolution` are plain: a message's display tags stand there as words, a
+link card as "title (host)". When the message was written with tags, `taggedBody`
+holds it as it was written (`text`) and the tag language (`dialect`), for an app that
+draws them. Without tags it's missing. The info notice shows it.
+
 `message` is present only when the notice's current update came from `say`.
 `runner`, `harness`, `sessionId`, and `callKey` locate the message in the chat.
 `deliver` is the recorded alert choice: `desktop`, `phone`, or `none`. It does
