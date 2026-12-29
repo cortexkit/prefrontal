@@ -105,6 +105,17 @@ pub(super) const TABLES: &[(Class, &[&str])] = &[
     (Gone, &["bus_reader_position"]),
     // Keep the measurements, not the queue that sent their reports.
     (Gone, &["routing_report_delivery"]),
+    // The restored computer must resolve its folders independently of any old hold.
+    (
+        Gone,
+        &[
+            "folder_change_rewrite_skip",
+            "folder_change_rewrite_seen",
+            "folder_change_chat",
+            "folder_change_request",
+            "folder_change",
+        ],
+    ),
     // Keep the posts and read positions, but do not deliver or file a queued
     // post from before the backup again.
     (
