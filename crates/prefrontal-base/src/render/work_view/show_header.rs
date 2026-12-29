@@ -922,8 +922,22 @@ pub(super) fn render(value: &Value, now_ms: i64, show_full_file_fence: bool) -> 
                 .map_or_else(String::new, |failure| format!(" · {failure}"));
             lines.push(format!("consult {id} · {phase} · round {round}{failure}"));
         }
+        lines.extend(spend_switch_lines(rounds));
     }
     lines.join("\n")
+}
+
+fn spend_switch_lines(value: &Value) -> impl Iterator<Item = String> + '_ {
+    value["spendSwitches"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let model = row["model"].as_str()?;
+            let limit = row["limitID"].as_str().unwrap_or("-");
+            // Say which model continued, which limit was reached, and that there was no extra cost.
+            Some(format!("TODO_HEAD_TEXT: {model} ({limit})"))
+        })
 }
 
 fn file_fence_line(item: &Value, show_full_file_fence: bool, partial: bool) -> String {
@@ -1287,6 +1301,7 @@ pub(super) fn render_campaign_view(
     if let Some(reason) = string(campaign.get("lastRefusalReason")) {
         lines.push(format!("last refusal: {reason}"));
     }
+    lines.extend(spend_switch_lines(campaign));
     if let Some(hold) = string(campaign.get("routingHold")) {
         lines.push(hold.to_string());
     }

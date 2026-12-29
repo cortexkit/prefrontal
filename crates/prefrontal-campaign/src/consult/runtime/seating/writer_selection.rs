@@ -68,7 +68,7 @@ impl CampaignService {
         &self,
         consult: &ConsultRecord,
         fresh: bool,
-    ) -> Result<EffectiveSynthesizerConfig, ManagerOpError> {
+    ) -> Result<(EffectiveSynthesizerConfig, bool), ManagerOpError> {
         let selection = self
             .select_synthesizer_route(consult, CompletionKind::FinalText, &[])
             .await
@@ -90,11 +90,15 @@ impl CampaignService {
             .selected
             .broca_runner()
             .map_err(ManagerOpError::executor)?;
-        Ok(EffectiveSynthesizerConfig {
-            model: selection.selected.route_key,
-            variant: selection.selected.prompt_params["variant"]
-                .as_str()
-                .map(str::to_owned),
-        })
+        let pinned = selection.selected.prompt_params["pin_outcome"].is_string();
+        Ok((
+            EffectiveSynthesizerConfig {
+                model: selection.selected.route_key,
+                variant: selection.selected.prompt_params["variant"]
+                    .as_str()
+                    .map(str::to_owned),
+            },
+            pinned,
+        ))
     }
 }

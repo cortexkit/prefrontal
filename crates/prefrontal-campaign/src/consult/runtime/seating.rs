@@ -60,6 +60,7 @@ pub(crate) const PINNED_ROUTE_CREDIT_REFUSED: &str = "pinned_route_credit_refuse
 enum PinAdmissionRole {
     Synthesizer,
     ReviewSeat,
+    SpendWait,
     Other,
 }
 
@@ -163,6 +164,30 @@ impl<'a> SeatPreparation<'a> {
             members,
             &self.snapshot.attempts,
             &self.replacements,
+        )
+    }
+
+    pub(crate) fn panel_record_for_attempt(
+        &self,
+        attempt: &LlmAttemptRecord,
+        original: &PanelMember,
+        members: &[Option<PanelMember>],
+    ) -> Option<Value> {
+        let current = attempt
+            .registry_context_json
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+            .and_then(|mut context| {
+                serde_json::from_value::<PanelMember>(context["member"].take()).ok()
+            });
+        self.panel_record(
+            current
+                .as_ref()
+                .filter(|member| {
+                    member.prompt_params[super::spend_recovery::RESTRICTED_SEAT] == true
+                })
+                .unwrap_or(original),
+            members,
         )
     }
 
@@ -374,7 +399,9 @@ impl CampaignService {
                 &route,
                 frozen["variant"].as_str(),
                 completion,
-                if review_reseat::review_seat(attempt) {
+                if context["spendWaitPredecessor"].is_string() {
+                    PinAdmissionRole::SpendWait
+                } else if review_reseat::review_seat(attempt) {
                     PinAdmissionRole::ReviewSeat
                 } else {
                     PinAdmissionRole::Other
@@ -433,6 +460,17 @@ impl CampaignService {
                 model.remove("auth");
             }
         }
+        if context["spendWaitPredecessor"].is_string()
+            && admitted.decision_surface == prefrontal_base::routing_cooldown::DecisionSurface::V1
+        {
+            let (provider, model) = split_route_key(&route)?;
+            prefrontal_base::llm_runner_consumer::attach_routing_send(
+                &mut payload,
+                &admitted.decision_id,
+                &provider,
+                &model,
+            );
+        }
         let admitted_payload = payload.to_string();
         if ports
             .store()
@@ -486,6 +524,16 @@ impl CampaignService {
         else {
             return true;
         };
+        if repository_session::context(attempt)["spendWaitPredecessor"].is_string() {
+            self.defer_blocked_prepared_send(
+                ports.as_ref(),
+                attempt,
+                error.code,
+                error.message,
+                now,
+            );
+            return false;
+        }
         // The limit counts only while the computer is awake, and nothing asked Routing while core
         // was stopped. So the seat fails only after this question, not when its time is up.
         let awake = &self.work.awake;
@@ -697,15 +745,15 @@ impl CampaignService {
         if let Some(variant) = variant {
             requested["variant"] = json!(variant);
         }
+        let mut input = synthesizer_route_input(consult, completion, Some(requested), &[])?;
+        if role == PinAdmissionRole::SpendWait {
+            input.cost = None;
+        }
+        let restricted = input.cost.is_some();
         let selection = self
             .ctx
             .route_cooldown_recorder
-            .select_route_pin_only(synthesizer_route_input(
-                consult,
-                completion,
-                Some(requested),
-                &[],
-            )?)
+            .select_route_pin_only(input)
             .await
             .or_else(|error| {
                 // Some routing account refusals are returned directly rather
@@ -735,11 +783,27 @@ impl CampaignService {
             })
             .map_err(ManagerOpError::executor)?;
         match selection {
-            prefrontal_base::routing_cooldown::PinOnlySelection::Admitted(result) => {
+            prefrontal_base::routing_cooldown::PinOnlySelection::Admitted(mut result) => {
                 result
                     .selected
                     .broca_runner()
                     .map_err(ManagerOpError::executor)?;
+                if restricted {
+                    if !self
+                        .runner_honors_cost(&result.selected.prompt_params)
+                        .await
+                    {
+                        self.ctx
+                            .route_cooldown_recorder
+                            .cancel_route_decision(&result.decision_id)
+                            .await
+                            .map_err(ManagerOpError::executor)?;
+                        // Say no runner available for this decision can honor its restriction.
+                        return Err(ManagerOpError::executor("TODO_HEAD_TEXT"));
+                    }
+                    result.selected.prompt_params[super::spend_recovery::RESTRICTED_SEAT] =
+                        json!(true);
+                }
                 Ok(AdmittedConsultRoute {
                     route_key: result.selected.route_key.clone(),
                     model_json: selected_model_json(&result.selected),
@@ -1026,7 +1090,7 @@ impl CampaignService {
             .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
         let requested_panel_size = executed.panel_spec.size.unwrap_or(1).max(1);
         let input = RouteSelectPanelInput {
-            cost: None,
+            cost: super::spend_recovery::cost(&snapshot.consult, now_ms()),
             consumer: prefrontal_core::module_name!(".athena").to_string(),
             project_root: Some(snapshot.consult.caller_directory.clone()),
             package_tokens: None,
@@ -1340,7 +1404,7 @@ impl CampaignService {
         // Refusal records do not seat anyone. Any record that can later be
         // replayed as a seating must already contain the independently chosen chair.
         if !package_refused && !breadth_refused {
-            let chair = match self
+            let (chair, pinned) = match self
                 .select_consult_synthesizer(&snapshot.consult, fresh)
                 .await
             {
@@ -1387,6 +1451,9 @@ impl CampaignService {
                 meta["pins"] = json!({});
             }
             meta["pins"]["synthesizer"] = json!(chair);
+            if pinned {
+                meta["pins"]["synthesizerPinnedByOperator"] = json!(true);
+            }
             panel.selection_meta_json = Some(meta.to_string());
         }
         if snapshot.consult.kind == ConsultKind::Spec {
@@ -2034,6 +2101,10 @@ impl CampaignService {
         runner_up: &[PanelMember],
         admit: impl Fn(&PanelMember) -> bool,
     ) -> Result<Option<PanelMember>, String> {
+        if super::spend_recovery::cost(consult, now_ms()).is_some() {
+            // These spares were selected before the review had a cost restriction.
+            return Ok(None);
+        }
         let (Ok(available_models), Ok(exclude_route_keys), Ok(subscription_keys)) = (
             serde_json::from_str::<Vec<String>>(&consult.available_models_json),
             serde_json::from_str::<Vec<String>>(&consult.exclude_route_keys_json),
@@ -2299,6 +2370,23 @@ impl CampaignService {
         panel_rounds: Option<&[PanelRoundRecord]>,
         replacements: &[PanelMember],
     ) -> Result<(Option<PanelMember>, String, String), ManagerOpError> {
+        let cost = super::spend_recovery::cost(&snapshot.consult, ports.recovery_clock().now_ms());
+        if cost.is_some() {
+            let mut used = consult_used_routes(snapshot, panel_rounds.unwrap_or_default());
+            used.extend(
+                members
+                    .iter()
+                    .flatten()
+                    .map(|member| member.route_key.clone()),
+            );
+            if let Some(spare) = self.restricted_spare(&snapshot.consult, &used, families) {
+                let decision = spare.prompt_params["replacementDecisionID"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                return Ok((Some(spare), String::new(), decision));
+            }
+        }
         let public_seat = members
             .get(slot)
             .and_then(Option::as_ref)
@@ -2313,6 +2401,9 @@ impl CampaignService {
                 Some((previous, record))
             });
         if let Some((previous, record)) = public_seat {
+            if cost.is_some() && record["request"]["cost"] != "nothing_extra" {
+                return Ok((None, "no restricted spare available".into(), String::new()));
+            }
             let exclude = members
                 .iter()
                 .flatten()
@@ -2321,10 +2412,20 @@ impl CampaignService {
             let replacement = match self
                 .ctx
                 .route_cooldown_recorder
-                .replace_panel(record, slot as u64, exclude, None)
+                .replace_panel(
+                    record,
+                    previous.prompt_params["panel_slot"]
+                        .as_u64()
+                        .unwrap_or(slot as u64),
+                    exclude,
+                    cost,
+                )
                 .await
             {
-                Ok((Some(member), _)) => {
+                Ok((Some(mut member), record)) => {
+                    if record["request"]["cost"] == "nothing_extra" {
+                        member.prompt_params[super::spend_recovery::RESTRICTED_SEAT] = json!(true);
+                    }
                     let decision = member.prompt_params["decision_id"]
                         .as_str()
                         .unwrap_or_default()
@@ -2369,6 +2470,9 @@ impl CampaignService {
                 ),
             };
             return Ok(replacement);
+        }
+        if cost.is_some() {
+            return Ok((None, "no restricted spare available".into(), String::new()));
         }
         let phase = seat_phase(panel.selection_meta_json.as_deref(), slot);
         let spares = match phase_spares(&panel.runner_up_json, phase) {
@@ -2494,6 +2598,37 @@ impl CampaignService {
         attempt_n: i64,
         submit_tool: bool,
     ) -> Result<LlmAttemptRecord, ManagerOpError> {
+        let mut spend_member;
+        let routed_restricted = preparation
+            .panel_record(member, &[])
+            .is_some_and(|record| record["request"]["cost"] == "nothing_extra");
+        let refuse = self
+            .consult_spend_option(
+                routed_restricted || !member.prompt_params["panel_id"].is_string(),
+                &member.prompt_params,
+            )
+            .await
+            .is_some();
+        let member = if refuse
+            || routed_restricted
+            || member
+                .prompt_params
+                .get(super::spend_recovery::REFUSE_SPEND)
+                .is_some()
+        {
+            spend_member = member.clone();
+            if refuse {
+                spend_member.prompt_params[super::spend_recovery::REFUSE_SPEND] = json!(true);
+            } else if let Some(params) = spend_member.prompt_params.as_object_mut() {
+                params.remove(super::spend_recovery::REFUSE_SPEND);
+            }
+            if routed_restricted {
+                spend_member.prompt_params[super::spend_recovery::RESTRICTED_SEAT] = json!(true);
+            }
+            &spend_member
+        } else {
+            member
+        };
         if member.prompt_params.get(PANEL_REPLACEMENT).is_some() {
             preparation.replacements.push(member.clone());
         }
@@ -3396,6 +3531,17 @@ pub fn synthesizer_pin_is_callers(
     provider_wall_synthesizer_pin(consult).is_none()
         && frozen_synthesizer_pin(consult, round_zero).is_none()
         && synthesizer_pin_from_config(consult.effective_config_json.as_deref()).is_some()
+}
+
+pub(crate) fn synthesizer_pinned_by_person(
+    consult: &ConsultRecord,
+    round_zero: Option<&PanelRoundRecord>,
+) -> bool {
+    synthesizer_pin_is_callers(consult, round_zero)
+        || round_zero
+            .and_then(|round| round.selection_meta_json.as_deref())
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+            .is_some_and(|meta| meta["pins"]["synthesizerPinnedByOperator"] == true)
 }
 
 pub(super) fn provider_wall_synthesizer_pin(

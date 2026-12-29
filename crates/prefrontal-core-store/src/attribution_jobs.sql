@@ -16,7 +16,10 @@ AFTER UPDATE OF state ON main.llm_attempt
 WHEN OLD.state IS NOT NEW.state
  AND (attribution_job_status(OLD.state,NULL) IS NULL) <> (attribution_job_status(NEW.state,NULL) IS NULL)
 BEGIN
-    SELECT attribution_job_edge(2,NEW.attempt_id,attribution_job_status(NEW.state,NULL),
+    SELECT attribution_job_edge(2,NEW.attempt_id,attribution_job_status(
+        CASE WHEN json_type(CASE WHEN json_valid(NEW.error_json) THEN NEW.error_json END,
+                            '$.consultSpendLimit')='object'
+             THEN 'canceled' ELSE NEW.state END,NULL),
         COALESCE(NEW.settled_at,NEW.next_action_at));
 END;
 

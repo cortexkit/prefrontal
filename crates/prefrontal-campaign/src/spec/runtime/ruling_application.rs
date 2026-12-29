@@ -138,6 +138,17 @@ impl CampaignService {
             .await?;
             return Ok(true);
         };
+        if self
+            .recover_chair_spend(
+                ports.as_ref(),
+                snapshot,
+                current,
+                CompletionKind::SubmitTool,
+            )
+            .await?
+        {
+            return Ok(true);
+        }
         match current.state {
             LlmAttemptState::Prepared
             | LlmAttemptState::Sent
@@ -1330,6 +1341,17 @@ impl CampaignService {
             .await?;
             return Ok(MintOnlyRulingPass::Holding);
         };
+        if self
+            .recover_chair_spend(
+                ports.as_ref(),
+                snapshot,
+                current,
+                CompletionKind::SubmitTool,
+            )
+            .await?
+        {
+            return Ok(MintOnlyRulingPass::Holding);
+        }
         let failure = match current.state {
             LlmAttemptState::Prepared
             | LlmAttemptState::Sent
@@ -1427,7 +1449,7 @@ impl CampaignService {
                 "spec merge section authorization cannot be empty",
             ));
         }
-        let Some(admitted) = self
+        let Some(mut admitted) = self
             .admitted_spec_mint_only_route(
                 ports.as_ref(),
                 snapshot,
@@ -1438,6 +1460,14 @@ impl CampaignService {
         else {
             return Ok(());
         };
+        let round_zero = self.consult_round_zero(ports.as_ref(), &snapshot.consult.consult_id)?;
+        self.mark_chair_spend_option(
+            ports.as_ref(),
+            &snapshot.consult,
+            round_zero.as_ref(),
+            &mut admitted.prompt_params,
+        )
+        .await;
         let fold_bytes = serialized_spec_fold_bytes(&campaign.spec_document_json);
         let (aggregator_material, dynamic_message) =
             crate::spec::campaign::spec_aggregator_role_leg(

@@ -12,7 +12,7 @@ const CHAIR_REPORT_WAIT_MS: i64 = 15 * 60_000;
 /// is already set, and the pass didn't fail.
 pub(crate) const CHAIR_REFUSAL_UNREPORTED: &str = "chair_refusal_unreported";
 
-pub(super) fn synthesizer_route_input(
+pub(crate) fn synthesizer_route_input(
     consult: &ConsultRecord,
     completion: CompletionKind,
     pin: Option<Value>,
@@ -25,7 +25,7 @@ pub(super) fn synthesizer_route_input(
     let mut exclude_route_keys = routes(&consult.exclude_route_keys_json, "excluded route keys")?;
     exclude_route_keys.extend_from_slice(exclude);
     Ok(RouteSelectInput {
-        cost: None,
+        cost: super::spend_recovery::cost(consult, now_ms()),
         project_root: Some(consult.caller_directory.clone()),
         tier_consumer: Some("synthesizer".into()),
         service_tier: None,
@@ -272,6 +272,25 @@ pub(crate) fn recovered_chair_pin(
     let mut recovered: Option<EffectiveSynthesizerConfig> = None;
     for attempt in &snapshot.attempts {
         let context = crate::consult::repository_session::context(attempt);
+        if owner_pin.is_none()
+            && matches!(
+                attempt.phase,
+                ConsultPhase::Merge | ConsultPhase::Synthesize
+            )
+            && context[super::spend_recovery::RESTRICTED_SEAT] == true
+            && matches!(
+                attempt.state,
+                LlmAttemptState::Sent | LlmAttemptState::Replied
+            )
+        {
+            if let Some(model) = context["routeKey"].as_str() {
+                recovered = Some(EffectiveSynthesizerConfig {
+                    model: model.to_owned(),
+                    variant: context["spendVariant"].as_str().map(str::to_owned),
+                });
+            }
+            continue;
+        }
         if owner_pin.is_none() && context["reviewReselectedChair"].is_object() {
             // The new route was frozen with this attempt, superseding any
             // earlier credit-based override.

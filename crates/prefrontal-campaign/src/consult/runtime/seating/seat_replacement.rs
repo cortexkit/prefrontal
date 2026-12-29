@@ -39,23 +39,37 @@ impl CampaignService {
             .panel_round
             .as_ref()
             .ok_or_else(|| ManagerOpError::corrupt("fanout phase has no panel round"))?;
+        let cost = super::super::spend_recovery::cost(&snapshot.consult, now_ms());
         let spares = phase_spares(
             &panel_round.runner_up_json,
             seat_phase(panel_round.selection_meta_json.as_deref(), slot),
         )
         .map_err(ManagerOpError::corrupt)?;
-        let spare = self
-            .first_uncooled_runner_up(&snapshot.consult, slot, &spares, |candidate| {
+        let spare = if cost.is_some() {
+            Ok(self.restricted_spare(&snapshot.consult, used, families))
+        } else {
+            self.first_uncooled_runner_up(&snapshot.consult, slot, &spares, |candidate| {
                 spare_may_fill_seat(candidate, used, families)
             })
-            .await;
+            .await
+        };
         let ask_routing = account_wait_spent || seat_needs_another_model(failed);
         let replacement = match spare {
             Ok(Some(spare)) => Ok(Some(spare)),
             // While routing is away, asking it again right after can't help.
             Err(outage) if is_routing_outage(&outage) => Err(outage),
             none if ask_routing => {
-                let routed = self.routed_member_reseat(slot, record, used).await;
+                let context = failed
+                    .registry_context_json
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+                let routing_slot = context
+                    .as_ref()
+                    .and_then(|context| context["member"]["promptParams"]["panel_slot"].as_u64())
+                    .unwrap_or(slot as u64);
+                let routed = self
+                    .routed_member_reseat(routing_slot, record, used, cost)
+                    .await;
                 finish_reseat(routed, none.err())
             }
             none => none,
@@ -84,9 +98,10 @@ impl CampaignService {
     /// Without a record or an admissible replacement, the seat is dropped.
     async fn routed_member_reseat(
         &self,
-        slot: usize,
+        slot: u64,
         record: Option<Value>,
         used: &BTreeSet<String>,
+        cost: Option<cortexkit_role_routing::cost::Cost>,
     ) -> Result<Option<PanelMember>, String> {
         let Some(record) = record else {
             return Ok(None);
@@ -94,10 +109,27 @@ impl CampaignService {
         match self
             .ctx
             .route_cooldown_recorder
-            .replace_panel(record, slot as u64, used.iter().cloned().collect(), None)
+            .replace_panel(record, slot, used.iter().cloned().collect(), cost)
             .await
         {
-            Ok((Some(member), _)) => Ok(Some(member)),
+            Ok((Some(mut member), record)) => {
+                if record["request"]["cost"] == "nothing_extra" {
+                    if !self.runner_honors_cost(&member.prompt_params).await {
+                        if let Some(decision) =
+                            member.prompt_params["replacementDecisionID"].as_str()
+                        {
+                            self.ctx
+                                .route_cooldown_recorder
+                                .cancel_route_decision(decision)
+                                .await?;
+                        }
+                        return Ok(None);
+                    }
+                    member.prompt_params[super::super::spend_recovery::RESTRICTED_SEAT] =
+                        json!(true);
+                }
+                Ok(Some(member))
+            }
             Ok((None, record)) => finish_reseat(Ok(None), replacement_capacity_error(&record)),
             Err(error)
                 if terminal_select_request_refusal(&error).is_some()

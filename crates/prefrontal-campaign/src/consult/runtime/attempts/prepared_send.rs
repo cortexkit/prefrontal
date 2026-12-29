@@ -180,6 +180,9 @@ impl CampaignService {
         current: &LlmAttemptRecord,
         now: i64,
     ) -> bool {
+        if self.settle_consult_spend_refusal(ports.as_ref(), current, now) {
+            return true;
+        }
         if self.settle_saved_prepared_receipt(ports.as_ref(), current, now) {
             return true;
         }
@@ -246,6 +249,16 @@ impl CampaignService {
         send: Delivery,
         now: i64,
     ) {
+        if matches!(&send,
+            Ok(Ok(LlmRunnerSendResponse::NotDelivered { reason }))
+                if reason == cortexkit_role_llm_runner::send::REASON_SPEND_LIMIT_REACHED)
+            || matches!(&send, Ok(Err(LlmRunnerConsumerError::Module { code, .. }))
+                if code == cortexkit_role_llm_runner::errors::SPEND_LIMIT_REACHED)
+        {
+            if self.settle_consult_spend_refusal(ports.as_ref(), attempt_for_send, now) {
+                return;
+            }
+        }
         match send {
             Ok(Ok(response)) => {
                 if self.names_catalog_refusal(&response)

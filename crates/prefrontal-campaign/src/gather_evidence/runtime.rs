@@ -1249,6 +1249,42 @@ pub fn spec_gather_runner_error(
     facts
 }
 
+pub(crate) fn gather_route_input(
+    consult: &ConsultRecord,
+    cost: Option<cortexkit_role_routing::cost::Cost>,
+) -> Result<RouteSelectInput, ManagerOpError> {
+    let rows = |raw| {
+        serde_json::from_str::<Vec<String>>(raw)
+            .map_err(|error| ManagerOpError::corrupt(error.to_string()))
+    };
+    Ok(RouteSelectInput {
+        cost,
+        project_root: Some(consult.caller_directory.clone()),
+        tier_consumer: None,
+        service_tier: None,
+        target_agent: "explore".to_string(),
+        consumer: Some(prefrontal_core::module_name!(".athena.gather").to_string()),
+        executor: Some(WorkerSubstrate::Broca),
+        workload: Some("sidekick.gather".to_string()),
+        completion: Some(CompletionKind::SubmitTool),
+        pin: None,
+        pin_origin: None,
+        pin_fallback: None,
+        requirements: json!({ "iq": 30, "eq": 0 }),
+        available_models: rows(&consult.available_models_json)?,
+        substrate: Some(WorkerSubstrate::Broca),
+        exclude_route_keys: rows(&consult.exclude_route_keys_json)?,
+        required_capabilities: None,
+        subscription_keys: rows(&consult.subscription_keys_json)?,
+        prefer_prompt_cache: true,
+        task_id: Some(consult.consult_id.clone()),
+        task_ref: None,
+        parent_session_id: consult.caller_session.clone(),
+        send_id: None,
+        concurrency_slots: None,
+    })
+}
+
 pub fn spec_gather_retryable_failure(attempt: &LlmAttemptRecord) -> bool {
     spec_gather_retryable_refusal(attempt).is_some()
 }
@@ -1903,6 +1939,17 @@ impl CampaignService {
         match attempt.state {
             LlmAttemptState::Replied => Ok(true),
             LlmAttemptState::Failed | LlmAttemptState::Dead => {
+                if self
+                    .recover_single_consult_spend(
+                        ports.as_ref(),
+                        &snapshot.consult,
+                        attempt,
+                        || gather_route_input(&snapshot.consult, None),
+                    )
+                    .await?
+                {
+                    return Ok(false);
+                }
                 let refusal = if snapshot.consult.kind == ConsultKind::Spec {
                     spec_gather_retryable_refusal(attempt)
                 } else {
@@ -1999,6 +2046,17 @@ impl CampaignService {
         match attempt.state {
             LlmAttemptState::Replied => Ok(true),
             LlmAttemptState::Failed | LlmAttemptState::Dead => {
+                if self
+                    .recover_single_consult_spend(
+                        ports.as_ref(),
+                        &snapshot.consult,
+                        attempt,
+                        || gather_route_input(&snapshot.consult, None),
+                    )
+                    .await?
+                {
+                    return Ok(false);
+                }
                 if attempt.attempt_n < 3
                     && self
                         .create_rerouted_sidekick_successor(ports.as_ref(), snapshot, attempt)
@@ -2413,44 +2471,12 @@ impl CampaignService {
         ports: Arc<dyn CampaignPorts>,
         snapshot: &ConsultSnapshot,
     ) -> Result<LlmAttemptRecord, ManagerOpError> {
-        let available_models: Vec<String> =
-            serde_json::from_str(&snapshot.consult.available_models_json)
-                .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
-        let exclude_route_keys: Vec<String> =
-            serde_json::from_str(&snapshot.consult.exclude_route_keys_json)
-                .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
-        let subscription_keys: Vec<String> =
-            serde_json::from_str(&snapshot.consult.subscription_keys_json)
-                .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
+        use crate::consult::runtime::spend_recovery;
+        let cost = spend_recovery::cost(&snapshot.consult, ports.recovery_clock().now_ms());
         let selection = match self
             .ctx
             .route_cooldown_recorder
-            .select_route(RouteSelectInput {
-                cost: None,
-                project_root: Some(snapshot.consult.caller_directory.clone()),
-                tier_consumer: None,
-                service_tier: None,
-                target_agent: "explore".to_string(),
-                consumer: Some(prefrontal_core::module_name!(".athena.gather").to_string()),
-                executor: Some(WorkerSubstrate::Broca),
-                workload: Some("sidekick.gather".to_string()),
-                completion: Some(CompletionKind::SubmitTool),
-                pin: None,
-                pin_origin: None,
-                pin_fallback: None,
-                requirements: json!({ "iq": 30, "eq": 0 }),
-                available_models,
-                substrate: Some(WorkerSubstrate::Broca),
-                exclude_route_keys,
-                required_capabilities: None,
-                subscription_keys,
-                prefer_prompt_cache: true,
-                task_id: Some(snapshot.consult.consult_id.clone()),
-                task_ref: None,
-                parent_session_id: snapshot.consult.caller_session.clone(),
-                send_id: None,
-                concurrency_slots: None,
-            })
+            .select_route(gather_route_input(&snapshot.consult, cost)?)
             .await
         {
             Ok(selection) => selection,
@@ -2464,7 +2490,18 @@ impl CampaignService {
                 .await)
             }
         };
-        let selected = selection.selected;
+        let mut selected = selection.selected;
+        if cost.is_none()
+            && self
+                .consult_spend_option(
+                    selected.prompt_params["pin_outcome"].is_string(),
+                    &selected.prompt_params,
+                )
+                .await
+                .is_some()
+        {
+            selected.prompt_params[spend_recovery::REFUSE_SPEND] = json!(true);
+        }
         let root = self
             .evidence_read_root(ports.as_ref(), &snapshot.consult)
             .await?;
@@ -2577,43 +2614,27 @@ impl CampaignService {
         snapshot: &ConsultSnapshot,
         request: &ResolvedRequest,
     ) -> Result<LlmAttemptRecord, ManagerOpError> {
-        let available_models: Vec<String> =
-            serde_json::from_str(&snapshot.consult.available_models_json)
-                .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
+        use crate::consult::runtime::spend_recovery;
+        let cost = spend_recovery::cost(&snapshot.consult, ports.recovery_clock().now_ms());
         let selection = self
             .ctx
             .route_cooldown_recorder
-            .select_route(RouteSelectInput {
-                cost: None,
-                project_root: Some(snapshot.consult.caller_directory.clone()),
-                tier_consumer: None,
-                service_tier: None,
-                target_agent: "explore".to_string(),
-                consumer: Some(prefrontal_core::module_name!(".athena.gather").to_string()),
-                executor: Some(WorkerSubstrate::Broca),
-                workload: Some("sidekick.gather".to_string()),
-                completion: Some(CompletionKind::SubmitTool),
-                pin: None,
-                pin_origin: None,
-                pin_fallback: None,
-                requirements: json!({ "iq": 30, "eq": 0 }),
-                available_models,
-                substrate: Some(WorkerSubstrate::Broca),
-                exclude_route_keys: serde_json::from_str(&snapshot.consult.exclude_route_keys_json)
-                    .map_err(|error| ManagerOpError::corrupt(error.to_string()))?,
-                required_capabilities: None,
-                subscription_keys: serde_json::from_str(&snapshot.consult.subscription_keys_json)
-                    .map_err(|error| ManagerOpError::corrupt(error.to_string()))?,
-                prefer_prompt_cache: true,
-                task_id: Some(snapshot.consult.consult_id.clone()),
-                task_ref: None,
-                parent_session_id: snapshot.consult.caller_session.clone(),
-                send_id: None,
-                concurrency_slots: None,
-            })
+            .select_route(gather_route_input(&snapshot.consult, cost)?)
             .await
             .map_err(crate::consult::runtime::fresh_selection_error)?;
-        let selected = selection.selected;
+        let mut selected = selection.selected;
+        if cost.is_some() {
+            selected.prompt_params[spend_recovery::RESTRICTED_SEAT] = json!(true);
+        } else if self
+            .consult_spend_option(
+                selected.prompt_params["pin_outcome"].is_string(),
+                &selected.prompt_params,
+            )
+            .await
+            .is_some()
+        {
+            selected.prompt_params[spend_recovery::REFUSE_SPEND] = json!(true);
+        }
         let root = self
             .evidence_read_root(ports.as_ref(), &snapshot.consult)
             .await?;
