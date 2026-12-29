@@ -2075,6 +2075,7 @@ async fn codemode_catalog_upgrade_preserves_live_head_tools() {
         [
             "ask",
             "athena",
+            "available_models",
             "board",
             "hire",
             "inbox",
