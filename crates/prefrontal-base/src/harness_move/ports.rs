@@ -347,6 +347,9 @@ pub enum MoveCheck {
         retry_after_ms: u64,
     },
     Ok,
+    OkWithPromptTokens {
+        prompt_tokens: u64,
+    },
     /// Magic Context could not take a list-reader slot. Nothing was checked.
     Busy,
     #[serde(rename = "RefusedWithObstacles")]

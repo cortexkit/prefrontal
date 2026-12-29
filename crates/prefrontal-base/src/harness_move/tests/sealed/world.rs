@@ -128,12 +128,14 @@ pub struct State {
     pub compaction: bool,
     /// What the last model request took.
     pub size: u64,
+    pub size_known: bool,
     pub limit: Option<u64>,
     pub freeze_refusal: Option<&'static str>,
     pub edit_list: Option<fn(&mut Vec<SealedPart>)>,
     pub import_refusal: Option<&'static str>,
     /// The old session has a compaction provider, so an import answers a list.
     pub lists: bool,
+    pub checks: VecDeque<MoveCheck>,
     /// A plan composed now names a compaction provider.
     pub plans_compaction: bool,
     /// How often nobody can say yet whether it does.
@@ -153,6 +155,10 @@ pub struct State {
 }
 
 impl State {
+    pub fn request(&self, key: &str) -> &Value {
+        &self.answers[key].0
+    }
+
     /// Every request under one key must be the same.
     fn same_request(&mut self, key: &str, request: &impl Serialize) {
         let request = json!(request);
@@ -205,7 +211,11 @@ impl State {
     /// Seal every closed message. A runner lets its own last part grow and
     /// starts a new one after a part of another runner.
     fn seal(&mut self, session: &str) -> SealedHistory {
-        let (size, limit, edit) = (self.size, self.limit, self.edit_list);
+        let (size, limit, edit) = (
+            self.size_known.then_some(self.size),
+            self.limit,
+            self.edit_list,
+        );
         let (in_use, young) = (self.in_use, self.young);
         let chat = self.chat(session);
         let border = if young { 0 } else { chat.last - in_use };
@@ -228,7 +238,8 @@ impl State {
         }
         SealedHistory {
             parts,
-            fits: limit.is_some_and(|limit| size <= limit),
+            fits: size.zip(limit).is_some_and(|(size, limit)| size <= limit),
+            size,
             through: NewestMessage {
                 mid: format!("m{}", chat.last),
                 source_entry: chat.last,
@@ -450,7 +461,7 @@ impl SealedRunner for World {
                         // which no route and no binding may ever use.
                         session_id_new: format!("own:{session}"),
                         list: state.lists.then(|| MoveList {
-                            id: format!("list-{}", request.move_id),
+                            id: format!("list-{session}"),
                             messages: 3,
                             bytes: 30,
                             sha256: "list".into(),
@@ -692,17 +703,19 @@ impl MagicContext for World {
 
     async fn wrapup_start(
         &self,
-        _: &str,
+        switch_id: &str,
         chat: &Chat,
     ) -> CallResult<Answer<WrapUpStart, WrapUpRefusal>> {
         Ok(self
             .call("wrap_up", |state| {
-                state.in_use = IN_USE;
-                let young = state.young;
-                let chat = state.chat(&chat.session);
-                assert!(chat.frozen_by.is_some());
-                Answer::Accepted(WrapUpStart::NothingToDo {
-                    through_message_id: (!young).then(|| format!("m{}", chat.last)),
+                state.once(&format!("{switch_id}:wrap_up"), chat, |state| {
+                    state.in_use = IN_USE;
+                    let young = state.young;
+                    let chat = state.chat(&chat.session);
+                    assert!(chat.frozen_by.is_some());
+                    Answer::Accepted(WrapUpStart::NothingToDo {
+                        through_message_id: (!young).then(|| format!("m{}", chat.last)),
+                    })
                 })
             })
             .await)
@@ -717,17 +730,30 @@ impl MagicContext for World {
     }
 
     async fn move_check(&self, request: &MoveRequest) -> CallResult<MoveCheck> {
-        self.call("check", |state| {
-            assert!(state.chat(&request.destination.session).staged);
-            state.same_request(&format!("{}:check", request.switch_id), request);
-        })
-        .await;
-        Ok(MoveCheck::Ok)
+        Ok(self
+            .call("check", |state| {
+                let chat = state.chat(&request.destination.session);
+                assert!(chat.staged && chat.view.is_none());
+                state.once(&format!("{}:check", request.switch_id), request, |state| {
+                    state.checks.pop_front().unwrap_or(MoveCheck::Ok)
+                })
+            })
+            .await)
     }
 
     async fn move_run(&self, request: &MoveRequest) -> CallResult<MoveRun> {
         let view = self
             .call("move_run", |state| {
+                let check = &state.answers[&format!("{}:check", request.switch_id)];
+                assert_eq!(
+                    check.0,
+                    json!(request),
+                    "move.run did not use the checked list"
+                );
+                assert!(matches!(
+                    serde_json::from_value(check.1.clone().unwrap()).unwrap(),
+                    MoveCheck::Ok | MoveCheck::OkWithPromptTokens { .. }
+                ));
                 state.once(&format!("{}:run", request.switch_id), request, |_| ());
                 state.view.clone()
             })
@@ -1059,11 +1085,13 @@ impl Rig {
                 frozen_formats: Some(formats(&["record/v1"])),
                 compaction: true,
                 size: 100,
+                size_known: true,
                 limit: Some(1_000),
                 freeze_refusal: None,
                 edit_list: None,
                 import_refusal: None,
                 lists: true,
+                checks: VecDeque::new(),
                 plans_compaction: true,
                 plan_unread: 0,
                 compaction_comes_with: None,
