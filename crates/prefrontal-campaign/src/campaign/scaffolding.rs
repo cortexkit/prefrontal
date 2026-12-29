@@ -391,6 +391,41 @@ fn snapshot_without_repository(params: &AthenaConsultParams) -> PreparedEvidence
     }
 }
 
+fn spec_fire_reply(consult: &ConsultRecord, adopted: bool) -> Value {
+    let mut reply = json!({
+        "consultId": consult.consult_id,
+        "state": "running",
+        "kind": "spec",
+        "specRoot": consult.repository_root(),
+        "specEvidenceCommit": consult.evidence_head_sha,
+    });
+    if adopted {
+        reply["adopted"] = json!(true);
+    }
+    let includes =
+        serde_json::from_str::<Vec<EvidenceIncludeRecord>>(&consult.evidence_includes_json)
+            .unwrap_or_default();
+    let skipped = includes.iter().filter_map(|record| {
+        let reason = record.spec_start_skip_reason()?;
+        let path = record
+            .foreign
+            .as_ref()
+            .map_or(record.path.as_str(), |source| source.original_path.as_str());
+        Some((path, reason))
+    });
+    let count = skipped.clone().count();
+    if count > 0 {
+        const SHOWN: usize = 10;
+        let files = skipped
+            .take(SHOWN)
+            .map(|(path, reason)| json!({"path": path, "reason": reason}))
+            .collect::<Vec<_>>();
+        reply["specSkippedEvidence"] =
+            json!({"files": files, "remaining": count.saturating_sub(SHOWN)});
+    }
+    reply
+}
+
 fn attach_draft_evidence_paths(
     params: &AthenaConsultParams,
     draft: &crate::spec::runtime::ValidatedSpecDraft,
@@ -1814,10 +1849,11 @@ impl CampaignService {
                         "prompt is missing a draft: <path> reference".to_string(),
                     ]))
                 })?;
+                let folders = self.spec_project_folders(&params.caller_directory).await;
+                let (path, bytes) =
+                    read_spec_draft_under_caller(&params.caller_directory, &folders, &reference)
+                        .map_err(ManagerOpError::draft_invalid)?;
                 if params.refired_from.is_some() {
-                    let (path, bytes) =
-                        read_spec_draft_under_caller(&params.caller_directory, &reference)
-                            .map_err(ManagerOpError::draft_invalid)?;
                     Some(
                         validate_spec_draft_snapshot_with_section_gate_and_known_sections(
                             path,
@@ -1831,11 +1867,8 @@ impl CampaignService {
                         .map_err(ManagerOpError::draft_invalid)?,
                     )
                 } else {
-                    Some(validate_spec_draft_for_fire(
-                        &params.caller_directory,
-                        &reference,
-                        None,
-                        true,
+                    Some(validate_spec_draft_snapshot_for_fire(
+                        path, bytes, None, true,
                     )?)
                 }
             }
@@ -2455,9 +2488,7 @@ impl CampaignService {
                 evidence_snapshot,
             )?;
             if self.finish_spec_fire(ports.clone(), &existing.consult_id)? {
-                return Ok(
-                    json!({"consultId": existing.consult_id, "state":"running", "adopted":true}),
-                );
+                return Ok(spec_fire_reply(&existing, true));
             }
         }
         let catalog = ports.require_live_tool_catalog("broca")?;
@@ -2496,12 +2527,10 @@ impl CampaignService {
                 .map_err(map_error)?;
             let adopted = row.consult_id != input.consult_id;
             if self.finish_spec_fire(ports.clone(), &row.consult_id)? {
+                let mut reply = spec_fire_reply(&row, adopted);
                 if adopted {
-                    return Ok(
-                        json!({"consultId":row.consult_id,"state":"running","adopted":true}),
-                    );
+                    return Ok(reply);
                 }
-                let mut reply = json!({"consultId":row.consult_id,"state":"running"});
                 self.record_campaign_fired(ports.as_ref(), &row);
                 self.supersede_parked_campaigns_on_fresh_draft_fire(
                     ports.as_ref(),
@@ -3238,7 +3267,6 @@ use crate::spec::runtime::spec_draft_known_section_names;
 use crate::spec::runtime::spec_read_only_paths_missing;
 use crate::spec::runtime::spec_refire_source_document;
 use crate::spec::runtime::spec_supersession_correction_intent;
-use crate::spec::runtime::validate_spec_draft_for_fire;
 use crate::spec::runtime::validate_spec_draft_snapshot_for_fire;
 use crate::spec::runtime::validate_spec_draft_snapshot_with_section_gate_and_known_sections;
 use crate::spec::runtime::SpecRefireDraft;

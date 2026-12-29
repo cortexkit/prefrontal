@@ -267,6 +267,19 @@ pub(crate) fn render_athena_start(result: &Value) -> String {
     } else {
         format!("Consult {consult_id} started ({state}).")
     }];
+    let is_spec = text("kind") == Some("spec");
+    if is_spec {
+        if let (Some(root), Some(commit)) = (text("specRoot"), text("specEvidenceCommit")) {
+            let short = commit.get(..12).unwrap_or(commit);
+            lines.push(format!("It runs in {root} at {short}."));
+        }
+        if let Some(line) = render_spec_skipped_evidence(
+            &result["specSkippedEvidence"],
+            text("evidenceInForce").is_some(),
+        ) {
+            lines.push(line);
+        }
+    }
     let trimmed = |field: &str| {
         reply
             .get(field)
@@ -322,12 +335,35 @@ pub(crate) fn render_athena_start(result: &Value) -> String {
             ));
         }
     }
-    lines.push(if reply.get("kind").and_then(Value::as_str) == Some("spec") {
+    lines.push(if is_spec {
         format!("You'll be woken when it finishes; work(action=\"show\", id=\"{consult_id}\") shows progress.")
     } else {
         format!("You'll be woken when it finishes; athena(action=\"show\", consult_id=\"{consult_id}\") shows progress.")
     });
     lines.join("\n")
+}
+
+fn render_spec_skipped_evidence(skipped: &Value, refire: bool) -> Option<String> {
+    let mut files = skipped["files"]
+        .as_array()?
+        .iter()
+        .filter_map(|file| {
+            let path = file["path"].as_str()?;
+            let reason = file["reason"].as_str()?;
+            Some(format!("{path} ({reason})"))
+        })
+        .collect::<Vec<_>>();
+    if files.is_empty() {
+        return None;
+    }
+    if let Some(remaining) = skipped["remaining"].as_u64().filter(|count| *count > 0) {
+        files.push(format!("and {remaining} more"));
+    }
+    let mut line = format!("Left out of the evidence: {}.", files.join(", "));
+    if refire {
+        line.push_str(" The slices won't get them either.");
+    }
+    Some(line)
 }
 
 /// A JSON value as JavaScript's string conversion shows it: strings bare,
@@ -346,9 +382,42 @@ fn js_text(value: &Value) -> String {
 }
 
 #[cfg(test)]
-mod ruling_report_pending_tests {
+mod start_reply_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn spec_start_names_root_commit_and_skipped_evidence() {
+        let mut receipt = json!({
+            "consultId": "ct_selected",
+            "kind": "spec",
+            "specRoot": "/projects/other folder",
+            "specEvidenceCommit": "0123456789abcdef0123456789abcdef01234567",
+            "specSkippedEvidence": {
+                "files": [
+                    {"path": "references/fixture.bin", "reason": "binary"},
+                    {"path": "references/screenshot.png", "reason": "too large"},
+                ],
+                "remaining": 3,
+            },
+        });
+        let rendered = render_athena_start(&receipt);
+        let lines = rendered.lines().collect::<Vec<_>>();
+        assert_eq!(
+            lines[1],
+            "It runs in /projects/other folder at 0123456789ab."
+        );
+        assert_eq!(lines[2], "Left out of the evidence: references/fixture.bin (binary), references/screenshot.png (too large), and 3 more.");
+
+        receipt["evidenceInForce"] = json!("evidence: inherited from ct_source");
+        assert!(
+            render_athena_start(&receipt).contains("and 3 more. The slices won't get them either.")
+        );
+
+        receipt["kind"] = json!("verdict");
+        receipt.as_object_mut().unwrap().remove("evidenceInForce");
+        assert_eq!(render_athena_start(&receipt), "Consult ct_selected started (running).\nYou'll be woken when it finishes; athena(action=\"show\", consult_id=\"ct_selected\") shows progress.");
+    }
 
     /// A parked refire names a ruling report that does not exist yet (both the
     /// file and its parent directory are missing while parked for seating).
