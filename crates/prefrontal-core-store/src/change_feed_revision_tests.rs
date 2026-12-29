@@ -83,6 +83,33 @@ fn manager_task_cache_fence_is_unavailable_until_commit_is_confirmed() {
 }
 
 #[test]
+fn details_execution_fence_covers_heartbeat_only_commits_before_they_are_published() {
+    let feed = ChangeFeed::new();
+    let mut conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE manager_task_run_heartbeat(background_task_id TEXT,run_observation_json TEXT);
+         INSERT INTO manager_task_run_heartbeat VALUES('a','{}');",
+    ).unwrap();
+    // Heartbeats can change the runs an execution shows even when no watch observes them.
+    feed.install(&mut conn, &BTreeSet::new()).unwrap();
+    let at = feed.with_execution_fence(|fence| fence.revision()).unwrap();
+    let holds = |id| feed.with_execution_fence(|fence| fence.holds(at, "task", id, &[]));
+    conn.execute_batch("BEGIN; DELETE FROM manager_task_run_heartbeat; ROLLBACK;")
+        .unwrap();
+    feed.publish_committed(&conn);
+    assert_eq!(holds("a"), Some(true));
+
+    conn.execute_batch("UPDATE manager_task_run_heartbeat SET background_task_id='b';")
+        .unwrap();
+    assert_eq!(holds("a"), None);
+    feed.publish_committed(&conn);
+    assert_eq!(feed.current_seq(), 0, "there was no watch input");
+    assert_eq!(holds("a"), Some(false));
+    assert_eq!(holds("b"), Some(false));
+    assert_eq!(holds("other"), Some(true));
+}
+
+#[test]
 fn worktree_launch_fence_covers_visible_commits_before_publication() {
     use prefrontal_core::manager::ManagerTaskStore;
 

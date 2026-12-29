@@ -41,8 +41,11 @@ use app_keys::{AppCapture, AppCommitIds, AppIds, AppScope};
 pub type ChangeWaker = Arc<dyn Fn() + Send + Sync>;
 
 mod app_keys;
+mod execution_changes;
 mod inbox;
 mod outbox_enqueues;
+pub(crate) use execution_changes::observed_inputs as execution_observed_inputs;
+pub use execution_changes::ExecutionFence;
 pub use inbox::InboxMarks;
 
 /// The row of `module_config` that keeps when the computer slept. It is no setting, and it is
@@ -124,6 +127,8 @@ struct Capture {
     worktree_launch_revision: u64,
     board_review_revision: u64,
     waiting_review_revision: u64,
+    fleet_residence_revision: u64,
+    details_executions: execution_changes::ExecutionChanges,
     inbox: inbox::InboxCapture,
     app: AppCapture,
 }
@@ -145,6 +150,8 @@ impl Capture {
             self.commit_requested = false;
             self.committed_revision += 1;
             let tables = std::mem::take(&mut self.open);
+            self.details_executions
+                .commit(&tables, self.committed_revision);
             let app_ids = std::mem::take(&mut self.app.open);
             self.inbox.commit(&tables);
             if tables.contains("manager_task") {
@@ -164,6 +171,9 @@ impl Capture {
                 .any(|table| tables.contains(*table))
             {
                 self.waiting_review_revision += 1;
+            }
+            if crate::fleet_status::residence_touched(&tables) {
+                self.fleet_residence_revision += 1;
             }
             if !tables.is_empty() {
                 self.committed.push((tables.into_iter().collect(), app_ids));
@@ -404,6 +414,14 @@ impl ChangeFeed {
         Some(capture.waiting_review_revision)
     }
 
+    pub(crate) fn fleet_residence_revision(&self) -> Option<u64> {
+        let capture = self.capture.lock().ok()?;
+        if capture.commit_requested && crate::fleet_status::residence_touched(&capture.open) {
+            return None;
+        }
+        Some(capture.fleet_residence_revision)
+    }
+
     /// A random 128-bit id minted when this feed was created, as 32 lowercase
     /// hex characters. It is never read from the store, so a restart or a
     /// restored database always yields a different value.
@@ -472,6 +490,7 @@ impl ChangeFeed {
         if existing.contains("bus_outbox") {
             self.outbox_enqueues.install(conn)?;
         }
+        self.install_execution_changes(conn, &existing)?;
         let mut ddl = String::new();
         for table in tables.iter().filter(|table| existing.contains(**table)) {
             let quoted = quote_identifier(table);
@@ -526,7 +545,10 @@ impl ChangeFeed {
         conn.commit_hook(Some(move || {
             crate::request::commit_requested();
             let mut capture = capture.lock().unwrap_or_else(|e| e.into_inner());
-            if !capture.open.is_empty() || capture.worktree_launch_changed {
+            if !capture.open.is_empty()
+                || capture.worktree_launch_changed
+                || capture.details_executions.pending_keys()
+            {
                 capture.commit_requested = true;
             }
             // Returning true would turn the COMMIT into a rollback; false lets
@@ -540,6 +562,7 @@ impl ChangeFeed {
             capture.inbox.discard_open();
             capture.app.open = AppCommitIds::default();
             capture.worktree_launch_changed = false;
+            capture.details_executions.discard();
             capture.commit_requested = false;
         }))
     }
@@ -594,6 +617,7 @@ impl ChangeFeed {
                 capture.inbox.discard_open();
                 capture.app.open = AppCommitIds::default();
                 capture.worktree_launch_changed = false;
+                capture.details_executions.discard();
             }
             std::mem::take(&mut capture.committed)
         };

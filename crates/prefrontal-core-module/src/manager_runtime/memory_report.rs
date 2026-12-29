@@ -141,6 +141,7 @@ impl ManagerRuntime {
             live_tool_catalog,
             tool_catalog_unavailable_logged: _,
             agent_details_runner_harnesses: _,
+            agent_details_executions,
             runner_head_catalog_cache,
             remote_providers: _,
             fleet_share: _,
@@ -226,6 +227,7 @@ impl ManagerRuntime {
         say_calls.held_memory(report);
         say_reply_tags.held_memory(report);
         report.collection("persona.host_tools", live_tool_catalog);
+        agent_details_executions.held_memory(report);
         runner_head_catalog_cache.held_memory(report);
         runner_head_history_routes.held_memory(report);
         runner_head_ports.held_memory(report);

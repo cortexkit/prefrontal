@@ -8,12 +8,13 @@ impl ManagerRuntime {
             .agent_details_runner_harnesses
             .get(|| self.work_view_now_ms(), self.daemon_catalog_modules())
             .await;
-        agent_details::build(
+        agent_details::build_retained(
             &self.store,
             params,
             self.work_view_now_ms(),
             &harnesses,
             &self.installed_packages(),
+            &self.agent_details_executions,
         )
     }
 

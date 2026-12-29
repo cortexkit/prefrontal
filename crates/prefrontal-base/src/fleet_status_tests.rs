@@ -121,6 +121,102 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn retained_fleet_matches_a_fresh_pass_after_random_commits() {
+    let f = Fixture::new("fleet-retained-random");
+    f.store
+        .replace_agent_placement(
+            &serde_json::from_value(json!({
+                "watermark":"1", "last_success_ms":1, "lag_ms":0, "projects":[]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    f.board("agent-a", "ses-a");
+    f.agent("agent-b", Some("ses-b"), None);
+    f.sql("INSERT INTO manager_task(background_task_id,parent_session_id,task_state,status_snapshot,
+                   time_created,time_updated,session_id,substrate)
+           VALUES('bg_fleet','ses-a','running','running',1,1,'ses-worker','broca');
+           INSERT OR IGNORE INTO work_owner(kind,id,agent_id,created_at)
+           VALUES('task','bg_fleet','agent-a',1);
+           INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,head_agent_id,question,asked_at)
+           VALUES('ask-fleet','user','ses-a','agent-a','Continue?',1);");
+    let input_tables: Vec<_> = fleet_status_input_tables().into_iter().collect();
+    let changes = f.store.change_feed().subscribe(Some(&input_tables));
+    let fresh = FleetView::new_manual_for_test(Arc::clone(&f.store), Arc::clone(&f.activity));
+    assert!(f.view.pass_after(&BTreeSet::new(), true, false).await);
+    let residence_reads = || {
+        f.store
+            .store_timing_call_count_for_test("read_fleet_status:residence")
+    };
+    let before = residence_reads();
+    f.set_status_props("agent-a", r#"{"text":"Only the board changed"}"#);
+    assert!(
+        f.view
+            .pass_after(&changes.take().unwrap().tables, false, false)
+            .await
+    );
+    assert_eq!(
+        residence_reads(),
+        before,
+        "a board-only commit must not reread residence"
+    );
+    assert_eq!(
+        f.row("agent-a")["board"]["statusText"],
+        "Only the board changed"
+    );
+
+    let mut random = 0xfd42_5a80_u32;
+    for step in 1..=300 {
+        random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let change = (random >> 16) % 6;
+        let before = residence_reads();
+        if change == 0 {
+            f.set_status_props(
+                "agent-a",
+                &json!({"text":format!("Status {step}")}).to_string(),
+            );
+        } else {
+            f.store.with_board_write_for_test(|c| {
+                let sql = match change {
+                    1 => "UPDATE manager_task SET time_updated=?1,progress_json=json_object('tick',?1) WHERE background_task_id='bg_fleet'",
+                    2 => "UPDATE manager_task SET task_state=CASE WHEN ?1 % 2=0 THEN 'running' ELSE 'completed' END WHERE background_task_id='bg_fleet'",
+                    3 => "UPDATE agent SET residence_address_json=json_object('session','ses-b-'||?1,'server','server','version',1) WHERE agent_id='agent-b'",
+                    4 => "UPDATE ask_requests SET answered_at=CASE WHEN ?1 % 2=0 THEN 500 ELSE NULL END WHERE request_id='ask-fleet'",
+                    _ => "INSERT INTO module_config(key,value_json,updated_at) VALUES('not-a-fleet-setting',json(?1),?1) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at",
+                };
+                c.execute(sql, [step])?;
+                Ok(())
+            }).unwrap();
+        }
+        if change == 5 {
+            assert!(
+                changes.take().is_none(),
+                "an ordinary setting cannot wake fleet"
+            );
+        } else if let Some(wake) = changes.take() {
+            assert!(f.view.pass_after(&wake.tables, false, false).await);
+        }
+        if change <= 2 || change == 5 {
+            assert_eq!(residence_reads(), before, "commit {step}, action {change}");
+        }
+        fresh.refresh_now().await;
+        let kept = f.view.snapshot();
+        let direct = fresh.snapshot();
+        assert_eq!(
+            kept.status(),
+            direct.status(),
+            "commit {step}, action {change}"
+        );
+        assert_eq!(kept.unread_notice_count(), direct.unread_notice_count());
+        assert_eq!(
+            serde_json::to_vec(&kept.full_rows()).unwrap(),
+            serde_json::to_vec(&direct.full_rows()).unwrap(),
+            "commit {step}, action {change}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn an_unreadable_board_does_not_hide_any_fleet_row() {
     let f = Fixture::new("fleet-view-bad-board");
     f.store
@@ -546,7 +642,7 @@ async fn forgetting_an_old_removal_makes_older_cursors_resync() {
     let after = f.view.snapshot().version();
     assert!(f.view.snapshot().changes_since(before).is_some());
     tokio::time::advance(REMOVAL_MEMORY + Duration::from_secs(1)).await;
-    f.view.refresh_now().await;
+    assert!(f.view.pass_after(&BTreeSet::new(), false, false).await);
     let snapshot = f.view.snapshot();
     assert_eq!(
         snapshot.version(),
