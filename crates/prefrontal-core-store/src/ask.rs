@@ -56,7 +56,7 @@ pub(crate) mod list;
 mod parent_reminder;
 pub(crate) mod response_photos;
 mod retention;
-mod slept_countdown;
+pub(crate) mod slept_countdown;
 pub use slept_countdown::RunningCountdown;
 mod stored_policy;
 pub mod supervisor;
@@ -788,6 +788,12 @@ fn newest_ask_artifact_pointers_conn(
     let pointers = map_ask_artifacts_conn(conn, request_id, |record, ordinal| {
         (AskArtifactPointer::from(&record), ordinal)
     })?;
+    Ok(newest_ask_artifact_pointers(pointers))
+}
+
+fn newest_ask_artifact_pointers(
+    pointers: Vec<(AskArtifactPointer, i64)>,
+) -> Vec<(usize, AskArtifactPointer)> {
     let mut newest_by_path = HashMap::new();
     for (pointer, ordinal) in &pointers {
         if let Some(path) = &pointer.source_path {
@@ -795,7 +801,7 @@ fn newest_ask_artifact_pointers_conn(
             *newest = (*newest).max(*ordinal);
         }
     }
-    Ok(pointers
+    pointers
         .into_iter()
         .enumerate()
         .filter_map(|(index, (pointer, ordinal))| {
@@ -805,7 +811,7 @@ fn newest_ask_artifact_pointers_conn(
                 .is_none_or(|path| newest_by_path.get(path) == Some(&ordinal))
                 .then_some((index, pointer))
         })
-        .collect())
+        .collect()
 }
 
 fn existing_associations(artifact_ids: &[String]) -> Vec<crate::ArtifactAssociation> {
@@ -869,6 +875,44 @@ pub(crate) fn add_ask_extras_to_projection(
     let Some(extras) = ask_extras_conn(conn, &request.request_id)? else {
         return Ok(());
     };
+    let revision_deliver = conn.prepare_cached(
+        "SELECT revision_deliver_revision,revision_deliver FROM ask_requests
+         WHERE request_id=?1 AND revision_deliver_revision IS NOT NULL AND revision_deliver IS NOT NULL",
+    )?.query_row([&request.request_id], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
+    add_loaded_ask_extras(
+        conn,
+        request,
+        projection,
+        &WireExtras {
+            extras,
+            revision_deliver,
+            answer_ids: response_photos::answer_artifact_ids_conn(conn, &request.request_id)?,
+            form: forms::get_form_conn(conn, &request.request_id)?,
+        },
+        &newest_ask_artifact_pointers_conn(conn, &request.request_id)?,
+    )
+}
+
+struct WireExtras {
+    extras: AskExtras,
+    revision_deliver: Option<(i64, String)>,
+    answer_ids: Vec<String>,
+    form: Option<AskForm>,
+}
+
+fn add_loaded_ask_extras(
+    conn: &Connection,
+    request: &AskRequest,
+    projection: &mut serde_json::Value,
+    loaded: &WireExtras,
+    artifacts: &[(usize, AskArtifactPointer)],
+) -> rusqlite::Result<()> {
+    let WireExtras {
+        extras,
+        revision_deliver,
+        answer_ids,
+        form,
+    } = loaded;
     let object = projection
         .as_object_mut()
         .ok_or_else(|| json_err("ask projection is not an object"))?;
@@ -878,8 +922,8 @@ pub(crate) fn add_ask_extras_to_projection(
         .map(|attachment| serde_json::to_value(attachment).map_err(json_err))
         .collect::<rusqlite::Result<Vec<_>>>()?;
     digests.extend(
-        newest_ask_artifact_pointers_conn(conn, &request.request_id)?
-            .into_iter()
+        artifacts
+            .iter()
             .map(|(_, pointer)| pointer)
             .map(|pointer| serde_json::to_value(pointer).map_err(json_err))
             .collect::<rusqlite::Result<Vec<_>>>()?,
@@ -893,10 +937,6 @@ pub(crate) fn add_ask_extras_to_projection(
             thread::wire_entries(conn, &extras.thread)?,
         );
     }
-    let revision_deliver: Option<(i64, String)> = conn.prepare_cached(
-        "SELECT revision_deliver_revision,revision_deliver FROM ask_requests
-         WHERE request_id=?1 AND revision_deliver_revision IS NOT NULL AND revision_deliver IS NOT NULL",
-    )?.query_row([&request.request_id], |row| Ok((row.get(0)?, row.get(1)?))).optional()?;
     if let Some((revision, deliver)) = revision_deliver {
         object.insert(
             "revisionDeliver".into(),
@@ -906,7 +946,7 @@ pub(crate) fn add_ask_extras_to_projection(
     if let Some(answered_at) = request.answered_at {
         object.insert("answeredAtMs".to_string(), serde_json::json!(answered_at));
     }
-    if let (Some(resolution_at), Some(resolution)) = (extras.resolution_at, extras.resolution) {
+    if let (Some(resolution_at), Some(resolution)) = (extras.resolution_at, &extras.resolution) {
         object.insert(
             "resolutionAtMs".to_string(),
             serde_json::json!(resolution_at),
@@ -931,12 +971,13 @@ pub(crate) fn add_ask_extras_to_projection(
             );
         }
     }
-    let answer_ids = response_photos::answer_artifact_ids_conn(conn, &request.request_id)?;
     if !answer_ids.is_empty() {
         projection["answerArtifactIds"] = serde_json::json!(answer_ids);
-        projection["answerAttachments"] = response_photos::photo_pointers_conn(conn, &answer_ids)?;
+        projection["answerAttachments"] = response_photos::photo_pointers_conn(conn, answer_ids)?;
     }
-    forms::add_form_projection_conn(conn, &request.request_id, projection)?;
+    if let Some(form) = form {
+        forms::add_form_projection(form, projection)?;
+    }
     Ok(())
 }
 

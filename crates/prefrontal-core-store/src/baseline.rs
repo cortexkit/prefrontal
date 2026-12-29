@@ -405,6 +405,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
             statements: include_str!("../migrations/949_persona_release_notes.sql"),
         }],
     ),
+    (
+        "ask_frozen_countdown",
+        &[Migration {
+            version: 1,
+            statements: include_str!("../migrations/950_ask_frozen_countdown.sql"),
+        }],
+    ),
 ];
 
 /// A namespace whose recorded version differs from what this build expects.

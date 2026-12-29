@@ -19,7 +19,7 @@ pub struct WatchAskRow {
 }
 
 impl AlfonsoCoreStore {
-    /// Read the same window as `list_app_asks_latest`. Membership, tokens, and
+    /// Read the same window as the pending list's legacy array. Membership, tokens, and
     /// changed projections come from one snapshot, including after a window shift.
     pub fn pending_ask_watch_page(
         &self,
@@ -167,6 +167,24 @@ mod tests {
                     })
                 });
                 assert_eq!(new_statements.len(), 1, "{new_statements:?}");
+                let ((page, page_statements), page_misses) = cold_read(conn, || {
+                    traced(conn, || {
+                        let (_, requests, _) =
+                            watch_window_in(conn, scope(), &HashMap::new(), false, false).unwrap();
+                        // Plain asks have no receipt reads or associated files.
+                        let requests: Vec<_> = requests
+                            .into_iter()
+                            .filter(|ask| ask.parent_session_id.is_none())
+                            .collect();
+                        crate::ask::ask_wire_projections_in(conn, &requests, false).unwrap()
+                    })
+                });
+                assert_eq!(page.len(), 100);
+                assert!(
+                    page_statements.len() <= 12,
+                    "{} statements for a cold page projection, {page_misses} page misses",
+                    page_statements.len()
+                );
                 assert_eq!(
                     new.0
                         .iter()

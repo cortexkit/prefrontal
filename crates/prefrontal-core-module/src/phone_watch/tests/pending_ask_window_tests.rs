@@ -1,6 +1,45 @@
 use super::*;
 
 #[tokio::test]
+async fn terminal_ask_read_failure_does_not_consume_the_live_or_replay_answer() {
+    use std::sync::atomic::Ordering;
+
+    let mut rig = Rig::new().await;
+    let state = rig.state();
+    let phone = rig.phone(162).await;
+    let watch = "ask.watch_pending_for_user";
+    let corr = rig.send(phone, watch, json!({})).await;
+    assert_eq!(rig.next(phone, corr).await.notice()["kind"], "resync");
+    let journal = state.store.watch_journal(JournalOp::PendingAsks);
+    journal.evaluate_now(|_| ()).unwrap();
+    let id = "ask-terminal-retry";
+    record_user_ask(&state, id, "ses_a");
+    let pending = rig.next(phone, corr).await.notice();
+    journal.evaluate_now(|_| ()).unwrap();
+
+    ask_rows::FAIL_NEXT_TERMINAL_READ.store(true, Ordering::SeqCst);
+    state.store.persist_answer(id, "yes", 2000).unwrap();
+    let answer = |notice: Value| {
+        assert_eq!(changed_ids(&notice), [id], "{notice}");
+        assert_eq!(notice["changed"][0]["row"]["answeredAt"], 2000);
+        assert_eq!(notice["ids"], json!([]));
+    };
+    // Wait for the production retry interval without another commit to wake the stream.
+    answer(rig.next(phone, corr).await.notice());
+    assert!(!ask_rows::FAIL_NEXT_TERMINAL_READ.load(Ordering::SeqCst));
+    rig.cancel(phone, corr).await;
+    assert!(matches!(rig.next(phone, corr).await, Reply::End));
+
+    ask_rows::FAIL_NEXT_TERMINAL_READ.store(true, Ordering::SeqCst);
+    let resume = json!({"cursor": pending["cursor"]});
+    let failed = rig.send(phone, watch, resume.clone()).await;
+    assert!(matches!(rig.next(phone, failed).await, Reply::Error(code) if code == "store_error"));
+    let recovered = rig.send(phone, watch, resume).await;
+    answer(rig.next(phone, recovered).await.notice());
+    rig.module.shutdown().await;
+}
+
+#[tokio::test]
 async fn pending_ask_watch_projects_only_changed_scoped_rows() {
     let mut rig = Rig::new().await;
     let state = rig.state();

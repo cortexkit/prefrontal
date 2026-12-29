@@ -96,7 +96,9 @@ pub(super) async fn replay(
         if rows.len() + departed.len() > prefrontal_core_store::APP_ASK_PAGE_SIZE {
             return Ok(None);
         }
-        terminal_records(&w.state, departed, w.hire_change_titles()).await
+        terminal_records(&w.state, departed, w.hire_change_titles())
+            .await
+            .map_err(ReadFailure::subscribe_outcome)?
     } else {
         Vec::new()
     };

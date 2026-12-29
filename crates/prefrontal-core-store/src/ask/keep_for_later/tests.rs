@@ -63,6 +63,59 @@ fn a_question_kept_for_later_waits_and_goes_on_with_the_time_it_had_left() {
 }
 
 #[test]
+fn overlapping_keep_and_clarification_stop_the_countdown_only_once() {
+    let store = fresh_store("ask-kept-clarification");
+    for (id, ask, keep, reply, expected) in [
+        ("reply-first", 10, 40, 50, 150),
+        ("clear-first", 10, 40, 110, 160),
+        ("already-kept", 40, 10, 110, 160),
+        ("little-left", 56, 58, 99, 115),
+    ] {
+        file(&store, id, 60 * MINUTE);
+        let ask_back = || {
+            store
+                .request_ask_clarification(id, "Which one?", ask * MINUTE)
+                .unwrap()
+        };
+        if ask < keep {
+            ask_back();
+        }
+        store
+            .set_ask_keep_for_later(id, KeepForLaterChange::Keep(None), keep * MINUTE)
+            .unwrap();
+        if ask > keep {
+            ask_back();
+        }
+        let answer = || {
+            store
+                .append_ask_context_with_artifacts(id, "The first.", &[], &[], 4096, reply * MINUTE)
+                .unwrap()
+        };
+        if reply < 100 {
+            answer();
+            assert!(read(&store, id)["silencePolicy"].get("waitUntil").is_none());
+        }
+        store
+            .set_ask_keep_for_later(id, KeepForLaterChange::Clear, 100 * MINUTE)
+            .unwrap();
+        if reply > 100 {
+            assert!(store
+                .proceed_elapsed_veto(id, reply * MINUTE - 1, None)
+                .unwrap()
+                .is_none());
+            answer();
+        }
+        let due = expected * MINUTE;
+        assert_eq!(read(&store, id)["silencePolicy"]["waitUntil"], due, "{id}");
+        assert!(store
+            .proceed_elapsed_veto(id, due - 1, None)
+            .unwrap()
+            .is_none());
+        assert!(store.proceed_elapsed_veto(id, due, None).unwrap().is_some());
+    }
+}
+
+#[test]
 fn a_change_to_a_kept_question_starts_a_countdown_that_stands_still_too() {
     let store = fresh_store("ask-kept-update");
     file(&store, "kept", 30 * MINUTE);
