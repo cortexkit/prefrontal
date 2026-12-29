@@ -214,7 +214,7 @@ The draft front-matter key `append_only_files: [mutations.toml, …]` lists repo
 
 #### Read-only context
 
-A spec often cites existing code only to name an API the new code calls. Mint's fence-citation guard counts every in-repository citation as a claim some slice should fence, so a plan that fences existing code elsewhere and cites three or more unfenced files is refused with `fence_citation_refused`. Rulings do not help here, because mint ignores ruling sections when collecting citations. Instead, list the cited code in the draft front matter:
+A spec often cites existing code only to name an API the new code calls. Mint's fence-citation guard counts every in-repository citation as a claim some slice should fence, so a plan that fences existing code elsewhere and cites three or more unfenced files is refused with `fence_citation_refused`. A plan that creates a new directory is not refused this way, even if it also edits existing files such as the lockfile. Rulings do not help here, because mint ignores ruling sections when collecting citations. Instead, list the cited code in the draft front matter:
 
 ```yaml
 ---
