@@ -122,6 +122,12 @@
           "description": "update: change only the questions you send, matched by id, and keep the others",
           "type": "boolean"
         },
+        "limit": {
+          "description": "list: at most this many questions, 1 to 25 (default 25)",
+          "maximum": 25,
+          "minimum": 1,
+          "type": "integer"
+        },
         "material_damage": {
           "description": "true for credentials, money, deletion or production changes; these never proceed on silence",
           "type": "boolean"

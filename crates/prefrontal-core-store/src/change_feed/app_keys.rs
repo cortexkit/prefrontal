@@ -80,9 +80,11 @@ fn input(table: &str) -> Option<(AppScope, &str, bool)> {
     // Keyed writers use explicit deletes or upserts, not conflict replacement:
     // SQLite can delete the displaced row without firing its delete trigger.
     let (scope, column, indirect) = match table {
-        "ask_requests" | "ask_kept_for_later" | "ask_artifact" | "ask_artifact_replacement" => {
-            (AppScope::Asks, "request_id", false)
-        }
+        "ask_requests"
+        | "ask_previous_outcome"
+        | "ask_kept_for_later"
+        | "ask_artifact"
+        | "ask_artifact_replacement" => (AppScope::Asks, "request_id", false),
         "review_round" => (AppScope::Asks, "review_id", true),
         "rooms"
         | "room_events"
