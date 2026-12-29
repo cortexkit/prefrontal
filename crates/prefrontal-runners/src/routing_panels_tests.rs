@@ -150,6 +150,7 @@ fn routing_panel_seats_serialize_submit_tool_and_plans() {
 
 pub fn input() -> RouteSelectPanelInput {
     RouteSelectPanelInput {
+        cost: None,
         consumer: prefrontal_core::module_name!(".athena").to_string(),
         project_root: None,
         package_tokens: Some(1),
@@ -184,6 +185,115 @@ pub fn seat(slot: u64, provider: &str, model: &str) -> cortexkit_role_routing::p
 pub fn panel(seats: Vec<cortexkit_role_routing::panel::PanelSeat>) -> Value {
     use cortexkit_role_routing::panel::{PanelPolicy, SelectPanelAnswer};
     json!({"result":SelectPanelAnswer::new("panel",PanelPolicy::new(seats.len() as u64,seats.len() as u64,0),seats)})
+}
+
+#[tokio::test]
+async fn spend_cost_panel_selection_and_estimate_require_panel_and_seat_echoes() {
+    let restricted = RouteSelectPanelInput {
+        cost: Some(Cost::NothingExtra),
+        ..input()
+    };
+    let (reader, peer) = recorder(vec![bytes(describe())], vec![]);
+    let error = reader.select_panel(restricted.clone()).await.unwrap_err();
+    let refusal = v1_select_refusal(&error).unwrap();
+    assert_eq!(refusal.code.as_str(), COST_RESTRICTION_UNCONFIRMED);
+    assert_eq!(refusal.detail["reason"], "group_undeclared");
+    assert_eq!(peer.sent.lock().unwrap().len(), 1);
+
+    let mut described = describe_estimates();
+    described["result"]["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(COST_NOTHING_EXTRA));
+    let estimate_sample: Value = serde_json::from_str(include_str!(
+        "../../../test-vectors/route-select-panel-estimate-v1/three-seats.json"
+    ))
+    .unwrap();
+    for (estimate, base) in [
+        (false, panel(vec![seat(0, "a", "m")])),
+        (true, estimate_sample["reply"].clone()),
+    ] {
+        let mut complete = base;
+        complete["result"]["cost"] = json!("nothing_extra");
+        for seat in complete["result"]["seats"].as_array_mut().unwrap() {
+            seat["answer"]["cost"] = json!("nothing_extra");
+        }
+        for missing in ["panel", "seat", "none"] {
+            let mut answer = complete.clone();
+            if missing == "panel" {
+                answer["result"].as_object_mut().unwrap().remove("cost");
+            } else if missing == "seat" {
+                answer["result"]["seats"][0]["answer"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("cost");
+            }
+            let (reader, peer) = recorder(vec![bytes(described.clone()), bytes(answer)], vec![]);
+            let result = if estimate {
+                reader.estimate_panel(restricted.clone()).await
+            } else {
+                reader.select_panel(restricted.clone()).await
+            };
+            if missing == "none" {
+                assert!(!result.unwrap().members.is_empty());
+            } else {
+                let refusal = v1_select_refusal(&result.unwrap_err()).unwrap();
+                assert_eq!(refusal.code.as_str(), COST_RESTRICTION_UNCONFIRMED);
+                assert_eq!(refusal.detail["reason"], "echo_mismatch");
+            }
+            assert_eq!(
+                peer.sent.lock().unwrap()[1]["params"]["cost"],
+                "nothing_extra"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn spend_cost_replacement_inherits_a_confirmed_panel_without_sending_or_echoing_cost() {
+    use cortexkit_role_routing::panel::{PanelClass, PanelReplacement, SelectPanelRequest};
+
+    let cost = Cost::NothingExtra;
+    let mut request = SelectPanelRequest::new(PanelClass::Audit, "athena");
+    let mut answer = panel(vec![seat(0, "a", "m")])["result"].clone();
+    let record = |request: &SelectPanelRequest, answer: &Value| json!({"request": request, "answer": answer, "history": []});
+    let (reader, peer) = recorder(vec![], vec![]);
+    let error = reader
+        .replace_panel(record(&request, &answer), 0, vec![], Some(cost))
+        .await
+        .unwrap_err();
+    let refusal = v1_select_refusal(&error).unwrap();
+    assert_eq!(refusal.detail["reason"], "panel_not_restricted");
+    request.cost = Some(cost);
+    let error = reader
+        .replace_panel(record(&request, &answer), 0, vec![], Some(cost))
+        .await
+        .unwrap_err();
+    let refusal = v1_select_refusal(&error).unwrap();
+    assert_eq!(refusal.detail["reason"], "echo_mismatch");
+    assert!(peer.sent.lock().unwrap().is_empty());
+
+    answer["cost"] = json!(cost);
+    answer["seats"][0]["answer"]["cost"] = json!(cost);
+    let mut described = describe();
+    described["result"]["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(COST_NOTHING_EXTRA));
+    let replacement = PanelReplacement::seated("panel", seat(0, "b", "m"));
+    let (reader, peer) = recorder(
+        vec![bytes(described), bytes(json!({"result": replacement}))],
+        vec![],
+    );
+    let (member, _) = reader
+        .replace_panel(record(&request, &answer), 0, vec![], Some(cost))
+        .await
+        .unwrap();
+    assert_eq!(member.unwrap().route_key, "b/m");
+    assert_eq!(
+        peer.sent.lock().unwrap()[1]["params"],
+        json!({"replace":{"panel_id":"panel","slot":0}})
+    );
 }
 #[cfg(test)]
 fn page(version: i64, resolved: i64, models: Value, next: Option<&str>) -> Value {
@@ -758,9 +868,12 @@ async fn replacement_history_rejects_displaced_route_and_decision_and_cause_keep
         );
         let selected = reader.select_panel(input()).await.unwrap();
         let record = selected.policy.unwrap()["routing_v1_panel"].clone();
-        let (member, record) = reader.replace_panel(record, 0, vec![]).await.unwrap();
+        let (member, record) = reader.replace_panel(record, 0, vec![], None).await.unwrap();
         assert_eq!(member.unwrap().route_key, "c/new");
-        let error = reader.replace_panel(record, 0, vec![]).await.unwrap_err();
+        let error = reader
+            .replace_panel(record, 0, vec![], None)
+            .await
+            .unwrap_err();
         assert!(
             error
                 .to_lowercase()
@@ -784,6 +897,7 @@ async fn replacement_history_rejects_displaced_route_and_decision_and_cause_keep
             selected.policy.unwrap()["routing_v1_panel"].clone(),
             0,
             vec![],
+            None,
         )
         .await
         .unwrap();
@@ -824,6 +938,7 @@ async fn panel_replacement_refusals_remain_typed_and_exact() {
                 selected.policy.unwrap()["routing_v1_panel"].clone(),
                 slot,
                 vec![],
+                None,
             )
             .await
             .unwrap_err();

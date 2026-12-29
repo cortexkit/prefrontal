@@ -79,6 +79,7 @@ impl LlmRunnerEffectExecutor {
             .unwrap_or_else(|| json!({}));
         let pin = format!("{}/{}", runner.provider, runner.model);
         let input = RouteSelectInput {
+            cost: None,
             tier_consumer: None,
             project_root: routing["project_root"].as_str().map(str::to_owned),
             service_tier: None,

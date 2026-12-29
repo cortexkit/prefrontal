@@ -103,7 +103,11 @@ impl std::fmt::Display for DescribeBeforeSend {
 
 impl std::error::Error for DescribeBeforeSend {}
 
-fn describe_before_send(error: CallError) -> Result<LlmRunnerConsumerError, CallError> {
+pub(super) fn local_send_failure(error: CallError) -> Result<LlmRunnerConsumerError, CallError> {
+    let error = match super::spend_limit::map_send_group_error(error) {
+        Ok(cause) => return Ok(cause),
+        Err(error) => error,
+    };
     match error {
         CallError::NotSent(reason) => reason
             .downcast::<DescribeBeforeSend>()
@@ -114,7 +118,7 @@ fn describe_before_send(error: CallError) -> Result<LlmRunnerConsumerError, Call
 }
 
 pub fn mapped_read_call_error(method: &str, error: CallError) -> LlmRunnerConsumerError {
-    let error = match describe_before_send(error) {
+    let error = match local_send_failure(error) {
         Ok(cause) => return cause,
         Err(error) => error,
     };
@@ -128,7 +132,7 @@ pub fn mapped_read_call_error(method: &str, error: CallError) -> LlmRunnerConsum
 }
 
 pub(super) fn short_send_preparation_error(error: CallError) -> LlmRunnerConsumerError {
-    let error = match describe_before_send(error) {
+    let error = match local_send_failure(error) {
         Ok(cause) => return cause,
         Err(error) => error,
     };

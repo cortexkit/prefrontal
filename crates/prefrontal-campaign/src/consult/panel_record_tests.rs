@@ -87,23 +87,23 @@ async fn replacements_of_one_pass_and_of_stored_attempts_all_reach_routings_chec
     let member = |slot: usize| members[slot].as_ref().unwrap();
 
     let record = current(Some(&meta), member(0), &members, &[], &[]).unwrap();
-    let (first, _) = reader.replace_panel(record, 0, vec![]).await.unwrap();
+    let (first, _) = reader.replace_panel(record, 0, vec![], None).await.unwrap();
     let first = first.unwrap();
     let prepared = [first.clone()];
     let record = current(Some(&meta), member(1), &members, &[], &prepared).unwrap();
     assert_eq!(decisions(&record), ["decision-d-new"]);
-    let (second, _) = reader.replace_panel(record, 1, vec![]).await.unwrap();
+    let (second, _) = reader.replace_panel(record, 1, vec![], None).await.unwrap();
     let second = second.unwrap();
 
     let attempts = [seated_by(0, &first), seated_by(1, &second)];
     let record = current(Some(&meta), member(2), &members, &attempts, &[]).unwrap();
     assert_eq!(decisions(&record), ["decision-d-new", "decision-e-new"]);
     let error = reader
-        .replace_panel(record.clone(), 2, vec![])
+        .replace_panel(record.clone(), 2, vec![], None)
         .await
         .unwrap_err();
     assert!(error.contains("ReusedRoute"), "{error}");
-    let (third, record) = reader.replace_panel(record, 2, vec![]).await.unwrap();
+    let (third, record) = reader.replace_panel(record, 2, vec![], None).await.unwrap();
     assert_eq!(third.unwrap().route_key, "f/new");
     assert_eq!(
         decisions(&record),

@@ -35,6 +35,7 @@ impl CampaignService {
             .ctx
             .route_cooldown_recorder
             .select_route(RouteSelectInput {
+                cost: None,
                 project_root: Some(consult.caller_directory.clone()),
                 tier_consumer: None,
                 service_tier: None,

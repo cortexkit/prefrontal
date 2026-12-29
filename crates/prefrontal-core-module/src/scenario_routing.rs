@@ -37,6 +37,7 @@ fn scenario_route_input(
     pool: &str,
 ) -> RouteSelectInput {
     RouteSelectInput {
+        cost: None,
         project_root: Some(root.into()),
         tier_consumer: None,
         service_tier: None,
