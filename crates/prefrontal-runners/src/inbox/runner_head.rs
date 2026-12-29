@@ -194,6 +194,9 @@ impl RunnerHeadQueueState {
 }
 
 const FIRST_OUTCOME_RETRY_MS: i64 = 250;
+/// How long a direct answer that can't be recorded holds back the head's next
+/// delivery. After that, the runner is asked for the same send instead.
+const DIRECT_OUTCOME_LIMIT_MS: i64 = 60_000;
 
 struct DirectOutcome {
     head: String,
@@ -1202,7 +1205,16 @@ impl RunnerHeadAdapter {
                     .session_users(&pending.head)
                     .try_read_owned()
                     .map_or(true, |_following| {
-                        self.record_direct_outcome(id, pending).is_err()
+                        if self.record_direct_outcome(id, pending).is_ok() {
+                            return false;
+                        }
+                        // A write that keeps failing must not block this head until a restart.
+                        let given_up =
+                            now.saturating_sub(pending.returned_at) >= DIRECT_OUTCOME_LIMIT_MS;
+                        if given_up {
+                            self.unstamped().insert(id.to_owned());
+                        }
+                        !given_up
                     });
                 if retry {
                     pending.delay = (pending.delay * 2).min(QUEUED_PROBE_INTERVAL_MS);

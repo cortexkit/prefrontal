@@ -321,6 +321,50 @@ async fn a_live_runner_outcome_retries_its_transaction_without_resending() {
 }
 
 #[tokio::test]
+async fn an_answer_that_never_records_stops_blocking_the_head_after_a_minute() {
+    use crate::inbox::runner_head::RUNNER_HEAD_ADAPTER;
+    use crate::inbox::scheduler::{NoClaim, TargetKind};
+
+    let (f, sender, _) = setup();
+    let item = f.notice("unrecordable runner outcome");
+    *sender.reply.lock().unwrap() =
+        Ok(json!({"state":"active", "run_id":"run-16", "delivered":{"as":"turn", "ref":"run-16"}}));
+    let attempt = f.freeze_unreturned(&[item]);
+    f.conn
+        .execute_batch(
+            "CREATE TRIGGER refuse_receipt BEFORE UPDATE OF phase ON inbox_attempt
+           WHEN NEW.phase='settled'
+           BEGIN SELECT RAISE(ABORT,'refused outcome'); END;",
+        )
+        .unwrap();
+    f.adapter.deliver(attempt.clone()).await;
+    let target = InboxTarget::Head("head".into());
+    let scheduler = f.scheduler().with_adapter(
+        TargetKind::Head,
+        RUNNER_HEAD_ADAPTER,
+        Arc::new(f.adapter.clone()),
+    );
+    f.notice("another message");
+    let held = |now| {
+        matches!(
+            scheduler.claim_target(&target, false, now).unwrap(),
+            Err(NoClaim::CoalescingUntil(_))
+        )
+    };
+    assert!(held(59_000));
+
+    let mut now = 59_000;
+    for _ in 0..4 {
+        f.adapter.reconcile_queued(now).await.unwrap();
+        now += 30_000;
+    }
+    assert!(!held(now));
+    let saved = f.store.inbox_attempt(&attempt.attempt_id).unwrap().unwrap();
+    assert!(saved.send_returned_at_ms.is_some());
+    assert_eq!(*sender.sent_to.lock().unwrap(), ["head"]);
+}
+
+#[tokio::test]
 async fn broca_routing_refusal_error_frame_and_recovery_keep_inbox_items_pending() {
     for bytes in ROUTING_REFUSALS {
         for path in ["error frame", "restart", "lost reply", "finished reply"] {
