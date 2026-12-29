@@ -114,6 +114,8 @@ pub mod flow_owner_notice;
 pub mod flow_package;
 pub mod flow_scope;
 pub mod flow_templates;
+mod folder_binding;
+pub mod folder_change;
 pub mod fonso_admission;
 #[cfg(test)]
 mod forced_index_tests;

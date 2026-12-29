@@ -39,7 +39,7 @@ impl AlfonsoCoreStore {
                         params![agent,now,cut])?;
             tx.execute("DELETE FROM agent_move_incoming_fence WHERE cut_id=?1", [cut])?;
             tx.execute("DELETE FROM agent_move_incoming WHERE cut_id=?1", [cut])?;
-            super::folders::forget_head_folder(&tx, agent)?;
+            super::forget_head_folder(&tx, agent)?;
             crate::session_scope::refresh_agent_scope_tx(&tx, agent, now)?;
             tx.commit_at(now)
         })
