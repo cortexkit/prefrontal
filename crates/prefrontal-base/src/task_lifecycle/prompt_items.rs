@@ -610,10 +610,18 @@ impl StandaloneRetryBase {
                 "Retry starts fresh from its dispatch base {base_sha}: the previous attempt made no commits that change files past that base, so its preserved tip {} was not carried. Recovery: {}.",
                 preserved.tip, self.recovery
             ),
-            Ok(preserved) if !self.policy.carry => format!(
-                "Retry starts fresh from base {base_sha} after cancellation; the previous attempt's changes were preserved at tip {} but were not carried. Recovery: {}.",
-                preserved.tip, self.recovery
-            ),
+            Ok(preserved) if !self.policy.carry => {
+                let mut notice = format!(
+                    "Retry starts fresh from base {base_sha} after cancellation; the previous attempt's changes were preserved at tip {} but were not carried. Recovery: {}.",
+                    preserved.tip, self.recovery
+                );
+                if !self.tip_changes_no_files {
+                    use std::fmt::Write;
+                    let previous = &self.policy.previous;
+                    let _ = write!(notice, " To go on from those changes instead, cancel this run and send work(action=\"run\", id=\"{previous}\", continue_from=\"{previous}\").");
+                }
+                notice
+            }
             Ok(preserved) => match &preserved.carried {
                 crate::worktree::Carried::HeldBack { reason, .. } => format!(
                     "Retry starts from newer tip {base_sha}; the previous attempt's uncommitted changes were held back ({reason}). Recovery: {}.",

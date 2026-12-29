@@ -4,8 +4,12 @@
 
 use super::file_identity;
 use crate::worktree::platform::FileIdentity;
+use std::collections::BTreeMap;
 use std::fs::File;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, MutexGuard};
+use tokio::sync::watch;
 
 /// The checkouts somebody is publishing into, by the identity of their root folder.
 static BUSY: Mutex<Vec<FileIdentity>> = Mutex::new(Vec::new());
@@ -58,6 +62,77 @@ impl Drop for PublicationGuard {
         busy().retain(|checkout| *checkout != self.0);
         FREED.notify_all();
     }
+}
+
+struct PendingPaths {
+    id: u64,
+    checkout: FileIdentity,
+    paths: BTreeMap<String, PathBuf>,
+    complete: watch::Sender<()>,
+}
+
+static PENDING: Mutex<Vec<PendingPaths>> = Mutex::new(Vec::new());
+
+/// Announces which paths a settlement is preparing to publish, without locking the checkout.
+/// Dropping the announcement wakes readers on both success and failure.
+pub struct PendingPublication(u64);
+
+impl PendingPublication {
+    pub(super) fn register(root: &File, paths: BTreeMap<String, PathBuf>) -> Option<Self> {
+        if paths.is_empty() {
+            return None;
+        }
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let checkout = file_identity(root).ok()?;
+        PENDING.lock().unwrap().push(PendingPaths {
+            id,
+            checkout,
+            paths,
+            complete: watch::channel(()).0,
+        });
+        Some(Self(id))
+    }
+
+    pub(super) fn set_destination(&self, source: &str, destination: &str) {
+        let mut pending = PENDING.lock().unwrap();
+        if let Some(paths) = pending.iter_mut().find(|pending| pending.id == self.0) {
+            paths.paths.insert(source.into(), destination.into());
+        }
+    }
+}
+
+impl Drop for PendingPublication {
+    fn drop(&mut self) {
+        PENDING
+            .lock()
+            .unwrap()
+            .retain(|pending| pending.id != self.0);
+    }
+}
+
+pub fn pending_publication(root: &File, path: &Path) -> Option<watch::Receiver<()>> {
+    let checkout = file_identity(root).ok()?;
+    PENDING
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|pending| {
+            pending.checkout == checkout && pending.paths.values().any(|dest| dest == path)
+        })
+        .map(|pending| pending.complete.subscribe())
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn publication_has_waiter_for_test(root: &Path, path: &Path) -> bool {
+    let checkout = super::open_root(root)
+        .and_then(|root| file_identity(&root))
+        .unwrap();
+    PENDING.lock().unwrap().iter().any(|pending| {
+        pending.checkout == checkout
+            && pending.paths.values().any(|dest| dest == path)
+            && pending.complete.receiver_count() > 0
+    })
 }
 
 /// How many settlements wait for a checkout right now.
