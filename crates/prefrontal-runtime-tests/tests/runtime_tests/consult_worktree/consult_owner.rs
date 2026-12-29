@@ -1510,6 +1510,40 @@ async fn a_start_puts_the_reports_in_place_that_ended_consults_promised() {
     assert_eq!(notices, 1, "the owner was told when the campaign ended");
 }
 
+#[tokio::test]
+async fn report_recovery_recreates_a_removed_task_outputs_directory() {
+    use prefrontal_campaign::consult::runtime::published_consult_output_path;
+
+    let rt = runtime();
+    rt.store.register_inbox_test_heads_for_parents().unwrap();
+    rt.campaign.consult.use_manual_drives_for_test();
+    let (consult, campaign) = ("ct-report-parent-lost", "ct_report_parent_lost");
+    create_runtime_consult(&rt, consult, &[]);
+    seed_merging_campaign(&rt, campaign);
+    let project = rt.core_ctx.project_root.to_string_lossy();
+    let report = |id| published_consult_output_path(&project, id);
+    for id in [consult, campaign] {
+        assert_eq!(
+            rt.campaign
+                .athena_cancel_op(rt.owned_campaign_ports(), json!({"consultId":id}))
+                .await
+                .unwrap()["state"],
+            "canceled"
+        );
+        assert!(report(id).is_file());
+    }
+    let output = report(consult);
+    std::fs::remove_dir_all(output.parent().unwrap()).unwrap();
+    rt.campaign
+        .run_consult_report_recovery(rt.owned_campaign_ports().as_ref())
+        .await;
+
+    assert!(std::fs::read_to_string(output).unwrap().contains(consult));
+    assert!(std::fs::read_to_string(report(campaign))
+        .unwrap()
+        .contains("The spec campaign stopped because canceled."));
+}
+
 /// Another project's checkout can stand at a consult's address by the time its
 /// report is written. The report then goes to private storage, at the end of the
 /// consult as well as after a restart, and the notice names it there.

@@ -2,7 +2,7 @@ use crate::board_notices;
 use crate::clock::now_ms;
 use crate::delivery::branch_commits_notice_line;
 use crate::delivery::failure_notice_worktree_line;
-use crate::delivery_snapshot::build_delivery_snapshot;
+use crate::delivery_snapshot::capture_delivery_snapshot;
 use crate::llm_runner_consumer::service_items::route_outcome_for_terminal;
 use crate::llm_runner_consumer::service_items::silent_provider_hang_duration_ms;
 use crate::op_error::ManagerOpError;
@@ -2320,16 +2320,11 @@ impl WorkService {
         }))
     }
 
-    /// Snapshot construction is review enrichment, not a completion precondition. The terminal
-    /// state is already durable before this runs, so every failure is logged and leaves the delivery
-    /// completed without pretending a snapshot exists.
+    /// The terminal transaction leaves a pending request even if this process stops before Git or
+    /// the checkout can be read. Publication changes the request and its snapshot together.
     pub async fn capture_delivery_snapshot_best_effort(&self, background_task_id: &str) {
-        let key = match self
-            .ctx
-            .store
-            .delivery_snapshot_key_for_execution(background_task_id)
-        {
-            Ok(Some(key)) => key,
+        let request = match self.ctx.store.delivery_capture_request(background_task_id) {
+            Ok(Some(request)) => Arc::new(request),
             Ok(None) => return,
             Err(error) => {
                 eprintln!(
@@ -2338,25 +2333,24 @@ impl WorkService {
                 return;
             }
         };
-        // Follow-up deliveries reuse the execution generation. Rebuild the whole
-        // capture so review and settlement use the new docs, commits, and gates.
         let store = Arc::clone(&self.ctx.store);
-        let item_id = key.0.clone();
-        let generation = key.1;
-        match tokio::task::spawn_blocking(move || {
-            build_delivery_snapshot(store.as_ref(), &item_id, generation)
+        let capture_request = Arc::clone(&request);
+        let reason = match tokio::task::spawn_blocking(move || {
+            capture_delivery_snapshot(store.as_ref(), &capture_request)
         })
         .await
         {
-            Ok(Ok(_)) => {}
-            Ok(Err(error)) => eprintln!(
-                "[{PREFRONTAL_MODULE_ID}] WARN delivery snapshot capture failed for {} generation {}: {error}",
-                key.0, key.1
-            ),
-            Err(error) => eprintln!(
-                "[{PREFRONTAL_MODULE_ID}] WARN delivery snapshot builder panicked for {} generation {}: {error}",
-                key.0, key.1
-            ),
+            Ok(Ok(_)) => return,
+            Ok(Err(error)) => error.to_string(),
+            Err(error) => error.to_string(),
+        };
+        eprintln!("[{PREFRONTAL_MODULE_ID}] WARN delivery snapshot capture failed for {background_task_id}: {reason}");
+        if let Err(error) = self
+            .ctx
+            .store
+            .record_delivery_capture_failure(&request, &reason)
+        {
+            eprintln!("[{PREFRONTAL_MODULE_ID}] WARN delivery snapshot failure could not be recorded for {background_task_id}: {error}");
         }
     }
 

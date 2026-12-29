@@ -467,6 +467,11 @@ pub(super) async fn op_with_attestation(
         None
     };
     let root = route.caller_project_from_stamp_or_unstamped_route().folder;
+    if op == Op::WorkCampaignView {
+        return crate::dispatch::work_graph::checked_campaign_view(&params, &state.manager, root)
+            .await
+            .map_err(|error| ErrorBody::new(error.code, error.message));
+    }
     let ask_settings = crate::managed_settings::ask_settings(
         state,
         method,

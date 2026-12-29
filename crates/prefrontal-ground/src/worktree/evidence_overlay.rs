@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 #[cfg(any(test, feature = "test-support"))]
 use super::EVIDENCE_WORKTREE_FAILURE;
 use super::{
-    ensure_sibling_links, evidence_worktree_record, git, git_commands,
-    maybe_write_worktree_cargo_config, validate_existing_evidence_worktree,
-    with_evidence_worktree_lock, WorktreeError, WorktreesConfig,
+    ensure_sibling_links, git, git_commands, maybe_write_worktree_cargo_config,
+    remove_task_worktree, resolve_task_base_sha, resolve_worktree_root, sha256_hex16, slugify,
+    validate_existing_evidence_worktree, with_evidence_worktree_lock, TaskWorktree, WorktreeError,
+    WorktreeRemovalResult, WorktreesConfig,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +14,84 @@ pub struct EvidenceWorktree {
     pub path: String,
     pub repo_root: String,
     pub head_sha: String,
+}
+
+fn evidence_worktree_record(
+    config: &WorktreesConfig,
+    consult_id: &str,
+    parent_directory: &str,
+    evidence_head_sha: &str,
+) -> Result<EvidenceWorktree, WorktreeError> {
+    let repo_root =
+        git(parent_directory, &["rev-parse", "--show-toplevel"]).map_err(WorktreeError::Git)?;
+    let head_sha = resolve_task_base_sha(&repo_root, Some(evidence_head_sha))?;
+    evidence_worktree_at(config, consult_id, &repo_root, &head_sha)
+}
+
+fn evidence_worktree_at(
+    config: &WorktreesConfig,
+    consult_id: &str,
+    repo_root: &str,
+    head_sha: &str,
+) -> Result<EvidenceWorktree, WorktreeError> {
+    let root = resolve_worktree_root(&config.root, repo_root)?;
+    let repo_key = sha256_hex16(repo_root);
+    let snapshot_key = sha256_hex16(&format!("{consult_id}:{head_sha}"));
+    let path = root
+        .join(repo_key)
+        .join(format!("evidence-{}-{snapshot_key}", slugify(consult_id)));
+    Ok(EvidenceWorktree {
+        path: path.to_string_lossy().into_owned(),
+        repo_root: repo_root.to_owned(),
+        head_sha: head_sha.to_owned(),
+    })
+}
+
+pub fn evidence_worktree_path(
+    config: &WorktreesConfig,
+    consult_id: &str,
+    parent_directory: &str,
+    evidence_head_sha: &str,
+) -> Result<String, WorktreeError> {
+    evidence_worktree_record(config, consult_id, parent_directory, evidence_head_sha)
+        .map(|worktree| worktree.path)
+}
+
+/// The panel and source paths share one repository and commit lookup. Only existing
+/// checkouts need further Git calls for removal.
+pub fn reclaim_consult_evidence_worktrees(
+    config: &WorktreesConfig,
+    consult_id: &str,
+    parent_directory: &str,
+    evidence_head_sha: &str,
+    keep_panel_overlay: bool,
+) -> Result<Vec<WorktreeRemovalResult>, WorktreeError> {
+    let panel = evidence_worktree_record(config, consult_id, parent_directory, evidence_head_sha)?;
+    let source = evidence_worktree_at(
+        config,
+        &format!("source-{consult_id}"),
+        &panel.repo_root,
+        &panel.head_sha,
+    )?;
+    Ok([Some(source), (!keep_panel_overlay).then_some(panel)]
+        .into_iter()
+        .flatten()
+        .filter(|worktree| Path::new(&worktree.path).exists())
+        .map(|worktree| {
+            remove_task_worktree(
+                &TaskWorktree::new(
+                    worktree.path,
+                    format!("detached@{}", &worktree.head_sha[..12]),
+                    worktree.head_sha,
+                    worktree.repo_root,
+                    false,
+                    false,
+                    Vec::new(),
+                ),
+                false,
+            )
+        })
+        .collect())
 }
 
 impl EvidenceWorktree {

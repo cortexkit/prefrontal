@@ -81,6 +81,15 @@ pub fn load_retry_internal_docs(
                 .map_err(|error| error.to_string())
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let captured_at = match store
+                .delivery_capture_status(&previous.background_task_id)
+                .map_err(|error| error.to_string())?
+            {
+                Some(prefrontal_core_store::delivery_snapshot::CaptureStatus::Captured { at }) => {
+                    Some(at)
+                }
+                _ => None,
+            };
             let snapshot = store
                 .delivery_snapshot_key_for_execution(&previous.background_task_id)
                 .and_then(|key| {
@@ -93,11 +102,11 @@ pub fn load_retry_internal_docs(
             // base commit and time before carrying files from it.
             Ok(snapshot
                 .filter(|snapshot| {
+                    let captured_at = captured_at.unwrap_or(snapshot.built_at_ms);
                     snapshot.work_item_id == item_id
                         && snapshot.base_sha == checkout.base_sha
-                        && snapshot.built_at_ms
-                            >= previous.started_at.unwrap_or(previous.time_created)
-                        && snapshot.built_at_ms <= retry_created_at
+                        && captured_at >= previous.started_at.unwrap_or(previous.time_created)
+                        && captured_at <= retry_created_at
                 })
                 .map(|snapshot| snapshot.internal_docs_json))
         }
@@ -549,10 +558,37 @@ pub fn uncarried_files_reclaim_hold(
     store: &AlfonsoCoreStore,
     task: &ManagerTaskRecord,
 ) -> Option<Value> {
+    if let Some(hold) = delivery_capture_reclaim_hold(store, task) {
+        return Some(hold);
+    }
     if work_item_releases_untracked(store, &task.background_task_id) {
         return None;
     }
     crate::internal_docs::reclaim_hold(task.worktree_json.as_deref())
+}
+
+pub(crate) fn delivery_capture_reclaim_hold(
+    store: &AlfonsoCoreStore,
+    task: &ManagerTaskRecord,
+) -> Option<Value> {
+    if let Some(error) = worktree_cleanup_value(task, "cleanupError").filter(|error| {
+        error
+            .as_str()
+            .is_some_and(|error| error.starts_with(crate::worktree::LATE_CARRIED_FILE))
+    }) {
+        // The next status walk can see the file, but the reviewed capture does not contain it.
+        // Merely observing it again is not proof that its bytes were kept.
+        return Some(json!({"reason":"checkout_changed_during_removal", "error":error}));
+    }
+    use prefrontal_core_store::delivery_snapshot::CaptureStatus;
+    match store.delivery_capture_status(&task.background_task_id) {
+        Ok(Some(CaptureStatus::Pending)) => Some(json!({"reason":"delivery_capture_pending"})),
+        Ok(Some(CaptureStatus::Failed { reason })) => {
+            Some(json!({"reason":"delivery_capture_failed", "error":reason}))
+        }
+        Err(_) => Some(json!({"reason":"delivery_capture_unknown"})),
+        _ => None,
+    }
 }
 
 pub fn settlement_uncarried_deletion_notes(

@@ -286,12 +286,49 @@ pub(crate) fn campaign_view_op(
     store: &SharedStore,
     route_project_root: Option<&Path>,
 ) -> Result<Value, OpError> {
+    campaign_view_for_id(
+        campaign_view_id(params, store, route_project_root)?,
+        store,
+        None,
+    )
+}
+
+pub(crate) async fn checked_campaign_view(
+    params: &Value,
+    manager: &crate::ManagerRuntime,
+    route_project_root: Option<&Path>,
+) -> Result<Value, OpError> {
+    let store = &manager.store;
+    let id = campaign_view_id(params, store, route_project_root)?;
+    let consult = ConsultStore::get_consult(store.as_ref(), &id)
+        .map_err(|error| store_err(error.to_string()))?;
+    let folder = match consult
+        .as_ref()
+        .filter(|consult| consult.kind == prefrontal_core::consult::types::ConsultKind::Spec)
+    {
+        Some(consult) => Some(
+            manager
+                .campaign()
+                .report_folder(manager.campaign_ports(), consult)
+                .await
+                .path,
+        ),
+        None => None,
+    };
+    campaign_view_for_id(id, store, folder.as_deref())
+}
+
+fn campaign_view_id(
+    params: &Value,
+    store: &SharedStore,
+    route_project_root: Option<&Path>,
+) -> Result<String, OpError> {
     let requested = ["id", "campaignID", "campaignId", "campaign_id"]
         .iter()
         .find_map(|key| opt_string_param(params, key))
         .ok_or_else(|| invalid("work.campaign_view requires id"))?;
-    let campaign_id = if requested.starts_with("ct_") {
-        requested.clone()
+    if requested.starts_with("ct_") {
+        Ok(requested)
     } else {
         let resolved = resolve_alias_op(params, store, route_project_root)?;
         let item_id = resolved
@@ -310,8 +347,15 @@ pub(crate) fn campaign_view_op(
                 code: "not_campaign_owned",
                 message: format!("work item {item_id} does not belong to a campaign"),
                 retry_after_ms: None,
-            })?
-    };
+            })
+    }
+}
+
+fn campaign_view_for_id(
+    campaign_id: String,
+    store: &SharedStore,
+    task_outputs: Option<&Path>,
+) -> Result<Value, OpError> {
     let snapshot = store
         .campaign_view_snapshot(&campaign_id)
         .map_err(|e| store_err(e.to_string()))?;
@@ -472,9 +516,13 @@ pub(crate) fn campaign_view_op(
                 });
                 campaign_waits_view::add_open_questions(&mut view, store, &campaign_id)?;
             }
-            if let Some(artifacts) =
-                campaign_review_artifacts(store, &campaign_id, record.as_ref(), Some(consult))?
-            {
+            if let Some(artifacts) = campaign_review_artifacts(
+                store,
+                &campaign_id,
+                record.as_ref(),
+                Some(consult),
+                task_outputs,
+            )? {
                 view["campaign"]["reviewArtifacts"] = json!(artifacts);
             }
             return Ok(view);
@@ -521,9 +569,13 @@ pub(crate) fn campaign_view_op(
     if withdrawn_rulings != json!([]) {
         campaign["withdrawnRulings"] = withdrawn_rulings;
     }
-    if let Some(artifacts) =
-        campaign_review_artifacts(store, &campaign_id, record.as_ref(), consult.as_ref())?
-    {
+    if let Some(artifacts) = campaign_review_artifacts(
+        store,
+        &campaign_id,
+        record.as_ref(),
+        consult.as_ref(),
+        task_outputs,
+    )? {
         campaign["reviewArtifacts"] = json!(artifacts);
     }
     let new_project_wait = prefrontal_base::worktree::new_project::first_slice_wait(&campaign_id);
@@ -629,6 +681,7 @@ fn campaign_review_artifacts(
     campaign_id: &str,
     campaign: Option<&prefrontal_core::campaign::types::CampaignRecord>,
     consult: Option<&prefrontal_core::consult::types::ConsultRecord>,
+    task_outputs: Option<&Path>,
 ) -> Result<Option<Vec<String>>, OpError> {
     if consult
         .is_some_and(|consult| consult.kind != prefrontal_core::consult::types::ConsultKind::Spec)
@@ -651,14 +704,12 @@ fn campaign_review_artifacts(
         holding_reason,
         pending_owner_ask.is_some(),
     );
-    let Some(consult) = consult else {
+    let (Some(consult), Some(task_outputs)) = (consult, task_outputs) else {
         return Ok(needs_review_artifacts.then(Vec::new));
     };
 
     // Spec reports use the caller's project task-output directory, with a
     // campaign-specific subdirectory for owner-loop and fold artifacts.
-    let task_outputs =
-        PathBuf::from(&consult.caller_directory).join(".cortexkit/prefrontal/task-outputs");
     let campaign_outputs = task_outputs.join(format!("consult-{campaign_id}"));
     let mut paths = Vec::new();
     let mut seen = HashSet::new();
@@ -676,13 +727,15 @@ fn campaign_review_artifacts(
         .map_err(|error| store_err(error.to_string()))?
     {
         use prefrontal_campaign::spec::runtime::{publish_spec_round_fold, spec_round_fold_path};
-        let path = spec_round_fold_path(consult, round);
+        let path = spec_round_fold_path(&campaign_outputs, round);
         if !path.is_file() {
             let result = serde_json::from_str::<prefrontal_core::campaign::spec::SpecDocument>(
                 &document_json,
             )
             .map_err(std::io::Error::other)
-            .and_then(|document| publish_spec_round_fold(consult, round, &document));
+            .and_then(|document| {
+                publish_spec_round_fold(&campaign_outputs, campaign_id, round, &document)
+            });
             if let Err(error) = result {
                 eprintln!(
                     "[{PREFRONTAL_MODULE_ID}] WARN: work show could not write the stored merged spec to {}; the merge is still stored in the campaign, and the next work show tries again: {error}",
@@ -728,7 +781,12 @@ fn campaign_review_artifacts(
         add_existing(&candidate);
     }
 
-    if let Some(draft) = campaign.and_then(|record| record.spec_draft_path.as_deref()) {
+    if let Some(draft) = campaign
+        .and_then(|record| record.spec_draft_path.as_deref())
+        .filter(|_| {
+            task_outputs != prefrontal_campaign::consult::runtime::default_task_output_directory()
+        })
+    {
         let draft = PathBuf::from(draft);
         let draft = if draft.is_absolute() {
             draft

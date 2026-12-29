@@ -218,9 +218,17 @@ pub fn evidence_consult_lookup(
     store: &AlfonsoCoreStore,
     candidate: &crate::disk_truth::EvidenceWorktreeCandidate,
 ) -> crate::worktree_reclaim::EvidenceConsultLookup {
-    match ConsultStore::get_consult(store, &candidate.consult_id) {
+    let source = candidate.consult_id.strip_prefix("source-");
+    match ConsultStore::get_consult(store, source.unwrap_or(&candidate.consult_id)) {
         Ok(Some(consult)) => crate::worktree_reclaim::EvidenceConsultLookup::Present {
-            terminal: consult.phase.is_terminal(),
+            // The panel checkout may be the only copy of ignored attachments. A clean source
+            // checkout has no attachment bytes and can be rebuilt from the pinned commit.
+            terminal: consult.phase.is_terminal()
+                && (source.is_some()
+                    || serde_json::from_str::<Vec<serde_json::Value>>(
+                        &consult.evidence_includes_json,
+                    )
+                    .is_ok_and(|includes| includes.is_empty())),
             phase: consult.phase.token().to_string(),
         },
         Ok(None) => crate::worktree_reclaim::EvidenceConsultLookup::Absent,
@@ -800,7 +808,11 @@ impl Checkouts {
                 continue;
             }
             let store = Arc::clone(&self.store);
-            let consult_id = candidate.consult_id.clone();
+            let consult_id = candidate
+                .consult_id
+                .strip_prefix("source-")
+                .unwrap_or(&candidate.consult_id)
+                .to_string();
             let removed = run_bounded_worktree_removal(
                 worktree_removal_permits(),
                 || self.slots.claim(&consult_id, "evidence reclaim"),

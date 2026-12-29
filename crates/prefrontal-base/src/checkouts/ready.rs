@@ -210,12 +210,15 @@ impl Checkouts {
                     let task_id = task_id_for_blocking.clone();
                     let worktree_path = wt.path.clone();
                     let preserve = move |rel: &str, path: &std::path::Path| {
+                        let declared = declared_artifacts
+                            .as_ref()
+                            .map_err(|error| error.to_string())?;
                         let outcome = crate::artifact_preservation::preserve_declared_artifacts(
                             &crate::artifact_preservation::preserved_artifacts_root(),
                             &task_id,
                             std::path::Path::new(&worktree_path),
                             &[(rel.to_string(), path.to_path_buf())],
-                            &declared_artifacts,
+                            declared,
                             now_ms(),
                         );
                         crate::artifact_preservation::log_outcome(&task_id, &outcome);

@@ -231,6 +231,45 @@ fn a_file_held_open_stays_and_the_copy_goes_beside_it() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn a_completed_append_to_a_displaced_file_is_reported_and_kept() {
+    use std::io::Write;
+
+    for from_worktree in [false, true] {
+        let primary = ScratchDir::new("publication-appended");
+        write(primary.path(), REPORT, "launch");
+        let mut writer = fs::OpenOptions::new()
+            .append(true)
+            .open(primary.join(REPORT))
+            .unwrap();
+        let size = if from_worktree { FILE_CAP + 1 } else { 6 };
+        let prepared = prepare_sized(primary.path(), size);
+        let copied = if from_worktree {
+            let staged = prepared.stage_worktree_fallback().unwrap();
+            prepared.publish_worktree_fallback(staged).unwrap()
+        } else {
+            prepared.copy().unwrap()
+        };
+        writer.write_all(b" open writer save").unwrap();
+        drop(writer);
+
+        let retained = copied.commit();
+        assert_eq!(
+            fs::read_to_string(primary.join(REPORT)).unwrap(),
+            "w".repeat(size)
+        );
+        assert_eq!(retained.len(), 1, "{retained:?}");
+        assert!(super::super::CARRIED_ROOTS
+            .iter()
+            .all(|root| !Path::new(&retained[0]).starts_with(root)));
+        assert_eq!(
+            fs::read_to_string(primary.join(&retained[0])).unwrap(),
+            "launch open writer save"
+        );
+    }
+}
+
 /// Two saves while settle replaces the launch version: one before it swaps in the worker's file,
 /// one after it noticed the first and before it swaps back.
 #[cfg(unix)]

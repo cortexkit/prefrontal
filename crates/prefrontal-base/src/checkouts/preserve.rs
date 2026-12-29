@@ -638,7 +638,13 @@ pub fn preserve_declared_artifacts_before_reclaim(
 ) {
     // Reading declarations is a store query; listing the build-output directories runs git.
     // Most tasks declare nothing, so skip the git work for them.
-    let declared = crate::artifact_preservation::declared_artifacts_for_task(store, task_id);
+    let declared = match crate::artifact_preservation::declared_artifacts_for_task(store, task_id) {
+        Ok(paths) => paths,
+        Err(error) => {
+            eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: could not read declared artifacts before checkout removal task_id={task_id}: {error}");
+            return;
+        }
+    };
     if declared.is_empty() {
         return;
     }
