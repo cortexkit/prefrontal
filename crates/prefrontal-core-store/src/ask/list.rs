@@ -204,7 +204,14 @@ fn selection_with_boundary(
             if to != Some(AskListTo::User) {
                 branches.push(branch(
                     "ask_requests_list_parent_idx",
-                    "parent_session_id = ?1 AND recipient_kind = 'parent_session'",
+                    // A closed list of questions to this head has no other branch, so
+                    // this one names ?2, which `bindings` passes for every head.
+                    if matches!(scope, AskListScope::HeadUser { .. }) {
+                        "parent_session_id = ?1 AND recipient_kind = 'parent_session'
+                         AND ?2 IS NOT NULL"
+                    } else {
+                        "parent_session_id = ?1 AND recipient_kind = 'parent_session'"
+                    },
                 ));
             }
             if matches!(scope, AskListScope::HeadUser { .. }) {
