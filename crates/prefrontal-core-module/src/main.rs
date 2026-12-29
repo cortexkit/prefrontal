@@ -6219,8 +6219,10 @@ mod ask_form_legacy_vector_tests {
     /// additive: a reader that predates it ignores it. The oracle compares
     /// every other byte, so a change to any frozen field still fails.
     /// `askerAgentID` names the agent that asked; `deliver` says where a user
-    /// ask alerts the user; `answerPhotos` says whether its answer accepts photos.
-    const FIELDS_ADDED_AFTER_FREEZE: &[&str] = &["askerAgentID", "deliver", "answerPhotos"];
+    /// ask alerts the user; `answerPhotos` says whether its answer accepts photos;
+    /// `reopenable` says that the person can open the closed ask again.
+    const FIELDS_ADDED_AFTER_FREEZE: &[&str] =
+        &["askerAgentID", "deliver", "answerPhotos", "reopenable"];
 
     fn without_later_fields(value: &mut Value) {
         match value {

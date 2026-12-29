@@ -610,7 +610,9 @@ pub(super) fn read_unclaimed(
             params![fold.room_id, fold.agent_id],
             |row| row.get(0),
         )?;
-    let selection = if active_digest && item.state == ItemState::Pending {
+    // An item without an attempt waits, or a newer digest of the room replaced it. Both show
+    // posts that no digest has delivered yet, so both settle what they show.
+    let selection = if active_digest {
         PostSelection::AfterClaim
     } else {
         PostSelection::Free
@@ -629,7 +631,7 @@ pub(super) fn read_unclaimed(
             |row| row.get(0),
         )?;
     let further_unread = total.saturating_sub(snapshot.posts.len());
-    if snapshot.posts.is_empty() || !own_digest || item.state != ItemState::Pending {
+    if snapshot.posts.is_empty() || !own_digest {
         // Nothing was shown, or the reader isn't the one these posts are for.
     } else if selection == PostSelection::Free && further_unread == 0 {
         // The reply holds everything the digest would have carried, so the
