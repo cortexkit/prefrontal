@@ -3345,7 +3345,7 @@ impl ManagerRuntime {
             }
         }
         for result in results {
-            self.record_push_results(&key, now, Some(&key), vec![result]);
+            let _ = self.record_push_results(&key, now, Some(&key), vec![result]);
         }
         read_accepted().is_ok_and(|accepted| !accepted.is_empty())
     }
@@ -3517,6 +3517,24 @@ impl ManagerRuntime {
                 return None;
             }
         };
+        let banner_key = delivery_key.filter(|_| kind == crate::push_sender::PushKind::Delivery);
+        let current_delivery = |key| {
+            self.store.open_ask_push_identity(&ask.request_id).map(|identity| {
+                identity.is_some_and(|(revision, round, _)| {
+                    crate::push_sender::ask_delivery_key(&ask.request_id, revision, round) == key
+                })
+            }).inspect_err(|error| log_issue(&format!("ask push skipped: reading the ask to check it is still open failed; the next plan pass retries: {error}")))
+        };
+        if let Some(key) = banner_key {
+            if !current_delivery(key).ok()?
+                || form.as_ref().is_some_and(|form| {
+                    crate::push_sender::ask_delivery_key(&ask.request_id, form.revision, form.round)
+                        != key
+                })
+            {
+                return Some(crate::push_redispatch::AskPushOutcome::Settled);
+            }
+        }
         let prepared = self
             .push_sender
             .prepare_ask(
@@ -3551,7 +3569,11 @@ impl ManagerRuntime {
         // Sealing can take seconds, and the ask can settle or leave with its Fonso
         // meanwhile. The push that takes its banner away was planned then, from the
         // receipts that existed, so a banner sent now would stay for good.
-        if banner {
+        if let Some(key) = banner_key {
+            if !current_delivery(key).ok()? {
+                return Some(crate::push_redispatch::AskPushOutcome::Settled);
+            }
+        } else if banner {
             match self.store.get(&ask.request_id) {
                 Ok(current) if current.as_ref().is_none_or(ask_settled) => {
                     return Some(crate::push_redispatch::AskPushOutcome::Settled)
@@ -3571,9 +3593,8 @@ impl ManagerRuntime {
         };
         let results = self.push_sender.deliver(prepared, now, &accepted).await;
         let banner_shown = banner && crate::push_sender::results_show_banner(&results);
-        if let Some(error) =
-            self.try_record_push_results(&ask.request_id, now, delivery_key, results)
-        {
+        let recorded = self.try_record_push_results(&ask.request_id, now, delivery_key, results);
+        if let Err(error) = &recorded {
             issue = Some(match issue {
                 Some(reason) => format!("{reason}; receipt_write_failed: {error}"),
                 None => format!("receipt_write_failed: {error}"),
@@ -3588,6 +3609,7 @@ impl ManagerRuntime {
             // after its settlement was planned without it.
             self.retract_if_settled(&ask.request_id, now).await;
         }
+        recorded.ok()?;
         Some(crate::push_redispatch::AskPushOutcome::Reached(reached))
     }
 
@@ -3609,47 +3631,6 @@ impl ManagerRuntime {
                 _ => {}
             }
         })
-    }
-
-    /// Record one receipt per push result.
-    pub(crate) fn record_push_results(
-        &self,
-        record_id: &str,
-        now: i64,
-        delivery_key: Option<&str>,
-        results: Vec<crate::push_sender::PushResult>,
-    ) {
-        if let Some(error) = self.try_record_push_results(record_id, now, delivery_key, results) {
-            eprintln!("[push] delivery accounting failed for {record_id}: {error}");
-        }
-    }
-
-    fn try_record_push_results(
-        &self,
-        record_id: &str,
-        now: i64,
-        delivery_key: Option<&str>,
-        results: Vec<crate::push_sender::PushResult>,
-    ) -> Option<String> {
-        let mut failure = None;
-        for result in results {
-            if let Err(error) = self.store.record_ask_push_delivery_with_retry_policy(
-                &prefrontal_core_store::AskPushDelivery {
-                    ask_id: record_id.to_owned(),
-                    device: result.device,
-                    sent_at: now,
-                    kind: result.accounting_kind,
-                    apns_status: result.apns_status,
-                    device_fingerprint: result.fingerprint,
-                    device_name: Some(result.device_name),
-                },
-                delivery_key,
-                result.retry_policy,
-            ) {
-                failure.get_or_insert_with(|| error.to_string());
-            }
-        }
-        failure
     }
 
     /// Poll the display-only ring without creating a session projection or consuming frames.

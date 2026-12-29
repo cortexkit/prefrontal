@@ -52,6 +52,24 @@ pub const ATTENTION_RECOVERY_WINDOW_MS: i64 = 3_600_000;
 /// that was put back from a backup can lack the receipts of alerts that rang long ago.
 const URGENT_RECOVERY_WINDOW_MS: i64 = 86_400_000;
 
+// Match the partial recovery index. Older attention reservations with no
+// classification may have already lost their summary membership.
+const MISSING_PUSH_SQL: &str = "SELECT 'notice-'||id||':update:'||pushed_update_count AS key FROM user_notice n
+    WHERE pushed_update_count IS NOT NULL
+      AND (last_pushed_severity='urgent' OR last_pushed_severity='attention' AND attention_summary_pass=0)
+      AND (CASE WHEN last_pushed_severity='attention' THEN pushed_at+3600000
+                WHEN update_count>pushed_update_count THEN MAX(COALESCE(pushed_at,updated_at),updated_at)+86400000
+                ELSE pushed_at+86400000 END)>=?1
+      AND NOT EXISTS(SELECT 1 FROM ask_push_delivery p INDEXED BY ask_push_delivery_by_key
+         WHERE p.ask_id='notice-'||n.id AND p.delivery_key='notice-'||n.id||':update:'||n.pushed_update_count)
+    UNION SELECT 'notice-summary:'||pass_id FROM user_notice_summary_push s
+      WHERE s.created_at>=?2 AND NOT EXISTS(SELECT 1 FROM ask_push_delivery p INDEXED BY ask_push_delivery_by_key
+         WHERE p.ask_id='notice-summary' AND p.delivery_key='notice-summary:'||s.pass_id)";
+
+const PRUNE_SUMMARY_SQL: &str = "DELETE FROM user_notice_summary_push WHERE created_at<=?1 OR
+    (EXISTS(SELECT 1 FROM ask_push_delivery p WHERE p.ask_id='notice-summary' AND p.delivery_key='notice-summary:'||pass_id)
+     AND NOT EXISTS(SELECT 1 FROM ask_push_delivery p WHERE p.ask_id='notice-summary' AND p.delivery_key='notice-summary:'||pass_id AND p.retry_due_at IS NOT NULL))";
+
 impl AlfonsoCoreStore {
     pub fn user_notice_push_has_receipt(
         &self,
@@ -79,7 +97,7 @@ impl AlfonsoCoreStore {
             let (last, counter): (Option<i64>, i64) = tx.query_row(
                 "SELECT last_attention_push_at,summary_pass_counter FROM user_notice_attention WHERE id=1",
                 [], |r| Ok((r.get(0)?,r.get(1)?)))?;
-            if last.is_some_and(|last| now.saturating_sub(last) < 3_600_000) { return Ok(None); }
+            if last.is_some_and(|last| now.saturating_sub(last) < ATTENTION_RECOVERY_WINDOW_MS) { return Ok(None); }
             let rows = {
                 let mut q = tx.prepare_cached("SELECT n.* FROM user_notice n WHERE delivered_severity='attention'
                     AND state='unread' AND resolved_at IS NULL AND dismissed_at IS NULL AND expired_at IS NULL
@@ -95,11 +113,15 @@ impl AlfonsoCoreStore {
                 row.last_pushed_severity = Some("attention".into());
                 row.pushed_update_count = Some(row.update_count);
                 row.pushed_at = Some(now);
-                save_conn(&tx, &row)?;
                 eligible.push(row);
             }
             if eligible.is_empty() { return Ok(None); }
             let pass = counter + 1;
+            let summary_pass = if eligible.len() == 1 { 0 } else { pass };
+            for row in &eligible {
+                tx.execute("UPDATE user_notice SET attention_summary_pass=?1, last_pushed_severity='attention',
+                    pushed_update_count=update_count, pushed_at=?2 WHERE id=?3", params![summary_pass,now,row.id])?;
+            }
             let push = if eligible.len() == 1 { UserNoticePush::single(eligible.remove(0)) } else {
                 for row in &eligible {
                     tx.execute("INSERT INTO user_notice_summary_push(pass_id,notice_id,created_at) VALUES (?1,?2,?3)", params![pass,row.id,now])?;
@@ -122,6 +144,8 @@ impl AlfonsoCoreStore {
             if let Some(pass) = key.strip_prefix("notice-summary:").and_then(|p| p.parse::<i64>().ok()) {
                 let mut q = conn.prepare_cached("SELECT n.* FROM user_notice_summary_push p JOIN user_notice n ON n.id=p.notice_id
                     WHERE p.pass_id=?1 AND n.state='unread' AND n.delivered_severity='attention'
+                    AND n.last_pushed_severity='attention' AND n.pushed_at=p.created_at
+                    AND (n.attention_summary_pass=p.pass_id OR n.attention_summary_pass IS NULL)
                     AND n.resolved_at IS NULL AND n.dismissed_at IS NULL AND n.expired_at IS NULL
                     AND NOT EXISTS(SELECT 1 FROM say_notice s WHERE s.notice_id=n.id AND s.update_count=n.update_count AND s.deliver_phone=0)
                     ORDER BY n.updated_at DESC,n.id DESC")?;
@@ -143,27 +167,11 @@ impl AlfonsoCoreStore {
     /// that was sent again since counts from that time: the new text never rang.
     pub fn missing_user_notice_push_keys(&self, now: i64) -> Result<Vec<String>, CoreStoreError> {
         self.with_read(|conn| {
-            let mut q = conn.prepare_cached("SELECT 'notice-'||id||':update:'||pushed_update_count AS key FROM user_notice n
-                WHERE pushed_update_count IS NOT NULL
-                AND ((last_pushed_severity='urgent' AND (pushed_at>=?2
-                    OR (updated_at>=?2 AND update_count>pushed_update_count))) OR (last_pushed_severity='attention' AND pushed_at>=?1
-                    -- A summary member is recovered through its pass, not on its own.
-                    AND NOT EXISTS(SELECT 1 FROM user_notice_summary_push s WHERE s.notice_id=n.id)
-                    AND NOT EXISTS(SELECT 1 FROM ask_push_delivery p
-                        WHERE p.ask_id='notice-summary' AND p.sent_at>=n.pushed_at)))
-                 AND NOT EXISTS(SELECT 1 FROM ask_push_delivery p INDEXED BY ask_push_delivery_by_key
-                     WHERE p.ask_id='notice-'||n.id AND p.delivery_key='notice-'||n.id||':update:'||n.pushed_update_count)
-                 UNION SELECT 'notice-summary:'||pass_id FROM user_notice_summary_push s
-                 WHERE s.created_at>=?2 AND NOT EXISTS(SELECT 1 FROM ask_push_delivery p INDEXED BY ask_push_delivery_by_key
-                     WHERE p.ask_id='notice-summary' AND p.delivery_key='notice-summary:'||s.pass_id)")?;
+            let mut q = conn.prepare_cached(MISSING_PUSH_SQL)?;
             let rows = q
-                .query_map(
-                    [
-                        now.saturating_sub(ATTENTION_RECOVERY_WINDOW_MS),
-                        now.saturating_sub(URGENT_RECOVERY_WINDOW_MS),
-                    ],
-                    |r| r.get(0),
-                )?
+                .query_map([now, now.saturating_sub(URGENT_RECOVERY_WINDOW_MS)], |r| {
+                    r.get(0)
+                })?
                 .collect();
             rows
         })
@@ -171,9 +179,10 @@ impl AlfonsoCoreStore {
 
     pub fn prune_user_notice_summary_pushes(&self, now: i64) -> Result<(), CoreStoreError> {
         self.with_conn(|conn| {
-            conn.execute("DELETE FROM user_notice_summary_push WHERE created_at<=?1 OR
-                (EXISTS(SELECT 1 FROM ask_push_delivery p WHERE p.delivery_key='notice-summary:'||pass_id)
-                 AND NOT EXISTS(SELECT 1 FROM ask_push_delivery p WHERE p.delivery_key='notice-summary:'||pass_id AND p.retry_due_at IS NOT NULL))", [now.saturating_sub(86_400_000)])?;
+            conn.execute(
+                PRUNE_SUMMARY_SQL,
+                [now.saturating_sub(URGENT_RECOVERY_WINDOW_MS)],
+            )?;
             Ok(())
         })
     }

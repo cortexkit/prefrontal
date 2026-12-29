@@ -884,7 +884,7 @@ impl ManagerRuntime {
         if kind == PushKind::Delivery
             && self
                 .store
-                .tool_permission_round_is_over(id, notice.round)
+                .tool_permission_round_is_over(id, notice.round, crate::clock::now_ms())
                 .unwrap_or(true)
         {
             return None;
@@ -1017,7 +1017,10 @@ impl ManagerRuntime {
         // banner sent now would never be retracted. It can also open again, and
         // then only its newer round rings.
         if kind == PushKind::Delivery {
-            match self.store.tool_permission_round_is_over(id, notice.round) {
+            match self
+                .store
+                .tool_permission_round_is_over(id, notice.round, crate::clock::now_ms())
+            {
                 Ok(false) => {}
                 Ok(true) => return Some(std::collections::HashSet::new()),
                 Err(error) => {
@@ -1030,7 +1033,7 @@ impl ManagerRuntime {
         let results = self.push_sender.deliver(prepared, now, &accepted).await;
         let banner_shown =
             kind == PushKind::Delivery && crate::push_sender::results_show_banner(&results);
-        self.record_push_results(id, now, Some(&key), results);
+        let recorded = self.record_push_results(id, now, Some(&key), results);
         drop(guard);
         if banner_shown {
             // The card may have closed while this banner was being submitted,
@@ -1038,7 +1041,7 @@ impl ManagerRuntime {
             // delivery receipt.
             self.retract_elicitation_if_closed(id, notice.round).await;
         }
-        Some(reached)
+        recorded.map(|()| reached)
     }
 
     /// The phones that shouldn't make a sound for a card that replaces earlier

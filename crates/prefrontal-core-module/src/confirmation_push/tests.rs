@@ -267,6 +267,48 @@ async fn once_per_phone_and_request_survives_restart() {
 }
 
 #[tokio::test]
+async fn restart_resumes_a_withdrawal_persisted_before_submit() {
+    let Rig {
+        manager,
+        dir,
+        transport,
+        vault,
+    } = rig();
+    assert_eq!(
+        call(&manager, WAITING, waiting(REF), START).await.unwrap()["status"],
+        "sent"
+    );
+    assert_eq!(transport.take().len(), 1);
+    let end = START + 1;
+    assert!(manager
+        .store
+        .end_confirmation_push(PHONE, REF, end, end)
+        .unwrap());
+    drop(manager);
+    let path = dir.join("store.sqlite");
+    let store =
+        open_migrated_for_tests(&dev_descriptor("confirmation-push", path.to_string_lossy()))
+            .unwrap();
+    let manager = runtime(Arc::new(store), &dir, &transport, &vault);
+    manager
+        .redispatch_confirmation_pushes(&|| end)
+        .await
+        .unwrap();
+    assert_eq!(
+        transport.take().len(),
+        1,
+        "the interrupted withdrawal was not submitted"
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            call(&manager, ENDED, ended(REF, end), end).await.unwrap(),
+            json!({"status":"withdrawn", "already_sent":true})
+        );
+    }
+    assert!(transport.take().is_empty());
+}
+
+#[tokio::test]
 async fn withdrawal_stops_retry_before_first_send_succeeds() {
     let rig = rig();
     rig.vault.down.store(true, Ordering::SeqCst);

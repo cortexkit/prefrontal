@@ -594,7 +594,7 @@ macro_rules! session_notice_manager_tests {
                 json!({
                     "elicitation_id":"el_example", "purpose":"escalated",
                     "asker":{"scope_ref":"22222222222222222222222222222222","scope_epoch":3},
-                    "fields":{"card_kind":card_kind,"subject":"Mason in project CortexKit","expires_at_ms":9000}
+                    "fields":{"card_kind":card_kind,"subject":"Mason in project CortexKit","expires_at_ms":crate::clock::now_ms() + 3_600_000}
                 })
             }
 
@@ -643,6 +643,8 @@ macro_rules! session_notice_manager_tests {
                     let (_dir, rt, wire) = push_fixture();
                     for (index, original) in notices.iter().enumerate() {
                         let mut body = original.clone();
+                        // The wire sample stays pinned; the dispatch test needs a live card.
+                        if index % 2 == 0 { body["fields"]["expires_at_ms"] = json!(crate::clock::now_ms() + 3_600_000); }
                         // The pinned sequence settles round zero; exercise withdrawal as a separate closure.
                         if index == 1 && close_first_by_withdrawal {
                             body["purpose"] = json!("withdrawn");
@@ -694,7 +696,9 @@ macro_rules! session_notice_manager_tests {
                 for purpose in ["settled", "withdrawn"] {
                     let (_dir, rt, wire) = push_fixture();
                     for body in &notices[..2] {
-                        rt.dispatch_session_notice(Some(&cingulate()), body.clone()).await.unwrap();
+                        let mut body = body.clone();
+                        if body["purpose"] == "escalated" { body["fields"]["expires_at_ms"] = json!(crate::clock::now_ms() + 3_600_000); }
+                        rt.dispatch_session_notice(Some(&cingulate()), body).await.unwrap();
                     }
                     let mut closing = notices[3].clone();
                     if purpose == "withdrawn" {
@@ -703,7 +707,9 @@ macro_rules! session_notice_manager_tests {
                     }
                     rt.dispatch_session_notice(Some(&cingulate()), closing).await.unwrap();
                     assert_eq!(wire.submissions.lock().unwrap().len(), 2);
-                    rt.dispatch_session_notice(Some(&cingulate()), notices[2].clone()).await.unwrap();
+                    let mut opening = notices[2].clone();
+                    opening["fields"]["expires_at_ms"] = json!(crate::clock::now_ms() + 3_600_000);
+                    rt.dispatch_session_notice(Some(&cingulate()), opening).await.unwrap();
                     assert_eq!(wire.submissions.lock().unwrap().len(), 2);
                     assert!(rt.store.tool_permission_notice_in_round("el_1", "escalated", 1).unwrap().is_some());
                     assert!(rt.store.tool_permission_notice_in_round("el_1", purpose, 1).unwrap().is_some());
@@ -803,7 +809,8 @@ macro_rules! session_notice_manager_tests {
 
             #[test]
             fn notice_round_zero_keeps_legacy_bytes_and_rejects_non_u32_rounds() {
-                let body = card_notice("consent");
+                let mut body = card_notice("consent");
+                body["fields"]["expires_at_ms"] = json!(9000);
                 let legacy = serde_json::to_string(&Notice::parse(body.clone()).unwrap()).unwrap();
                 assert_eq!(legacy, r#"{"elicitation_id":"el_example","purpose":"escalated","asker":{"scope_ref":"22222222222222222222222222222222","scope_epoch":3},"fields":{"card_kind":"consent","expires_at_ms":9000,"subject":"Mason in project CortexKit"}}"#);
                 let mut zero = body.clone(); zero["round"] = json!(0);

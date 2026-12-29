@@ -199,24 +199,22 @@ const RETRYABLE_STATUS_SQL: &str =
     AND (apns_status LIKE 'seal_unavailable%' OR apns_status LIKE 'retryable:%'))";
 
 const DUE_PUSH_REDISPATCHES_SQL: &str =
-    "SELECT ask_id, delivery_key, device, device_fingerprint, retry_expires_at IS NOT NULL
+    "SELECT ask_id, delivery_key, device, device_fingerprint, retry_expires_at, rowid
      FROM ask_push_delivery INDEXED BY ask_push_delivery_retry_due
      WHERE retry_due_at IS NOT NULL AND retry_due_at <= ?1
-       AND (retry_expires_at IS NULL OR retry_expires_at > ?1)
        AND delivery_key IS NOT NULL AND device_fingerprint IS NOT NULL
-     ORDER BY retry_due_at LIMIT ?2";
+     ORDER BY retry_due_at";
 
 /// Insert one receipt. For a phone's keyed delivery, a newer receipt replaces
 /// any earlier retry schedule for that phone and key. Status-based retries count
 /// retryable receipts; lookup retries count every attempt and expire 15 minutes
 /// after the first, with at most four attempts in total.
-pub(super) fn record_push_receipt_conn(
-    conn: &Connection,
+fn record_push_receipt_conn(
+    tx: &rusqlite::Transaction<'_>,
     row: &AskPushDelivery,
     delivery_key: Option<&str>,
     retry_policy: PushRetryPolicy,
 ) -> rusqlite::Result<()> {
-    let tx = conn.unchecked_transaction()?;
     let mut retry_due_at = None;
     let mut retry_expires_at = None;
     // Alert banners are retried; retractions and settlement pushes are not.
@@ -231,13 +229,14 @@ pub(super) fn record_push_receipt_conn(
             params![row.ask_id, key, row.device],
         )?;
         if retry_policy == PushRetryPolicy::LookupFailed {
-            let (earlier, first): (i64, Option<i64>) = tx.query_row(
-                "SELECT COUNT(*), MIN(sent_at) FROM ask_push_delivery
+            let (earlier, first, saved_expiry): (i64, Option<i64>, Option<i64>) = tx.query_row(
+                "SELECT COUNT(*), MIN(sent_at), MAX(retry_expires_at) FROM ask_push_delivery
                  WHERE ask_id=?1 AND delivery_key=?2 AND device=?3",
                 params![row.ask_id, key, row.device],
-                |row| Ok((row.get(0)?, row.get(1)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )?;
-            let expires_at = first.unwrap_or(row.sent_at).saturating_add(15 * 60_000);
+            let expires_at = saved_expiry
+                .unwrap_or_else(|| first.unwrap_or(row.sent_at).saturating_add(15 * 60_000));
             retry_expires_at = Some(expires_at);
             let next = row
                 .sent_at
@@ -289,7 +288,7 @@ pub(super) fn record_push_receipt_conn(
             retry_expires_at
         ],
     )?;
-    tx.commit()
+    Ok(())
 }
 
 /// Delete the push bookkeeping of one record: every per-phone receipt, the
@@ -313,6 +312,43 @@ pub(crate) fn delete_push_records_conn(
 }
 
 impl AlfonsoCoreStore {
+    /// Fetch open state and delivery identity together; a follow-up can reopen
+    /// the same question ID under a different key.
+    pub fn open_ask_push_identity(
+        &self,
+        id: &str,
+    ) -> Result<Option<(i64, i64, i64)>, AskStoreError> {
+        self.with_read(|conn| {
+            conn.query_row(
+                "SELECT revision, COALESCE(form_round,1), MAX(COALESCE(updated_at,asked_at),asked_at)
+                 FROM ask_requests
+                 WHERE request_id=?1 AND recipient_kind='user' AND answered_at IS NULL
+                 AND canceled_at IS NULL AND auto_proceeded_at IS NULL",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+        })
+        .map_err(err)
+    }
+
+    /// First-send recovery stops at any receipt for the delivery. Publish all
+    /// phones' results together so it can't miss a phone that needs a retry.
+    pub fn record_push_receipts<'a>(
+        &self,
+        delivery_key: Option<&str>,
+        receipts: impl IntoIterator<Item = (&'a AskPushDelivery, PushRetryPolicy)>,
+    ) -> Result<(), AskStoreError> {
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            for (row, policy) in receipts {
+                record_push_receipt_conn(&tx, row, delivery_key, policy)?;
+            }
+            tx.commit()
+        })
+        .map_err(err)
+    }
+
     /// Refuse receipt inserts for the rest of a disposable test store's life.
     #[cfg(feature = "fault-seams")]
     pub fn fail_ask_push_receipt_writes_for_test(&self) -> Result<(), AskStoreError> {
@@ -427,20 +463,71 @@ impl AlfonsoCoreStore {
         now: i64,
         limit: usize,
     ) -> Result<Vec<DuePushRedispatch>, AskStoreError> {
+        self.scan_due_push_redispatches(now, limit, |_, _| {})
+    }
+
+    /// Retire a bounded batch of elapsed lookup schedules encountered by the
+    /// normal due scan. They never use up a send slot or require a second scan.
+    pub fn prepare_push_redispatches(
+        &self,
+        now: i64,
+        wall_now: i64,
+        limit: usize,
+    ) -> Result<Vec<DuePushRedispatch>, AskStoreError> {
+        let cutoff = now.min(wall_now);
+        let mut expired = Vec::new();
+        let due = self.scan_due_push_redispatches(now, limit, |id, deadline| {
+            if expired.len() < limit && deadline <= cutoff {
+                expired.push(id);
+            }
+        })?;
+        if !expired.is_empty() {
+            self.with_conn(|conn| {
+                let tx = conn.unchecked_transaction()?;
+                {
+                    let mut clear = tx.prepare_cached(
+                        "UPDATE ask_push_delivery SET retry_due_at=NULL
+                        WHERE rowid=?1 AND retry_due_at<=?2 AND retry_expires_at<=?2",
+                    )?;
+                    for id in expired {
+                        clear.execute(params![id, cutoff])?;
+                    }
+                }
+                tx.commit()
+            })
+            .map_err(err)?;
+        }
+        Ok(due)
+    }
+
+    fn scan_due_push_redispatches(
+        &self,
+        now: i64,
+        limit: usize,
+        mut expired: impl FnMut(i64, i64),
+    ) -> Result<Vec<DuePushRedispatch>, AskStoreError> {
         self.with_read(|conn| {
             let mut statement = conn.prepare(DUE_PUSH_REDISPATCHES_SQL)?;
-            let rows = statement
-                .query_map(params![now, limit as i64], |row| {
-                    Ok(DuePushRedispatch {
-                        record_id: row.get(0)?,
-                        delivery_key: row.get(1)?,
-                        device: row.get(2)?,
-                        device_fingerprint: row.get(3)?,
-                        lookup_retry: row.get(4)?,
-                    })
-                })?
-                .collect::<Result<_, _>>()?;
-            Ok(rows)
+            let mut rows = statement.query([now])?;
+            let mut due = Vec::new();
+            while due.len() < limit {
+                let Some(row) = rows.next()? else {
+                    break;
+                };
+                let deadline: Option<i64> = row.get(4)?;
+                if let Some(deadline) = deadline.filter(|deadline| *deadline <= now) {
+                    expired(row.get(5)?, deadline);
+                    continue;
+                }
+                due.push(DuePushRedispatch {
+                    record_id: row.get(0)?,
+                    delivery_key: row.get(1)?,
+                    device: row.get(2)?,
+                    device_fingerprint: row.get(3)?,
+                    lookup_retry: deadline.is_some(),
+                });
+            }
+            Ok(due)
         })
         .map_err(err)
     }
@@ -706,7 +793,7 @@ mod tests {
                 let mut stmt =
                     conn.prepare(&format!("EXPLAIN QUERY PLAN {DUE_PUSH_REDISPATCHES_SQL}"))?;
                 let plan = stmt
-                    .query_map([31_000, 100], |row| row.get::<_, String>(3))?
+                    .query_map([31_000], |row| row.get::<_, String>(3))?
                     .collect::<rusqlite::Result<Vec<_>>>()?;
                 assert!(
                     plan.iter().any(|line| line.contains(
@@ -805,12 +892,52 @@ mod tests {
                 .is_empty());
         }
         assert!(store.due_push_redispatches(931_000, 10).unwrap()[0].lookup_retry);
+        store
+            .record_ask_push_delivery_with_retry_policy(
+                &receipt("fp-a", Some("fp-a"), 931_000, "fed_target_unavailable"),
+                Some("k"),
+                PushRetryPolicy::LookupFailed,
+            )
+            .unwrap();
+        assert!(store.due_push_redispatches(990_999, 10).unwrap().is_empty());
+        assert!(store.due_push_redispatches(991_000, 10).unwrap()[0].lookup_retry);
         assert_eq!(store.due_push_redispatches(1_800_999, 10).unwrap().len(), 1);
         assert!(store
             .due_push_redispatches(1_801_000, 10)
             .unwrap()
             .is_empty());
-        assert_eq!(store.ask_push_receipts("ask_one").unwrap().len(), 1);
+        assert_eq!(store.ask_push_receipts("ask_one").unwrap().len(), 2);
+    }
+
+    #[test]
+    fn push_maintenance_clears_only_the_expired_schedule_and_keeps_its_receipt() {
+        let store = store();
+        for phone in ["elapsed", "deferred"] {
+            store
+                .record_ask_push_delivery_with_retry_policy(
+                    &receipt(phone, Some(phone), 1_000, "fed_target_unavailable"),
+                    Some("k"),
+                    PushRetryPolicy::LookupFailed,
+                )
+                .unwrap();
+        }
+        store
+            .defer_push_redispatch("ask_one", "k", "deferred", 31_000, 331_000)
+            .unwrap();
+        let due = store
+            .prepare_push_redispatches(901_000, 901_000, 10)
+            .unwrap();
+        assert_eq!(
+            due.iter()
+                .map(|row| row.device.as_str())
+                .collect::<Vec<_>>(),
+            ["deferred"]
+        );
+        let remaining = store.with_read(|conn| {
+            conn.query_row("SELECT count(*) FROM ask_push_delivery INDEXED BY ask_push_delivery_retry_due WHERE retry_due_at IS NOT NULL", [], |row| row.get::<_, i64>(0))
+        }).unwrap();
+        assert_eq!(remaining, 1);
+        assert_eq!(store.ask_push_receipts("ask_one").unwrap().len(), 2);
     }
 
     #[test]
