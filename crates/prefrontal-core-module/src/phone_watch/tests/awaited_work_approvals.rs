@@ -78,6 +78,16 @@ async fn awaited_work_approvals_watch_records_full_lists_in_order() {
     open(store, "media-a", HEAD, "z-head", "head-card", OPENED);
     capture(&mut rig, phone, corr, &mut frames, json!([head_row])).await;
 
+    // An address the residence reader cannot decode belongs to no waiting card.
+    write(
+        store,
+        "INSERT INTO agent_residence (agent_id,residence_machine_id,residence_harness,
+        residence_address_json,residence_epoch,residence_state,updated_at_ms)
+        VALUES ('unrelated','sample-local','opencode',X'00',1,'live',1)",
+    );
+    let unchanged = rig.read(phone, READ, json!({})).await.unwrap();
+    assert_eq!(unchanged, json!({"seq":1,"rows":[head_row]}));
+
     let progress = |card: Option<&str>| {
         let mut params = json!({"instance":INSTANCE,"key":"z-head","text":"Waiting for approval"});
         if let Some(card) = card {
@@ -98,6 +108,10 @@ async fn awaited_work_approvals_watch_records_full_lists_in_order() {
     let mut reasked = head_row.clone();
     reasked["cardId"] = json!("new-head-card");
     capture(&mut rig, phone, corr, &mut frames, json!([reasked])).await;
+    write(
+        store,
+        "DELETE FROM agent_residence WHERE agent_id='unrelated'",
+    );
     store
         .progress_awaited_work("media-a", &progress(None))
         .unwrap()
