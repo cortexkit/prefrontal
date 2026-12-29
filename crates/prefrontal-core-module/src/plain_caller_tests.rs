@@ -31,6 +31,7 @@ const REFUSALS: &[&str] = &[
     "occipital_required",
     "operator_carrier_required",
     "operator_declined",
+    "caller_forbidden",
     "operator_required",
     "operator_route_required",
     "paired_prefrontal_required",
