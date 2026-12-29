@@ -1025,7 +1025,7 @@ pub const COST_RESTRICTION_UNCONFIRMED: &str = "cost_restriction_unconfirmed";
 fn cost_restriction_error(reason: &str) -> String {
     v1_select_refusal_error(&Refusal::with(
         RefusalCode::parse(COST_RESTRICTION_UNCONFIRMED),
-        "TODO_HEAD_TEXT",
+        "Routing didn't confirm that the model costs nothing extra, so its answer isn't used.",
         &json!({"reason": reason}),
     ))
 }
