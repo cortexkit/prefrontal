@@ -2858,6 +2858,45 @@ mod build_output_tests {
     }
 
     #[test]
+    fn routing_held_work_show_and_list_explain_the_next_try_with_or_without_a_model() {
+        let execution = json!({"backgroundTaskId":"bg_held", "state":"pending", "sessionId":null,
+            "routing":{"requirements":{"iq":40,"eq":0}},
+            "queue":{"since":43_200_000,"nextTryAt":43_260_000,"reason":"paid_choice",
+                "paidPlans":["example-ai"],"position":2,"model":""}});
+        let mut selected = execution.clone();
+        selected["queue"]["model"] = json!("provider/full");
+        selected["queue"]["reason"] = json!("concurrency_full");
+        for (execution, queue_line, why) in [
+            (
+                execution,
+                "queued since 12:00Z; no session yet",
+                "A pay-per-use key could do this job (example-ai)",
+            ),
+            (
+                selected,
+                "queued since 12:00Z on provider/full, position 2; no session yet",
+                "Every model that meets the request is at its concurrency limit.",
+            ),
+        ] {
+            let value = json!({"item":{"id":"wi_held","title":"Held item","status":"open"},"executions":[execution]});
+            let shown = render_work_show(&value, 43_201_000);
+            assert!(
+                shown.lines().any(|line| line == "routing: iq 40 · eq 0"),
+                "{shown}"
+            );
+            let listed = render_scoped_list(
+                json!({"standaloneLeaves":[value]}).as_object().unwrap(),
+                43_201_000,
+            );
+            for text in [shown, listed] {
+                assert!(text.contains(queue_line), "{text}");
+                assert!(text.contains(why), "{text}");
+                assert!(text.contains("next try at 1970-01-01T12:01:00Z"), "{text}");
+            }
+        }
+    }
+
+    #[test]
     fn work_settlement_retry_renders_partial_record() {
         let rendered = render_value_as(
             &json!({"alreadySettled": true, "resolvedMergedRef": "abc123456789", "leftOut": ["investigation.md"]}),

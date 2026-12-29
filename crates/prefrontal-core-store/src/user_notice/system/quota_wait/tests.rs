@@ -13,6 +13,28 @@ fn wait(model: &str, kind: &str, id: &str, since: i64, next: i64) -> QuotaWait {
 }
 
 #[test]
+fn paid_choice_notice_query_reads_only_pending_launch_candidates() {
+    let (_dir, store) = super::super::tests::store("paid-choice-query");
+    let plan: Vec<String> = store
+        .with_read(|conn| {
+            conn.prepare(&format!("EXPLAIN QUERY PLAN {PAID_LAUNCH_WAIT_SQL}"))?
+                .query_map([], |row| row.get(3))?
+                .collect()
+        })
+        .unwrap();
+    let details = plan.join("\n");
+    println!(
+        "SQLite {} paid launch waits:\n{details}",
+        rusqlite::version()
+    );
+    assert!(
+        details.contains("manager_task_queued_launch_idx"),
+        "{details}"
+    );
+    assert!(plan.iter().any(|line| line.starts_with("SEARCH t USING") && line.contains("background_task_id=?")), "{details}");
+}
+
+#[test]
 fn quota_wait_threshold_group_updates_resolution_and_new_episode() {
     let (_dir, store) = super::super::tests::store("quota-wait-episodes");
     let mut waits = vec![wait("provider/model", "mason", "a", 100, 2_000_000)];

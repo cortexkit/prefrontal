@@ -1,4 +1,4 @@
-use cortexkit_causes::{Cause, StaticCauseDefinition, StaticValueSpec, Value};
+use cortexkit_causes::{Cause, StaticCauseDefinition, StaticValueSpec, Value, ValueType};
 
 define_cause!(NO_ACCOUNT_USABLE, no_account_usable, "sign_in", "Every account of a model that could do the task is blocked, for example because its sign-in was refused.");
 define_cause!(
@@ -21,6 +21,16 @@ define_cause!(
     "No program on this computer can run this kind of task."
 );
 define_cause!(TASK_ACCOUNT_USED_UP, task_account_used_up, "limit", "The account that the task ran on is used up. The work can go on after the reset or with another model.");
+pub const TASK_WAITS_FOR_MODEL: StaticCauseDefinition = StaticCauseDefinition::new(
+    "task_waits_for_model",
+    "wait",
+    "The task hasn't started because Routing hasn't selected or admitted a model. The reason is the stored routing wait code.",
+)
+.with_values(&[StaticValueSpec::new("reason", ValueType::Name)]);
+
+pub fn task_waits_for_model(reason: &str) -> Cause {
+    super::make(TASK_WAITS_FOR_MODEL).with_value("reason", Value::name(reason))
+}
 define_cause!(
     TASK_CHANGED_AT_START,
     task_changed_at_start,

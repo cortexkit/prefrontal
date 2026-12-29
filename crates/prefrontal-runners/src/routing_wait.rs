@@ -159,6 +159,37 @@ pub const ROUTING_OUTAGE_LIMIT_MS: i64 = 15 * 60_000;
 /// yet whether it may be used.
 pub const PAID_CHOICE: &str = "paid_choice";
 
+pub struct LaunchRoutingWait {
+    pub reason: String,
+    pub since_ms: i64,
+    pub next_try_at_ms: Option<i64>,
+    pub evidence: Option<String>,
+}
+
+/// A durable hold only describes a launch that has not created a session yet.
+pub fn launch_routing_wait(
+    task: &prefrontal_core::manager::ManagerTaskRecord,
+) -> Option<LaunchRoutingWait> {
+    if task.task_state.as_deref() != Some("pending")
+        || task.session_id.is_some()
+        || task.started_at.is_some()
+        || task.finalized_at.is_some()
+        || task.recovery_state == "terminal"
+    {
+        return None;
+    }
+    let progress: Value = serde_json::from_str(task.progress_json.as_deref()?).ok()?;
+    let hold = &progress["masonAccountLaunchWait"];
+    Some(LaunchRoutingWait {
+        reason: hold["wait"]["reason"].as_str()?.to_owned(),
+        since_ms: hold["since"].as_i64().unwrap_or(task.time_created),
+        next_try_at_ms: hold["wait"]["retry_at"].as_i64(),
+        evidence: hold["params"]["_routing_launch_error"]
+            .as_str()
+            .map(str::to_owned),
+    })
+}
+
 pub fn is_routing_outage(error: &str) -> bool {
     outage_since(error).is_some()
 }

@@ -279,6 +279,7 @@ pub const LIST: StaticCauseList = StaticCauseList::new(
         task::TASK_RUN_FAILED,
         task::TASK_STAYED_PAUSED,
         task::TASK_STOPPED_FROM_OUTSIDE,
+        task::TASK_WAITS_FOR_MODEL,
         task::TASK_WENT_ON_ELSEWHERE,
         refusals::requests::TIME_ALREADY_OVER,
         refusals::imports::TOO_MANY_CHATS,

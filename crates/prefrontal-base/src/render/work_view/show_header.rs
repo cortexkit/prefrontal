@@ -677,10 +677,10 @@ pub(super) fn render(value: &Value, now_ms: i64, show_full_file_fence: bool) -> 
                 }
             ));
         }
-        lines.push(super::routing::show_line(
-            execution,
-            (index > 0).then(|| &executions[0]),
-        ));
+        let routing = super::routing::show_line(execution, (index > 0).then(|| &executions[0]));
+        if !routing.is_empty() {
+            lines.push(routing);
+        }
         if let Some(omissions) = execution
             .get("launchHydrationOmissions")
             .and_then(|value| {
@@ -1718,9 +1718,7 @@ mod tests {
             "settled · score 88 · merged at abcdef01 · delivery bg_older (newest bg_newest)",
             "wi_header · Readable header · running",
             "file fence: none (any path in the checkout)",
-            "routing: iq unknown · eq unknown · unknown · also adequate: unknown · policy unknown",
-            "routing: iq unknown · eq unknown · unknown · also adequate: unknown · policy unknown",
-            "routing: iq unknown · eq unknown · p/m:v · also adequate: unknown · policy unknown",
+            "routing: p/m:v",
             "accepted delivery abcdef0123456789abcdef0123456789abcdef01 · ref refs/alfonso/accepted/bg_older",
             "worker bg_newest · pi · p/m (v) · branch task/header",
             "worker last commit 2026-01-01T08:08:00Z (14h 3m) \"Header commit\" · last file change 2026-01-01T08:11:00Z (14h)",
@@ -1933,7 +1931,7 @@ mod tests {
             let text = render_work_show(&value, NOW);
             let kept_at =
                 accepted_ref.map_or_else(String::new, |reference| format!(" · ref {reference}"));
-            assert_eq!(text, format!("settled · score 65 · {summary}\nwi_settled · Accepted · done\nfile fence: none (any path in the checkout)\nrouting: iq unknown · eq unknown · unknown · also adequate: unknown · policy unknown\naccepted delivery 5555555555555555555555555555555555555555{kept_at}\nworker bg_settled"));
+            assert_eq!(text, format!("settled · score 65 · {summary}\nwi_settled · Accepted · done\nfile fence: none (any path in the checkout)\naccepted delivery 5555555555555555555555555555555555555555{kept_at}\nworker bg_settled"));
             assert!(!text.contains("no commit yet"), "{text}");
         }
     }
@@ -1974,7 +1972,7 @@ mod tests {
             let text = render_work_show(&value, NOW);
             assert_eq!(
                 text,
-                format!("wi_closed · Not accepted · {status}\nfile fence: none (any path in the checkout)\nrouting: iq unknown · eq unknown · unknown · also adequate: unknown · policy unknown\nworker bg_closed")
+                format!("wi_closed · Not accepted · {status}\nfile fence: none (any path in the checkout)\nworker bg_closed")
             );
             assert!(!text.contains("accepted delivery"), "{text}");
             assert!(!text.contains("no commit yet"), "{text}");

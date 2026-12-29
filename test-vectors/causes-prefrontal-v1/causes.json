@@ -1810,6 +1810,17 @@
       "about": "The run was stopped by something other than the Fonso, for example a restart."
     },
     {
+      "code": "task_waits_for_model",
+      "group": "wait",
+      "about": "The task hasn't started because Routing hasn't selected or admitted a model. The reason is the stored routing wait code.",
+      "values": [
+        {
+          "name": "reason",
+          "type": "name"
+        }
+      ]
+    },
+    {
       "code": "task_went_on_elsewhere",
       "group": "other",
       "about": "The account was used up, and the same work went on with another model. Nothing to do."
@@ -3953,6 +3964,23 @@
         {
           "name": "since",
           "type": "time"
+        }
+      ]
+    },
+    {
+      "code": "work_waits_for_paid_choice",
+      "as": "title",
+      "about": "Work waits for a decision about using a pay-per-use plan."
+    },
+    {
+      "code": "work_waits_for_paid_choice_more",
+      "as": "sentence",
+      "about": "The text below the title of `work_waits_for_paid_choice`.",
+      "values": [
+        {
+          "name": "plans",
+          "type": "names",
+          "optional": true
         }
       ]
     },
