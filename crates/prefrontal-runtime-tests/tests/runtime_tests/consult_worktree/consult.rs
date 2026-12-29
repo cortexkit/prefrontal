@@ -4581,12 +4581,45 @@ async fn four_partition_gather_selects_one_capacity_probe_and_four_real_panels()
     let head = evidence_git(&runtime.core_ctx.project_root, &["rev-parse", "HEAD"]);
     let id = "ct-four-partition-capacity";
     create_runtime_consult(&runtime, id, &[]);
+    let mut frozen = PreparedEvidenceSnapshot {
+        head_sha: head.clone(),
+        revision: None,
+        includes: freeze_evidence_includes(
+            &runtime.core_ctx.project_root,
+            &[
+                "pkg0/mod.rs".into(),
+                "pkg1/mod.rs".into(),
+                "README.md".into(),
+            ],
+        )
+        .unwrap(),
+        named_paths: Vec::new(),
+        draft_evidence_paths: None,
+        comparison: None,
+        package_ceiling_estimates: BTreeMap::new(),
+    };
+    for include in &mut frozen.includes {
+        include.record.prompt_named = include.record.path == "README.md";
+    }
+    seed_frozen_include_evidence(runtime.store.as_ref(), id, &frozen).unwrap();
+    let mut include_manifest = frozen
+        .includes
+        .iter()
+        .map(|include| json!(include.record))
+        .collect::<Vec<_>>();
+    include_manifest.push(
+        json!({"path":"skipped.bin", "bytes":0, "sha256":"", "skipReason":"skipped (binary)"}),
+    );
+    let prompt = json!({
+        "prompt":format!("Audit the HEAD commit {head} of this repository (base {base}) for partition feasibility."),
+        "namedPaths":[{"path":"pkg2/mod.rs", "bytes":144_000, "mode":"pointer"}]
+    });
     let mut envelope: Value = serde_json::from_str(&crate::runtime_tests::spec_campaign::campaign_scaffolding::runtime_behavior_tests::executable_panel_envelope("AUDIT", 1)).unwrap();
     envelope["requestedPlan"]["gather"] = json!(true);
     envelope["executedPlan"]["gather"] = json!(true);
     let conn = rusqlite::Connection::open(&runtime.core_ctx.sqlite_path).unwrap();
-    conn.execute("UPDATE consult SET prompt_json=?2,evidence_head_sha=?3,classified_plan_json=?4 WHERE consult_id=?1",
-        rusqlite::params![id, json!({"prompt":format!("Audit the HEAD commit {head} of this repository (base {base}) for partition feasibility.")}).to_string(), head, envelope.to_string()]).unwrap();
+    conn.execute("UPDATE consult SET prompt_json=?2,evidence_head_sha=?3,classified_plan_json=?4,evidence_includes_json=?5 WHERE consult_id=?1",
+        rusqlite::params![id, prompt.to_string(), head, envelope.to_string(), json!(include_manifest).to_string()]).unwrap();
     conn.execute("INSERT INTO classify_attempt (consult_id,plan_json,failure_json,applied_default,attempt_id,created_at) VALUES (?1,?2,NULL,0,?3,?4)",
         rusqlite::params![id, envelope["executedPlan"].to_string(), format!("classify-{id}"), now_ms()]).unwrap();
     let parent = runtime.store.get_consult_snapshot(id).unwrap().unwrap();
@@ -4614,6 +4647,45 @@ async fn four_partition_gather_selects_one_capacity_probe_and_four_real_panels()
     spawn_fake_aft_catalog_daemon(&runtime).await;
     for child in &children {
         let child_id = &child.consult.consult_id;
+        let fence: Vec<String> = serde_json::from_str(&child.fence_json).unwrap();
+        let mut expected = vec!["README.md"];
+        for path in ["pkg0/mod.rs", "pkg1/mod.rs"] {
+            if fence.iter().any(|fenced| fenced == path) {
+                expected.push(path);
+            }
+        }
+        let units = runtime.store.list_consult_evidence(child_id, None).unwrap();
+        let mut copied = units
+            .iter()
+            .map(|row| {
+                let prefrontal_core::evidence::types::EvidencePayload::Include(include) =
+                    evidence_record_to_unit(row).unwrap().payload
+                else {
+                    panic!("expected a frozen attachment")
+                };
+                include.path
+            })
+            .collect::<Vec<_>>();
+        copied.sort();
+        assert_eq!(copied, expected, "frozen evidence for {fence:?}");
+        let manifest: Vec<Value> =
+            serde_json::from_str(&child.consult.evidence_includes_json).unwrap();
+        let mut manifest_paths = manifest
+            .iter()
+            .map(|file| file["path"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        manifest_paths.sort_unstable();
+        expected.push("skipped.bin");
+        assert_eq!(manifest_paths, expected, "manifest for {fence:?}");
+        let child_prompt: Value = serde_json::from_str(&child.consult.prompt_json).unwrap();
+        assert_eq!(
+            child_prompt["namedPaths"].as_array().unwrap().len(),
+            usize::from(fence == ["pkg2/mod.rs"])
+        );
+        assert_eq!(
+            child.estimated_input_tokens, 36_001,
+            "background must be reserved by each part"
+        );
         let snapshot = runtime
             .store
             .get_consult_snapshot(child_id)
@@ -10242,8 +10314,8 @@ async fn malformed_need_more_context_does_not_enter_an_empty_merge() {
 #[tokio::test]
 async fn partition_members_receive_parent_panel_context_in_every_prompt() {
     use prefrontal_core::consult::splitter::{
-        split_partition_scope, PartitionFileInput, PartitionFileStatus, PartitionScope,
-        PartitionTunables, SplitterDecision, SplitterInput,
+        split_partition_scope_with_background, PartitionBackground, PartitionFileInput,
+        PartitionFileStatus, PartitionScope, PartitionTunables, SplitterDecision, SplitterInput,
     };
     let runtime = runtime();
     let id = "ct-partition-caller-context";
@@ -10266,30 +10338,36 @@ async fn partition_members_receive_parent_panel_context_in_every_prompt() {
     connection.execute("INSERT INTO classify_attempt (consult_id,plan_json,failure_json,applied_default,attempt_id,created_at) VALUES (?1,?2,NULL,0,?3,?4)",
             rusqlite::params![id, qualified["executedPlan"].to_string(), format!("classify-{id}"), now_ms()]).unwrap();
     let paths = vec!["src/one.swift".to_string(), "src/two.swift".to_string()];
-    let SplitterDecision::Promoted(plan) = split_partition_scope(&SplitterInput {
-        scope: PartitionScope::FileList {
-            paths: paths.clone(),
+    let SplitterDecision::Promoted(plan) = split_partition_scope_with_background(
+        &SplitterInput {
+            scope: PartitionScope::FileList {
+                paths: paths.clone(),
+            },
+            files: paths
+                .iter()
+                .map(|path| PartitionFileInput {
+                    path: path.clone(),
+                    status: PartitionFileStatus::Modified,
+                    estimated_input_tokens: 80,
+                    content_identity: format!("blob:{path}"),
+                })
+                .collect(),
+            changed_file_edges: Vec::new(),
+            path_families: Vec::new(),
+            must_links: Vec::new(),
+            smallest_usable_capacity_tokens: 100,
+            tunables: PartitionTunables {
+                partition_threshold: 0.5,
+                max_partitions: 2,
+                max_files_per_partition: 1,
+                max_estimated_input_tokens: 100,
+            },
         },
-        files: paths
-            .iter()
-            .map(|path| PartitionFileInput {
-                path: path.clone(),
-                status: PartitionFileStatus::Modified,
-                estimated_input_tokens: 80,
-                content_identity: format!("blob:{path}"),
-            })
-            .collect(),
-        changed_file_edges: Vec::new(),
-        path_families: Vec::new(),
-        must_links: Vec::new(),
-        smallest_usable_capacity_tokens: 100,
-        tunables: PartitionTunables {
-            partition_threshold: 0.5,
-            max_partitions: 2,
-            max_files_per_partition: 1,
-            max_estimated_input_tokens: 100,
-        },
-    })
+        Some(PartitionBackground {
+            files: vec!["appendix.md".into()],
+            estimated_input_tokens: 10,
+        }),
+    )
     .unwrap() else {
         panic!("fixture must promote")
     };
@@ -10374,6 +10452,14 @@ async fn partition_members_receive_parent_panel_context_in_every_prompt() {
                 .unwrap();
             let payload: Value = serde_json::from_str(&attempt.send_payload_json).unwrap();
             let prompt = payload["prompt"].as_str().unwrap();
+            let part = prompt.split("\n\n").next().unwrap();
+            assert!(part.contains(&format!("{} of 2", partition.partition_id)));
+            assert!(part.contains(&partition.file_fence[0]));
+            assert!(part.contains("appendix.md"));
+            assert!(paths
+                .iter()
+                .filter(|path| !partition.file_fence.contains(path))
+                .all(|path| !part.contains(path)));
             assert!(
                 prompt.contains(context),
                 "partition {} seat {slot} is missing caller context",

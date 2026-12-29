@@ -273,6 +273,74 @@ fn specimen_range_that_fits_one_package_does_not_split() {
 }
 
 #[test]
+fn range_with_includes_counts_unattached_changes_as_patches() {
+    let repo = TempRepo::new("patch-sized-range");
+    let large = format!(
+        "{}old\n{}",
+        "context\n".repeat(800),
+        "context\n".repeat(800)
+    );
+    for path in ["other.txt", "another.txt"] {
+        std::fs::write(repo.path().join(path), &large).unwrap();
+    }
+    repo.write("included.txt", 1_000);
+    repo.write("background.txt", 1_000);
+    let base = repo.commit("base");
+    for path in ["other.txt", "another.txt"] {
+        std::fs::write(repo.path().join(path), large.replace("old\n", "new\n")).unwrap();
+    }
+    repo.write("included.txt", 1_050);
+    let head = repo.commit("head");
+    let prompt = envelope(&format!("Audit {base}..{head}"));
+    let includes = json!([
+        {"path": "included.txt", "sha256": "included", "bytes": 1_066},
+        {"path": "background.txt", "sha256": "bg", "bytes": 1_018, "promptNamed": true},
+        {"path": "binary.png", "sha256": "", "bytes": 100_000, "skipReason": "skipped"}
+    ])
+    .to_string();
+    let plan = |includes| {
+        plan_partition_decision(
+            source(&prompt, Some(&head), includes),
+            repo.path(),
+            4_000,
+            4,
+        )
+        .unwrap()
+    };
+    assert!(matches!(
+        plan("[]"),
+        PartitionPlanningDecision::Promoted { .. }
+    ));
+    let PartitionPlanningDecision::Monolithic { assessment } = plan(&includes) else {
+        panic!("the two small patches and the two attachments should fit a single package");
+    };
+    assert_eq!(assessment.reason, MonolithicReasonV1::BelowThreshold);
+    let shared_tokens = 1_018 / 4;
+    let included_tokens = 1_066 / 4;
+    let patch_tokens = ["another.txt", "other.txt"]
+        .into_iter()
+        .map(|path| {
+            repo.git(&["diff", "--unified=3", &base, &head, "--", path])
+                .len()
+                + 1
+        })
+        .map(|bytes| bytes as u64 / 4)
+        .sum::<u64>();
+    assert_eq!(
+        assessment.estimated_input_tokens,
+        shared_tokens + included_tokens + patch_tokens
+    );
+    let no_room = plan_partition_decision(
+        source(&prompt, Some(&head), &includes),
+        repo.path(),
+        shared_tokens,
+        4,
+    )
+    .unwrap_err();
+    assert!(no_room.contains("shared background leaves no room"));
+}
+
+#[test]
 fn written_range_syntax_names_both_ends_and_real_statuses() {
     let repo = TempRepo::new("written-range");
     seed_unrelated_files(&repo, 9);
@@ -299,10 +367,12 @@ fn written_range_syntax_names_both_ends_and_real_statuses() {
             head_sha: head.clone()
         }
     );
-    let input = prefrontal_core::consult::build_splitter_input_for_git_range(
+    let (input, _) = prefrontal_core::consult::build_splitter_input_for_git_range(
         repo.path(),
         &base,
         &head,
+        &[],
+        false,
         100_000,
         4,
     )

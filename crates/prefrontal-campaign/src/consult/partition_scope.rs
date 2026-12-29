@@ -17,13 +17,13 @@ use std::path::Path;
 
 use prefrontal_core::consult::{
     build_splitter_input_for_git_range, build_splitter_input_for_named_files,
-    no_scope_named_decision, split_partition_scope, ConsultRecord, NamedScopeFile,
-    PartitionPlanningDecision, SplitterDecision,
+    no_scope_named_decision, split_partition_scope_with_background, ConsultRecord, NamedScopeFile,
+    PartitionBackground, PartitionPlanningDecision, SplitterDecision,
 };
-use serde::Deserialize;
 use serde_json::Value;
 
 use super::named_paths::{prompt_tokens, NamedPath, NamedPathMode};
+use super::service_items::EvidenceIncludeRecord;
 
 /// Words that put the commit after them as the base of the reviewed range:
 /// "(base e6837be)", "changes since v1.2".
@@ -99,30 +99,45 @@ pub fn plan_partition_decision(
     max_estimated_input_tokens: u64,
     max_partitions: usize,
 ) -> Result<PartitionPlanningDecision, String> {
-    let input = match consult_review_scope(source, repo_root) {
-        ConsultReviewScope::Range { base_sha, head_sha } => build_splitter_input_for_git_range(
-            repo_root,
-            &base_sha,
-            &head_sha,
-            max_estimated_input_tokens,
-            max_partitions,
-        )?,
-        ConsultReviewScope::NamedFiles(files) => build_splitter_input_for_named_files(
-            repo_root,
-            files,
-            max_estimated_input_tokens,
-            max_partitions,
+    let (input, background) = match consult_review_scope(source, repo_root) {
+        ConsultReviewScope::Range { base_sha, head_sha } => {
+            let includes = frozen_includes(source);
+            let has_explicit_includes = includes.iter().any(|file| !file.prompt_named);
+            let attachments = includes
+                .into_iter()
+                .map(include_scope_file)
+                .collect::<Vec<_>>();
+            build_splitter_input_for_git_range(
+                repo_root,
+                &base_sha,
+                &head_sha,
+                &attachments,
+                has_explicit_includes,
+                max_estimated_input_tokens,
+                max_partitions,
+            )?
+        }
+        ConsultReviewScope::NamedFiles(files) => (
+            build_splitter_input_for_named_files(
+                repo_root,
+                files,
+                max_estimated_input_tokens,
+                max_partitions,
+            ),
+            PartitionBackground::default(),
         ),
         ConsultReviewScope::Unscoped => {
             return Ok(no_scope_named_decision(max_estimated_input_tokens));
         }
     };
-    Ok(match split_partition_scope(&input)? {
-        SplitterDecision::Promoted(plan) => PartitionPlanningDecision::Promoted { plan },
-        SplitterDecision::Monolithic(assessment) => {
-            PartitionPlanningDecision::Monolithic { assessment }
-        }
-    })
+    Ok(
+        match split_partition_scope_with_background(&input, Some(background))? {
+            SplitterDecision::Promoted(plan) => PartitionPlanningDecision::Promoted { plan },
+            SplitterDecision::Monolithic(assessment) => {
+                PartitionPlanningDecision::Monolithic { assessment }
+            }
+        },
+    )
 }
 
 /// The caller's prose from the stored request envelope, or the raw string for
@@ -300,27 +315,26 @@ fn git_line(repo_root: &Path, args: &[&str]) -> Option<String> {
     (!line.is_empty()).then_some(line)
 }
 
-/// The size and digest a consult recorded for each `evidence.include` file.
-#[derive(Debug, Deserialize)]
-struct IncludeSize {
-    path: String,
-    #[serde(alias = "size")]
-    bytes: u64,
-    #[serde(default)]
-    sha256: String,
+fn frozen_includes(source: ConsultScopeSource<'_>) -> Vec<EvidenceIncludeRecord> {
+    serde_json::from_str::<Vec<EvidenceIncludeRecord>>(source.evidence_includes_json)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(EvidenceIncludeRecord::is_frozen)
+        .collect()
+}
+
+fn include_scope_file(include: EvidenceIncludeRecord) -> NamedScopeFile {
+    NamedScopeFile {
+        content_identity: format!("sha256:{}", include.sha256),
+        path: include.path,
+        bytes: include.bytes,
+    }
 }
 
 /// The files the consult names: its `evidence.include` files and the files its
 /// prompt mentions that exist at the pinned commit, sized as recorded at fire.
 fn named_scope_files(source: ConsultScopeSource<'_>) -> Vec<NamedScopeFile> {
-    let includes = serde_json::from_str::<Vec<IncludeSize>>(source.evidence_includes_json)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|include| NamedScopeFile {
-            content_identity: format!("sha256:{}", include.sha256),
-            path: include.path,
-            bytes: include.bytes,
-        });
+    let includes = frozen_includes(source).into_iter().map(include_scope_file);
     let mentioned = serde_json::from_str::<Value>(source.prompt_json)
         .ok()
         .and_then(|envelope| envelope.get("namedPaths").cloned())
