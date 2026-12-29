@@ -79,8 +79,18 @@ impl Service {
         for change in &open {
             match self.settle_change(&row, change, port).await? {
                 ChangeFate::Taken(_) => {}
-                ChangeFate::NotTaken => not_taken.push(change),
-                ChangeFate::Unknown => return Err(refusal("change_unconfirmed")),
+                ChangeFate::NotTaken
+                    if port.now_ms().saturating_sub(change.generation)
+                        >= lost_changes::BEFORE_BELIEVING_A_NO.as_millis() as i64 =>
+                {
+                    not_taken.push(change);
+                }
+                // A new choice that never reaches the runner can't prevent the
+                // earlier one from arriving. Keep asking the runner about that
+                // generation until its answer can be trusted.
+                ChangeFate::NotTaken | ChangeFate::Unknown => {
+                    return Err(refusal("change_unconfirmed"));
+                }
             }
             after = Some(change.generation);
             row = self.changeable(&input.id)?;
@@ -99,9 +109,8 @@ impl Service {
             } else {
                 None
             };
-        // A "no" counts at once here, because the next change gets a higher number
-        // and the runner then refuses the lost one if it still arrives. Until that
-        // change goes out the lost one can still be taken, so it stays open.
+        // Even after the grace period, send a higher generation so the runner
+        // refuses an earlier choice that arrives after the new one.
         for change in not_taken {
             self.forget_change(&row, Some(&change.plan_id), port)?;
         }

@@ -259,7 +259,7 @@ impl Ops<'_> {
         let Id { import_id } = parse(params)?;
         let run = self
             .store
-            .import_run(&import_id)
+            .import_snapshot(&import_id)
             .map_err(store_error)?
             .ok_or_else(|| Refusal::new("import_not_found"))?;
         Ok(json!({"import": run_view(&run, &self.missing)}))
@@ -288,10 +288,9 @@ impl Ops<'_> {
         // report a retry that went through as one that didn't.
         let projects = self
             .store
-            .import_run(&import_id)
+            .import_projects(&import_id)
             .map_err(store_error)?
-            .ok_or_else(|| Refusal::new("import_not_found"))?
-            .projects;
+            .ok_or_else(|| Refusal::new("import_not_found"))?;
         let row = store_reply(retry_row(
             self.store,
             &import_id,

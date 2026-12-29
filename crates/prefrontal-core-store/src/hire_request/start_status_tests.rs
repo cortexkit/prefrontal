@@ -328,6 +328,7 @@ fn a_deferred_start_waits_fails_and_settles() {
                 HireStep::D,
                 &"runner_busy".into(),
                 terminal,
+                None,
                 3,
             )
             .unwrap();

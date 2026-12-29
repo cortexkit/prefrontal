@@ -664,6 +664,51 @@ fn unapproved_live_fonso_prevents_exchange() {
 }
 
 #[test]
+fn a_transient_sidecar_error_before_the_lease_cannot_hide_local_chats() {
+    let rig = Rig::new();
+    let (entry, backup) = rig.db_entry();
+    let path = rig.data.join("store.db");
+    drop(open_production_copy(path.to_str().unwrap(), AlfonsoCoreStore::open_cut_release).unwrap());
+    fs::copy(&path, backup).unwrap();
+    Connection::open(&path).unwrap().execute_batch(
+        "INSERT INTO quick_session_names VALUES('here','qs_here');
+         INSERT INTO quick_session_requests(request_key,method,fingerprint) VALUES('here','session.open','saved');
+         INSERT INTO quick_sessions(id,session,folder,persona,persona_version,persona_incarnation,
+              persona_revision_json,persona_templates_json,model_provider,model_id,runner,harness,scope,created_at_ms,
+              open_request_key,opened)
+         VALUES('qs_here','here','/here','persona','1','I','{}','{}','provider','model','broca','broca','here',1,'here',1);"
+    ).unwrap();
+    // The destination check cannot read the sidecar until the lease is ours.
+    let sidecar = rig.data.join("store.db-journal");
+    fs::create_dir(&sidecar).unwrap();
+    assert!(store_here(&rig.data).is_err());
+    let entries = [entry];
+    let input = rig.input(&entries);
+    let result = place_with(
+        &input,
+        &command::PutToRest,
+        &Progress::default(),
+        false,
+        |step| {
+            if step == Step::Leased {
+                fs::remove_dir(&sidecar).unwrap();
+            }
+            false
+        },
+    );
+    assert_eq!(result, Ok(Placed::Placed(Some(()))));
+    let store = Connection::open(path).unwrap();
+    let local: String = store
+        .query_row(
+            "SELECT folder FROM quick_sessions WHERE id='qs_here' AND opened=1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(local, "/here");
+}
+
+#[test]
 fn unreadable_store_requires_the_unreadable_row_and_is_saved_byte_for_byte() {
     let rig = Rig::new();
     let entries = [rig.filetree()];

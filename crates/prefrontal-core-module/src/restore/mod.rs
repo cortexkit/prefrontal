@@ -210,10 +210,17 @@ impl HereNow {
 }
 
 pub fn here(data: &Path) -> HereNow {
+    here_and_store(data).0
+}
+
+fn here_and_store(data: &Path) -> (HereNow, Option<PathBuf>) {
     match store_here(data) {
-        Ok(Some(path)) => restore_check::here(&path).map_or(HereNow::Unreadable, HereNow::Fonsos),
-        Ok(None) => HereNow::Fonsos(Vec::new()),
-        Err(()) => HereNow::Unreadable,
+        Ok(Some(path)) => match restore_check::here(&path) {
+            Ok(rows) => (HereNow::Fonsos(rows), Some(path)),
+            Err(_) => (HereNow::Unreadable, None),
+        },
+        Ok(None) => (HereNow::Fonsos(Vec::new()), None),
+        Err(()) => (HereNow::Unreadable, None),
     }
 }
 
@@ -243,7 +250,7 @@ fn check_with_budget(
     let here_now = if entries.is_empty() {
         HereNow::Fonsos(Vec::new())
     } else if budget_copy && entries.store().is_some() {
-        destination(&data, &local_ids, this_computer, old_machine_id)?
+        destination(&data, &local_ids, this_computer, old_machine_id)?.0
     } else {
         let mut rows = here(&data);
         if let HereNow::Fonsos(fonsos) = &mut rows {
@@ -268,14 +275,14 @@ fn destination(
     local_ids: &HashSet<String>,
     this_computer: bool,
     old_machine_id: &str,
-) -> Result<HereNow, Refusal> {
-    let here = match store_here(data) {
+) -> Result<(HereNow, Option<PathBuf>), Refusal> {
+    let (here, path) = match store_here(data) {
         Ok(Some(path)) => match restore_check::destination_fonsos(&path) {
-            Ok(here) => here,
-            Err(_) => return Ok(HereNow::Unreadable),
+            Ok(here) => (here, path),
+            Err(_) => return Ok((HereNow::Unreadable, None)),
         },
-        Ok(None) => return Ok(HereNow::Fonsos(Vec::new())),
-        Err(()) => return Ok(HereNow::Unreadable),
+        Ok(None) => return Ok((HereNow::Fonsos(Vec::new()), None)),
+        Err(()) => return Ok((HereNow::Unreadable, None)),
     };
     let repeats_restore =
         !old_machine_id.is_empty() && here.restored_from.as_deref() == Some(old_machine_id);
@@ -296,7 +303,7 @@ fn destination(
         }
     }
     if protected.is_empty() {
-        Ok(HereNow::Fonsos(deleted))
+        Ok((HereNow::Fonsos(deleted), Some(path)))
     } else {
         Err(Refusal::FonsoNotMadeHere(protected))
     }

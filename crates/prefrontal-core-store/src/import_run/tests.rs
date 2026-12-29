@@ -311,6 +311,57 @@ fn import_with_a_hire_waiting_on_an_unprepared_head(s: &AlfonsoCoreStore) {
 }
 
 #[test]
+fn app_import_batch_probes_only_the_selected_run_rows() {
+    let s = store();
+    let plan = s
+        .with_read(|conn| {
+            conn.prepare(&format!("EXPLAIN QUERY PLAN {}", watch::APP_ROWS))?
+                .query_map([r#"["first","second"]"#], |r| r.get::<_, String>(3))?
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })
+        .unwrap();
+    assert!(
+        plan.iter()
+            .any(|line| line.starts_with("SEARCH r USING INDEX") && line.contains("(import_id=?)")),
+        "{plan:?}"
+    );
+}
+
+#[test]
+fn import_watch_reports_a_commit_racing_registration_once() {
+    let s = store();
+    s.start_import_run(&request("first", "project-1", "old-head"))
+        .unwrap()
+        .unwrap();
+    let gate = std::sync::Barrier::new(2);
+    let (initial, mut watch) = std::thread::scope(|scope| {
+        scope.spawn(|| {
+            gate.wait();
+            update(&s, "first", "knowledge", |r| r.state = ImportRowState::Done);
+        });
+        gate.wait();
+        s.watch_import_run("first").unwrap().unwrap()
+    });
+    let first = &initial.rows[0];
+    assert_eq!(first.row_id, "knowledge");
+    let mut context = Context::from_waker(Waker::noop());
+    let heard = pin!(watch.recv()).poll(&mut context);
+    if first.state == ImportRowState::Done {
+        assert!(
+            heard.is_pending(),
+            "the initial snapshot already names the committed state"
+        );
+    } else {
+        let Poll::Ready(Some(change)) = heard else {
+            panic!("the commit must be in the stream")
+        };
+        assert!(
+            matches!(change.as_ref(), ImportChange::Row(row) if row.row_id == "knowledge" && row.state == ImportRowState::Done)
+        );
+    }
+}
+
+#[test]
 fn taking_over_a_failed_head_frees_the_chat_that_waits_for_it() {
     let s = store();
     import_with_a_hire_waiting_on_an_unprepared_head(&s);

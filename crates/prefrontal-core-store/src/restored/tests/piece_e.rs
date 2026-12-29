@@ -233,6 +233,53 @@ fn restore_carries_quick_session_and_queues_only_named_fonsos_chats() {
 }
 
 #[test]
+fn repeated_same_computer_restore_keeps_the_newer_scope_epoch() {
+    let root = ScratchDir::new("restored-quick-epoch");
+    let local = ScratchDir::new("restored-quick-epoch-here");
+    let here_path = local.join("store.db");
+    let here = store(&here_path);
+    let backup = store(&root.join("copy.db"));
+    quick(&backup, "qs_own", "same-chat", None, "/srv/old/workspace");
+    quick(&here, "qs_own", "same-chat", None, "/srv/here/workspace");
+    here.with_conn(|conn| conn.execute("UPDATE quick_sessions SET scope_epoch=5", []))
+        .unwrap();
+
+    backup
+        .put_to_rest_areas(
+            &restored(true, Some(&here_path)),
+            &[Area::QuickSessions],
+            &mut |_| {},
+        )
+        .unwrap();
+    let row = backup.restored_quick_folders().unwrap().pop().unwrap();
+    assert_eq!(row.scope_epoch, 5);
+    assert_eq!(
+        backup.reserve_restored_quick_epoch(&row, 0).unwrap(),
+        Some(6)
+    );
+    assert_eq!(
+        backup.reserve_restored_quick_epoch(&row, 6).unwrap(),
+        Some(7)
+    );
+    assert_eq!(
+        backup.reserve_restored_quick_epoch(&row, 0).unwrap(),
+        Some(7)
+    );
+    assert!(backup
+        .bind_restored_quick_folder(&row, "/srv/new/workspace")
+        .unwrap()
+        .is_some());
+    assert_eq!(
+        backup
+            .pending_quick_session_open("same-chat")
+            .unwrap()
+            .unwrap()
+            .scope_epoch,
+        7
+    );
+}
+
+#[test]
 fn restore_refuses_missing_required_here_column_without_a_partial_copy() {
     let root = ScratchDir::new("restored-quick-schema");
     let local = ScratchDir::new("restored-quick-schema-here");

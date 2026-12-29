@@ -585,6 +585,7 @@ fn the_proposers_notice_says_why_the_start_failed() {
                         HireStep::D,
                         &failure,
                         true,
+                        None,
                         AT,
                     )
                     .unwrap();

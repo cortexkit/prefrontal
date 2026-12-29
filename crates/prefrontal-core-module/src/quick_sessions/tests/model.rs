@@ -306,7 +306,11 @@ async fn a_lost_answer_repeats_the_same_change_and_then_leaves_the_row() {
     assert!(session.sent().is_empty());
 
     // Going back to the model in the row still has to reach the runner, above
-    // the lost change, which can arrive late.
+    // the lost change, even after waiting for it to arrive.
+    session
+        .fixture
+        .passed_ms
+        .fetch_add(30_000, std::sync::atomic::Ordering::Relaxed);
     session.fates([ChangeFate::NotTaken]);
     assert_eq!(session.set(second()).await.unwrap()["changed"], false);
     let sent = session.sent();
@@ -457,10 +461,8 @@ async fn a_change_marked_as_taken_without_its_model_is_saved_after_a_restart() {
     assert_eq!(json!(session.stored()), second());
 }
 
-/// The runner refuses the lost change only once it has a later one. When the next
-/// change is refused before it goes out, the lost one can still arrive.
 #[tokio::test(start_paused = true)]
-async fn a_change_that_is_refused_early_leaves_the_lost_one_open() {
+async fn another_choice_waits_while_a_lost_change_can_still_arrive() {
     let session = opened().await;
     session.answer([lost(), lost()]);
     session.set(second()).await.unwrap_err();
@@ -473,11 +475,12 @@ async fn a_change_that_is_refused_early_leaves_the_lost_one_open() {
     assert_eq!(lost_change.len(), 1);
 
     session.fates([ChangeFate::NotTaken]);
+    session.answer([module_error("session_persona_archive_missing", json!({}))]);
     let error = session
-        .set(json!({"provider":"example","model":"unavailable"}))
+        .set(json!({"provider":"example","model":"example-model"}))
         .await
         .unwrap_err();
-    assert_eq!(error.code, "model_unavailable");
+    assert_eq!(error.code, "change_unconfirmed");
     assert!(session.sent().is_empty());
     assert_eq!(open(), lost_change);
 
