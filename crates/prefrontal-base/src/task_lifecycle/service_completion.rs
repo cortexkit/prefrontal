@@ -21,7 +21,6 @@ use crate::task_lifecycle::work_launch_items::RunPromptLanding;
 use crate::task_lifecycle::work_launch_items::REVIVAL_PROMPT_UNDELIVERED;
 use crate::task_lifecycle::work_launch_items::TERMINAL_ABORT_DISPATCH_TIMEOUT_MS;
 use crate::task_lifecycle::work_ports::WorkPorts;
-use crate::task_lifecycle::work_prompt_items::ask_close_resolution;
 use crate::task_lifecycle::work_prompt_items::clear_ask_read_error_gate;
 use crate::task_lifecycle::work_prompt_items::git_probe_off_runtime;
 use crate::task_lifecycle::work_prompt_items::is_terminal_state_token;
@@ -779,6 +778,10 @@ impl WorkService {
         // cancel/delete/recovery failure keeps the guard, so it cannot overwrite successful work.
         let forbid_if_result =
             !preserve_existing_delivery && !matches!(event, TaskTransitionEvent::SnapshotCommitted);
+        // A follow-up reserves under this same lock, even without a project cap. Do not let
+        // a successor reserve or reattach between publishing the terminal row and retiring its run.
+        let mut slots = self.slot_guards.lock().expect("slot_guards poisoned");
+        let now = now_ms();
         let (outcome, notice) = self
             .ctx
             .store
@@ -790,9 +793,16 @@ impl WorkService {
                 completion,
                 require_unbound,
                 forbid_if_result,
-                now_ms(),
+                now,
             )
             .map_err(|e| ManagerOpError::store(e.to_string()))?;
+        if matches!(outcome, TaskCasOutcome::Applied { .. }) && tokens.is_terminal {
+            self.clear_terminal_tracking(ports, task_id, cur.session_id.as_deref(), &mut slots);
+            let _ = ports.withdraw_terminal_tool_permissions(task_id, Some(now));
+        } else if matches!(outcome, TaskCasOutcome::Applied { .. }) {
+            self.working_set.remove(task_id);
+        }
+        drop(slots);
         if let Some(prefrontal_core_store::inbox::CoreNoticeOutcome::Inserted {
             item_id,
             excerpt: true,
@@ -803,10 +813,6 @@ impl WorkService {
         }
         if matches!(outcome, TaskCasOutcome::Applied { .. }) {
             self.record_worker_transition(&cur, &upd);
-            if tokens.is_terminal {
-                let _ = ports.withdraw_terminal_tool_permissions(task_id);
-            }
-            self.working_set.remove(task_id);
             ports.schedule_terminal_worktree_cache_purge(task_id);
             // If this terminal transition was a cancel, it removed the worker's
             // scope in the same commit; sync it now.
@@ -1733,9 +1739,8 @@ impl WorkService {
     /// task has a live child session (every terminal reason that may leave a runner), and
     /// a `notify_parent` intent when the task has a parent (`succeeded` controls the wake
     /// wording: a Failed terminal wakes a hung parent so it learns its child's fate.
-    /// Then it eagerly dispatches the abort (before slot release), releases the slot, and
-    /// dispatches the notify under the per-parent lock. A crash after the atomic terminal loses
-    /// neither: the durable intents are reconciler-due. Returns whether THIS call terminalized.
+    /// Local tracking is retired at the terminal boundary before eager abort dispatch. The
+    /// durable intents survive a crash at that boundary. Returns whether THIS call terminalized.
     pub async fn finalize_terminal(
         &self,
         ports: &dyn WorkPorts,
@@ -2129,7 +2134,6 @@ impl WorkService {
 
         let require_unbound = session_id.is_none();
         let reason = terminal_reason.to_string();
-        let ask_resolution = ask_close_resolution(terminal_reason, last_error.as_deref());
         match self
             .transition_with_intents(
                 ports,
@@ -2272,6 +2276,20 @@ impl WorkService {
         }
 
         if succeeded && terminal_reason == "completed" {
+            #[cfg(any(test, feature = "test-support"))]
+            let gate = {
+                let mut gate = TERMINAL_SNAPSHOT_GATE.lock().unwrap();
+                if gate.as_ref().is_some_and(|(id, _, _)| id == &task_id) {
+                    gate.take()
+                } else {
+                    None
+                }
+            };
+            #[cfg(any(test, feature = "test-support"))]
+            if let Some((_, reached, release)) = gate {
+                reached.wait().await;
+                release.wait().await;
+            }
             self.capture_delivery_snapshot_best_effort(&task_id).await;
         }
 
@@ -2295,26 +2313,7 @@ impl WorkService {
             }
         }
 
-        // Canceling outstanding asks is part of terminalization cleanup; it is deliberately after the
-        // terminal CAS so a failed terminal attempt cannot cancel asks for a still-running task.
-        // The recorded resolution names why the ask closed (the execution was
-        // superseded, cancelled, completed, ...), so a reader never mistakes it for
-        // a question that still waits on the head.
-        let _ = self.ctx.store.mark_canceled_for_task_with_resolution(
-            &task_id,
-            now_ms(),
-            &ask_resolution,
-        );
-        // The same for the worker's requests to run a command outside its
-        // sandbox: the tool call that waited on each one ended with the task,
-        // so its question is withdrawn from the head.
-        let _ = self
-            .ctx
-            .store
-            .worker_escape_cancel_for_task(&task_id, "task_ended", now_ms());
-
         Ok(Some(TerminalTail {
-            task_id,
             session_id,
             abort_id,
             orphan_abort,
@@ -2412,18 +2411,6 @@ impl WorkService {
             self.dispatch_terminal_abort_with_timeout(ports, oid, "orphan")
                 .await;
         }
-
-        if let Some(child) = tail.session_id.as_deref() {
-            ports.drop_candidacy(child);
-        }
-        ports.forget_broca_step(&tail.task_id);
-        self.release_slot(&tail.task_id);
-        self.queued
-            .lock()
-            .expect("queued poisoned")
-            .remove(&tail.task_id);
-        // The parent's completion notice is an inbox item committed with the terminal
-        // row; the inbox scheduler delivers it.
     }
 
     pub fn terminal_parent_notify_decision(&self, intent: &EffectIntent) -> NotifyDeliveryDecision {
@@ -2524,3 +2511,9 @@ impl WorkService {
 
 #[cfg(any(test, feature = "test-support"))]
 pub static BLOCK_TERMINAL_ABORT_INTENT: Mutex<Option<String>> = Mutex::new(None);
+
+#[cfg(any(test, feature = "test-support"))]
+type SnapshotGate = (String, Arc<tokio::sync::Barrier>, Arc<tokio::sync::Barrier>);
+
+#[cfg(any(test, feature = "test-support"))]
+pub static TERMINAL_SNAPSHOT_GATE: Mutex<Option<SnapshotGate>> = Mutex::new(None);

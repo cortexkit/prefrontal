@@ -315,6 +315,30 @@ async fn held_worker_ask_running_withdrawn_prompt_is_a_steer() {
 }
 
 #[tokio::test]
+async fn held_worker_ask_closed_answer_does_not_match_another_question_by_text() {
+    let state = state_with_held_head_work();
+    let route = held_route();
+    negotiated_ask(&state, route.clone(), "already-answered", "tool").await;
+    head_answers_held_ask(&state, "already-answered").await;
+    let old = deterministic_tool_ask_request_id("reserved:broca", "already-answered");
+    assert!(state.store.get(&old).unwrap().unwrap().answered_at.is_some());
+
+    negotiated_ask(&state, route.clone(), "withdrawn-later", "tool").await;
+    let latest = deterministic_tool_ask_request_id("reserved:broca", "withdrawn-later");
+    assert_eq!(state.store.get(&old).unwrap().unwrap().question, state.store.get(&latest).unwrap().unwrap().question);
+    held_control(&state, &route, "tool.withdraw", json!({"call_key":"withdrawn-later"}));
+
+    let at = now_ms() as i64;
+    let (reply, steers) = prompt_held_head_work(&state, &old, "Go ahead", "old-reply", at).await;
+    assert!(reply.contains(&format!("question {old} is closed")), "{reply}");
+    assert!(steers.is_empty(), "{steers:?}");
+
+    let (_, steers) = prompt_held_head_work(&state, &latest, "Go ahead", "latest-reply", at).await;
+    assert_eq!(steers.len(), 1, "{steers:?}");
+    assert!(steers[0]["prompt"].as_str().unwrap().contains("your question \"Pick?\""));
+}
+
+#[tokio::test]
 async fn held_worker_ask_cut_by_pause_is_named_in_the_next_head_prompt() {
     use prefrontal_core::effects::dispatch::DispatchOutcome;
     let state = state_with_held_head_work();

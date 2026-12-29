@@ -1869,7 +1869,7 @@ impl ManagerTaskStore for AlfonsoCoreStore {
         &self,
         background_task_id: &str,
     ) -> Result<Option<i64>, ManagerStoreError> {
-        self.with_conn(|c| {
+        self.with_read(|c| {
             let reclaimed_at = c
                 .query_row(
                     "SELECT worktree_reclaimed_at FROM manager_task WHERE background_task_id = ?1",
@@ -4538,6 +4538,16 @@ impl AlfonsoCoreStore {
                 if matches!(state, "completed" | "error" | "cancelled" | "interrupt") {
                     settle_moot_task_intents_tx(&tx, background_task_id, state, now)?;
                     record_terminal_child_cascade_tx(&tx, background_task_id, now)?;
+                    // Closing asks here prevents a follow-up from opening new asks before the old run closes its own.
+                    let resolution = if update.last_error.as_deref().is_some_and(|error| {
+                        error.starts_with(prefrontal_core::manager::task_record::SUPERSEDED_BY_RETRY)
+                    }) {
+                        "execution_superseded".to_owned()
+                    } else {
+                        format!("execution_{}", update.terminal_reason.as_deref().unwrap_or(state))
+                    };
+                    crate::ask::cancel_open_task_asks(&tx, background_task_id, now, &resolution)?;
+                    crate::worker_escape::cancel_for_task_conn(&tx, background_task_id, "task_ended", now)?;
                 }
             }
             // A terminal the worker cannot resume from retires its pending

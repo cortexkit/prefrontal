@@ -10981,16 +10981,8 @@ fn combined_line_evidence(
     Ok(None)
 }
 
-/// Results of reading immutable commits, shared by reclaim and interactive callers.
-/// Both parsed diffs and complete verdicts are cached: caching only individual
-/// diffs still repeats the search and can churn the size-bounded diff cache.
-/// Entries are bounded by total size; the whole map is dropped when full.
-struct CommitKeyedCache<T> {
-    entries: std::collections::HashMap<Vec<String>, (T, usize)>,
-    bytes: usize,
-}
-
-const COMMIT_KEYED_CACHE_BYTES: usize = 32 * 1024 * 1024;
+mod commit_keyed_cache;
+use commit_keyed_cache::CommitKeyedCache;
 
 type ContainmentVerdict = Result<Option<Vec<String>>, Refusal>;
 
@@ -11001,6 +10993,9 @@ fn immutable_commit(repo: &str, reference: &str) -> Result<String, Refusal> {
         resolve_commit_ref(repo, reference, "containment ref")
     }
 }
+
+#[cfg(test)]
+mod containment_flights_tests;
 
 /// Freeze moving refs before comparing or caching them. Negative verdicts and
 /// bounded-search cutoffs are immutable too; transient git failures are not.
@@ -11038,7 +11033,8 @@ fn cached_containment(
         .entry(flight_key.clone())
         .or_default()
         .clone();
-    let _flight = flight.lock().unwrap_or_else(|e| e.into_inner());
+    let _flight = crate::git_policy::work_list_git::lock_probe(&flight)
+        .ok_or_else(|| Refusal::new("delivery_probe_pending", "delivery Git budget exhausted"))?;
     if let Some(verdict) = CommitKeyedCache::get(cache, &key) {
         FLIGHTS
             .get()
@@ -11066,34 +11062,6 @@ fn cached_containment(
         .unwrap_or_else(|e| e.into_inner())
         .remove(&flight_key);
     verdict
-}
-
-impl<T: Clone + prefrontal_core::held_memory::HeldBytes + Send + 'static> CommitKeyedCache<T> {
-    fn get(cell: &OnceLock<Mutex<Self>>, key: &[String]) -> Option<T> {
-        let cache = cell
-            .get()?
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        cache.entries.get(key).map(|(value, _)| value.clone())
-    }
-
-    fn put(cell: &'static OnceLock<Mutex<Self>>, key: Vec<String>, value: T, value_bytes: usize) {
-        let size = value_bytes + key.iter().map(String::len).sum::<usize>();
-        if size > COMMIT_KEYED_CACHE_BYTES / 8 {
-            return;
-        }
-        let mut cache = prefrontal_core::held_memory::once("git.commit_facts", cell)
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner());
-        if cache.bytes + size > COMMIT_KEYED_CACHE_BYTES {
-            cache.entries.clear();
-            cache.bytes = 0;
-        }
-        if let Some((_, previous)) = cache.entries.insert(key, (value, size)) {
-            cache.bytes -= previous;
-        }
-        cache.bytes += size;
-    }
 }
 
 /// A cache key for `revisions` in `repo_path`, or None when any revision is not

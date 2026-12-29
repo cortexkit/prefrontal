@@ -2115,13 +2115,12 @@ impl WorkService {
         slot: Option<ProjectSlot>,
         starts: &mut std::collections::HashSet<String>,
     ) -> StartGuard {
+        let mut guards = self.slot_guards.lock().expect("slot_guards poisoned");
         if let Some(slot) = slot {
-            self.slot_guards
-                .lock()
-                .expect("slot_guards poisoned")
-                .insert(task_id.to_string(), slot);
+            guards.insert(task_id.to_string(), slot);
         }
         starts.insert(task_id.to_string());
+        drop(guards);
         self.launch_started_at
             .lock()
             .expect("launch_started_at poisoned")
@@ -3981,13 +3980,29 @@ impl WorkService {
         if guards.contains_key(task_id) {
             return false;
         }
-        let project = self
-            .ctx
+        self.ctx
             .store
             .get_task(task_id)
             .ok()
             .flatten()
-            .and_then(|task| QueuedTask::from_record(&task, 0).project);
+            .is_some_and(|task| self.reserve_recovered_task_slot(&task, &mut guards))
+    }
+
+    pub(super) fn acquire_recovered_task_slot(&self, task: &ManagerTaskRecord) -> bool {
+        let mut guards = self.slot_guards.lock().expect("slot_guards poisoned");
+        self.reserve_recovered_task_slot(task, &mut guards)
+    }
+
+    fn reserve_recovered_task_slot(
+        &self,
+        task: &ManagerTaskRecord,
+        guards: &mut HashMap<String, ProjectSlot>,
+    ) -> bool {
+        let task_id = &task.background_task_id;
+        if guards.contains_key(task_id) {
+            return false;
+        }
+        let project = QueuedTask::from_record(task, 0).project;
         let Some(slot) = project
             .as_deref()
             .and_then(|project| self.project_slots.reserve(project, None))

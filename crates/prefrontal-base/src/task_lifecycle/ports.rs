@@ -208,6 +208,7 @@ pub trait RunnerStatusPort: Send + Sync {
     fn cached_broca_status(
         &self,
         task: &ManagerTaskRecord,
+        run: &crate::llm_runner_consumer::LlmRunnerRunState,
         session_id: &str,
         now: i64,
     ) -> Option<LlmRunnerStatusSnapshot>;
@@ -250,6 +251,7 @@ pub trait NoticePort: Send + Sync {
     fn withdraw_terminal_tool_permissions(
         &self,
         task_id: &str,
+        terminal_at: Option<i64>,
     ) -> Option<tokio::task::JoinHandle<()>>;
     fn try_lock_broca_ask_delivery(
         &self,

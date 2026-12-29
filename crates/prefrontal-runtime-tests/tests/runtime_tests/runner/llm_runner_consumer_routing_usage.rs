@@ -264,16 +264,23 @@ async fn broca_generation_multi_entry_keeps_two_speed_samples_without_a_token_to
         crate::routing_fixture_bodies::assert_native("speed_usage", &facts);
     }
     let task = rt.store.get_task(TASK_ID).unwrap().unwrap();
-    rt.work
-        .llm_runner_status_snapshot_for_task(rt.work_context().ports, &task, SESSION_ID)
-        .await
-        .unwrap();
+    assert!(
+        !rt.work
+            .worker_runner_wait(rt.work_context().ports, &task, SESSION_ID, now_ms())
+            .await
+    );
     for _ in 0..2 {
         crate::routing_fixture_bodies::assert_native(
             "speed_usage",
             &next_delivery(&mut received).await,
         );
     }
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), received.recv())
+            .await
+            .is_err(),
+        "one fresh watchdog status read must relay each timing sample only once"
+    );
 }
 
 #[tokio::test(start_paused = true)]

@@ -30,7 +30,7 @@ use crate::manager_runtime::work_prompt_items::{
     retry_launch_failure_reason, task_project_root, CompletionFreshness, ContractCheck,
     InitialPromptOutcome, PromptDeliveryDisposition, StandaloneRetryPolicy, TransitionResult,
     BROCA_MASON_PLAN_TRANSIENT_ATTEMPTS, CANCEL_REPLY_BUDGET_MS, EXECUTION_LIVE, PANIC_CUTPOINTS,
-    PARENT_TERMINAL_SUPPRESSED, STATUS_POLL_JOIN_FAILURES, SUPERSEDED_BY_RETRY,
+    PARENT_TERMINAL_SUPPRESSED, STATUS_POLL_JOIN_FAILURES,
 };
 use crate::manager_runtime::work_recovery_items::{
     broca_provider_retry_delay_ms, broca_quota_record, capacity_auto_resume_exhausted_marker,
@@ -138,6 +138,7 @@ use prefrontal_core::manager::session_status::{CanonicalStatus, TerminalKind, Wa
 use prefrontal_core::manager::store::{
     FinalizeDisposition, ManagerTaskStore, TaskCasOutcome, TaskStateUpdate, WorktreeCasOutcome,
 };
+use prefrontal_core::manager::task_record::SUPERSEDED_BY_RETRY;
 use prefrontal_core::manager::task_record::{
     FinalizationIntentSpec, ManagerTaskRecord, RecordTaskInput, SnapshotTaskResultInput,
     TaskResultRecord,
@@ -16980,6 +16981,81 @@ fn reopen_snapshot_delivery(rt: &ManagerRuntime, task_id: &str) {
             anchor,
         )
         .unwrap();
+}
+
+#[tokio::test]
+async fn terminal_cleanup_does_not_touch_a_follow_up_during_snapshot_capture() {
+    let rt = runtime();
+    let task_id = "bg_snapshot_overlap";
+    let session = "ses_snapshot_delivery";
+    let project = "pj_snapshot_overlap";
+    let worktree = record_cancel_test_task(&rt, task_id, "running", Some(session));
+    rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+        .unwrap()
+        .execute(
+            "UPDATE manager_task SET concurrency_group=?2 WHERE background_task_id=?1",
+            [task_id, project],
+        )
+        .unwrap();
+    assert!(rt.work.acquire_slot_for_recovery(task_id));
+    let item = rt
+        .store
+        .create_item(
+            &prefrontal_core::work_graph::types::CreateWorkItemInput::new(
+                WorkItemType::Task,
+                "snapshot overlap",
+            ),
+        )
+        .unwrap();
+    rt.store.link_execution(&item.id, task_id).unwrap();
+    let task = rt.store.get_task(task_id).unwrap().unwrap();
+    assert!(
+        rt.work
+            .claim_completion(
+                rt.work_context().ports,
+                &task,
+                i64::MAX,
+                CompletionFreshness::ConfirmedGone
+            )
+            .await
+    );
+    record_open_ask(&rt, "ask_old_run", task_id);
+    let completing = rt.store.get_task(task_id).unwrap().unwrap();
+    let report = json!({"status":"completed", "commit_sha":worktree.base_sha, "verified":[], "changed_files":[]});
+    let reached = Arc::new(tokio::sync::Barrier::new(2));
+    let release = Arc::new(tokio::sync::Barrier::new(2));
+    *prefrontal_base::task_lifecycle::work_service_completion::TERMINAL_SNAPSHOT_GATE
+        .lock()
+        .unwrap() = Some((task_id.into(), reached.clone(), release.clone()));
+    let (finished, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(
+            rt.work.finalize_completed_task_with_source(
+                rt.work_context().ports,
+                &completing,
+                session,
+                Some(format!(
+                    "<alfonso_background_result>{report}</alfonso_background_result>"
+                ))
+            ),
+            async {
+                reached.wait().await;
+                assert!(ask_resolution(&rt, "ask_old_run").1.is_some());
+                let terminal = rt.store.get_task(task_id).unwrap().unwrap();
+                assert!(rt.work.reserve_project_for_revival(&terminal));
+                reopen_snapshot_delivery(&rt, task_id);
+                rt.work
+                    .note_session_active(rt.work_context().ports, session);
+                record_open_ask(&rt, "ask_new_run", task_id);
+                release.wait().await;
+            }
+        )
+    })
+    .await
+    .unwrap();
+    assert!(finished.unwrap());
+    assert!(ask_resolution(&rt, "ask_new_run").1.is_none());
+    assert_eq!(rt.work.project_slots.project_running(project), 1);
+    assert!(rt.work.candidacy.lock().unwrap().contains_key(session));
 }
 
 #[tokio::test]
@@ -47192,6 +47268,37 @@ async fn rehydrate_on_boot_reattaches_running_and_requeues_pending() {
     assert!(rt.work.candidacy.lock().unwrap().contains_key("ses_child"));
     // The pending task is queued for the promote pass.
     assert!(rt.work.queued.lock().unwrap().contains_key("bg_pend"));
+}
+
+#[test]
+fn boot_keeps_the_project_slot_when_a_running_task_cannot_be_hydrated_again() {
+    let rt = runtime();
+    let task = "bg_boot_scope";
+    let project = "pj-boot-scope";
+    let row = rt
+        .store
+        .record_task(
+            &RecordTaskInput {
+                background_task_id: task.into(),
+                agent: Some("mason".into()),
+                concurrency_group: Some(project.into()),
+                task_state: Some("running".into()),
+                status_snapshot: "running".into(),
+                ..Default::default()
+            },
+            1_000,
+        )
+        .unwrap();
+    rt.store
+        .set_task_session(task, "ses_boot_scope", row.row_version, 1_001)
+        .unwrap();
+    let census = rt.store.list_non_terminal_tasks().unwrap();
+    static DENIED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    rt.store.deny_task_run_payload_read(&DENIED);
+    assert_eq!(rt.rehydrate_boot_tasks(census, 1_002).unwrap(), (1, 0));
+    assert_eq!(DENIED.load(std::sync::atomic::Ordering::SeqCst), 0);
+    assert_eq!(rt.work.project_slots.project_running(project), 1);
+    assert!(rt.work.project_slots.reserve(project, Some(1)).is_none());
 }
 
 #[test]

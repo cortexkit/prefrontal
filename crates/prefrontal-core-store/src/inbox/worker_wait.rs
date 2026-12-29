@@ -10,7 +10,7 @@ pub struct WorkerHeldItem {
 
 impl AlfonsoCoreStore {
     pub fn worker_has_open_ask(&self, task: &str, session: &str) -> Result<bool, CoreStoreError> {
-        self.with_conn(|c| {
+        self.with_read(|c| {
             c.query_row(
                 "SELECT EXISTS(SELECT 1 FROM ask_requests
             WHERE (task_id=?1 OR asker_session_id=?2) AND answered_at IS NULL

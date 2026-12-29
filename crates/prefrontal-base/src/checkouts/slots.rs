@@ -86,10 +86,7 @@ impl CheckoutSlots {
     }
 
     fn guard(&self, task_id: &str) -> WorktreeOpGuard {
-        WorktreeOpGuard {
-            set: Arc::clone(&self.ops),
-            task_id: task_id.to_string(),
-        }
+        WorktreeOpGuard::new(Arc::clone(&self.ops), task_id.to_string())
     }
 
     /// Claim the slot under `operation` by `deadline`, or return the busy reason at the deadline.
