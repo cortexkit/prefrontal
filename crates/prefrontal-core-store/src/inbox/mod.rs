@@ -67,6 +67,8 @@ mod worker_wait;
 pub use worker_notice::*;
 pub use worker_wait::WorkerHeldItem;
 
+pub const HEAD_TEAM_TRANSFER: &str = "head_team_transfer";
+
 pub(crate) use adopt_a::reconcile_adopted_tx as reconcile_adopted_legacy_tx;
 pub use adopt_a::{
     bounded_notice, campaign_notice, insert_core_notice_tx, legacy_payload_text,

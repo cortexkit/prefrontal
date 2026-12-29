@@ -559,3 +559,127 @@ async fn hire_start_roles_render_head_demand_and_core_owned_identity() {
         .unwrap();
     assert_eq!(render, "hiree|-|Review APIs|-|100|90", "a retired head answers nobody");
 }
+
+#[tokio::test]
+async fn moved_fonso_gets_the_new_supervisor_name_on_ordinary_plan_refresh() {
+    use crate::forwarding_provider::system_text::TextModel;
+    use crate::runner_head::RunnerHeadPort;
+    use crate::runner_head_refresh::{refresh, RefreshAction};
+    use prefrontal_core_store::agent_identity_replica::{IdentityEntry, IdentityPage};
+    use subc_protocol::ErrorBody;
+
+    struct Runner<'a> {
+        runtime: &'a ManagerRuntime,
+        store: &'a prefrontal_core_store::AlfonsoCoreStore,
+        sent: Mutex<Vec<Value>>,
+    }
+
+    #[async_trait::async_trait]
+    impl RunnerHeadPort for Runner<'_> {
+        fn declares_plan_notes(&self) -> bool {
+            true
+        }
+
+        async fn call(&self, method: &str, params: Value) -> Result<Value, ErrorBody> {
+            assert_eq!(method, "session.refresh");
+            self.sent.lock().unwrap().push(params.clone());
+            Ok(json!({
+                "accepted_generation": params["generation"],
+                "pending": {"generation": params["generation"], "policy": params["policy"]},
+                "run_in_progress": false,
+                "applies_from_next_run": false,
+            }))
+        }
+
+        async fn fetch_system_text(
+            &self,
+            item: &Value,
+            _: &Value,
+            digest_only: bool,
+        ) -> Result<Value, ErrorBody> {
+            assert_eq!(item["provider"], prefrontal_core::MODULE_ID);
+            let scope = self.store.session_scope_for_agent(HIREE).unwrap().unwrap();
+            let model = TextModel {
+                provider: "anthropic".into(),
+                id: "claude-sonnet-4".into(),
+                variant: None,
+            };
+            let (text, _) = self
+                .runtime
+                .head_persona_system_text(HIREE, &scope, &model, &[], None)
+                .unwrap();
+            let mut answer = json!({
+                "catalog_digest": crate::persona::revision::sha256_hex_bytes(text.as_bytes()),
+            });
+            if !digest_only {
+                answer["system_text"] = json!({"text": text});
+            }
+            Ok(answer)
+        }
+    }
+
+    let (runtime, backend, mut params, dir) = replica_fixture();
+    let root = dir.path().to_str().unwrap();
+    runtime.set_identity_relay(Arc::new(WorkspaceRegistry(Mutex::new(workspace(
+        Some(root),
+        "approved",
+    )))));
+    hire_row(&backend, "hiree", Some(HIREE), "started", root);
+    params["agent_id"] = json!(HIREE);
+    runtime.runner_head_start_using(params, &backend).await.unwrap();
+    super::probe::seed_probe_persona_template(
+        &backend.store,
+        HIREE,
+        dir.path(),
+        Some("Your supervisor is {{ agent.supervisor_name }}."),
+    );
+    let runner = Runner {
+        runtime: &runtime,
+        store: &backend.store,
+        sent: Mutex::default(),
+    };
+    let binding = backend.store.runner_head_binding(HIREE).unwrap().unwrap();
+    let refresh_plan = |now| refresh(&backend.store, &binding, &runner, &binding.plan, None, false, now);
+    assert_eq!(refresh_plan(10).await.unwrap().action, RefreshAction::Unchanged);
+    assert!(runner.sent.lock().unwrap().is_empty());
+
+    let epoch = backend.store.begin_agent_identity_sync("reconnect").unwrap();
+    let entry = |seq, op: &str, row: IdentityAgent| IdentityEntry {
+        seq,
+        op: op.into(),
+        agent_id: row.agent_id.clone(),
+        agent_generation: row.agent_generation,
+        row,
+        claims: vec![],
+        old_display_name: None,
+        new_display_name: None,
+        status: None,
+        merged_into: None,
+    };
+    let retired = IdentityAgent {
+        status: "retired".into(),
+        terminal_at_ms: Some(11),
+        updated_at_ms: 11,
+        agent_generation: 2,
+        ..identity(HEAD, "Supervisor", AgentRole::Head)
+    };
+    let moved = IdentityAgent {
+        supervisor_agent_id: Some(WORKSPACE_HEAD.into()),
+        updated_at_ms: 12,
+        agent_generation: 2,
+        ..identity(HIREE, "Hiree", AgentRole::Hiree)
+    };
+    backend.store.apply_agent_identity_page(&IdentityPage {
+        incarnation: "0123456789abcdef".into(),
+        generation: 3,
+        cursor: 3,
+        entries: vec![entry(2, "agent.dispose", retired), entry(3, "agent.set_supervisor", moved)],
+    }, epoch, 12).unwrap();
+
+    assert_eq!(refresh_plan(13).await.unwrap().action, RefreshAction::Sent);
+    let calls = runner.sent.lock().unwrap();
+    let [call] = calls.as_slice() else { panic!("expected one refresh: {calls:?}") };
+    assert_eq!(call["plan"], binding.plan);
+    assert_eq!(call["policy"], "notes_until_rebuild");
+    assert!(call["system_note"].as_str().unwrap().contains("Your supervisor is Workspace Head."));
+}

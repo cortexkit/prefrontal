@@ -17,6 +17,7 @@ mod live_again;
 mod read;
 pub(crate) use read::{query_cutover_state, query_placement_snapshot, query_placement_workspace};
 mod snapshot_rows;
+mod team_notice;
 pub(crate) mod terminal_residence;
 
 mod create_recovery;
@@ -1228,17 +1229,23 @@ fn apply_page_plan(
     if page_basis(&tx)? != plan.basis {
         return Ok(false);
     }
+    let mut moves = team_notice::Moves::default();
     for planned in &plan.entries {
         let entry = &page.entries[planned.index];
         if let Some(exists) = planned.agent_exists {
-            let previous_project: Option<String> = tx
+            let previous: Option<(Option<String>, Option<String>)> = tx
                 .query_row(
-                    "SELECT project_id FROM agent_identity_replica_agent WHERE agent_id=?1",
+                    concat!(
+                        "SELECT project_id, ",
+                        team_notice::previous_supervisor_sql!(),
+                        " FROM agent_identity_replica_agent WHERE agent_id=?1"
+                    ),
                     [&entry.agent_id],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
-                .optional()?
-                .flatten();
+                .optional()?;
+            let (previous_project, previous_supervisor) = previous.unwrap_or_default();
+            moves.record(previous_supervisor.as_deref(), &entry.row);
             encoded[planned.index].write(&tx, &entry.row, exists)?;
             if previous_project.is_none() {
                 crate::attribution::resolve_head_project(
@@ -1260,6 +1267,7 @@ fn apply_page_plan(
             terminal_effects(&tx, &entry.row, now)?;
         }
     }
+    moves.file(&tx, now)?;
     // Freshness is independent of payload changes, including on duplicate pages.
     // The returned head may include an unseen tail. Only cursor is applied.
     checkpoint(&tx, &page.incarnation, page.cursor, page.generation, now)?;
@@ -1670,6 +1678,7 @@ fn replace_snapshot_in_connection(
     let unresolved_heads=c.prepare("SELECT b.agent_id FROM runner_head_binding b LEFT JOIN agent_identity_replica_agent a ON a.agent_id=b.agent_id WHERE a.project_id IS NULL AND b.adopted_at_ms IS NOT NULL")?
         .query_map([],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<BTreeSet<_>>>()?;
     let previous = snapshot_rows::read_agents(c)?;
+    let mut moves = team_notice::Moves::default();
     let live: BTreeSet<_> = snapshot
         .agents
         .iter()
@@ -1677,6 +1686,12 @@ fn replace_snapshot_in_connection(
         .map(|a| a.agent_id.as_str())
         .collect();
     for a in &snapshot.agents {
+        moves.record(
+            previous
+                .get(&a.agent_id)
+                .and_then(|row| row.supervisor.as_deref()),
+            a,
+        );
         if !previous.contains_key(&a.agent_id) {
             crate::change_seq::queue_agent_change(c, &a.agent_id, "created")?;
         }
@@ -1693,6 +1708,7 @@ fn replace_snapshot_in_connection(
     }
     c.execute("INSERT INTO agent_identity_quarantine(agent_id,quarantined_at_ms) SELECT agent_id,?2 FROM agent_identity_replica_agent WHERE agent_id NOT IN (SELECT value FROM json_each(?1)) ON CONFLICT(agent_id) DO UPDATE SET recovered_at_ms=NULL",params![ids_json,now])?;
     snapshot_rows::apply(c, snapshot, &previous, &ids_json, &claims)?;
+    moves.file(c, now)?;
     for a in &snapshot.agents {
         if unresolved_heads.contains(&a.agent_id) {
             crate::attribution::resolve_head_project(c, &a.agent_id, a.project_id.as_deref(), now)?;
@@ -1780,6 +1796,7 @@ mod tests {
     mod awaited_work_tests;
     mod history_release_tests;
     mod snapshot_diff_tests;
+    mod team_notice_tests;
     mod terminal_residence_tests;
 
     #[test]
