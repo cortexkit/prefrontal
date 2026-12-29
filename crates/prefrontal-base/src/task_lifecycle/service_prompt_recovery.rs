@@ -87,6 +87,7 @@ use std::time::Instant;
 
 #[path = "service_spend_move.rs"]
 mod service_spend_move;
+pub(crate) use service_spend_move::waits_at_spend_limit;
 
 const SPEND_LIMIT_MOVE: &str = "spend_limit_reached";
 

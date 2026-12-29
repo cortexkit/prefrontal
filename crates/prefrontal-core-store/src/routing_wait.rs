@@ -110,8 +110,10 @@ impl AlfonsoCoreStore {
     ) -> Result<Option<String>, CoreStoreError> {
         self.with_read(|conn| {
             conn.query_row(
-                "SELECT effect_id FROM effect_intent WHERE effect_type='quota_model_move'
-             AND error_code='spend_limit_reached' AND json_extract(payload_json,'$.taskId')=?1
+                // The range is a search by the primary key; `.` follows `-` in byte order.
+                "SELECT effect_id FROM effect_intent
+             WHERE effect_id>='spend-model-move-'||?1||'-' AND effect_id<'spend-model-move-'||?1||'.'
+             AND effect_type='quota_model_move' AND error_code='spend_limit_reached'
              AND ((?2 AND status IN ('sent_pending','outcome_unknown','completed')
                    AND json_extract(payload_json,'$.selected')=1)
                OR (NOT ?2 AND status IN ('sent_pending','outcome_unknown')))

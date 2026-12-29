@@ -181,7 +181,7 @@
     },
     "strict": {
       "checks": [
-        "commit missing-branch: tried 1 repositories [git cat-file -e <ref>^{commit} in worker, registered project roots, workspace siblings and brief/dependency URL repositories: $CHECKOUT]; committed-tree fingerprint search"
+        "commit missing-branch: tried 1 repositories [git cat-file -e <ref>^{commit} in worker, registered project roots, workspace siblings and brief/dependency URL repositories]; committed-tree fingerprint search"
       ],
       "code": "brief_references_missing",
       "gates": [],
