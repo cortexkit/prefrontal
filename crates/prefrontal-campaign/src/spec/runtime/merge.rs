@@ -2,8 +2,10 @@
 
 use super::*;
 use crate::consult::runtime::review_reseat::account_refused_attempt;
+use crate::spec::is_spec_aggregator_merge;
 use prefrontal_base::llm_runner_consumer::provider_message::is_runner_resume_refusal;
 pub use prefrontal_core::campaign::spec::FOLD_OVER_BUDGET;
+use prefrontal_core::consult::SPEC_AGGREGATOR_SUBJECT;
 
 impl CampaignService {
     /// Return the merge tool declaration to the binary manifest and per-send
@@ -51,9 +53,8 @@ impl CampaignService {
         let ruling_application =
             matches!(attempt.phase, ConsultPhase::Fanout | ConsultPhase::Merge)
                 && attempt.subject_key == SPEC_RULING_APPLICATION_SUBJECT;
-        let round_merge = attempt.phase == ConsultPhase::Merge
-            && attempt.subject_key.starts_with("spec-aggregator")
-            && !ruling_application;
+        let round_merge =
+            is_spec_aggregator_merge(ConsultKind::Spec, attempt.phase, &attempt.subject_key);
         if !round_merge && !ruling_application {
             return Err(ManagerOpError::invalid(format!(
                 "emit_section attempt {} is not a spec aggregator merge attempt",
@@ -295,7 +296,7 @@ impl CampaignService {
         ports: &dyn CampaignPorts,
         attempt: &LlmAttemptRecord,
     ) -> Result<Option<LlmAttemptRecord>, ManagerOpError> {
-        if attempt.phase != ConsultPhase::Merge {
+        if !is_spec_aggregator_merge(ConsultKind::Spec, attempt.phase, &attempt.subject_key) {
             return Ok(None);
         }
         let mut attempt_n = attempt.attempt_n - 1;
@@ -354,10 +355,7 @@ impl CampaignService {
         scripted: bool,
         now: i64,
     ) -> bool {
-        if attempt.phase != ConsultPhase::Merge
-            || attempt.subject_key == SPEC_MINT_ONLY_AGGREGATOR_SUBJECT
-            || attempt.subject_key == SPEC_RULING_APPLICATION_SUBJECT
-        {
+        if !is_spec_aggregator_merge(ConsultKind::Spec, attempt.phase, &attempt.subject_key) {
             return false;
         }
         if attempt.state != LlmAttemptState::Sent {
@@ -660,7 +658,12 @@ impl CampaignService {
             LlmAttemptState::Canceled => Err(ManagerOpError::invalid(
                 "mint-only aggregator was canceled by campaign terminalization",
             )),
-            LlmAttemptState::Replied => Ok(false),
+            LlmAttemptState::Replied => self.park_spec_merge_exhausted(
+                ports.as_ref(),
+                snapshot,
+                attempt,
+                "the mint-only aggregator replied, but its candidate did not advance the campaign",
+            ),
             LlmAttemptState::Superseded => Ok(true),
         }
     }
@@ -697,9 +700,17 @@ impl CampaignService {
                 .spec_drive_mint_only_merge_seam(ports.clone(), snapshot)
                 .await;
         }
-        let attempts = phase_attempts(snapshot, ConsultPhase::Merge)
-            .into_iter()
-            .filter(|attempt| attempt.round == snapshot.consult.round)
+        let attempts = snapshot
+            .attempts
+            .iter()
+            .filter(|attempt| {
+                attempt.round == snapshot.consult.round
+                    && is_spec_aggregator_merge(
+                        snapshot.consult.kind,
+                        attempt.phase,
+                        &attempt.subject_key,
+                    )
+            })
             .collect::<Vec<_>>();
         let Some(attempt) = attempts.last().copied() else {
             self.prepare_spec_merge_attempt(ports.clone(), snapshot)
@@ -807,7 +818,12 @@ impl CampaignService {
                 }
                 self.park_spec_merge_exhausted(ports.as_ref(), snapshot, attempt, &error.message)
             }
-            LlmAttemptState::Replied => Ok(false),
+            LlmAttemptState::Replied => self.park_spec_merge_exhausted(
+                ports.as_ref(),
+                snapshot,
+                attempt,
+                "the round aggregator replied, but its fold did not advance the campaign",
+            ),
             LlmAttemptState::Superseded => Ok(true),
         }
     }
@@ -1248,7 +1264,7 @@ impl CampaignService {
                     spec_aggregator_send_prompt(&prompt_messages),
                     document.sections.keys().cloned().collect::<Vec<_>>(),
                     ConsultPhase::Merge,
-                    "spec-aggregator",
+                    SPEC_AGGREGATOR_SUBJECT,
                 )
             }
             SpecAggregatorLeg::RulingApplication => {

@@ -751,8 +751,11 @@ impl CampaignService {
             .attempts
             .iter()
             .filter(|attempt| {
-                attempt.phase == ConsultPhase::Merge
-                    && attempt.subject_key.starts_with("spec-aggregator")
+                crate::spec::is_spec_aggregator_merge(
+                    snapshot.consult.kind,
+                    attempt.phase,
+                    &attempt.subject_key,
+                )
             })
             .filter_map(|attempt| {
                 attempt
@@ -1794,6 +1797,15 @@ fn stage_spec_failure_output(
         body.push_str(&format!(
             "\n\n## Refire source recovery\n\n{refire_recovery}\n"
         ));
+    }
+    let reports = latest_owner_loop_reports(
+        &output_directory.join(format!("consult-{}", consult.consult_id)),
+    );
+    if !reports.is_empty() {
+        body.push_str("\n\n## Owner decision reports\n\n");
+        for report in reports {
+            body.push_str(&format!("- `{}`\n", report.display()));
+        }
     }
     prefrontal_base::tracked_io::write(
         prefrontal_core::write_ledger::Domain::Artifacts,

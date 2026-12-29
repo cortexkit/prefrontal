@@ -749,28 +749,14 @@ fn campaign_review_artifacts(
         return Ok((!paths.is_empty()).then_some(paths));
     }
 
-    let latest_round = std::fs::read_dir(&campaign_outputs)
-        .ok()
-        .into_iter()
-        .flatten()
-        .filter_map(Result::ok)
-        .filter(|entry| entry.path().is_file())
-        .filter_map(|entry| {
-            let name = entry.file_name();
-            let name = name.to_str()?;
-            let round = name
-                .strip_prefix("owner-loop-round-")?
-                .strip_suffix(".md")?
-                .parse::<i64>()
-                .ok()?;
-            Some((round, entry.path()))
-        })
-        .max_by_key(|(round, _)| *round);
-    if let Some((round, report)) = latest_round {
+    use prefrontal_campaign::spec::runtime::{
+        latest_owner_loop_reports, owner_loop_fold_sections_path,
+    };
+    for report in latest_owner_loop_reports(&campaign_outputs) {
         // Rejected slice-plan details are included in this report by the
         // writer; print the path only once when it serves both purposes.
         add_existing(&report);
-        add_existing(&campaign_outputs.join(format!("owner-loop-round-{round}-fold-sections.md")));
+        add_existing(&owner_loop_fold_sections_path(&report));
     }
 
     for candidate in [

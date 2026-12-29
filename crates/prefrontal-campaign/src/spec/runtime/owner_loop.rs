@@ -412,9 +412,40 @@ impl CampaignService {
     }
 
     pub fn owner_loop_round_report_path(consult: &ConsultRecord, round: i64) -> PathBuf {
+        Self::owner_loop_report_path(consult, round, false)
+    }
+
+    fn owner_loop_report_path(consult: &ConsultRecord, round: i64, review: bool) -> PathBuf {
         consult_output_directory(&consult.caller_directory, &consult.consult_id)
             .join(format!("consult-{}", consult.consult_id))
-            .join(format!("owner-loop-round-{round}.md"))
+            .join(owner_loop_report_filename(round, review))
+    }
+
+    pub(super) fn owner_loop_decision_report_path(
+        ports: &dyn CampaignPorts,
+        consult: &ConsultRecord,
+        campaign: &CampaignRecord,
+        round: i64,
+    ) -> Result<PathBuf, ManagerOpError> {
+        // The zero-round candidate and the first completed review have the
+        // same round number. Keep the candidate's report at its original path.
+        let review = round == 0
+            && campaign.spec_rounds_used > 0
+            && campaign.refired_from.is_some()
+            && AskStore::get(ports.store().as_ref(), &owner_loop_ask_id(consult, 0, true))
+                .map_err(|error| ManagerOpError::store(error.to_string()))?
+                .is_some()
+            && ports
+                .store()
+                .list_spec_decisions(&campaign.campaign_id)
+                .map_err(ManagerOpError::store)?
+                .iter()
+                .any(|decision| {
+                    decision.trigger.as_deref().is_some_and(|trigger| {
+                        trigger.starts_with(SPEC_MINT_ONLY_FIRE_TRIGGER_PREFIX)
+                    })
+                });
+        Ok(Self::owner_loop_report_path(consult, round, review))
     }
 
     pub fn render_rejected_slice_plan_report(
@@ -580,9 +611,8 @@ impl CampaignService {
         fold_budget: Option<&SpecFoldOverBudget>,
         slice_plan_rejection_report: Option<&str>,
     ) -> Result<PathBuf, ManagerOpError> {
-        // Keep reports campaign-scoped so a refire's round 0 cannot overwrite
-        // the source campaign's round 0.
-        let report_path = Self::owner_loop_round_report_path(&snapshot.consult, round);
+        let report_path =
+            Self::owner_loop_decision_report_path(ports, &snapshot.consult, campaign, round)?;
         let known_sections = document.sections.keys().cloned().collect::<Vec<_>>();
         let decisions = ports
             .store()
@@ -1097,7 +1127,7 @@ impl CampaignService {
             let unexpired_grant_through = self
                 .latest_owner_continue_grant(ports, &campaign.campaign_id)?
                 .map(|grant| grant.through_round)
-                .filter(|through| *through >= decision_round);
+                .filter(|through| *through > decision_round);
             let aggregate = serde_json::from_str::<SpecAggregatorReply>(&round.aggregator_json)
                 .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
             self.create_owner_loop_escalation_ask(
@@ -1829,6 +1859,49 @@ pub fn hold_fold_without_gather(
 
 pub const MINT_OWNER_DECISION_TRIGGER: &str = "mint_owner_decision_required";
 
+fn owner_loop_report_filename(round: i64, review: bool) -> String {
+    let leg = if review { "-review" } else { "" };
+    format!("owner-loop-round-{round}{leg}.md")
+}
+
+fn owner_loop_report_file_round(filename: &str) -> Option<(i64, bool)> {
+    let name = filename
+        .strip_prefix("owner-loop-round-")?
+        .strip_suffix(".md")?;
+    let (number, review) = name
+        .strip_suffix("-review")
+        .map_or((name, false), |n| (n, true));
+    Some((number.parse().ok()?, review))
+}
+
+pub fn owner_loop_fold_sections_path(report: &Path) -> PathBuf {
+    let stem = report.file_stem().unwrap_or_default().to_string_lossy();
+    report.with_file_name(format!("{stem}-fold-sections.md"))
+}
+
+/// List the most recent owner decision's reports, including the zero-round
+/// candidate if it shares a round number with a subsequent review.
+pub fn latest_owner_loop_reports(directory: &Path) -> Vec<PathBuf> {
+    let mut reports = std::fs::read_dir(directory)
+        .ok()
+        .into_iter()
+        .flatten()
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().is_file())
+        .filter_map(|entry| {
+            let (round, review) = owner_loop_report_file_round(entry.file_name().to_str()?)?;
+            Some(((round, review), entry.path()))
+        })
+        .collect::<Vec<_>>();
+    reports.sort_by_key(|(key, _)| std::cmp::Reverse(*key));
+    let latest = reports.first().map(|((round, _), _)| *round);
+    reports
+        .into_iter()
+        .take_while(|((round, _), _)| Some(*round) == latest)
+        .map(|(_, path)| path)
+        .collect()
+}
+
 pub fn spec_owner_loop_ask_id(snapshot: &ConsultSnapshot, round: i64) -> String {
     // A zero-round candidate's approval is not round zero's approval. Distinct
     // identities keep a "continue" answer from releasing the first real review
@@ -1836,9 +1909,14 @@ pub fn spec_owner_loop_ask_id(snapshot: &ConsultSnapshot, round: i64) -> String 
     let late_candidate = matches!(
         snapshot.consult.phase,
         LifecyclePhase::Synthesize | LifecyclePhase::MintPending | LifecyclePhase::Mint
-    ) || snapshot.synthesis_result.is_some();
+    ) || (snapshot.consult.phase != LifecyclePhase::Merge
+        && snapshot.synthesis_result.is_some());
+    owner_loop_ask_id(&snapshot.consult, round, late_candidate)
+}
+
+fn owner_loop_ask_id(consult: &ConsultRecord, round: i64, late_candidate: bool) -> String {
     let leg = if late_candidate { "-mint" } else { "" };
-    format!("owner-loop-{}{leg}-r{round}", snapshot.consult.consult_id)
+    format!("owner-loop-{}{leg}-r{round}", consult.consult_id)
 }
 
 pub fn spec_owner_answer_is_park(ask: &prefrontal_core::ask::types::AskRequest) -> bool {

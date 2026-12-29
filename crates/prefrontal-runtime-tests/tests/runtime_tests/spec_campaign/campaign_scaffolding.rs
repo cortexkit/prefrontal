@@ -31389,6 +31389,406 @@ Read the following references.
     }
 
     #[tokio::test]
+    async fn resumed_mint_only_refire_merges_round_zero_from_stored_rows() {
+        let rt = runtime();
+        let id = "ct_resume_mint_only_merge";
+        let now = now_ms();
+        seed_ruling_pass_refire(&rt, id, now);
+        let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+        conn.execute(
+            "UPDATE consult SET phase='merge',phase_epoch=5,
+                prompt_json=json_set(json_remove(prompt_json,'$.specRefireMode'),'$.refiredFrom',?2)
+             WHERE consult_id=?1",
+            rusqlite::params![id, format!("{id}_source")],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE campaign SET phase='merge',phase_epoch=5,spec_rounds_used=1,
+                spec_document_json=json_set(spec_document_json,'$.mint','owner')
+             WHERE campaign_id=?1",
+            [id],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE panel_round SET panel_json=json_insert(panel_json,'$[#]',json_extract(panel_json,'$[0]'))
+             WHERE consult_id=?1 AND round=0",
+            [id],
+        )
+        .unwrap();
+        for (phase, epoch, subject) in [
+            ("merge", 3, SPEC_RULING_APPLICATION_SUBJECT),
+            ("merge", 3, SPEC_MINT_ONLY_AGGREGATOR_SUBJECT),
+            ("fanout", 4, "slot0:test-provider/test-model"),
+            ("fanout", 4, "slot1:test-provider/test-model"),
+        ] {
+            let attempt_id = format!("{id}-{subject}");
+            conn.execute(
+                "INSERT INTO llm_attempt
+                 (attempt_id,consult_id,consult_kind,phase,round,subject_key,attempt_n,
+                  phase_epoch,payload_digest,session_id,send_id,state,next_action_at,created_at)
+                 VALUES (?1,?2,'spec',?3,0,?4,1,?5,'d',?6,?7,'replied',?8,?8)",
+                rusqlite::params![
+                    attempt_id,
+                    id,
+                    phase,
+                    subject,
+                    epoch,
+                    format!("session-{attempt_id}"),
+                    format!("send-{attempt_id}"),
+                    now
+                ],
+            )
+            .unwrap();
+            if phase == "fanout" {
+                conn.execute(
+                    "INSERT INTO member_verdict
+                     (consult_id,round,member_key,attempt_id,verdict_json,based_on,ingest_flags_json,created_at)
+                     VALUES (?1,0,?2,?3,?4,0,'{}',?5)",
+                    rusqlite::params![id, subject, attempt_id,
+                        json!({"schema": SPEC_MEMBER_REPLY_SCHEMA_V1, "findings": [], "proposed_sections": {}, "summary": "Nothing blocks."}).to_string(), now],
+                ).unwrap();
+            }
+        }
+        drop(conn);
+
+        for _ in 0..2 {
+            let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+            assert!(!spec_is_mint_only_refire(&snapshot.consult));
+            rt.campaign
+                .spec_runtime_spec_drive_merge_seam(rt.owned_campaign_ports(), &snapshot)
+                .await
+                .unwrap();
+        }
+        let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+        let attempt_id = consult_attempt_id(id, ConsultPhase::Merge, 0, "spec-aggregator", 1);
+        let attempt = rt
+            .store
+            .get_llm_attempt(&attempt_id)
+            .unwrap()
+            .expect("old round-zero refire legs must not stand in for the ordinary merger");
+        assert_eq!(attempt.phase_epoch, 5);
+        assert_eq!(snapshot.attempts.len(), 5, "the merger starts only once");
+
+        // A replied ordinary merger with no corresponding phase change is a
+        // real stall, unlike the already-replied preparation legs above.
+        rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+            .unwrap()
+            .execute(
+                "UPDATE llm_attempt SET state='replied' WHERE attempt_id=?1",
+                [&attempt_id],
+            )
+            .unwrap();
+        drive_mint_only_merge(&rt, id).await;
+        let ask = AskStore::get(&*rt.store, &spec_merge_exhausted_park_ask_id(id))
+            .unwrap()
+            .expect("a stuck, settled merger needs an owner-visible reason");
+        assert!(ask
+            .question
+            .contains("the round aggregator replied, but its fold did not advance"));
+    }
+
+    fn restart_mint_review(rt: &mut Arc<ManagerRuntime>, restart: bool) {
+        if restart {
+            *rt = crate::test_runtime::consults::restarted_spare_runtime(rt).0;
+        }
+    }
+
+    async fn review_after_mint_only_candidate(restart: bool) {
+        let mut rt = runtime();
+        let id = "ct_mint_only_continue_review";
+        let now = now_ms();
+        init_git_repo(&rt.core_ctx.project_root);
+        let mut document = seed_mint_only_refire(&rt, id, now, true);
+        document.mint = SpecMintPolicy::Owner;
+        document
+            .sections
+            .insert("intent".into(), "Add src/only.rs.".into());
+        document
+            .sections
+            .insert("open_questions".into(), "None.".into());
+        seed_owner_refire_source(&rt, id, &document);
+        let source_id = format!("{id}_source");
+        let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+        conn.execute(
+            "UPDATE campaign SET spec_document_json=?2,integration_ref='main' WHERE campaign_id=?1",
+            rusqlite::params![id, serde_json::to_string(&document).unwrap()],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE consult SET classified_plan_json=?2 WHERE consult_id=?1",
+            rusqlite::params![id, executable_panel_envelope("SPEC", 2)],
+        )
+        .unwrap();
+        let members = serde_json::to_string(&vec![
+            Some(PanelMember {
+                route_key: "test-provider/test-model".to_string(),
+                prompt_params: json!({}),
+                seat_variant: None,
+                family: None,
+                temperature: None,
+                max_output_tokens: None,
+                context_window: None,
+            });
+            2
+        ])
+        .unwrap();
+        conn.execute("INSERT INTO panel_round
+            (consult_id,round,panel_json,runner_up_json,admission_snapshot_ref,evidence_watermark,selection_meta_json,created_at)
+            VALUES (?1,0,?2,'[]','test-admission',0,'{}',?3)",
+            rusqlite::params![source_id, members, now]).unwrap();
+        drop(conn);
+        rt.campaign
+            .record_spec_mint_only_fire_decision(
+                rt.campaign_ports(),
+                id,
+                &source_id,
+                Some("parent"),
+                now,
+            )
+            .unwrap();
+
+        drive_mint_only_merge(&rt, id).await;
+        restart_mint_review(&mut rt, restart);
+        let pass = ruling_pass_attempts(&rt, id)
+            .pop()
+            .expect("ruling application leg");
+        let pass = acknowledge_send(&rt, &pass, now_ms());
+        rt.campaign
+            .emit_spec_section_for_tool_call(
+                rt.campaign_ports(),
+                &pass.session_id,
+                Some("tool-design"),
+                "design",
+                RULING_PASS_RULED_DESIGN,
+            )
+            .unwrap();
+        restart_mint_review(&mut rt, restart);
+        assert!(rt.campaign.harvest_spec_ruling_application(
+            rt.campaign_ports(),
+            &pass,
+            Some(&ruling_pass_reply()),
+            now_ms(),
+        ));
+        restart_mint_review(&mut rt, restart);
+        drive_mint_only_merge(&rt, id).await;
+        restart_mint_review(&mut rt, restart);
+        let generation = mint_only_generation_attempts(&rt, id)
+            .pop()
+            .expect("plan-only leg");
+        let generation = acknowledge_send(&rt, &generation, now_ms());
+        let original_synthesis = json!({"slice_plan": owner_candidate_plan()}).to_string();
+        assert!(rt.campaign.harvest_spec_mint_only_aggregator(
+            rt.campaign_ports(),
+            &generation,
+            Some(&original_synthesis),
+            now_ms(),
+        ));
+        restart_mint_review(&mut rt, restart);
+        let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+        assert!(!rt
+            .campaign
+            .spec_drive_synthesize_seam(rt.owned_campaign_ports(), &snapshot)
+            .await
+            .unwrap());
+        assert_owner_candidate_park(&rt, id).await;
+        let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+        let mint_only_ask = spec_owner_loop_ask_id(&snapshot, 0);
+        let report_path = crate::manager_runtime::CampaignService::owner_loop_round_report_path(
+            &snapshot.consult,
+            0,
+        );
+        let original_report = std::fs::read_to_string(&report_path).unwrap();
+        AskStore::persist_answer(
+            &*rt.store,
+            &mint_only_ask,
+            "continue 1 more rounds",
+            now_ms(),
+        )
+        .unwrap();
+        restart_mint_review(&mut rt, restart);
+        assert_eq!(
+            rt.campaign
+                .spec_drive_owner_loop_parked_seam(rt.campaign_ports(), &snapshot)
+                .await
+                .unwrap(),
+            OwnerLoopParkDrive::Resume
+        );
+        restart_mint_review(&mut rt, restart);
+        let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+        assert!(!spec_is_mint_only_refire(&snapshot.consult));
+        assert!(snapshot.synthesis_result.is_none());
+        assert_eq!(
+            rt.campaign
+                .latest_owner_continue_grant(rt.campaign_ports(), id)
+                .unwrap()
+                .unwrap()
+                .through_round,
+            0
+        );
+
+        rt.campaign
+            .spec_runtime_spec_drive_fanout_seam(rt.owned_campaign_ports(), &snapshot)
+            .await
+            .unwrap();
+        restart_mint_review(&mut rt, restart);
+        let seats = round_zero_member_attempts(&rt, id);
+        assert_eq!(seats.len(), 2);
+        let member_reply = json!({"schema": SPEC_MEMBER_REPLY_SCHEMA_V1, "findings": [], "proposed_sections": {}, "summary": "Nothing blocks."}).to_string();
+        for seat in seats {
+            let seat = acknowledge_send(&rt, &seat, now_ms());
+            assert!(rt.campaign.harvest_spec_member(
+                rt.campaign_ports(),
+                &seat,
+                Some(&member_reply),
+                false,
+                now_ms()
+            ));
+            restart_mint_review(&mut rt, restart);
+        }
+        let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+        rt.campaign
+            .spec_runtime_spec_drive_fanout_seam(rt.owned_campaign_ports(), &snapshot)
+            .await
+            .unwrap();
+        restart_mint_review(&mut rt, restart);
+        assert_eq!(
+            rt.store.get_consult(id).unwrap().unwrap().phase,
+            LifecyclePhase::Merge
+        );
+        drive_mint_only_merge(&rt, id).await;
+        restart_mint_review(&mut rt, restart);
+        drive_mint_only_merge(&rt, id).await;
+        let attempt_id = consult_attempt_id(id, ConsultPhase::Merge, 0, "spec-aggregator", 1);
+        let attempt = rt
+            .store
+            .get_llm_attempt(&attempt_id)
+            .unwrap()
+            .expect("review merge leg");
+        let attempt = acknowledge_send(&rt, &attempt, now_ms());
+        restart_mint_review(&mut rt, restart);
+
+        if restart {
+            // Older campaigns can resume a review with the mint-only synthesis
+            // still stored. The old candidate must not choose the ask or
+            // supply the approved plan after the panel's results are merged.
+            rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap().execute(
+                "INSERT INTO synthesis_result (consult_id,attempt_id,result_json,mechanical,created_at)
+                 VALUES (?1,?2,?3,0,?4)",
+                rusqlite::params![id, generation.attempt_id, original_synthesis, now],
+            ).unwrap();
+        }
+
+        let mut reviewed_plan = owner_candidate_plan();
+        reviewed_plan["slices"][0]["id"] = json!("reviewed");
+        let reply = json!({
+            "schema": SPEC_AGGREGATOR_REPLY_SCHEMA_V1, "findings": [], "revised_sections": [], "unrevised_sections": {},
+            "convergence_assessment": {"trajectory": [], "novelty_rate": 0.0, "verdict": "CONTINUE", "continue_rounds": 1, "read": "More review would be useful."},
+            "slice_plan": reviewed_plan, "summary": "Panel feedback folded."
+        }).to_string();
+        assert!(rt.campaign.harvest_spec_aggregator(
+            rt.campaign_ports(),
+            &attempt,
+            Some(&reply),
+            None,
+            now_ms()
+        ));
+        restart_mint_review(&mut rt, restart);
+        let rounds = rt.store.list_spec_rounds(id).unwrap();
+        assert_eq!(rounds.len(), 1);
+        assert_eq!(
+            serde_json::from_str::<Value>(&rounds[0].aggregator_json).unwrap()["slice_plan"]
+                ["slices"][0]["id"],
+            "reviewed"
+        );
+        let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+        let review_ask = spec_owner_loop_ask_id(&snapshot, 0);
+        assert_ne!(review_ask, mint_only_ask);
+        let ask = AskStore::get(&*rt.store, &review_ask)
+            .unwrap()
+            .expect("expired continue grant opens a fresh gate");
+        assert!(ask.question.contains("owner-loop-round-0-review.md"));
+        assert!(rt
+            .store
+            .list_spec_decisions(id)
+            .unwrap()
+            .iter()
+            .any(|decision| {
+                decision.trigger.as_deref() == Some("owner_continue_grant_exhausted")
+            }));
+        let detail = rt
+            .campaign
+            .consult_runtime_consult_get_query_seam(rt.campaign_ports(), json!({"consultId": id}))
+            .unwrap();
+        let rendered = crate::athena_render::render_view(
+            &json!({"operation": "detail", "reply": detail, "now_ms": now_ms()}),
+        )
+        .unwrap();
+        assert!(
+            rendered.contains("owner-loop-round-0-review.md"),
+            "{rendered}"
+        );
+        let report =
+            std::fs::read_to_string(report_path.with_file_name("owner-loop-round-0-review.md"))
+                .unwrap();
+        assert!(report.contains("\"id\": \"reviewed\""));
+        assert_eq!(
+            std::fs::read_to_string(report_path).unwrap(),
+            original_report
+        );
+        assert_no_spec_items_or_worker_launch(&rt, id);
+        AskStore::persist_answer(&*rt.store, &review_ask, "fold and mint as-is", now_ms()).unwrap();
+        restart_mint_review(&mut rt, restart);
+        assert_eq!(
+            rt.campaign
+                .spec_drive_owner_loop_parked_seam(rt.campaign_ports(), &snapshot)
+                .await
+                .unwrap(),
+            OwnerLoopParkDrive::Advanced
+        );
+        restart_mint_review(&mut rt, restart);
+        let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+        assert_eq!(
+            snapshot.synthesis_result.as_ref().unwrap().attempt_id,
+            attempt_id
+        );
+        assert!(rt
+            .campaign
+            .spec_drive_synthesize_seam(rt.owned_campaign_ports(), &snapshot)
+            .await
+            .unwrap());
+        restart_mint_review(&mut rt, restart);
+        let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+        assert!(rt
+            .campaign
+            .spec_drive_mint_pending_seam(rt.owned_campaign_ports(), &snapshot)
+            .await
+            .unwrap());
+        restart_mint_review(&mut rt, restart);
+        let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
+        assert!(rt
+            .campaign
+            .spec_drive_mint_seam(rt.owned_campaign_ports(), &snapshot)
+            .await
+            .unwrap());
+        assert!(!rt.store.list_campaign_items(id).unwrap().is_empty());
+        let campaign = rt.store.get_campaign(id).unwrap().unwrap();
+        assert_eq!(campaign.spec_rounds_used, 1);
+        let plan: Value =
+            serde_json::from_str(campaign.slice_plan_json.as_deref().unwrap()).unwrap();
+        assert_eq!(plan["slices"][0]["id"], "reviewed");
+    }
+
+    #[tokio::test]
+    async fn mint_only_continue_consumes_one_round_and_mints_the_reviewed_plan() {
+        review_after_mint_only_candidate(false).await;
+    }
+
+    #[tokio::test]
+    async fn mint_only_continue_keeps_the_review_and_owner_gate_across_restarts() {
+        review_after_mint_only_candidate(true).await;
+    }
+
+    #[tokio::test]
     async fn mint_owner_zero_round_continue_starts_one_review_round_not_mint() {
         let rt = runtime();
         let id = "ct_owner_continue_zero";
