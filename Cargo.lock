@@ -3703,6 +3703,7 @@ dependencies = [
  "cortexkit-presence",
  "cortexkit-project-identity",
  "cortexkit-push-seal",
+ "cortexkit-rich-ui-syntax",
  "cortexkit-role-agent-inbox",
  "cortexkit-role-llm-runner",
  "cortexkit-role-tool-display",

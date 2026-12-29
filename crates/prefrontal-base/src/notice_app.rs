@@ -7,6 +7,7 @@ use prefrontal_core_store::{
     user_notice::{UserNoticeAppError, UserNoticeMute},
     AlfonsoCoreStore, CoreStoreError,
 };
+use prefrontal_ground::display_tags;
 use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
 
@@ -139,13 +140,17 @@ pub fn list(store: &AlfonsoCoreStore, params: &Value, now: i64) -> Result<Value,
     let notices = page.notices.iter().map(|entry| {
         let n = &entry.notice;
         let mut row = json!({"id":n.id,"senderKind":n.sender_kind,"senderId":n.sender_id,
-            "senderName":if n.sender_kind == "flow" { crate::flow_notice::sender_label(store,&n.sender_id,n.subject_agent_id.as_deref()).map_err(storage)? } else { sender_name(store,&n.sender_kind,&n.sender_id)? },"key":n.key,"title":n.title,"body":n.body,
+            "senderName":if n.sender_kind == "flow" { crate::flow_notice::sender_label(store,&n.sender_id,n.subject_agent_id.as_deref()).map_err(storage)? } else { sender_name(store,&n.sender_kind,&n.sender_id)? },"key":n.key,"title":n.title,"body":n.body.as_deref().map(display_tags::plain),
             "attachments":n.attachments.as_deref().map(serde_json::from_str::<Value>).transpose().map_err(|e| ErrorBody::new("store_error",e.to_string()))?.map(normalized_attachments),
             "requestedSeverity":n.requested_severity,"severity":n.delivered_severity,"rateLimited":n.rate_limit_mark,
-            "state":n.state,"resolution":n.resolution,"muted":page.mutes.iter().any(|m| m.matches(n)),
+            "state":n.state,"resolution":n.resolution.as_deref().map(display_tags::plain),"muted":page.mutes.iter().any(|m| m.matches(n)),
             "createdAt":n.created_at,"updatedAt":n.updated_at,"readAt":n.read_at,"resolvedAt":n.resolved_at});
         if let Some(words) = n.person_words() {
             row["words"] = words;
+        }
+        // An app that draws display tags takes the message as it was written.
+        if let Some(body) = n.body.as_ref().filter(|body| row["body"] != json!(body)) {
+            row["taggedBody"] = json!({"text": body, "dialect": display_tags::DIALECT});
         }
         if let Some(label) = n.prefix_label() {
             row["prefixLabel"] = json!(label);
