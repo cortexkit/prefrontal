@@ -6,9 +6,10 @@
 
 use rusqlite::{params, Connection, OptionalExtension};
 
+use crate::artifact::{add_blob_reference, cache_blob_sha256_in, ImageDimensions};
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
-/// A bundle whose manifest and file artifacts are already sealed.
+/// A bundle and the identities of the artifacts it will publish.
 #[derive(Debug, Clone)]
 pub struct NewPageBundle {
     /// The manifest artifact's id, which is also the bundle's id.
@@ -21,6 +22,16 @@ pub struct NewPageBundle {
     pub created_at_ms: i64,
     /// Each collected path with the sealed artifact holding its bytes.
     pub files: Vec<(String, String)>,
+}
+
+pub struct PageBundleArtifact {
+    pub artifact_id: String,
+    pub title: String,
+    pub mime: String,
+    pub digest: String,
+    pub sha256: String,
+    pub byte_count: i64,
+    pub image_dimensions: Option<ImageDimensions>,
 }
 
 /// Whether recording created the bundle or found an identical one first.
@@ -84,11 +95,37 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// Record a sealed bundle, unless an identical one was recorded since the
-    /// caller last looked; then that one is returned and marked as returned.
+    /// Before publishing bytes, register their digests for collection if the
+    /// bundle never commits. The caller holds the blob lifecycle lock from
+    /// this call through the bundle commit, so collection cannot race publication.
+    pub fn queue_page_bundle_blobs(
+        &self,
+        artifacts: &[PageBundleArtifact],
+    ) -> Result<(), CoreStoreError> {
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            {
+                let mut queue = tx.prepare_cached(
+                    "INSERT OR IGNORE INTO artifact_blob_garbage(digest)
+                     SELECT ?1 WHERE NOT EXISTS (SELECT 1 FROM artifact_blob WHERE digest=?1)",
+                )?;
+                for artifact in artifacts {
+                    if !crate::artifact::valid_artifact_digest(&artifact.digest) {
+                        return Err(rusqlite::Error::InvalidQuery);
+                    }
+                    queue.execute([&artifact.digest])?;
+                }
+            }
+            tx.commit()
+        })
+    }
+
+    /// Publish the artifacts and their temporary membership together. If a
+    /// racing request won, reuse its bundle without publishing another set.
     pub fn page_bundle_record(
         &self,
         bundle: &NewPageBundle,
+        artifacts: &[PageBundleArtifact],
     ) -> Result<PageBundleRecorded, CoreStoreError> {
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
@@ -102,6 +139,25 @@ impl AlfonsoCoreStore {
             )? {
                 tx.commit()?;
                 return Ok(PageBundleRecorded::Existing(existing));
+            }
+            crate::agent_move::refuse_released(&tx, &bundle.agent_id)?;
+            if crate::agent_move::frozen(&tx, &bundle.agent_id)? {
+                return Err(crate::StoreRefusal::AgentMoveFrozen.error());
+            }
+            {
+                let mut insert = tx.prepare_cached(
+                    "INSERT INTO artifact(artifact_id,owner_agent_id,title,mime,kind,sealed,
+                                          digest,byte_count,created_at,sealed_at,image_width,image_height)
+                     VALUES(?1,?2,?3,?4,'file',1,?5,?6,?7,?7,?8,?9)",
+                )?;
+                for artifact in artifacts {
+                    add_blob_reference(&tx, &artifact.digest, artifact.byte_count, bundle.created_at_ms)?;
+                    cache_blob_sha256_in(&tx, &artifact.digest, &artifact.sha256)?;
+                    insert.execute(params![artifact.artifact_id,bundle.agent_id,artifact.title,
+                        artifact.mime,artifact.digest,artifact.byte_count,bundle.created_at_ms,
+                        artifact.image_dimensions.map(|size| size.width),
+                        artifact.image_dimensions.map(|size| size.height)])?;
+                }
             }
             tx.execute(
                 "INSERT INTO page_bundle(bundle_id, harness, session, entry, agent_id,
@@ -125,29 +181,6 @@ impl AlfonsoCoreStore {
             }
             tx.commit()?;
             Ok(PageBundleRecorded::Created)
-        })
-    }
-
-    /// Delete artifacts a bundle attempt sealed but never recorded. Artifacts a
-    /// recorded bundle or another record refers to are kept.
-    pub fn page_bundle_discard_artifacts(
-        &self,
-        artifact_ids: &[String],
-    ) -> Result<(), CoreStoreError> {
-        self.with_conn(|conn| {
-            let tx = conn.unchecked_transaction()?;
-            for id in artifact_ids {
-                tx.execute(
-                    &format!(
-                        "DELETE FROM artifact WHERE artifact_id=?1
-                           AND NOT EXISTS (SELECT 1 FROM page_bundle WHERE bundle_id=?1)
-                           AND NOT EXISTS (SELECT 1 FROM page_bundle_file WHERE artifact_id=?1)
-                           AND {UNPINNED}"
-                    ),
-                    [id],
-                )?;
-            }
-            tx.commit()
         })
     }
 
@@ -288,17 +321,50 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_bundle_commit_leaves_no_visible_artifact_and_keeps_blob_cleanup() {
+        let (_dir, store) = store("atomic-page-bundle");
+        let staged = |id: &str, byte: char| PageBundleArtifact {
+            artifact_id: id.into(),
+            digest: byte.to_string().repeat(64),
+            sha256: "a".repeat(64),
+            title: "page.html".into(),
+            mime: "text/html".into(),
+            byte_count: 4,
+            image_dimensions: None,
+        };
+        let manifest = staged("art_0000000000000001", '1');
+        let file = staged("art_0000000000000002", '2');
+        let contents = [manifest, file];
+        let [manifest, file] = &contents;
+        store.queue_page_bundle_blobs(&contents).unwrap();
+        let path = "index.html".to_string();
+        let file = (path, file.artifact_id.clone());
+        let mut page = bundle(&manifest.artifact_id, vec![file.clone(), file], 1);
+        assert!(store.page_bundle_record(&page, &contents).is_err());
+        for item in &contents {
+            assert!(store.artifact(&item.artifact_id).unwrap().is_none());
+        }
+        assert_eq!(store.artifact_blob_garbage().unwrap().len(), 2);
+
+        page.files.pop();
+        assert_eq!(
+            store.page_bundle_record(&page, &contents).unwrap(),
+            PageBundleRecorded::Created
+        );
+        assert!(store.artifact_blob_garbage().unwrap().is_empty());
+    }
+
+    #[test]
     fn identical_file_set_is_reused_and_expiry_deletes_bundle_and_artifacts() {
         let (_dir, store) = store("page-bundle-store");
         let manifest = artifact(&store, '1');
         let file = artifact(&store, '2');
         assert_eq!(
             store
-                .page_bundle_record(&bundle(
-                    &manifest,
-                    vec![("index.html".into(), file.clone())],
-                    10
-                ))
+                .page_bundle_record(
+                    &bundle(&manifest, vec![("index.html".into(), file.clone())], 10),
+                    &[]
+                )
                 .unwrap(),
             PageBundleRecorded::Created
         );
@@ -319,17 +385,14 @@ mod tests {
             Some(20)
         );
         // A racing attempt with the same file set sees the first bundle.
-        let late = artifact(&store, '3');
+        let late = "art_0000000000000003";
         assert_eq!(
             store
-                .page_bundle_record(&bundle(&late, Vec::new(), 30))
+                .page_bundle_record(&bundle(late, Vec::new(), 30), &[])
                 .unwrap(),
             PageBundleRecorded::Existing(manifest.clone())
         );
-        store
-            .page_bundle_discard_artifacts(&[late.clone(), file.clone()])
-            .unwrap();
-        assert!(store.artifact(&late).unwrap().is_none());
+        assert!(store.artifact(late).unwrap().is_none());
         assert!(
             store.artifact(&file).unwrap().is_some(),
             "recorded file kept"

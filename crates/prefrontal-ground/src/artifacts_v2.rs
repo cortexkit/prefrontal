@@ -994,18 +994,28 @@ fn append(
         ));
     }
 
+    let later_chunk = record
+        .staging_chunks
+        .last()
+        .is_some_and(|chunk| chunk.offset > request.offset);
+    let mut verified_prefix = 0;
     if let Some(existing) = record
         .staging_chunks
         .iter()
         .find(|chunk| chunk.offset == request.offset)
     {
-        if existing.byte_count != bytes.len() as i64
+        // A longer retry can fill an old hole, but cannot grow an already
+        // complete tail or overwrite bytes the caller saw acknowledged.
+        if existing.byte_count > bytes.len() as i64
+            || (existing.byte_count < bytes.len() as i64
+                && record.declared_size.is_none()
+                && !later_chunk)
             || read_staging_range(
                 root,
                 &record.artifact_id,
                 request.offset,
                 existing.byte_count,
-            )? != bytes
+            )? != bytes[..existing.byte_count as usize]
         {
             return Err(ArtifactOpError::new(
                 "artifact_offset_conflict",
@@ -1015,10 +1025,25 @@ fn append(
                 ),
             ));
         }
-        return Ok(json!({
-            "landed_offset": request.offset,
-            "landed_count": record.staging_chunks.len(),
-        }));
+        if existing.byte_count == bytes.len() as i64 {
+            return Ok(json!({
+                "landed_offset": request.offset,
+                "landed_count": record.staging_chunks.len(),
+            }));
+        }
+        verified_prefix = existing.byte_count;
+    }
+    if (bytes.len() as i64 != ATTACHMENT_CHUNK_BYTES
+        && (later_chunk || record.declared_size.is_some_and(|size| end < size)))
+        || record
+            .staging_chunks
+            .iter()
+            .any(|chunk| chunk.offset < request.offset && chunk.byte_count < ATTACHMENT_CHUNK_BYTES)
+    {
+        return Err(ArtifactOpError::new(
+            "artifact_size_mismatch",
+            format!("Every part except the last must have exactly {ATTACHMENT_CHUNK_BYTES} bytes. Send the part that is too short again from its start, at full length, and then the rest."),
+        ));
     }
 
     let path = staging_path(root, &record.artifact_id);
@@ -1035,18 +1060,19 @@ fn append(
     }
     let mut file =
         crate::private_state::open_existing_private_file(&path).map_err(ArtifactOpError::store)?;
-    file.seek(SeekFrom::Start(request.offset as u64))
+    file.seek(SeekFrom::Start((request.offset + verified_prefix) as u64))
         .map_err(ArtifactOpError::store)?;
-    file.write_all(&bytes).map_err(ArtifactOpError::store)?;
+    let suffix = &bytes[verified_prefix as usize..];
+    file.write_all(suffix).map_err(ArtifactOpError::store)?;
     prefrontal_core::write_ledger::credit(
         prefrontal_core::write_ledger::Domain::Artifacts,
         caller.project_id.as_deref().unwrap_or(""),
-        bytes.len() as u64,
-        bytes.len() as u64,
+        suffix.len() as u64,
+        suffix.len() as u64,
     );
     file.sync_data().map_err(ArtifactOpError::store)?;
     let updated = store
-        .record_artifact_chunk(&record.artifact_id, request.offset, bytes.len() as i64)
+        .record_flushed_artifact_chunk(record, request.offset, bytes.len() as i64, verified_prefix)
         .map_err(ArtifactOpError::store)?;
     Ok(json!({
         "landed_offset": request.offset,
@@ -1133,7 +1159,7 @@ fn seal_admission(record: &ArtifactRecord) -> SealAdmission {
         match chunks.get(&offset) {
             None => missing.push(offset),
             Some(actual) if *actual != expected => {
-                missing.push(offset.saturating_add(*actual));
+                missing.push(offset);
             }
             Some(_) => {}
         }
@@ -1789,9 +1815,18 @@ fn publish_inline_with_sha256(
 ) -> Result<(String, String), ArtifactOpError> {
     let digest = blake3::hash(bytes).to_hex().to_string();
     let sha256 = format!("{:x}", Sha256::digest(bytes));
-    let path = cas_path(root, &digest);
+    publish_inline_at_digest(root, &digest, bytes)?;
+    Ok((digest, sha256))
+}
+
+fn publish_inline_at_digest(
+    root: &Path,
+    digest: &str,
+    bytes: &[u8],
+) -> Result<(), ArtifactOpError> {
+    let path = cas_path(root, digest);
     if path.exists() {
-        return Ok((digest, sha256));
+        return Ok(());
     }
     let parent = path.parent().expect("CAS path always has a fan-out parent");
     crate::private_state::create_private_dir(parent).map_err(ArtifactOpError::store)?;
@@ -1804,8 +1839,32 @@ fn publish_inline_with_sha256(
         bytes.len() as u64,
     );
     file.sync_all().map_err(ArtifactOpError::store)?;
-    temp.publish(&path)?;
-    Ok((digest, sha256))
+    temp.publish(&path)
+}
+
+pub fn page_bundle_artifact(
+    title: &str,
+    mime: &str,
+    bytes: &[u8],
+) -> prefrontal_core_store::page_bundle::PageBundleArtifact {
+    use rand_core::{OsRng, RngCore};
+    prefrontal_core_store::page_bundle::PageBundleArtifact {
+        artifact_id: format!("art_{:016x}", OsRng.next_u64()),
+        title: title.to_string(),
+        mime: mime.to_string(),
+        digest: blake3::hash(bytes).to_hex().to_string(),
+        sha256: format!("{:x}", Sha256::digest(bytes)),
+        byte_count: bytes.len() as i64,
+        image_dimensions: image_dimensions(bytes),
+    }
+}
+
+pub fn publish_page_bundle_blob(
+    root: &Path,
+    artifact: &prefrontal_core_store::page_bundle::PageBundleArtifact,
+    bytes: &[u8],
+) -> Result<(), ArtifactOpError> {
+    publish_inline_at_digest(root, &artifact.digest, bytes)
 }
 
 /// Store `bytes` as a sealed file artifact owned by `owner_agent_id`, for a
@@ -1925,7 +1984,7 @@ pub fn collect_unreferenced_blobs_at(
             .agent_move_stage_removed(&name)
             .map_err(ArtifactOpError::store)?;
     }
-    collect_orphaned_move_prepare_spools(store, root)?;
+    collect_orphaned_move_spools(store, root)?;
     for digest in store
         .artifact_blob_garbage()
         .map_err(ArtifactOpError::store)?
@@ -1945,8 +2004,8 @@ fn unlink_if_present(path: &Path) -> std::io::Result<()> {
     }
 }
 
-// The caller holds the blob lifecycle lock, so no prepare can be publishing a spool.
-fn collect_orphaned_move_prepare_spools(
+// Publishing either kind of spool takes the same lock as collection.
+fn collect_orphaned_move_spools(
     store: &AlfonsoCoreStore,
     root: &Path,
 ) -> Result<(), ArtifactOpError> {
@@ -1956,15 +2015,22 @@ fn collect_orphaned_move_prepare_spools(
         Err(error) => return Err(ArtifactOpError::store(error)),
     };
     let live: std::collections::HashSet<_> = store
-        .move_prepare_spool_names()
+        .live_move_spool_names()
         .map_err(ArtifactOpError::store)?
         .into_iter()
         .collect();
     for entry in entries {
         let entry = entry.map_err(ArtifactOpError::store)?;
         if entry.file_name().to_str().is_some_and(|name| {
-            name.starts_with(prefrontal_core_store::agent_move::PREPARE_SPOOL_PREFIX)
-                && !live.contains(name)
+            use prefrontal_core_store::agent_move::{
+                CUT_SPOOL_PREFIX, CUT_SPOOL_RANDOM_LEN, PREPARE_SPOOL_PREFIX,
+            };
+            let cut_name = name.strip_prefix(CUT_SPOOL_PREFIX).is_some_and(|suffix| {
+                let suffix = suffix.strip_suffix(".ready").unwrap_or(suffix);
+                suffix.len() == CUT_SPOOL_RANDOM_LEN
+                    && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            });
+            (name.starts_with(PREPARE_SPOOL_PREFIX) || cut_name) && !live.contains(name)
         }) {
             unlink_if_present(&entry.path()).map_err(ArtifactOpError::store)?;
         }
@@ -2509,7 +2575,7 @@ mod tests {
         let first = vec![7u8; chunk_bytes as usize];
         append_bytes(&store, &root, &owner, &acknowledged, 0, &first).unwrap();
         std::fs::remove_file(staging_path(&root, &acknowledged)).unwrap();
-        let after_loss = append_bytes(&store, &root, &owner, &acknowledged, chunk_bytes, b"def");
+        let after_loss = append_bytes(&store, &root, &owner, &acknowledged, chunk_bytes, &first);
         assert!(
             after_loss.is_err(),
             "a stream with acknowledged chunks must refuse rather than relaunder loss: {after_loss:?}"
@@ -2739,8 +2805,36 @@ mod tests {
         .unwrap();
         assert_eq!(incomplete["code"], "artifact_incomplete");
         assert_eq!(incomplete["missing_offsets"], json!([0]));
+        assert!(append_bytes(&store, &root, &caller, &hole, 0, b"short").is_err());
+        assert!(append_bytes(
+            &store,
+            &root,
+            &caller,
+            &hole,
+            2 * ATTACHMENT_CHUNK_BYTES,
+            b"later"
+        )
+        .is_err());
+        // An older writer could land a short chunk before a sparse tail.
+        let mut staging =
+            crate::private_state::open_existing_private_file(&staging_path(&root, &hole)).unwrap();
+        staging.write_all(b"short").unwrap();
+        staging.sync_data().unwrap();
+        drop(staging);
+        store.record_artifact_chunk(&hole, 0, 5).unwrap();
+        let incomplete = seal(json!({"artifact_id":hole}), &store, &caller, &root).unwrap();
+        assert_eq!(incomplete["next_offset"], 0);
+        let mut full = vec![b'X'; ATTACHMENT_CHUNK_BYTES as usize];
+        full[..5].copy_from_slice(b"short");
+        append_bytes(&store, &root, &caller, &hole, 0, &full).unwrap();
+        let sealed = seal(json!({"artifact_id":hole}), &store, &caller, &root).unwrap();
+        assert_eq!(sealed["byte_count"], ATTACHMENT_CHUNK_BYTES + 4);
 
         let declared = create_stream(&store, &root, &caller, Some(10));
+        assert!(append_bytes(&store, &root, &caller, &declared, 0, b"short").is_err());
+        // A previous writer could acknowledge a short chunk before the end.
+        std::fs::write(staging_path(&root, &declared), b"short").unwrap();
+        store.record_artifact_chunk(&declared, 0, 5).unwrap();
         append_bytes(&store, &root, &caller, &declared, 0, b"short").unwrap();
         let incomplete = dispatch_at(
             OP_SEAL,
@@ -2752,7 +2846,18 @@ mod tests {
         )
         .unwrap();
         assert_eq!(incomplete["code"], "artifact_incomplete");
-        assert_eq!(incomplete["next_offset"], 5);
+        assert_eq!(incomplete["next_offset"], 0);
+        assert_eq!(incomplete["missing_offsets"], json!([0]));
+        assert_eq!(
+            append_bytes(&store, &root, &caller, &declared, 0, b"other12345")
+                .unwrap_err()
+                .code,
+            "artifact_offset_conflict"
+        );
+        append_bytes(&store, &root, &caller, &declared, 0, b"short12345").unwrap();
+        let sealed = seal(json!({"artifact_id":declared}), &store, &caller, &root).unwrap();
+        assert_eq!(sealed["sealed"], true);
+        assert_eq!(sealed["byte_count"], 10);
 
         let undeclared = create_stream(&store, &root, &caller, None);
         append_bytes(&store, &root, &caller, &undeclared, 0, b"final extent").unwrap();
@@ -3108,14 +3213,11 @@ mod tests {
             })
             .unwrap();
         std::fs::create_dir_all(spool_root).unwrap();
-        std::fs::write(spool_root.join(&upload.attachment_id), bytes).unwrap();
-        store
-            .record_attachment_offset(&upload.attachment_id, 0)
-            .unwrap();
-        store
-            .mark_attachment_committed(&upload.attachment_id, now)
-            .unwrap();
-        upload.attachment_id
+        let id = upload.attachment_id.clone();
+        std::fs::write(spool_root.join(&id), bytes).unwrap();
+        store.record_attachment_offset(upload, 0).unwrap();
+        store.mark_attachment_committed(&id, now).unwrap();
+        id
     }
 
     #[test]

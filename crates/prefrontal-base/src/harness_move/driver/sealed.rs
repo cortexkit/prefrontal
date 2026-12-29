@@ -709,7 +709,15 @@ impl Driver<'_> {
                 let result = self
                     .await_rpc(self.destination_runner(row).import_sealed(&request))
                     .await;
-                match self.owner_answer(Path::Forward, call, accepted(result))? {
+                // Only a decoded refusal proves there is no chat to undo. Leave
+                // unknown errors and malformed replies for replay during abort.
+                let settled = matches!(result, Ok(Answer::Refused(_))).then_some(call);
+                match self.owner_answer_with_settlement(
+                    Path::Forward,
+                    call,
+                    accepted(result),
+                    settled,
+                )? {
                     Owner::Answer(import) => {
                         self.save(call, &import)?;
                         break;

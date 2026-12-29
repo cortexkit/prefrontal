@@ -4151,6 +4151,19 @@ fn a_new_pool_slot_skips_a_number_whose_folder_exists() {
 }
 
 #[test]
+fn a_pool_prefix_that_is_a_file_does_not_consume_a_slot() {
+    let (_d, s) = fresh_store();
+    let folders = ScratchDir::new("pool-invalid-prefix");
+    let blocked = folders.join("repo-key");
+    std::fs::write(&blocked, b"not a pool folder").unwrap();
+    let prefix = blocked.to_str().unwrap();
+    let reserve = || s.reserve_worktree_pool_slot("/repo", prefix, "alfonso/pool/", "fill", 1000);
+    assert!(reserve().is_err());
+    std::fs::remove_file(&blocked).unwrap();
+    assert_eq!(reserve().unwrap().branch, "alfonso/pool/0");
+}
+
+#[test]
 fn pool_reservation_persists_project_root_ownership_and_binding() {
     let (_d, s) = fresh_store();
     let binding = r#"{"projectId":"project","root":"/root-b","registrationEpoch":"epoch"}"#;

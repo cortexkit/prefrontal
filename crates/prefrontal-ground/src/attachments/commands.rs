@@ -280,7 +280,7 @@ fn begin(
         })
         .map_err(AttachmentOpError::store)?;
 
-    finish_begin(component, store, spool, upload, adopted, size, max_bytes)
+    finish_begin(component, spool, upload, adopted, size, max_bytes)
 }
 
 /// The half of `begin` after the store has adopted or minted the row. Split out
@@ -288,7 +288,6 @@ fn begin(
 /// finished the same upload's birth.
 pub fn finish_begin(
     component: &super::Attachments,
-    store: &dyn AttachmentsStore,
     spool: &Path,
     upload: AttachmentUploadRecord,
     adopted: bool,
@@ -309,16 +308,13 @@ pub fn finish_begin(
     // minter used to refuse on it and delete the shared row out from under the
     // adopter that had just been told `resumed`. A missing file
     // beside acknowledged chunks is data loss and stays a refusal on append.
-    let initialized = component.with_upload_mutation(&upload.attachment_id, || {
-        ensure_spool_initialized(spool, &upload)
-    });
-    if let Err(error) = initialized {
-        if !adopted && !spool_file(spool, &upload.attachment_id).exists() {
-            // Only the minter retracts, and only while nobody has a file to lose.
-            let _ = store.delete_attachment_upload(&upload.attachment_id);
-        }
-        return Err(AttachmentOpError::store(error));
-    }
+    // A caller can already have adopted the committed row, even when its spool
+    // does not exist yet. Leave a failed initialization to retry or expire.
+    component
+        .with_upload_mutation(&upload.attachment_id, || {
+            ensure_spool_initialized(spool, &upload)
+        })
+        .map_err(AttachmentOpError::store)?;
 
     let mut reply = json!({
         "attachment_id": upload.attachment_id,
@@ -419,7 +415,7 @@ fn append(
         // therefore a subset claim; commit's digest remains the final authority.
         file.sync_data().map_err(AttachmentOpError::store)?;
         let landed = store
-            .record_attachment_offset(&attachment_id, offset)
+            .record_attachment_offset(upload, offset)
             .map_err(AttachmentOpError::store)?;
         Ok(json!({
             "landed_offset": offset,
