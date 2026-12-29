@@ -39,6 +39,7 @@ pub struct OwnerLoop {
     passes: u64,
     elapsed_ms: u64,
     input_not_before: i64,
+    last_wall_ms: i64,
 }
 
 impl OwnerLoop {
@@ -51,7 +52,23 @@ impl OwnerLoop {
             passes: 0,
             elapsed_ms: 0,
             input_not_before: i64::MIN,
+            last_wall_ms: i64::MIN,
         }
+    }
+
+    fn observe_wall_clock(&mut self, now: i64) {
+        if now < self.last_wall_ms {
+            // These gates measure delays, unlike the stored deadline. A clock
+            // correction must not make any of those delays longer.
+            for gate in [
+                &mut self.input_not_before,
+                &mut self.safety_at,
+                &mut self.retry_at,
+            ] {
+                *gate = now.saturating_add(gate.saturating_sub(self.last_wall_ms));
+            }
+        }
+        self.last_wall_ms = now;
     }
 
     /// The caller supplies one clock value for both admission and its pass.
@@ -82,6 +99,7 @@ impl OwnerLoop {
         Fut: Future<Output = Result<Option<i64>, String>>,
         Clock: Fn() -> i64,
     {
+        self.observe_wall_clock(now);
         let checkpoint = store
             .background_pass_checkpoint(self.owner)
             .map_err(|e| e.to_string())?;
@@ -99,8 +117,11 @@ impl OwnerLoop {
         let started = std::time::Instant::now();
         self.passes = self.passes.saturating_add(1);
         let result = pass().await;
+        let completed = clock();
+        self.observe_wall_clock(completed);
+        let now = now.min(completed);
         if let Some(window) = change_coalesce_ms(self.owner) {
-            self.input_not_before = clock().saturating_add(window);
+            self.input_not_before = completed.saturating_add(window);
         }
         self.elapsed_ms = self
             .elapsed_ms
@@ -127,7 +148,8 @@ impl OwnerLoop {
         }
     }
 
-    fn sleep_ms(&self, store: &AlfonsoCoreStore, now: i64) -> Result<u64, String> {
+    fn sleep_ms(&mut self, store: &AlfonsoCoreStore, now: i64) -> Result<u64, String> {
+        self.observe_wall_clock(now);
         let checkpoint = store
             .background_pass_checkpoint(self.owner)
             .map_err(|e| e.to_string())?;
@@ -385,6 +407,30 @@ mod tests {
             5,
             "boot must repair even an acknowledged owner"
         );
+    }
+
+    #[tokio::test]
+    async fn inbox_input_window_recovers_from_a_backward_clock_step() {
+        for sleep_first in [false, true] {
+            let store = store();
+            let mut owner = OwnerLoop::new(PassOwner::Inbox);
+            assert!(owner
+                .run_if_due(&store, 100_000, || async { Ok(None) })
+                .await
+                .unwrap());
+            store.background_pass_changed(PassOwner::Inbox).unwrap();
+            if sleep_first {
+                assert_eq!(owner.sleep_ms(&store, 10_000).unwrap(), 2_000);
+            }
+            assert!(!owner
+                .run_if_due(&store, 10_000, || async { Ok(None) })
+                .await
+                .unwrap());
+            assert!(owner
+                .run_if_due(&store, 12_000, || async { Ok(None) })
+                .await
+                .unwrap());
+        }
     }
 
     #[tokio::test]

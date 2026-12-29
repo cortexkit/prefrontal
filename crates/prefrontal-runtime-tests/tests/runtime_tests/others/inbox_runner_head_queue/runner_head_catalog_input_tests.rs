@@ -120,6 +120,106 @@ fn scheduler(
 }
 
 #[tokio::test]
+async fn peer_expiry_uses_available_hours_for_wake_selection_and_catalog_dispatch() {
+    use super::peer_wake_tests::{
+        enqueue_peer, peer_fixture, peer_wake_ready_at, pending_peer, RECIPIENT,
+    };
+    const HOUR: i64 = 3_600_000;
+    const OLD: &str = "pm_5555555555555555";
+    for (pause, fresh) in [
+        ("sleep", false),
+        ("sleep", true),
+        ("account", false),
+        ("none", true),
+    ] {
+        let f = peer_fixture();
+        enqueue_peer(&f, OLD, "Older message");
+        let old = pending_peer(&f, OLD);
+        if fresh {
+            enqueue_peer(&f, "pm_6666666666666666", "New message");
+        }
+        let now = peer_wake_ready_at(&f);
+        f.conn
+            .execute(
+                "UPDATE inbox_item SET created_at_ms=?2, expires_at_ms=?3,
+                        notice_json=json_set(notice_json,'$.expires_at_ms',?3) WHERE item_id=?1",
+                rusqlite::params![old.item_id, now - 60 * HOUR, now - 12 * HOUR],
+            )
+            .unwrap();
+        let span = (now - 59 * HOUR, now - HOUR);
+        let sleeps = if pause == "sleep" { vec![span] } else { vec![] };
+        f.store.record_head_awake_clock(None, now, &sleeps);
+        if pause == "account" {
+            f.conn.execute("UPDATE runner_head_observation SET observation_json=json_set(observation_json,'$.account_pause_spans',json(?2)) WHERE agent_id=?1",
+                [RECIPIENT, &json!([span]).to_string()]).unwrap();
+        }
+        let runner = Arc::new(Runner::default());
+        let (adapter, policy, _, clock) = compose(&f, runner.clone());
+        clock.store(now, Ordering::Relaxed);
+        runner
+            .sends_answer
+            .lock()
+            .unwrap()
+            .push_back(Ok(json!({"state":"active","delivered":{"as":"turn"}})));
+        let scheduler = f.scheduler().with_head_catalog(Some(policy));
+        let target = &old.target;
+        let claimed = scheduler
+            .claim_target(target, false, now)
+            .unwrap()
+            .expect("a live peer should wake the runner");
+        let DeliveryOutcome::Sent { attempt_id } = scheduler.deliver(claimed, now).unwrap() else {
+            panic!("expected a send");
+        };
+        adapter
+            .deliver(f.store.inbox_attempt(&attempt_id).unwrap().unwrap())
+            .await;
+        let sends = runner.sends.lock().unwrap();
+        assert_eq!(sends.len(), 1, "{pause}, fresh={fresh}");
+        let prompt = sends[0]["prompt"].as_str().unwrap();
+        assert_eq!(
+            prompt.matches("Older message").count(),
+            usize::from(pause != "none")
+        );
+        assert_eq!(prompt.matches("New message").count(), usize::from(fresh));
+        assert!(scheduler
+            .claim_target(target, false, now + 60_001)
+            .unwrap()
+            .is_err());
+    }
+}
+
+#[tokio::test]
+async fn a_failed_dispatch_read_and_deferral_return_the_definitely_unsent_item() {
+    static DENIED: AtomicUsize = AtomicUsize::new(0);
+    let f = Fixture::new(true);
+    let runner = Arc::new(Runner::default());
+    let (adapter, _, _, clock) = compose(&f, runner.clone());
+    let item = f.notice("dispatch-read-fails");
+    let attempt = f.freeze_unreturned(&[item.clone()]);
+    f.store.deny_sql_table_read("inbox_attempt", &DENIED);
+    adapter.deliver(attempt.clone()).await;
+    f.store.clear_sql_fault();
+    assert!(DENIED.load(Ordering::SeqCst) != 0);
+    assert!(runner.sends.lock().unwrap().is_empty());
+    assert_eq!(f.item(&item).state, ItemState::InFlight);
+
+    adapter.reconcile_queued(START + 30_000).await.unwrap();
+    assert_eq!(f.item(&item).state, ItemState::Pending);
+    assert!(runner.statuses_read.lock().unwrap().is_empty());
+    clock.store(START + 30_001, Ordering::Relaxed);
+    runner
+        .sends_answer
+        .lock()
+        .unwrap()
+        .push_back(Ok(json!({"state":"active","delivered":{"as":"turn"}})));
+    let sending = f.freeze_unreturned(&[item.clone()]);
+    assert_ne!(sending.send_id, attempt.send_id);
+    adapter.deliver(sending).await;
+    assert_eq!(f.item(&item).state, ItemState::Landed);
+    assert_eq!(runner.sends.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn direct_refusal_waits_for_its_due_check_and_readmits_original_once() {
     let f = Fixture::new(true);
     let runner = Arc::new(Runner::default());

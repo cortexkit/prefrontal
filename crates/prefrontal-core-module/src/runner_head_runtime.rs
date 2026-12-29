@@ -4751,9 +4751,16 @@ impl crate::subscription_hub::HeadSubscriptionStream for RunnerHeadSubscription 
 
     fn refresh_head(&self) -> crate::subscription_hub::SubscriptionFuture<'_> {
         Box::pin(async {
+            struct ReleaseRefresh<'a>(&'a std::sync::atomic::AtomicBool);
+            impl Drop for ReleaseRefresh<'_> {
+                fn drop(&mut self) {
+                    self.0.store(false, std::sync::atomic::Ordering::Release);
+                }
+            }
+
+            // A connection change can cancel the read after consuming its permit.
+            let _release = ReleaseRefresh(&self.refreshing_head);
             self.refresh_paused_head().await;
-            self.refreshing_head
-                .store(false, std::sync::atomic::Ordering::Release);
         })
     }
 

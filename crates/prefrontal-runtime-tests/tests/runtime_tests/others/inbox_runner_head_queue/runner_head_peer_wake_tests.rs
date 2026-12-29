@@ -12,9 +12,9 @@ use prefrontal_core_store::PeerInboxRecipient;
 use serde_json::json;
 
 const SENDER: &str = "agent_01234567";
-const RECIPIENT: &str = "agent_89abcdef";
+pub(super) const RECIPIENT: &str = "agent_89abcdef";
 
-fn peer_fixture() -> Fixture {
+pub(super) fn peer_fixture() -> Fixture {
     peer_fixture_with_status(false)
 }
 
@@ -70,7 +70,7 @@ fn enqueue_room_notice(f: &Fixture, id: &str, body: &str, urgency: PeerMessageUr
     .unwrap();
 }
 
-fn enqueue_peer(f: &Fixture, id: &str, body: &str) {
+pub(super) fn enqueue_peer(f: &Fixture, id: &str, body: &str) {
     crate::agent_registry_ops::queue_peer_delivery_with_session(
         &f.store,
         RECIPIENT,
@@ -88,7 +88,7 @@ fn enqueue_peer(f: &Fixture, id: &str, body: &str) {
     .unwrap();
 }
 
-fn pending_peer(f: &Fixture, id: &str) -> InboxItem {
+pub(super) fn pending_peer(f: &Fixture, id: &str) -> InboxItem {
     f.store
         .inbox_pending_items(&InboxTarget::Head(RECIPIENT.into()))
         .unwrap()
@@ -182,7 +182,7 @@ fn peer_read_does_not_retire_an_in_flight_wake() {
     );
 }
 
-fn peer_wake_ready_at(f: &Fixture) -> i64 {
+pub(super) fn peer_wake_ready_at(f: &Fixture) -> i64 {
     let now = crate::clock::now_ms();
     let binding = f.store.runner_head_binding(RECIPIENT).unwrap().unwrap();
     f.store
@@ -419,6 +419,29 @@ async fn queued_peer_read_retracts_once_and_resends_only_unread_members() {
     let sends = f.sender.sends.lock().unwrap();
     assert_eq!(sends.len(), 2);
     assert!(sends[0]["prompt"].as_str().unwrap().contains(READ_PEER));
+    let prompt = sends[1]["prompt"].as_str().unwrap();
+    assert!(prompt.contains(OTHER_PEER));
+    assert!(!prompt.contains(READ_PEER));
+}
+
+#[tokio::test]
+async fn negative_receipt_resends_only_unread_peer_members() {
+    let f = peer_fixture_with_status(true);
+    let (read, unread, original, now) = queue_two_peers(&f).await;
+    read_peer(&f, READ_PEER, now + 1);
+    assert_eq!(f.item(&read.item_id).state, ItemState::InFlight);
+
+    *f.sender.status.lock().unwrap() = json!({"state":"not_delivered"});
+    f.adapter.reconcile_queued(now + 2).await.unwrap();
+    assert!(f.sender.retracted.lock().unwrap().is_empty());
+    assert_read_retired(&f, &read);
+    assert_eq!(f.item(&unread.item_id).state, ItemState::Pending);
+
+    *f.sender.status.lock().unwrap() = json!({"state":"pending", "submission_id":"submission"});
+    let new = send_peer_bundle(&f, now + 60_004).await.unwrap();
+    assert_ne!(original.send_id, new.send_id);
+    let sends = f.sender.sends.lock().unwrap();
+    assert_eq!(sends.len(), 2);
     let prompt = sends[1]["prompt"].as_str().unwrap();
     assert!(prompt.contains(OTHER_PEER));
     assert!(!prompt.contains(READ_PEER));

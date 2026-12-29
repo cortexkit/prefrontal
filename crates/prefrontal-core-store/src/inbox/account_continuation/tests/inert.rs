@@ -229,13 +229,10 @@ fn checked_send_abandons_an_exempt_member_when_sleep_starts_or_ends() {
         } else {
             store.inbox_dnd_set(&layer, 1_000, 121).unwrap().unwrap();
         }
-        assert!(!store
-            .inbox_mark_sending_with_account_check(
-                &claimed.attempt.attempt_id,
-                122,
-                Some(&snapshot)
-            )
-            .unwrap());
+        assert!(store
+            .inbox_start_sending(&claimed.attempt.attempt_id, 122, Some(&snapshot))
+            .unwrap()
+            .is_none());
         assert_eq!(
             store
                 .inbox_attempt(&claimed.attempt.attempt_id)

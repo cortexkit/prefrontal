@@ -378,6 +378,7 @@ fn point_lookups_return_committed_data_while_the_writer_is_held() {
                     canonical_request_hash: format!("{:064}", 1),
                     accepted_disposition: Some("queued".into()),
                     committed_order: Some(7),
+                    sender_agent_id: None,
                 })
             );
             let _ = done_tx.send(());

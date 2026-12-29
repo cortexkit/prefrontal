@@ -2155,6 +2155,25 @@ impl AlfonsoCoreStore {
         table: &'static str,
         denied: &'static std::sync::atomic::AtomicUsize,
     ) {
+        self.install_sql_table_read_fault(table, denied, true);
+    }
+
+    #[cfg(feature = "fault-seams")]
+    pub fn deny_sql_table_read_in_readers(
+        &self,
+        table: &'static str,
+        denied: &'static std::sync::atomic::AtomicUsize,
+    ) {
+        self.install_sql_table_read_fault(table, denied, false);
+    }
+
+    #[cfg(feature = "fault-seams")]
+    fn install_sql_table_read_fault(
+        &self,
+        table: &'static str,
+        denied: &'static std::sync::atomic::AtomicUsize,
+        include_writer: bool,
+    ) {
         use std::sync::atomic::{AtomicPtr, Ordering};
         static DENIED_TABLE: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());
         DENIED_TABLE.store(table.as_ptr() as *mut u8, Ordering::SeqCst);
@@ -2184,18 +2203,20 @@ impl AlfonsoCoreStore {
             }
             rusqlite::ffi::SQLITE_OK
         }
-        self.with_conn(|conn| {
-            let rc = unsafe {
-                rusqlite::ffi::sqlite3_set_authorizer(
-                    conn.handle(),
-                    Some(authorize),
-                    denied as *const _ as *mut std::ffi::c_void,
-                )
-            };
-            assert_eq!(rc, rusqlite::ffi::SQLITE_OK, "sqlite3_set_authorizer");
-            Ok(())
-        })
-        .expect("install the table-read fault authorizer");
+        if include_writer {
+            self.with_conn(|conn| {
+                let rc = unsafe {
+                    rusqlite::ffi::sqlite3_set_authorizer(
+                        conn.handle(),
+                        Some(authorize),
+                        denied as *const _ as *mut std::ffi::c_void,
+                    )
+                };
+                assert_eq!(rc, rusqlite::ffi::SQLITE_OK, "sqlite3_set_authorizer");
+                Ok(())
+            })
+            .expect("install the table-read fault authorizer");
+        }
         *self.read_fault.lock().unwrap() = Some(ReadFault { authorize, denied });
     }
 
