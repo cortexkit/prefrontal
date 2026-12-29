@@ -99,15 +99,18 @@ fn render_dispatch(
 }
 
 /// Block ids for `show` detail ops. A detail op without its own blockId reads
-/// the lane the show names. A show that names several lanes doesn't say which
-/// one is meant, so there the op needs its own.
+/// every lane that the show names.
 fn detail_block_ids(
     args: &serde_json::Map<String, Value>,
     operations: &[Value],
 ) -> Result<Vec<Value>, OpError> {
-    let shown_lane = match args.get("lane") {
-        Some(Value::Array(lanes)) if lanes.len() == 1 => lanes[0].as_str(),
-        lane => lane.and_then(Value::as_str),
+    let named = |value: &Value| {
+        let id = value.as_str()?.trim();
+        (!id.is_empty()).then(|| id.to_owned())
+    };
+    let shown_lanes: Vec<String> = match args.get("lane") {
+        Some(Value::Array(lanes)) => lanes.iter().filter_map(named).collect(),
+        lane => lane.and_then(named).into_iter().collect(),
     };
     let mut block_ids = Vec::with_capacity(operations.len());
     for (index, operation) in operations.iter().enumerate() {
@@ -117,18 +120,16 @@ fn detail_block_ids(
         if operation.get("op").and_then(Value::as_str) != Some("detail") {
             return Err(invalid(format!("show op {index} must be detail")));
         }
-        let block_id = operation
-            .get("blockId")
-            .and_then(Value::as_str)
-            .or(shown_lane)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| {
-                invalid(format!(
-                    "show detail op {index} needs a blockId (a lane id such as ln_…), or the show's lane"
-                ))
-            })?;
-        block_ids.push(Value::String(block_id.to_string()));
+        let ids = match operation.get("blockId").and_then(named) {
+            Some(id) => vec![id],
+            None => shown_lanes.clone(),
+        };
+        if ids.is_empty() {
+            return Err(invalid(format!(
+                "show detail op {index} needs a blockId (a lane id such as ln_…), or the show's lane"
+            )));
+        }
+        block_ids.extend(ids.into_iter().map(Value::String));
     }
     Ok(block_ids)
 }
@@ -144,7 +145,7 @@ mod detail_block_id_tests {
     }
 
     #[test]
-    fn detail_without_block_id_reads_the_named_lane() {
+    fn detail_without_block_id_reads_the_named_lanes() {
         assert_eq!(
             ids(json!({"verb":"show","lane":"ln_a","ops":[{"op":"detail"}]})).unwrap(),
             vec![json!("ln_a")]
@@ -160,13 +161,12 @@ mod detail_block_id_tests {
             ids(json!({"verb":"show","lane":["ln_a"],"ops":[{"op":"detail"}]})).unwrap(),
             vec![json!("ln_a")]
         );
-        for args in [
-            json!({"verb":"show","ops":[{"op":"detail"}]}),
-            json!({"verb":"show","lane":["ln_a","ln_b"],"ops":[{"op":"detail"}]}),
-        ] {
-            let refused = ids(args).unwrap_err();
-            assert!(refused.contains("needs a blockId"), "{refused}");
-        }
+        assert_eq!(
+            ids(json!({"verb":"show","lane":["ln_a","ln_b"],"ops":[{"op":"detail"}]})).unwrap(),
+            vec![json!("ln_a"), json!("ln_b")]
+        );
+        let refused = ids(json!({"verb":"show","ops":[{"op":"detail"}]})).unwrap_err();
+        assert!(refused.contains("needs a blockId"), "{refused}");
     }
 }
 
