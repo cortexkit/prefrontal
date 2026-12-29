@@ -1601,7 +1601,7 @@ async fn model_failed<B: LaneBackend + ?Sized>(
         plan.take_backstop_replacement(replacement);
         return Ok(());
     }
-    if SpendingWait::from_code(&error.code).is_some() {
+    if SpendingWait::from_code(&error.code).is_some() || error.code == super::SPEND_LIMIT_NO_MODEL {
         in_flight.settle(RouteSettlement::NotReached(error.clone()));
         return Err(error);
     }

@@ -224,6 +224,9 @@ pub struct RouteChoice {
     pub account_route: Option<cortexkit_role_llm_runner::send::AccountRoute>,
 }
 
+/// Ends a lookup at a spending limit: no other model may take over.
+pub const SPEND_LIMIT_NO_MODEL: &str = "spend_limit_no_model";
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpendMode {
