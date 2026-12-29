@@ -80,7 +80,9 @@
       "question": "Which report?",
       "recipientKind": "user",
       "renudgeAttempts": 0,
+      "reopenable": true,
       "requestID": "<ask>",
+      "revision": 1,
       "thread": [
         {
           "artifactIds": [

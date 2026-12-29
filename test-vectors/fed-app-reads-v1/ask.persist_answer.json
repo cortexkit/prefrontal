@@ -20,7 +20,9 @@
         "question": "Publish the release notes?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopenable": true,
         "requestID": "ask-release-status",
+        "revision": 1,
         "silencePolicy": {
           "effectiveAutonomy": 0.0,
           "mode": "block"
@@ -57,7 +59,9 @@
         "question": "Publish the release notes?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopenable": true,
         "requestID": "ask-release-status",
+        "revision": 1,
         "silencePolicy": {
           "effectiveAutonomy": 0.0,
           "mode": "block"

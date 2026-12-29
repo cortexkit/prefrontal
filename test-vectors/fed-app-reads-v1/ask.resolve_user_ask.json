@@ -18,9 +18,11 @@
         "question": "Do the release notes need another review?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopenable": true,
         "requestID": "ask-resolve",
         "resolution": "dismissed",
         "resolutionAtMs": 2200,
+        "revision": 1,
         "silencePolicy": {
           "effectiveAutonomy": 0.0,
           "mode": "block"

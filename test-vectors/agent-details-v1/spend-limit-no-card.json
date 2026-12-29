@@ -12,26 +12,34 @@
           "askId": "ask_text",
           "closedAtMs": 600,
           "outcome": "answered",
-          "question": "Which design?"
+          "question": "Which design?",
+          "reopenable": true,
+          "revision": 1
         },
         {
           "answer": "Ship it",
           "askId": "ask_answered",
           "closedAtMs": 600,
           "outcome": "answered",
-          "question": "Which design?"
+          "question": "Which design?",
+          "reopenable": true,
+          "revision": 1
         },
         {
           "askId": "ask_dismissed",
           "closedAtMs": 500,
           "outcome": "dismissed",
-          "question": "Which design?"
+          "question": "Which design?",
+          "reopenable": true,
+          "revision": 1
         },
         {
           "askId": "ask_expired",
           "closedAtMs": 400,
           "outcome": "expired",
-          "question": "Which design?"
+          "question": "Which design?",
+          "reopenable": true,
+          "revision": 1
         }
       ],
       "paused": [
