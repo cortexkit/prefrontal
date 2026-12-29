@@ -134,7 +134,7 @@ impl Seek {
 
 /// The range of the paths below `root`: from its separator up to the character
 /// after it. Windows paths are stored with the separator that the root has.
-fn below(root: &str) -> (String, String) {
+pub(in crate::folder_change) fn below(root: &str) -> (String, String) {
     let (separator, after) = if root.contains('\\') && !root.contains('/') {
         ('\\', ']')
     } else {

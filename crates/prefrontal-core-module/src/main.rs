@@ -155,6 +155,7 @@ mod import_run_app;
 #[cfg(test)]
 mod operation_titles;
 mod operations;
+mod project_folder;
 mod restored_start;
 use operations::served_operations;
 mod operator_confirmation;
@@ -165,7 +166,6 @@ mod phone_watch;
 #[cfg(test)]
 mod request_pool_tests;
 mod stall_watchdog;
-
 use boot_breaker::{BootAttempt, BootDecision, BreakerEvidence};
 use cortexkit_store_types::{StorageBackend, StorageDescriptor};
 use dispatch::{dispatch_room, encode_room_last_route, RouteBindingSnapshot};

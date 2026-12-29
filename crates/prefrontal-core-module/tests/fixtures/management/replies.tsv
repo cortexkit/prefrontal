@@ -971,6 +971,8 @@ presence.delivery_get	normal+breaker+refused-settings:computer	["operator_carrie
 presence.delivery_get	normal+breaker+refused-settings:direct,unclassified	["operator_carrier_required","presence.delivery_get is admitted only for the desktop app the daemon trusts; trust this build with `ck app trust`"]
 presence.delivery_get	normal+breaker+refused-settings:head,worker,no-context,amygdala,astrocyte,basal,broca,cingulate,entorhinal,occipital,prefrontal,subc-mcp,thalamus-harness,wernicke	["operator_route_required","Delivery destinations are available only to your operator app."]
 presence.delivery_watch	omitted: opens a watch
+project.folder_check	omitted: recorded in project-folder-follow-v1
+project.folder_hold	omitted: recorded in project-folder-follow-v1
 project.removal_deleted_chats	normal+breaker+refused-settings:occipital	["invalid_params","Send a valid removal ID."]
 project.removal_deleted_chats	normal+breaker+refused-settings:desktop,phone,head,worker,direct,unclassified,no-context,catalog-consumer,amygdala,astrocyte,basal,broca,callosum,cingulate,entorhinal,prefrontal,subc-mcp,thalamus-harness,wernicke	["occipital_required","Only Chat Views on this computer can read which project chats were deleted."]
 project.removal_deleted_chats	normal+breaker+refused-settings:computer	["operator_carrier_required","A paired computer can't act as the person's app; only their phone or desktop app may call this operation."]

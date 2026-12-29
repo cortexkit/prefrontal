@@ -1526,6 +1526,11 @@ impl AlfonsoCoreStore {
         self.with_conn(|c| {
             require_worktree_identity(input.worktree_json.as_deref())?;
             let tx = crate::board_generations::transaction(c)?;
+            task_record_sql::admit_new_work(
+                &tx,
+                input,
+                parent_identity.map(|p| p.project_id.as_str()),
+            )?;
             tx.execute(
                 "INSERT INTO manager_task (
                    background_task_id, root_session_id, parent_session_id, parent_message_id,

@@ -1,0 +1,12 @@
+{
+  "method": "project.folder_hold",
+  "reply": {
+    "code": "caller_forbidden",
+    "message": "TODO_HEAD_TEXT"
+  },
+  "request": {
+    "project_id": "pj-0123456789abcdef",
+    "request_key": "orchard-move",
+    "root": "/work/orchard"
+  }
+}

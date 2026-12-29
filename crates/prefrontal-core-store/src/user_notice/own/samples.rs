@@ -478,5 +478,19 @@ pub fn notice_cases() -> Vec<(&'static str, UserNoticeContent)> {
             }
             .content(),
         ),
+        (
+            "project-folder-gone",
+            ProjectFolderGone {
+                folder: "/workspace/example".into(),
+            }
+            .content(),
+        ),
+        (
+            "worker-folder-not-joined",
+            WorkerFolderNotJoined {
+                folder: "/workspace/checkouts/example".into(),
+            }
+            .content(),
+        ),
     ]
 }

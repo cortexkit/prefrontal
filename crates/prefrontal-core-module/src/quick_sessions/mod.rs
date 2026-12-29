@@ -225,12 +225,20 @@ pub(crate) fn refusal(code: &str) -> ErrorBody {
         "watch_capacity" => "Too many session watches are open. Close one and try again.",
         "session_watch_lagged" => "This watch fell behind. Reconnect it and read the session list again.",
         "scope_not_owned" => "This route doesn't hold this quick session's scope.",
+        "project_folder_changing" => prefrontal_core::causes::refusals::projects::PROJECT_FOLDER_CHANGING_TEXT,
         _ => "This quick-session request couldn't be finished. Try again.",
     };
-    ErrorBody::new(code, meaning)
+    let mut error = ErrorBody::new(code, meaning);
+    if code == "project_folder_changing" {
+        error.detail = Some(json!({"group":"wait","retryable":true}));
+    }
+    error
 }
 
 fn store_error(error: CoreStoreError) -> ErrorBody {
+    if error.refusal() == Some(prefrontal_core_store::StoreRefusal::ProjectFolderChanging) {
+        return refusal("project_folder_changing");
+    }
     tracing::warn!(%error, "quick session store operation failed");
     refusal("session_store_unavailable")
 }

@@ -635,6 +635,9 @@ where
             }
             let validation = match &launch {
                 Ok(launch) => Ok(launch),
+                Err(HireCheckFailure::Refused("project_folder_changing")) => {
+                    return HireReply::refused("project_folder_changing");
+                }
                 Err(HireCheckFailure::Refused(code)) => Err(*code),
                 Err(HireCheckFailure::Unavailable) => return HireReply::refused("store_error"),
             };
@@ -656,6 +659,12 @@ where
                 Ok(RegisterHireRequest::ProposalNotOpen) => return proposal_not_open(),
                 Ok(RegisterHireRequest::PlacementNotAllowed) => {
                     return HireReply::refused("placement_not_allowed")
+                }
+                Err(error)
+                    if error.refusal()
+                        == Some(prefrontal_core_store::StoreRefusal::ProjectFolderChanging) =>
+                {
+                    return HireReply::refused("project_folder_changing");
                 }
                 Err(error) => return store_refusal(error),
             }

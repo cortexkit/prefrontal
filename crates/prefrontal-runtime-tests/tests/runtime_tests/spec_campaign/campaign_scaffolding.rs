@@ -14627,6 +14627,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
                         roots: vec![root.clone()],
                         root_records: Some(vec![ProjectRootRecord {
                             root,
+                            replaced_roots: Vec::new(),
                             remotes: vec![],
                             identity: Some(RootIdentity::Bound),
                             incarnation: Some(RootIncarnation {

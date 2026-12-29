@@ -218,7 +218,12 @@ fn execution(
     Ok(true)
 }
 
-fn worktree(raw: &str, m: &Move<'_>) -> rusqlite::Result<Option<String>> {
+fn worktree(
+    conn: &Connection,
+    raw: &str,
+    m: &Move<'_>,
+    task: &str,
+) -> rusqlite::Result<Option<String>> {
     let Some(binding) = m.binding else {
         return Ok(None);
     };
@@ -244,6 +249,7 @@ fn worktree(raw: &str, m: &Move<'_>) -> rusqlite::Result<Option<String>> {
     if Path::new(repo) != Path::new(&m.change.from_root) {
         return Ok(None);
     }
+    let original = tree.clone();
     if let Some(path) = tree["path"].as_str().and_then(|path| m.path(path)) {
         tree["path"] = Value::String(path);
     }
@@ -252,6 +258,7 @@ fn worktree(raw: &str, m: &Move<'_>) -> rusqlite::Result<Option<String>> {
     tree["executionBinding"]["commonDir"] = Value::String(binding.common_dir.clone());
     tree["executionBinding"]["registrationEpoch"] =
         Value::String(binding.registration_epoch.clone());
+    super::super::checkout::stage(conn, m.change, binding, task, &original, &tree)?;
     serde_json::to_string(&tree).map(Some).map_err(json_error)
 }
 
@@ -278,7 +285,7 @@ fn task(conn: &Connection, m: &Move<'_>, cursor: &mut Cursor, id: &str) -> rusql
     let origin = path.as_deref().and_then(|path| m.path(path));
     let moved_tree = if unsettled {
         tree.as_deref()
-            .map(|value| worktree(value, m))
+            .map(|value| worktree(conn, value, m, id))
             .transpose()?
             .flatten()
     } else {
@@ -294,7 +301,7 @@ fn task(conn: &Connection, m: &Move<'_>, cursor: &mut Cursor, id: &str) -> rusql
             params![id,started], |r| Ok((r.get(0)?,r.get(1)?)),
         ).optional()?;
         if let Some((ordinal, Some(raw))) = latest {
-            if let Some(snapshot) = worktree(&raw, m)? {
+            if let Some(snapshot) = worktree(conn, &raw, m, id)? {
                 conn.execute(
                     "UPDATE manager_task_result SET execution_worktree_json=?3
                               WHERE background_task_id=?1 AND declaration_ordinal=?2",

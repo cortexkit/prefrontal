@@ -21,6 +21,7 @@ pub mod tests {
     pub fn fixture_root_record(root: String, approved: bool) -> ProjectRootRecord {
         ProjectRootRecord {
             root,
+            replaced_roots: Vec::new(),
             remotes: Vec::new(),
             identity: Some(RootIdentity::Bound),
             incarnation: Some(RootIncarnation {

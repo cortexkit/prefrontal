@@ -169,14 +169,20 @@ pub(super) fn end_held(store: &AlfonsoCoreStore, session: &str) {
     }
 }
 
-/// Register the session's scope and wait until the daemon holds it. `None`
-/// when the caller holds no live scope, or the scope could not be registered
-/// or synced. The caller's setup budget bounds the wait for a live parent.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ScopeRefusal {
+    Unavailable,
+    FolderChanging,
+}
+
+/// Register the session's scope and wait until the daemon holds it.
+/// A session-scoped request waits for the caller's scope to be registered,
+/// within the sidekick setup budget.
 pub(super) async fn register(
     store: Arc<AlfonsoCoreStore>,
     request: ScopeRequest<'_>,
     now: i64,
-) -> Option<SessionScope> {
+) -> Result<SessionScope, ScopeRefusal> {
     register_inner(store, request, now, None).await
 }
 
@@ -185,7 +191,7 @@ pub(super) async fn reattach(
     request: ScopeRequest<'_>,
     now: i64,
     suspension: Arc<std::sync::atomic::AtomicBool>,
-) -> Option<SessionScope> {
+) -> Result<SessionScope, ScopeRefusal> {
     register_inner(store, request, now, Some(suspension)).await
 }
 
@@ -194,7 +200,7 @@ async fn register_inner(
     request: ScopeRequest<'_>,
     now: i64,
     suspension: Option<Arc<std::sync::atomic::AtomicBool>>,
-) -> Option<SessionScope> {
+) -> Result<SessionScope, ScopeRefusal> {
     let parent_ref = if request.module_call {
         None
     } else {
@@ -208,7 +214,8 @@ async fn register_inner(
     let binding = NewSidekickScope {
         session: request.session.to_owned(),
         request_id: request.request_id.to_owned(),
-        task_position: u32::try_from(request.task_position).ok()?,
+        task_position: u32::try_from(request.task_position)
+            .map_err(|_| ScopeRefusal::Unavailable)?,
         binding_root: request.root.to_string_lossy().into_owned(),
         tools_json: tool_modules(request.tools),
         parent_ref,
@@ -222,13 +229,19 @@ async fn register_inner(
     };
     let row = match registered {
         Ok(Some(row)) => row,
-        Ok(None) => return None,
+        Ok(None) => return Err(ScopeRefusal::Unavailable),
+        Err(error)
+            if error.refusal()
+                == Some(prefrontal_core_store::StoreRefusal::ProjectFolderChanging) =>
+        {
+            return Err(ScopeRefusal::FolderChanging);
+        }
         Err(error) => {
             eprintln!(
                 "[{PREFRONTAL_MODULE_ID}] sidekick session {}: registering its scope failed: {error}",
                 request.session
             );
-            return None;
+            return Err(ScopeRefusal::Unavailable);
         }
     };
     crate::scope_owner::scope_set_changed();
@@ -255,7 +268,7 @@ async fn register_inner(
                 request.session,
                 error.message()
             );
-            return None;
+            return Err(ScopeRefusal::Unavailable);
         }
     };
     if let Err(error) = crate::scope_owner::wait_scope_synced(
@@ -273,7 +286,7 @@ async fn register_inner(
         if prefrontal_base::test_mode::active()
             && matches!(error, crate::scope_owner::ScopeWaitError::NoOwner)
         {
-            return Some(SessionScope {
+            return Ok(SessionScope {
                 _registered: registered,
                 selector,
             });
@@ -282,9 +295,9 @@ async fn register_inner(
             "[{PREFRONTAL_MODULE_ID}] sidekick session {}: its scope did not sync ({error})",
             request.session
         );
-        return None;
+        return Err(ScopeRefusal::Unavailable);
     }
-    Some(SessionScope {
+    Ok(SessionScope {
         _registered: registered,
         selector,
     })
@@ -342,14 +355,16 @@ mod tests {
         assert!(!store
             .sidekick_session_scope_is_live("sidekick-resume")
             .unwrap());
-        assert!(reattach(
-            store,
-            request(),
-            super::super::now_ms(),
-            Arc::new(std::sync::atomic::AtomicBool::new(false))
-        )
-        .await
-        .is_none());
+        assert!(matches!(
+            reattach(
+                store,
+                request(),
+                super::super::now_ms(),
+                Arc::new(std::sync::atomic::AtomicBool::new(false))
+            )
+            .await,
+            Err(ScopeRefusal::Unavailable)
+        ));
     }
 
     #[tokio::test]

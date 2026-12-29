@@ -11,6 +11,7 @@ pub(super) fn insert_task_row(
     now: i64,
 ) -> rusqlite::Result<ManagerTaskRecord> {
     require_worktree_identity(input.worktree_json.as_deref())?;
+    admit_new_work(connection, input, None)?;
     let worker_role_json = input
         .worker_role
         .as_ref()
@@ -84,6 +85,27 @@ pub(super) fn insert_task_row(
         params![input.background_task_id],
         |row| row_to_task(connection, row),
     )
+}
+
+pub(super) fn admit_new_work(
+    connection: &Connection,
+    input: &RecordTaskInput,
+    project: Option<&str>,
+) -> rusqlite::Result<()> {
+    if let Some(parent) = input.parent_directory.as_deref() {
+        crate::folder_change::admit_folder(connection, project, parent)?;
+    }
+    if let Some(tree) = input
+        .worktree_json
+        .as_deref()
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+    {
+        if let Some(root) = tree["repoRoot"].as_str() {
+            let owner = tree["executionBinding"]["projectId"].as_str().or(project);
+            crate::folder_change::admit_folder(connection, owner, root)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

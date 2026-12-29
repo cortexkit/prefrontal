@@ -228,7 +228,10 @@ impl RunnerHeadAdapter {
         repeat: bool,
         now: i64,
     ) -> Result<bool, CoreStoreError> {
-        if error.code == FOLDER_NOT_APPROVED {
+        if matches!(
+            error.code.as_str(),
+            FOLDER_NOT_APPROVED | PROJECT_FOLDER_CHANGING
+        ) {
             // No send ran. Leave the catalog continuation to the unsent receipt.
             return Ok(false);
         }
@@ -733,7 +736,12 @@ impl RunnerHeadAdapter {
             Err(error) if error.code == prefrontal_core_store::fonso_admission::WAIT_CODE => {
                 self.retry_catalog_repeat(id, now);
             }
-            Err(error) if error.code == FOLDER_NOT_APPROVED => {
+            Err(error)
+                if matches!(
+                    error.code.as_str(),
+                    FOLDER_NOT_APPROVED | PROJECT_FOLDER_CHANGING
+                ) =>
+            {
                 self.record_unstarted_refusal(id, error, now)?;
             }
             Err(error) => {

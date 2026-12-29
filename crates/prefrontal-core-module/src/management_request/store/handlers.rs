@@ -372,6 +372,8 @@ pub(crate) fn call(
         | BoardReportsCheckIn
         | AgentFacts
         | ProjectResolve
+        | ProjectFolderCheck
+        | ProjectFolderHold
         | SessionNotice
         | ManagerLaunch
         | ManagerDiscard

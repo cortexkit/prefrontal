@@ -730,6 +730,16 @@ phrases! {
             Spec::new("stuck", ValueType::Duration) => Some(Value::duration(stuck))
         ];
 
+    project_folder_gone() => "title",
+        "The folder of a project was taken out of it while chats worked there, and no other folder took its place.",
+        [];
+
+    project_folder_gone_more(folder: &str) => "sentence",
+        "The text below the title of `project_folder_gone`.",
+        [
+            Spec::new("folder", ValueType::Name) => Some(Value::name(clean(folder, 400)))
+        ];
+
     records_set_back() => "title",
         "An update was undone or a backup was put back, so what happened in between is missing in the records.",
         [];
@@ -952,6 +962,16 @@ phrases! {
             Spec::new("count", ValueType::Count) => Some(Value::count(count)),
             Spec::new("since", ValueType::Time) => Some(Value::time(since)),
             Spec::new("next", ValueType::Time) => Some(Value::time(next))
+        ];
+
+    worker_folder_not_joined() => "title",
+        "A project's folder was moved. The folder in which a coding worker did its work isn't connected to the new place yet.",
+        [];
+
+    worker_folder_not_joined_more(folder: &str) => "sentence",
+        "The text below the title of `worker_folder_not_joined`. `folder` stands in a command that is typed as it is.",
+        [
+            Spec::new("folder", ValueType::Name) => Some(Value::name(clean(folder, 400)))
         ];
 
     your_chats() => "label",
