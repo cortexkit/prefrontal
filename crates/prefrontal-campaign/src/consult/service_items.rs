@@ -60,6 +60,14 @@ impl EvidenceIncludeRecord {
     pub fn is_text(&self) -> bool {
         self.is_frozen() && !self.image
     }
+
+    pub(crate) fn spec_start_skip_reason(&self) -> Option<&'static str> {
+        match self.skip_reason.as_deref()? {
+            "skipped (binary)" => Some("binary"),
+            super::evidence_images::IMAGE_TOO_LARGE => Some("too large"),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]

@@ -49,22 +49,18 @@ impl SpecRefireLedger {
         &mut self,
         source: &CampaignRecord,
         document: &SpecDocument,
-        path: Option<&str>,
-    ) -> Result<Vec<(i64, i64)>, ManagerOpError> {
+        file: Option<(&str, String)>,
+    ) -> Vec<(i64, i64)> {
         let legacy_path = source.spec_draft_path.as_deref().unwrap_or_default();
         for body in legacy_supplied_rulings(document) {
             self.supply(legacy_path, body, true);
         }
-        let Some(path) = path else {
-            return Ok(Vec::new());
-        };
         // A rulings file holding only front matter sets the evidence list and
         // records no ruling.
-        let body = read_spec_ruling_file(path)?;
-        if body.trim().is_empty() {
-            return Ok(Vec::new());
-        }
-        Ok(self.supply(path, body, false).into_iter().collect())
+        file.filter(|(_, body)| !body.trim().is_empty())
+            .and_then(|(path, body)| self.supply(path, body, false))
+            .into_iter()
+            .collect()
     }
 
     /// Add a supplied input and return its round and sequence, also when an identical
@@ -207,7 +203,10 @@ impl CampaignService {
         path: Option<&str>,
     ) -> Result<Vec<(i64, i64)>, ManagerOpError> {
         let mut ledger = SpecRefireLedger::load(ports.store(), source)?;
-        let supplied = ledger.supply_rulings(source, document, path)?;
+        let file = path
+            .map(|path| read_spec_ruling_file(path).map(|body| (path, body)))
+            .transpose()?;
+        let supplied = ledger.supply_rulings(source, document, file);
         store_added_entries(ports, ledger)?;
         Ok(supplied)
     }

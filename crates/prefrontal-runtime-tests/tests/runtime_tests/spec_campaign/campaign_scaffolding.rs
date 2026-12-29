@@ -41782,6 +41782,113 @@ Read the following references.
         .unwrap()
     }
 
+    #[tokio::test]
+    async fn spec_draft_location_is_independent_of_campaign_root() {
+        let project = campaign_root_project();
+        let rt = campaign_root_runtime(&project);
+        let second = Path::new(&project.second);
+        std::fs::create_dir(second.join("references")).unwrap();
+        std::fs::write(second.join("references/notes.md"), "Read these notes.\n").unwrap();
+        for i in 0..11 {
+            std::fs::write(
+                second.join(format!("references/file-{i:02}.bin")),
+                b"\x00\x01binary\n",
+            )
+            .unwrap();
+        }
+        campaign_root_git(second, &["add", "references"]);
+        campaign_root_git(second, &["commit", "-qm", "reference material"]);
+
+        for (root, front_matter) in [
+            (&project.home, String::new()),
+            (
+                &project.second,
+                format!(
+                    "root: {}\nevidence: {{ include: [references] }}\n",
+                    project.second
+                ),
+            ),
+        ] {
+            let draft = campaign_root_draft(&project, "sibling.md", &front_matter);
+            let sibling_draft = second.join(".cortexkit/prefrontal/drafts/sibling.md");
+            std::fs::create_dir_all(sibling_draft.parent().unwrap()).unwrap();
+            std::fs::rename(draft, &sibling_draft).unwrap();
+            let receipt = rt
+                .campaign
+                .start_athena_request(
+                    rt.owned_campaign_ports(),
+                    campaign_root_fire_params(&project.home, &sibling_draft),
+                    "athena.consult",
+                )
+                .await
+                .expect("a draft in a registered sibling must fire");
+            let consult = rt
+                .store
+                .get_consult(receipt["consultId"].as_str().unwrap())
+                .unwrap()
+                .unwrap();
+            let head = git_head_for_directory(Path::new(root)).unwrap();
+            assert_eq!(consult.repository_root(), *root);
+            assert_eq!(receipt["specRoot"], *root);
+            assert_eq!(receipt["specEvidenceCommit"], head);
+            if root == &project.second {
+                let skipped = &receipt["specSkippedEvidence"];
+                let files = skipped["files"].as_array().unwrap();
+                assert_eq!(files.len(), 10);
+                assert_eq!(
+                    files[0],
+                    json!({"path":"references/file-00.bin", "reason":"binary"})
+                );
+                assert_eq!(skipped["remaining"], 1);
+            } else {
+                assert!(receipt["specSkippedEvidence"].is_null());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn spec_draft_location_refuses_an_outside_file_and_symlink() {
+        let project = campaign_root_project();
+        let rt = campaign_root_runtime(&project);
+        let draft = campaign_root_draft(&project, "to-move.md", "");
+        let outside = project.dir.join("outside.md");
+        std::fs::rename(&draft, &outside).unwrap();
+        let mut paths = vec![outside.clone()];
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&outside, &draft).unwrap();
+            paths.push(draft);
+        }
+        for path in paths {
+            let error = rt
+                .campaign
+                .start_athena_request(
+                    rt.owned_campaign_ports(),
+                    campaign_root_fire_params(&project.home, &path),
+                    "athena.consult",
+                )
+                .await
+                .expect_err("a draft outside both project folders must be refused");
+            assert_eq!(error.code, "draft_invalid", "{}", error.message);
+            let home = prefrontal_process::strip_windows_verbatim_prefix(Path::new(&project.home));
+            let second =
+                prefrontal_process::strip_windows_verbatim_prefix(Path::new(&project.second));
+            let expected = format!(
+                "the draft must be in one of this project's folders: {}, {}",
+                home.display(),
+                second.display()
+            );
+            assert!(
+                error
+                    .message
+                    .lines()
+                    .any(|line| line.trim().strip_prefix("- ") == Some(expected.as_str())),
+                "{}",
+                error.message
+            );
+        }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn review_model_wait_rechecks_the_named_file_size_before_spec_gather() {
         use crate::routing_cooldown::concurrency_full_tests as sample;

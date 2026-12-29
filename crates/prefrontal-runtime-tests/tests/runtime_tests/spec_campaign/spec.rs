@@ -9232,32 +9232,38 @@ Run one more review round to confirm the new import steps, the combined shopping
     }
 
     #[tokio::test]
-    async fn prompt_file_outside_caller_is_refused_as_rulings_not_draft() {
+    async fn spec_refire_rulings_outside_project_or_through_symlink_are_refused() {
         let (rt, _, source_id) = canceled_refire_fixture(true, false, false).await;
         let before = consult_count(&rt);
         let outside = prefrontal_core_store::ScratchDir::new("outside-caller-rulings");
         let path = outside.path().join("rulings.md");
         std::fs::write(&path, "R1. Add to intent: a filed ruling.").unwrap();
-        let mut params = refire_fixture_params(&rt, &source_id, true);
-        params["prompt_file"] = json!(path);
-        let error = rt
-            .campaign
-            .athena_consult_op(rt.owned_campaign_ports(), params)
-            .await
-            .expect_err("prompt_file cannot escape the caller directory");
-        assert_eq!(error.code, "spec_refire_rulings_invalid");
-        assert!(!error.message.contains("draft"), "{}", error.message);
-        assert!(
-            error.message.contains(
-                &rt.core_ctx
-                    .project_root
-                    .join("rulings.md")
-                    .display()
-                    .to_string()
-            ),
-            "{}",
-            error.message
+        let mut files = vec![path.clone()];
+        #[cfg(unix)]
+        {
+            let link = rt.core_ctx.project_root.join("linked-rulings.md");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            files.push(link);
+        }
+        let caller = rt.core_ctx.project_root.canonicalize().unwrap();
+        let caller = prefrontal_process::strip_windows_verbatim_prefix(&caller);
+        let expected = format!(
+            "the rulings file must be in one of this project's folders: {}",
+            caller.display()
         );
+        for field in ["prompt_file", "rulings"] {
+            for path in &files {
+                let mut params = refire_fixture_params(&rt, &source_id, true);
+                params[field] = json!(path);
+                let error = rt
+                    .campaign
+                    .athena_consult_op(rt.owned_campaign_ports(), params)
+                    .await
+                    .expect_err("a rulings file cannot read outside the project");
+                assert_eq!(error.code, "spec_refire_rulings_invalid");
+                assert_eq!(error.message, expected);
+            }
+        }
         assert_eq!(consult_count(&rt), before);
     }
 
@@ -9351,6 +9357,44 @@ Run one more review round to confirm the new import steps, the combined shopping
         )
         .unwrap();
         (rt, source, draft, edited)
+    }
+
+    #[tokio::test]
+    async fn spec_refire_edited_draft_outside_project_or_through_symlink_is_refused() {
+        let (rt, source, draft, _) = edited_draft_park_fixture().await;
+        let before = consult_count(&rt);
+        let outside = prefrontal_core_store::ScratchDir::new("outside-project-edited-draft");
+        let path = outside.path().join("draft.md");
+        std::fs::copy(&draft, &path).unwrap();
+        let mut files = vec![path.clone()];
+        #[cfg(unix)]
+        {
+            let link = rt.core_ctx.project_root.join("linked-edited-draft.md");
+            std::os::unix::fs::symlink(&path, &link).unwrap();
+            files.push(link);
+        }
+        let caller = rt.core_ctx.project_root.canonicalize().unwrap();
+        let caller = prefrontal_process::strip_windows_verbatim_prefix(&caller);
+        let expected = format!(
+            "- the draft must be in one of this project's folders: {}",
+            caller.display()
+        );
+        for path in files {
+            let mut params = refire_fixture_params(&rt, source, true);
+            params["draft"] = json!(path);
+            let error = rt
+                .campaign
+                .athena_consult_op(rt.owned_campaign_ports(), params)
+                .await
+                .expect_err("an edited draft cannot read outside the project");
+            assert_eq!(error.code, "draft_invalid", "{}", error.message);
+            assert!(
+                error.message.lines().any(|line| line == expected),
+                "{}",
+                error.message
+            );
+        }
+        assert_eq!(consult_count(&rt), before);
     }
 
     #[tokio::test]
