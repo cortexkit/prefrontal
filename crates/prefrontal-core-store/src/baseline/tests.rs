@@ -117,6 +117,8 @@ fn quick_sessions_own_folder_migration_keeps_rows_and_schema_objects() {
         row.extend([Value::Null, Value::Null, Value::Null, Value::Null]);
         row.push(Value::Null);
         row.extend([Value::Integer(1), Value::Null]);
+        // Existing sessions have no reserved restore epoch.
+        row.push(Value::Null);
     }
     let before_objects = objects(&conn);
     let before_revision = revision(&conn);
@@ -125,9 +127,10 @@ fn quick_sessions_own_folder_migration_keeps_rows_and_schema_objects() {
     production_open(&path);
     production_open(&path);
     let conn = Connection::open(&path).unwrap();
+    // The restore epoch is the eighth quick_sessions schema version.
     assert_eq!(
         recorded_versions(&conn).unwrap().get("quick_sessions"),
-        Some(&7)
+        Some(&8)
     );
     assert_eq!(rows(&conn), before);
     assert_eq!(objects(&conn), before_objects);
