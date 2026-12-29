@@ -116,6 +116,13 @@ pub(crate) fn current(root: &Path) -> Option<WorkerGit> {
 }
 
 impl crate::worktree::TaskWorktree {
+    /// Locate the worker's index lock through its registered Git metadata, not its `.git` file.
+    pub fn recorded_index_lock(&self, task: &str) -> Option<PathBuf> {
+        let _scope = task_scope_if_present(self, task).ok()??;
+        let worker = current(Path::new(&self.path))?;
+        Some(worker.admin().join("index.lock"))
+    }
+
     pub fn seal_new_git_metadata(&self) -> Result<(), crate::worktree::WorktreeError> {
         let worker = WorkerGit::from_task(self, &self.branch)
             .map_err(crate::worktree::WorktreeError::Git)?;
