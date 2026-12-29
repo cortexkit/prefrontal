@@ -145,7 +145,7 @@ fn file_team(
     let notice = CoreNotice {
         family: HEAD_TEAM_TRANSFER,
         idempotency_key: crate::mint_id(c, "team-transfer-")?,
-        text: format!("TODO_HEAD_TEXT\nThese Fonsos now report to you: {names}."),
+        text: format!("The project's former head is gone, and its team reports to you now: {names}. Their questions come to you from now on. They have the new reporting line in their own instructions, so there's nothing to announce."),
         read_more: "the reporting tree in the Alfonso app".into(),
         source: json!({"report_ids": reports.keys().collect::<Vec<_>>()}),
         template: None,
@@ -155,8 +155,11 @@ fn file_team(
     };
     match insert_core_notice_conn(c, &InboxTarget::Head(head.into()), &notice, now)? {
         CoreNoticeOutcome::Inserted { .. } => Ok(()),
+        // The Fonso list must go on without the notice: an error here would refuse the same page
+        // of changes again and again.
         CoreNoticeOutcome::Refused { .. } | CoreNoticeOutcome::Unresolved { .. } => {
-            Err(invalid("team transfer inbox notice refused"))
+            tracing::warn!(head, "a new head's notice about its team wasn't accepted");
+            Ok(())
         }
     }
 }
