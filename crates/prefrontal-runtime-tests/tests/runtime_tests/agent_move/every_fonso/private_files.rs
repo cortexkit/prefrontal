@@ -210,12 +210,8 @@ async fn private_files_archive_restore_keeps_an_identical_workspace_and_abort_on
 }
 
 #[tokio::test]
-async fn private_files_need_both_a_writer_and_a_reader_and_fall_back_to_the_notice() {
-    for (writer, reads) in [
-        (false, Some(vec!["prefrontal-agent/5"])),
-        (true, Some(vec!["prefrontal-agent/4"])),
-        (true, None),
-    ] {
+async fn private_files_need_a_receiver_that_reads_them_and_fall_back_to_the_notice() {
+    for reads in [Some(vec!["prefrontal-agent/4"]), None] {
         let rig = Rig::new();
         let files = seed(&rig);
         let door = Door::default();
@@ -223,13 +219,7 @@ async fn private_files_need_both_a_writer_and_a_reader_and_fall_back_to_the_noti
         if let Some(reads) = reads {
             params["receiver_reads"] = json!(reads);
         }
-        let response = if writer {
-            prepare(&rig, &door, &params).await
-        } else {
-            rig.call(&door, "agent_data.prepare", &params)
-                .await
-                .unwrap()
-        };
+        let response = prepare(&rig, &door, &params).await;
         assert_eq!(response["items"][0]["format"], "prefrontal-agent/4");
         rig.call(&door, "agent_data.export", &request(CUT))
             .await
