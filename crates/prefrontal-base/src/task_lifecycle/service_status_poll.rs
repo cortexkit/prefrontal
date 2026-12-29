@@ -753,7 +753,8 @@ impl WorkService {
         let status = if is_substrate_owner(provider_id).is_some() {
             match self.worker_reads.by_session(&self.ctx.store, session_id) {
                 Ok(Some(task)) => {
-                    Box::pin(self.reconcile_mason_account_pause(ports.as_ref(), &task, now)).await;
+                    heap_future(|| self.reconcile_mason_account_pause(ports.as_ref(), &task, now))
+                        .await;
                     self.ensure_running_substrate_subscription(ports.as_ref(), session_id, &task);
                     if heap_future(|| {
                         self.drive_pending_broca_context_revival(
@@ -848,8 +849,10 @@ impl WorkService {
         };
         if self.runner_outage_for_session(session_id) {
             if let Ok(Some(task)) = self.ctx.store.get_task_by_session(session_id) {
-                self.drain_one_runner_outage(ports.as_ref(), &task.background_task_id, now)
-                    .await;
+                heap_future(|| {
+                    self.drain_one_runner_outage(ports.as_ref(), &task.background_task_id, now)
+                })
+                .await;
             }
             return;
         }
@@ -862,7 +865,7 @@ impl WorkService {
             // ended one is checked.
             if (crate::llm_runner_consumer::run_state_has_ended(snapshot.state)
                 || (snapshot.run_id.is_some() && !snapshot.matches_current_run(&task.state)))
-                && Box::pin(self.broca_terminal_recovery_task(task, snapshot))
+                && heap_future(|| self.broca_terminal_recovery_task(task, snapshot))
                     .await
                     .is_none()
             {
@@ -981,8 +984,8 @@ impl WorkService {
             {
                 // A lost/unnameable run is not an hours-long live admission. Preserve its
                 // existing Broca terminal path instead of hiding it behind the steer wait.
-                if !self
-                    .handle_broca_terminal_status(
+                if !heap_future(|| {
+                    self.handle_broca_terminal_status(
                         ports.as_ref(),
                         task,
                         session_id,
@@ -990,7 +993,8 @@ impl WorkService {
                         substrate_snapshot.as_ref().unwrap(),
                         now,
                     )
-                    .await
+                })
+                .await
                 {
                     heap_future(|| {
                         self.route_terminal_status(
@@ -1170,8 +1174,8 @@ impl WorkService {
             if let (Some(task), Some(snapshot)) =
                 (substrate_task.as_ref(), substrate_snapshot.as_ref())
             {
-                if self
-                    .handle_broca_terminal_status(
+                if heap_future(|| {
+                    self.handle_broca_terminal_status(
                         ports.as_ref(),
                         task,
                         session_id,
@@ -1179,7 +1183,8 @@ impl WorkService {
                         snapshot,
                         now,
                     )
-                    .await
+                })
+                .await
                 {
                     return;
                 }

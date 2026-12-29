@@ -445,7 +445,11 @@ pub mod tests {
         assert_eq!(admission.source, root);
         assert_eq!(admission.registered_root, root);
         let binding = admission.binding.unwrap();
-        assert_eq!(Path::new(&binding.common_dir), common);
+        // The binding keeps Windows' canonical spelling, so compare the folders themselves.
+        assert_eq!(
+            Path::new(&binding.common_dir).canonicalize().unwrap(),
+            common.canonicalize().unwrap()
+        );
         verify_git_identity(root, &binding).unwrap();
     }
 
