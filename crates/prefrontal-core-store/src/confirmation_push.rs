@@ -138,9 +138,15 @@ impl AlfonsoCoreStore {
     ) -> Result<Vec<(String, String)>, CoreStoreError> {
         self.with_read(|conn| {
             conn.prepare_cached(
-                "SELECT device, request_ref FROM confirmation_push
-                 WHERE waiting_outcome='retry_scheduled' AND ended_event_ms IS NULL
-                   AND next_attempt_ms<=?1 AND expires_at_ms>?1
+                "SELECT device, request_ref FROM (
+                   SELECT device, request_ref, next_attempt_ms FROM confirmation_push
+                   WHERE waiting_outcome='retry_scheduled' AND ended_event_ms IS NULL
+                     AND next_attempt_ms<=?1 AND expires_at_ms>?1
+                   UNION ALL
+                   SELECT device, request_ref, next_attempt_ms FROM confirmation_push
+                   WHERE expires_at_ms>?1 AND ended_event_ms IS NOT NULL AND ended_outcome IS NULL
+                     AND waiting_outcome IN ('sent','submit_indeterminate')
+                 )
                  ORDER BY next_attempt_ms LIMIT ?2",
             )?
             .query_map(params![now, limit], |row| Ok((row.get(0)?, row.get(1)?)))?

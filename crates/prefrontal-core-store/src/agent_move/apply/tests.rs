@@ -442,3 +442,29 @@ fn a_cut_carries_only_mutes_of_the_head_and_its_own_flows() {
     let foreign_flow = instance_flow_id("nightly_watch", "other");
     assert!(!decode(FORMAT_V4, "flow", &foreign_flow));
 }
+
+#[test]
+fn imported_mute_cannot_reuse_a_deleted_local_id() {
+    let mut header = header();
+    header.format = crate::agent_move::FORMAT_V4.into();
+    header.counts.insert("user_notice_mute".into(), 1);
+    let mute = br#"{"table":"user_notice_mute","row":{"sender_kind":"agent",
+        "sender_id":"head","scope":"sender","prefix":null,"until":null}}"#;
+    let content = MoveContent::decode(&header, [BINDING_FRAME, mute.as_slice()]).unwrap();
+    let row = &content.rows[1];
+    let mut conn = crate::baseline::test_connection();
+    conn.execute_batch(include_str!("../../../migrations/951_user_notice_push.sql"))
+        .unwrap();
+    conn.execute_batch(
+        "INSERT INTO user_notice_mute(id,sender_kind,sender_id,scope)
+        VALUES(42,'agent','former','sender'); DELETE FROM user_notice_mute;",
+    )
+    .unwrap();
+    let tx = conn.transaction().unwrap();
+    row.insert(&tx, &row.values).unwrap();
+    tx.commit().unwrap();
+    let id: i64 = conn
+        .query_row("SELECT id FROM user_notice_mute", [], |row| row.get(0))
+        .unwrap();
+    assert!(id > 42);
+}

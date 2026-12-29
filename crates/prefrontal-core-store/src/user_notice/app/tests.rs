@@ -146,7 +146,15 @@ fn app_mute_prefix_identity_stacking_later_end_and_lapse() {
     let other = add(&store, "head", Some("a:x"), "urgent", 0);
     assert!(!prefix.matches(&other));
     store.unmute_user_notice(sender.id).unwrap();
+    let another_sender = add(&store, "other", None, "info", 1);
+    let replacement = store
+        .mute_user_notice(another_sender.id, "sender", "1d", 1)
+        .unwrap();
+    assert!(replacement.id > sender.id);
     store.unmute_user_notice(sender.id).unwrap();
+    assert!(store
+        .with_read(|c| send::muted_conn(c, &another_sender, 2))
+        .unwrap());
     assert!(!store.with_read(|c| send::muted_conn(c, &other, 1)).unwrap());
     assert!(store
         .with_read(|c| send::muted_conn(c, &row, 23 * 3_600_000))
@@ -163,6 +171,7 @@ fn app_mute_prefix_identity_stacking_later_end_and_lapse() {
     let host = add(&store, "system", Some("host:x"), "urgent", 0);
     let hostname = add(&store, "system", Some("hostname:x"), "urgent", 0);
     let mute = store.mute_user_notice(host.id, "prefix", "7d", 0).unwrap();
+    assert!(mute.id > replacement.id);
     assert!(mute.matches(&host));
     assert!(!mute.matches(&hostname));
     let keyless = add(&store, "head", None, "info", 0);
@@ -177,6 +186,26 @@ fn app_mute_prefix_identity_stacking_later_end_and_lapse() {
             Err(UserNoticeAppError::MuteInvalid)
         ));
     }
+}
+
+#[test]
+fn a_deleted_notice_id_cannot_dismiss_a_new_notice() {
+    let (_scratch, store) = store();
+    let before = add(&store, "head", None, "info", 0);
+    store.expire_user_notices(7 * DAY).unwrap();
+    store.delete_expired_user_notices(37 * DAY).unwrap();
+    let after = add(&store, "head", None, "info", 37 * DAY);
+    assert!(after.id > before.id);
+    assert_eq!(
+        store
+            .transition_user_notice(before.id, true, 37 * DAY)
+            .unwrap(),
+        None
+    );
+    assert_eq!(
+        store.get_user_notice(after.id).unwrap().unwrap().state,
+        "unread"
+    );
 }
 
 #[test]

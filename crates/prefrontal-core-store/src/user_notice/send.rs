@@ -166,6 +166,16 @@ pub(super) fn send_conn(
             || notice.resolved_at.is_some()
             || notice.expired_at.is_some();
         if reopened {
+            // A keyed notice keeps its ID, but the prior summary was for the
+            // previous alert and must not follow it into a new lifetime.
+            conn.execute(
+                "DELETE FROM user_notice_summary_push WHERE notice_id=?1",
+                [notice.id],
+            )?;
+            conn.execute(
+                "UPDATE user_notice SET attention_summary_pass=NULL WHERE id=?1",
+                [notice.id],
+            )?;
             notice.resolution = None;
             notice.dismissed_at = None;
             notice.resolved_at = None;
