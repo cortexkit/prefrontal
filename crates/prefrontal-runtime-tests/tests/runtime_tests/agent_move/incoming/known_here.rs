@@ -249,7 +249,7 @@ async fn a_peer_frame_after_the_return_snapshot_waits_for_the_new_residence() {
     let (_, back) = export(&b, OTHER_CUT).await;
     assert_eq!(receive_peer(accepted), Receive::Ack);
     assert_eq!(receive_peer(unseen), Receive::Delay);
-    assert_eq!(waiting(&b), [BODY]);
+    assert_eq!(waiting(&b), [format!("Other ({MESSAGE}):\n{BODY}")]);
     let receiver = Receiver::new(&a);
     receive(&a, &back, &receiver, "agent_data.import", OTHER_CUT)
         .await

@@ -1,4 +1,33 @@
 use super::*;
+use crate::agent_registry_ops::{
+    dispatch_with_residence, DisabledWorkspaceAuthority, RegistryCaller, ReplicaAuthorityAgreement,
+    ResidenceEnvironment, OP_DELIVER,
+};
+use crate::residence::{QuarantineRecord, ResidenceDriver, ResidenceError};
+use prefrontal_core_store::agent_registry::{AgentResidence, ResidenceHarness};
+use std::sync::Arc;
+
+struct NoLocalContact;
+
+impl ResidenceEnvironment for NoLocalContact {
+    fn validate_contact(&self, _: &AgentResidence) -> Result<(), ResidenceError> {
+        panic!("a remotely held agent should not be contacted locally")
+    }
+
+    fn driver(&self, _: ResidenceHarness) -> Arc<dyn ResidenceDriver> {
+        panic!("queued delivery should not invoke a driver")
+    }
+
+    fn publish_quarantine(
+        &self,
+        _: &str,
+        _: &str,
+        _: i64,
+        _: &[u8],
+    ) -> Result<QuarantineRecord, ResidenceError> {
+        panic!("queued delivery should not publish quarantine data")
+    }
+}
 
 #[test]
 fn entorhinal_waiting_notice_is_rendered_without_changing_queued_disposition() {
@@ -43,19 +72,23 @@ fn entorhinal_waiting_notice_is_rendered_without_changing_queued_disposition() {
     assert!(render("queued pmid=pm_test".into(), &annotated).ends_with(WAITING));
     assert_eq!(reply(&store, "unknown", queued.clone()), queued);
     let request = serde_json::json!({"agent_id":"agent_head","delivery_id":"pm_remote","body":{"kind":"peer_message","from_agent":"Sender","content":"wait safely"},"urgency":"normal"});
-    let accepted = crate::agent_registry_ops::dispatch(
-        crate::agent_registry_ops::OP_DELIVER,
-        request.clone(),
-        &store,
-    )
-    .unwrap();
+    let caller = RegistryCaller::ScopedAgent("agent_sender".into());
+    let deliver = |request| {
+        dispatch_with_residence(
+            OP_DELIVER,
+            request,
+            &store,
+            &DisabledWorkspaceAuthority,
+            &ReplicaAuthorityAgreement,
+            &NoLocalContact,
+            &caller,
+        )
+        .unwrap()
+    };
+    let accepted = deliver(request.clone());
     assert_eq!(accepted["disposition"], "queued");
     assert_eq!(accepted["waiting_notice"], WAITING);
-    assert_eq!(
-        crate::agent_registry_ops::dispatch(crate::agent_registry_ops::OP_DELIVER, request, &store)
-            .unwrap(),
-        accepted
-    );
+    assert_eq!(deliver(request), accepted);
     assert_eq!(
         crate::agent_registry_ops::queue_peer_delivery_with_attestation(
             &store,

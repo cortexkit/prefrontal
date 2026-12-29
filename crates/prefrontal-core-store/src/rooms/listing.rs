@@ -94,9 +94,10 @@ fn member_list_sql(room_id: &str) -> String {
 
 /// One fingerprint per room the listing shows for `kind`, from a single
 /// query: the room row, its attribution, head seq, its member list
-/// (`member_list_sql`), the operator's read position and the mention index
-/// state. While only values associated with individual rooms change, a room
-/// whose fingerprint is unchanged has an unchanged listing row and operator
+/// (`member_list_sql`) and the operator's read position. Mention coverage is
+/// derived from the posts and the person's profile, so warming it does not
+/// change a served row. While only values associated with individual rooms
+/// change, a room whose fingerprint is unchanged has an unchanged listing row and operator
 /// permissions, so a reader can reuse its previous row instead of running the
 /// per-room queries again. Rooms come in the listing's order
 /// (`room_list_projection_sql`).
@@ -144,10 +145,7 @@ fn read_room_list_fingerprints(
                 {ROOM_HUB_FAULT_SQL},
                 (SELECT MAX(seq) FROM room_events e WHERE e.room_id = r.room_id) AS head_seq,
                 {} AS members,
-                (SELECT p.read_seq FROM room_operator_read_position p WHERE p.room_id = r.room_id) AS read_seq,
-                (SELECT s.through_seq FROM room_person_mention_state s WHERE s.room_id = r.room_id) AS mention_through_seq,
-                (SELECT s.complete FROM room_person_mention_state s WHERE s.room_id = r.room_id) AS mention_complete,
-                (SELECT s.names_json FROM room_person_mention_state s WHERE s.room_id = r.room_id) AS mention_names
+                (SELECT p.read_seq FROM room_operator_read_position p WHERE p.room_id = r.room_id) AS read_seq
            FROM ({listed}) listed CROSS JOIN rooms r ON r.room_id = listed.room_id
           ORDER BY r.updated_at DESC, r.room_id ASC",
         member_list_sql("r.room_id"),
