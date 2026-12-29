@@ -81,6 +81,21 @@ impl AlfonsoCoreStore {
         self.with_read(|conn| cursor(conn, owner))
     }
 
+    /// Start over, because the owner no longer knows this cursor.
+    pub fn forget_spend_limit_cursor(
+        &self,
+        owner: &str,
+        cursor: &str,
+    ) -> Result<(), CoreStoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "DELETE FROM spend_limit_notice_cursor WHERE owner_module_id=?1 AND cursor=?2",
+                [owner, cursor],
+            )
+        })
+        .map(|_| ())
+    }
+
     /// Advance past rows that need no notice, provided the checkpoint has not moved.
     pub fn checkpoint_spend_limit_cursor(
         &self,

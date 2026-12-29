@@ -46,6 +46,18 @@ struct WatchFrame {
     events_cursor: String,
 }
 
+enum ReadError {
+    /// The owner doesn't know our cursor: its store was put back to an older copy.
+    UnknownCursor,
+    Other(String),
+}
+
+impl<T: Into<String>> From<T> for ReadError {
+    fn from(error: T) -> Self {
+        Self::Other(error.into())
+    }
+}
+
 fn decode_page(bytes: &[u8]) -> Result<EventPage, String> {
     #[derive(Deserialize)]
     struct Reply {
@@ -77,7 +89,7 @@ impl Feed<'_> {
         mut wake_attention: impl FnMut(i64, i64) -> Wake,
     ) -> Result<(), String>
     where
-        Page: Future<Output = Result<EventPage, String>>,
+        Page: Future<Output = Result<EventPage, ReadError>>,
         Wake: Future<Output = ()>,
     {
         if let Some(frame) = frame {
@@ -95,7 +107,22 @@ impl Feed<'_> {
         // need to know about crossings that refuse work in the current period.
         let mut boot_through = None;
         loop {
-            let page = read(after.clone()).await?;
+            let page = match (read(after.clone()).await, &after) {
+                (Ok(page), _) => page,
+                (Err(ReadError::UnknownCursor), Some(cursor)) => {
+                    // Read all that the owner still has. Limits whose period is
+                    // over are skipped, and a crossing told before isn't told again.
+                    self.store
+                        .forget_spend_limit_cursor(self.owner, cursor)
+                        .map_err(|error| error.to_string())?;
+                    after = None;
+                    continue;
+                }
+                (Err(ReadError::UnknownCursor), None) => {
+                    return Err(format!("{EVENTS} refused a read from the start"));
+                }
+                (Err(ReadError::Other(error)), _) => return Err(error),
+            };
             if after.is_none() {
                 boot_through = Some(page.through.clone());
             }

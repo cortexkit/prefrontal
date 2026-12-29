@@ -1,4 +1,4 @@
-use super::{decode_page, event_params, Feed, EVENTS, SUBSCRIBE};
+use super::{decode_page, event_params, Feed, ReadError, EVENTS, SUBSCRIBE};
 use crate::catalog_follower::shared_daemon_catalog_consumer;
 use crate::manager_runtime::ManagerRuntime;
 use cortexkit_role_budget::CONTRACT;
@@ -6,7 +6,7 @@ use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
-use subc_client_rs::{CallOptions, CatalogList, SubcConsumer, SubscribeOptions};
+use subc_client_rs::{CallError, CallOptions, CatalogList, SubcConsumer, SubscribeOptions};
 use subc_protocol::{BindIdentity, RouteTarget};
 use tokio::task::{AbortHandle, JoinSet};
 
@@ -95,6 +95,18 @@ async fn follow_owner(runtime: Arc<ManagerRuntime>, owner: String) {
     }
 }
 
+/// The owner refuses an unknown cursor with `invalid_request` and no detail.
+/// The rest of our request is fixed and valid, so with a cursor the code can
+/// mean nothing else.
+pub(super) fn read_error(error: &CallError, resumes: bool) -> ReadError {
+    match error {
+        CallError::Module(body) if resumes && body.code == "invalid_request" => {
+            ReadError::UnknownCursor
+        }
+        _ => ReadError::Other(error.to_string()),
+    }
+}
+
 async fn owner_session(runtime: &ManagerRuntime, owner: &str) -> Result<(), String> {
     // A replacement running under the same module id needs a fresh SDK route.
     let consumer = tokio::time::timeout(
@@ -137,11 +149,12 @@ async fn owner_session(runtime: &ManagerRuntime, owner: &str) -> Result<(), Stri
     let read = |after| {
         let (consumer, route, options) = (&consumer, &route, options.clone());
         async move {
+            let resumes = after.is_some();
             let bytes = consumer
                 .request(route, request(EVENTS, event_params(after)), options)
                 .await
-                .map_err(|error| error.to_string())?;
-            decode_page(&bytes)
+                .map_err(|error| read_error(&error, resumes))?;
+            Ok(decode_page(&bytes)?)
         }
     };
     let mut frame = None;
