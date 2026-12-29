@@ -3652,6 +3652,11 @@ mod tests;
 
 #[cfg(test)]
 pub(crate) fn persona_option_test_head(runtime: &ManagerRuntime) -> String {
+    persona_option_test_head_at(runtime, 1)
+}
+
+#[cfg(test)]
+pub(crate) fn persona_option_test_head_at(runtime: &ManagerRuntime, created_at_ms: i64) -> String {
     use prefrontal_core_store::agent_registry::{
         AgentResidence, AgentRole, CreateAgentRow, ResidenceHarness, ResidenceState,
     };
@@ -3674,7 +3679,7 @@ pub(crate) fn persona_option_test_head(runtime: &ManagerRuntime) -> String {
                 epoch: 1,
                 state: ResidenceState::Live,
             },
-            created_at_ms: 1,
+            created_at_ms,
         })
         .unwrap()
         .agent_id

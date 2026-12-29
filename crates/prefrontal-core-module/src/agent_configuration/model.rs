@@ -105,6 +105,7 @@ pub(super) struct Inventory {
     pub catalog: CatalogSkills,
     pub codemode: bool,
     pub applied_capabilities: Option<AppliedCapabilities>,
+    pub grandfathered_capabilities: AppliedCapabilities,
     /// Modules that can't be asked for single tools and aren't in this
     /// Fonso's plan. A plan leaves their tools out, so the page doesn't offer
     /// them.
