@@ -4951,6 +4951,8 @@ ln -s .bun/client/node_modules/client node_modules/client
         let warm = worker(&fixture, "bg_node_legacy_warm");
         let warm_counts = hydrate_counting(&fixture, &warm, false);
         assert!(install_trace(&warm).is_none());
+        // Windows reads each payload size by path, as in the first clone.
+        #[cfg(unix)]
         assert_eq!(warm_counts["tree_payload_stat"], 0);
         assert_eq!(warm_counts["clean_tree_walk"], 1);
 
