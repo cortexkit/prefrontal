@@ -1,5 +1,6 @@
 //! Put a backup copy to rest before that copy is placed into service.
 
+pub mod accepted_before;
 mod chats;
 mod classes;
 mod empty;

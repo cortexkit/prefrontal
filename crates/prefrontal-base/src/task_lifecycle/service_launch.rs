@@ -818,7 +818,7 @@ impl WorkService {
                 .ctx
                 .store
                 .adopt_operator_launch(&parent_session_id, key)
-                .map_err(|error| ManagerOpError::store(error.to_string()))?
+                .map_err(ManagerOpError::from_launch_store)?
             {
                 self.revalidate_adopted_launch(
                     &existing,
@@ -1592,7 +1592,9 @@ impl WorkService {
         };
         let record_error =
             |operation, error: prefrontal_core::manager::store::ManagerStoreError| {
-                if prefrontal_core_store::CoreStoreError::is_move_frozen_message(&error.0) {
+                if let Some(refusal) = ManagerOpError::accepted_before_exchange(&error) {
+                    refusal
+                } else if prefrontal_core_store::CoreStoreError::is_move_frozen_message(&error.0) {
                     ManagerOpError::delegated_launch_frozen()
                 } else {
                     ManagerOpError::invalid(format!("{operation}: {error}"))

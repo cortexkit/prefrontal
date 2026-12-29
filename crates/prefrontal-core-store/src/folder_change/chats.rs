@@ -302,6 +302,21 @@ pub(super) fn end_one(
         params![chat.kind.as_str(), chat.id, change.id],
     )?;
     if target.is_some() && chat.kind == FolderChangeChatKind::Head {
+        // A message handed over before the move is still open in the same chat. Its answer is
+        // only taken from the address it was sent to, so that address moves along.
+        for open in [
+            "target_kind='head' AND target_id=?1 AND phase='sending'",
+            "attempt_id IN (SELECT attempt_id FROM inbox_item
+                             WHERE target_kind='head' AND target_id=?1 AND state='unconfirmed')",
+        ] {
+            conn.execute(
+                &format!(
+                    "UPDATE inbox_attempt SET address_json=json_set(address_json,'$.project_root',?2)
+                      WHERE {open} AND json_type(address_json,'$.project_root') IS NOT NULL"
+                ),
+                params![chat.id, path],
+            )?;
+        }
         conn.execute(
             "INSERT INTO folder_change_plan_refresh(change_id,agent_id) VALUES(?1,?2)",
             params![change.id, chat.id],

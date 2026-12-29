@@ -597,6 +597,8 @@ pub(super) const TABLES: &[(Class, &[&str])] = &[
     (Back, &["catalog_detach_clear"]),
     // The store library checks the module and namespace, not the computer, on open.
     (Back, &["cortexkit_owner"]),
+    // Keep the backup's receipts and merge in the leaving store's at the exchange.
+    (Back, &["accepted_before"]),
 ];
 
 #[cfg(test)]

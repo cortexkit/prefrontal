@@ -1180,7 +1180,7 @@ impl AlfonsoCoreStore {
     ) -> Result<Option<ManagerTaskRecord>, ManagerStoreError> {
         // Pure reads: a launch must not queue behind, or block, store writes.
         self.with_read(|connection| {
-            connection
+            let receipt = connection
                 .query_row(
                     "SELECT * FROM manager_task
                      WHERE parent_session_id = ?1 AND launch_idempotency_key = ?2
@@ -1190,9 +1190,16 @@ impl AlfonsoCoreStore {
                 )
                 .optional()?
                 .map(|task| crate::task_run_heartbeat::hydrate(connection, task))
-                .transpose()
+                .transpose()?;
+            crate::restored::accepted_before::guard_launch_replay(
+                connection,
+                receipt.is_some(),
+                caller_session_id,
+                launch_idempotency_key,
+            )?;
+            Ok(receipt)
         })
-        .map_err(err)
+        .map_err(crate::restored::accepted_before::launch_error)
     }
 
     /// Find an unfinalized operator launch by its caller-scoped retry key.
@@ -1204,7 +1211,7 @@ impl AlfonsoCoreStore {
         launch_idempotency_key: &str,
     ) -> Result<Option<ManagerTaskRecord>, ManagerStoreError> {
         self.with_read(|connection| {
-            connection
+            let receipt = connection
                 .query_row(
                     "SELECT * FROM manager_task
                      WHERE parent_session_id = ?1
@@ -1223,9 +1230,16 @@ impl AlfonsoCoreStore {
                 )
                 .optional()?
                 .map(|task| crate::task_run_heartbeat::hydrate(connection, task))
-                .transpose()
+                .transpose()?;
+            crate::restored::accepted_before::guard_launch_replay(
+                connection,
+                receipt.is_some(),
+                caller_session_id,
+                launch_idempotency_key,
+            )?;
+            Ok(receipt)
         })
-        .map_err(err)
+        .map_err(crate::restored::accepted_before::launch_error)
     }
 
     /// Return a terminal, undelivered attempt that must release its key for a fresh launch.
@@ -1312,6 +1326,12 @@ impl AlfonsoCoreStore {
                 tx.commit()?;
                 return Ok((task, true));
             }
+            crate::restored::accepted_before::guard_launch_replay(
+                &tx,
+                false,
+                caller_session_id,
+                launch_idempotency_key,
+            )?;
             // Preserve the failed owner before releasing its unique launch key. The
             // replacement may fail too, so this edge is only a candidate: work settlement
             // follows it later and retires the prior item in the same commit as acceptance.
@@ -1390,7 +1410,7 @@ impl AlfonsoCoreStore {
             tx.commit()?;
             Ok((task, false))
         })
-        .map_err(err)
+        .map_err(crate::restored::accepted_before::launch_error)
     }
 
     /// Copy the caller's model pin from the task's original routing to its work item

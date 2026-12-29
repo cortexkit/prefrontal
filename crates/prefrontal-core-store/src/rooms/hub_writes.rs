@@ -313,19 +313,9 @@ impl AlfonsoCoreStore {
                 | Remove { .. }
                 | OperatorAdjourn { .. }
         );
-        if mode.is_none() && (request.is_none() || (target.is_none() && !tracks_local_request)) {
-            if let Signal {
-                caller,
-                input,
-                operator,
-                ..
-            } = &command
-            {
-                Self::validate_local_signal_target(tx, room, caller, input, operator.is_some())?;
-            }
-            return Ok(None);
-        }
-        let key = if request.is_some() || target.is_some() {
+        let use_local =
+            mode.is_none() && (request.is_none() || (target.is_none() && !tracks_local_request));
+        let key = if request.is_some() || (!use_local && target.is_some()) {
             let agent = match &command {
                 Invite {
                     operator: Some(_), ..
@@ -355,10 +345,25 @@ impl AlfonsoCoreStore {
                 }
                 return Ok(Some(reply));
             }
+            if let Some(reply) = pending::exchanged_request(tx, room, key, request)? {
+                return Ok(Some(reply));
+            }
             Some((key, request.to_owned(), fingerprint))
         } else {
             None
         };
+        if use_local {
+            if let Signal {
+                caller,
+                input,
+                operator,
+                ..
+            } = &command
+            {
+                Self::validate_local_signal_target(tx, room, caller, input, operator.is_some())?;
+            }
+            return Ok(None);
+        }
         if let Signal {
             caller,
             input,

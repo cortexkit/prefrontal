@@ -30,6 +30,8 @@ use super::{
 mod tests;
 
 const RUN_TIMEOUT: Duration = Duration::from_secs(5);
+const PLACED_WITHOUT_RECEIPTS: &str = "The data from the backup is in place. The data that was here before couldn't be read, so CortexKit doesn't know what it had already sent, and something could be sent a second time.";
+const UNDONE_WITHOUT_RECEIPTS: &str = "What was here before is back. CortexKit doesn't know what was sent in the meantime, so something could be sent a second time.";
 const NOTHING_TO_PLACE: &str =
     "The backup has nothing for this part of CortexKit, so nothing was changed.";
 
@@ -332,6 +334,9 @@ fn undo(data: &Path, folder: &Path, by_hand: bool) -> Result<Answer, Answer> {
             AnswerResult::Undone,
             "What was here before is back.",
         )),
+        Undone::UndoneWithoutReceipts => {
+            Ok(Answer::new(AnswerResult::Undone, UNDONE_WITHOUT_RECEIPTS))
+        }
     }
 }
 
@@ -474,10 +479,14 @@ fn take_over(
         };
         match result {
             Placed::Nothing => Answer::new(AnswerResult::Nothing, NOTHING_TO_PLACE),
-            Placed::Placed(_) => {
+            Placed::Placed(_) | Placed::PlacedWithoutReceipts(_) => {
                 let answer = Answer::new(
                     AnswerResult::Placed,
-                    "The data from the backup is in place.",
+                    if matches!(result, Placed::PlacedWithoutReceipts(_)) {
+                        PLACED_WITHOUT_RECEIPTS
+                    } else {
+                        "The data from the backup is in place."
+                    },
                 );
                 match comes_back.fonsos.filter(|&count| count > 0) {
                     Some(count) => answer

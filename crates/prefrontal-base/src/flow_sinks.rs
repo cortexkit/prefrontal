@@ -181,7 +181,8 @@ fn sink_refusal_code(refusal: StoreRefusal) -> Option<&'static str> {
         StoreRefusal::SinkStatusTagInvalid => "sink_status_tag_invalid",
         StoreRefusal::SinkStatusGroupInvalid => "sink_status_group_invalid",
         StoreRefusal::SinkStatusGroupMissing => "sink_status_group_missing",
-        StoreRefusal::IdempotencyConflict
+        StoreRefusal::AcceptedBeforeExchange
+        | StoreRefusal::IdempotencyConflict
         | StoreRefusal::HeadReaderCallEnded
         | StoreRefusal::AgentMoveFrozen
         | StoreRefusal::AgentMoveReleased

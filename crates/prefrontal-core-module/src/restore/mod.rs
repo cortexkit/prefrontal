@@ -141,12 +141,14 @@ pub trait PutToRest {
 pub enum Placed<T> {
     Nothing,
     Placed(Option<T>),
+    PlacedWithoutReceipts(T),
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Undone {
     Nothing,
     Undone,
+    UndoneWithoutReceipts,
 }
 
 #[derive(Clone, Default)]

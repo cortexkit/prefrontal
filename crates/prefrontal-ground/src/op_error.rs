@@ -24,6 +24,20 @@ impl From<prefrontal_core::ask::store::AskStoreError> for ManagerOpError {
 }
 
 impl ManagerOpError {
+    pub fn from_launch_store(error: prefrontal_core::manager::store::ManagerStoreError) -> Self {
+        Self::accepted_before_exchange(&error).unwrap_or_else(|| Self::store(error))
+    }
+
+    pub fn accepted_before_exchange(
+        error: &prefrontal_core::manager::store::ManagerStoreError,
+    ) -> Option<Self> {
+        use prefrontal_core_store::restored::accepted_before;
+        (error.0 == accepted_before::CODE).then(|| Self {
+            code: accepted_before::CODE,
+            message: accepted_before::MESSAGE.into(),
+        })
+    }
+
     pub fn project_folder_changing() -> Self {
         Self {
             code: "project_folder_changing",

@@ -652,6 +652,12 @@ fn replay_for_send_id(
     let Some(message) =
         message_for_send_id(connection, from_harness, &input.from_session_id, send_id)?
     else {
+        crate::restored::accepted_before::guard_peer_replay(
+            connection,
+            from_harness,
+            &input.from_session_id,
+            send_id,
+        )?;
         return Ok(None);
     };
     if same_message_envelope(&message, input, from_harness, to_harness, urgency) {
@@ -921,7 +927,7 @@ impl AlfonsoCoreStore {
             tx.commit_input()?;
             Ok(message)
         })
-        .map_err(err)
+        .map_err(crate::restored::accepted_before::peer_error)
     }
 
     /// Resolve a retry key within the session and harness that originated it.
@@ -932,9 +938,18 @@ impl AlfonsoCoreStore {
         send_id: &str,
     ) -> Result<Option<PeerMessageRecord>, PeerMessageStoreError> {
         self.with_conn(|connection| {
-            message_for_send_id(connection, from_harness, from_session_id, send_id)
+            let ordinary = message_for_send_id(connection, from_harness, from_session_id, send_id)?;
+            if ordinary.is_none() {
+                crate::restored::accepted_before::guard_peer_replay(
+                    connection,
+                    from_harness,
+                    from_session_id,
+                    send_id,
+                )?;
+            }
+            Ok(ordinary)
         })
-        .map_err(err)
+        .map_err(crate::restored::accepted_before::peer_error)
     }
 
     pub fn mint_peer_message_id(&self) -> Result<String, PeerMessageStoreError> {
@@ -1585,7 +1600,7 @@ impl PeerMessageStore for AlfonsoCoreStore {
             transaction.commit_input()?;
             Ok(message)
         })
-        .map_err(err)
+        .map_err(crate::restored::accepted_before::peer_error)
     }
 
     fn get_message(&self, id: &str) -> Result<Option<PeerMessageRecord>, PeerMessageStoreError> {

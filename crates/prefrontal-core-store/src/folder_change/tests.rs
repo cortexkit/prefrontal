@@ -156,6 +156,46 @@ fn hold_follow_moves_only_the_held_chat_paths_and_keeps_scope_references() {
 
 #[cfg(unix)]
 #[test]
+fn an_open_send_keeps_its_answer_when_the_folder_moves() {
+    let (_scratch, store) = fixture();
+    store
+        .with_board_write_for_test(|conn| {
+            head(conn)?;
+            for (id, phase) in [("open", "sending"), ("done", "settled")] {
+                conn.execute(
+                    "INSERT INTO inbox_attempt(attempt_id,send_id,target_kind,target_id,trigger,adapter,address_json,
+                         residence_epoch,delivery_mode,phase,created_at_ms)
+                     VALUES(?1,?1,'head','head','wake','runner_head',
+                         '{\"session\":\"ses_head\",\"project_root\":\"/a/b/head\"}',1,'wake',?2,1)",
+                    params![id, phase],
+                )?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let change = hold(&store, "project", "/a/b", "hold", 20);
+    store.follow_project_folder(change.id, "/new", 21).unwrap();
+    let addresses: Vec<(String, String, String)> = store
+        .with_read(|conn| {
+            conn.prepare(
+                "SELECT attempt_id,json_extract(address_json,'$.project_root'),json_extract(address_json,'$.session')
+                   FROM inbox_attempt ORDER BY attempt_id",
+            )?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect()
+        })
+        .unwrap();
+    assert_eq!(
+        addresses,
+        [
+            ("done".into(), "/a/b/head".into(), "ses_head".into()),
+            ("open".into(), "/new/head".into(), "ses_head".into()),
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
 fn hold_confirmation_and_refusal_survive_reopen() {
     let (scratch, store) = fixture();
     store

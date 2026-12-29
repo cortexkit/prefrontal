@@ -79,6 +79,30 @@ impl AlfonsoCoreStore {
             |tx, mode, origin, caller, now| {
                 let can_post = origin.filter(|_| matches!(mode, "seeding" | "hub" | "creating"));
                 if can_post.is_none() && (mode != "gapped" || send_id.is_none()) {
+                    if let Some(id) = send_id {
+                        // The saved store may predate the change from local to shared.
+                        // Leave a local receipt to the local path, but do not append
+                        // a new local post for a key already sent to the hub.
+                        if let SendIdReplay::Absent = send_id_replay(
+                            tx,
+                            room_id,
+                            caller,
+                            RoomEventKind::Post,
+                            id,
+                            &post_fingerprint(input, urgent, verified),
+                        )? {
+                            let agent = if operator.is_none() {
+                                hub_writes::authoring_agent(tx, room_id, caller)?
+                            } else {
+                                None
+                            };
+                            let key = pending::caller_key(caller, agent.as_deref());
+                            if let Some(reply) = pending::exchanged_request(tx, room_id, &key, id)?
+                            {
+                                return Ok(Some(RoomPostAdmission::Echoed(reply)));
+                            }
+                        }
+                    }
                     return Ok(None);
                 }
                 let author_agent_id = if operator.is_none() {
@@ -102,6 +126,9 @@ impl AlfonsoCoreStore {
                             },
                             _ => RoomPostAdmission::Echoed(reply),
                         }));
+                    }
+                    if let Some(reply) = pending::exchanged_request(tx, room_id, &caller_key, id)? {
+                        return Ok(Some(RoomPostAdmission::Echoed(reply)));
                     }
                 }
                 let Some(origin) = can_post else {

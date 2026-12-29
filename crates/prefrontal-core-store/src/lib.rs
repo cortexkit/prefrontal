@@ -513,6 +513,7 @@ pub enum CoreStoreErrorKind {
 /// text, so both directions share one spelling per refusal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StoreRefusal {
+    AcceptedBeforeExchange,
     /// An agent's carried state is currently frozen for a move; retry later.
     AgentMoveFrozen,
     /// The agent's data was released to another computer; do not retry here.
@@ -546,7 +547,8 @@ pub enum StoreRefusal {
 }
 
 impl StoreRefusal {
-    const ALL: [StoreRefusal; 15] = [
+    const ALL: [StoreRefusal; 16] = [
+        StoreRefusal::AcceptedBeforeExchange,
         StoreRefusal::AgentMoveFrozen,
         StoreRefusal::AgentMoveReleased,
         StoreRefusal::ProjectFolderChanging,
@@ -567,6 +569,7 @@ impl StoreRefusal {
     /// The payload text this refusal is raised with, before any detail.
     pub const fn payload(self) -> &'static str {
         match self {
+            StoreRefusal::AcceptedBeforeExchange => restored::accepted_before::CODE,
             StoreRefusal::AgentMoveFrozen => "agent_move_frozen",
             StoreRefusal::AgentMoveReleased => "agent_move_released",
             StoreRefusal::ProjectFolderChanging => "project_folder_changing",

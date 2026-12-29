@@ -159,6 +159,9 @@ impl HireReply {
                     prefrontal_core::causes::refusals::projects::PROJECT_FOLDER_CHANGING_TEXT
                         .into(),
                 ),
+                crate::restored::accepted_before::CODE => {
+                    Some(crate::restored::accepted_before::MESSAGE.into())
+                }
                 _ => None,
             },
             dependency: None,
@@ -339,6 +342,7 @@ impl HireRequest {
 #[derive(Debug)]
 pub enum RegisterHireRequest {
     Present(HireRequest),
+    AcceptedBefore(HireReply),
     Conflict,
     ProposalNotOpen,
     PlacementNotAllowed,
@@ -538,6 +542,9 @@ impl AlfonsoCoreStore {
                 } else {
                     RegisterHireRequest::Conflict
                 });
+            }
+            if let Some(reply) = crate::restored::accepted_before::hire_reply(&tx, key)? {
+                return Ok(RegisterHireRequest::AcceptedBefore(reply));
             }
             let relay_key = hire_create_relay_key(key);
             if tx.query_row(

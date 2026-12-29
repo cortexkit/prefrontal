@@ -36,20 +36,25 @@ const BATCHES_PER_PASS: usize = 8;
 
 struct ReceiptTable {
     table: &'static str,
-    epoch: &'static str,
+    epoch: Option<&'static str>,
     window_ms: i64,
 }
 
-const TABLES: [ReceiptTable; 2] = [
+const TABLES: [ReceiptTable; 3] = [
     ReceiptTable {
         table: "say_tool_reply",
-        epoch: "say_tool_reply_epoch",
+        epoch: Some("say_tool_reply_epoch"),
         window_ms: SAY_TOOL_REPLY_REPLAY_WINDOW_MS,
     },
     ReceiptTable {
         table: "flow_sink_receipt",
-        epoch: "flow_sink_receipt_epoch",
+        epoch: Some("flow_sink_receipt_epoch"),
         window_ms: FLOW_SINK_RECEIPT_REPLAY_WINDOW_MS,
+    },
+    ReceiptTable {
+        table: "accepted_before",
+        epoch: None,
+        window_ms: crate::restored::accepted_before::RETENTION_MS,
     },
 ];
 
@@ -65,6 +70,11 @@ impl ReceiptTable {
     /// migration time; NULLs sort first in the `created_at` index, so both
     /// kinds are found by seeking it.
     fn candidates_sql(&self) -> String {
+        let Some(epoch) = self.epoch else {
+            return "SELECT rowid FROM accepted_before INDEXED BY accepted_before_exchanged_at
+                      WHERE exchanged_at_ms < ?1 LIMIT +?2"
+                .into();
+        };
         format!(
             "SELECT rowid FROM {table} INDEXED BY {table}_created_at
               WHERE created_at IS NULL AND (SELECT migrated_at FROM {epoch}) < ?1
@@ -73,16 +83,17 @@ impl ReceiptTable {
               WHERE created_at < ?1
              LIMIT +?2",
             table = self.table,
-            epoch = self.epoch,
         )
     }
 
     fn delete_sql(&self) -> String {
+        let Some(epoch) = self.epoch else {
+            return "DELETE FROM accepted_before WHERE rowid=?2 AND exchanged_at_ms < ?1".into();
+        };
         format!(
             "DELETE FROM {table} WHERE rowid=?2 AND (created_at < ?1 OR
               (created_at IS NULL AND (SELECT migrated_at FROM {epoch}) < ?1))",
             table = self.table,
-            epoch = self.epoch,
         )
     }
 }

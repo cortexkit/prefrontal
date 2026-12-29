@@ -96,6 +96,8 @@ fn entry(id: &str, path: &str, to: &str) -> FolderEntry {
 
 struct StandIn(PathBuf);
 
+mod accepted_before_tests;
+
 impl PutToRest for StandIn {
     type Counts = u64;
 
@@ -658,7 +660,7 @@ fn unapproved_live_fonso_prevents_exchange() {
     input.checked_fonsos = Some(&current_name);
     assert_eq!(
         place(&input, &rig.put_to_rest(input.run), &progress),
-        Ok(Placed::Placed(Some(1)))
+        Ok(Placed::PlacedWithoutReceipts(1))
     );
     assert_eq!(fs::read(rig.undo.join("data/store.db")).unwrap(), before);
 }
@@ -729,9 +731,15 @@ fn unreadable_store_requires_the_unreadable_row_and_is_saved_byte_for_byte() {
     assert_eq!(place(&input, &pass, &progress), Err(Refusal::PlanChanged));
     assert_eq!(fs::read(&store).unwrap(), damaged);
     input.allow_unreadable_here = true;
-    assert_eq!(place(&input, &pass, &progress), Ok(Placed::Placed(Some(1))));
+    assert_eq!(
+        place(&input, &pass, &progress),
+        Ok(Placed::PlacedWithoutReceipts(1))
+    );
     assert_eq!(fs::read(rig.undo.join("data/store.db")).unwrap(), damaged);
     assert_eq!(here(&rig.data), HereNow::Fonsos(Vec::new()));
-    assert_eq!(undo(&rig.data, &rig.undo), Ok(Undone::Undone));
+    assert_eq!(
+        undo(&rig.data, &rig.undo),
+        Ok(Undone::UndoneWithoutReceipts)
+    );
     assert_eq!(fs::read(&store).unwrap(), damaged);
 }

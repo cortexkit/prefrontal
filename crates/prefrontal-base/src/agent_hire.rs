@@ -413,7 +413,11 @@ where
             }
             Some(request)
         }
-        Ok(None) => None,
+        Ok(None) => match store.exchanged_hire_reply(key) {
+            Ok(Some(reply)) => return reply,
+            Ok(None) => None,
+            Err(error) => return store_refusal(error),
+        },
         Err(error) => return store_refusal(error),
     };
     let Ok(input) = serde_json::from_value::<Params>(raw.clone()) else {
@@ -653,6 +657,7 @@ where
                 initial.as_ref(),
             ) {
                 Ok(RegisterHireRequest::Present(request)) => request,
+                Ok(RegisterHireRequest::AcceptedBefore(reply)) => return reply,
                 Ok(RegisterHireRequest::Conflict) => {
                     return HireReply::refused("request_key_conflict")
                 }

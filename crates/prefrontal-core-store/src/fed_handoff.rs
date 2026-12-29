@@ -1297,10 +1297,22 @@ impl AlfonsoCoreStore {
                 tx.commit_input()?;
                 return Ok(Receive::Ack);
             }
+            let tx = crate::board_generations::transaction_with_behavior(conn, TransactionBehavior::Immediate)?;
+            let ordinary = frame.supervisor_ask.is_none()
+                && tx.prepare_cached("SELECT 1 FROM fed_handoff_received WHERE delivery_id=?1")?
+                    .exists([&frame.delivery_id])?;
+            if frame.supervisor_ask.is_none() && !ordinary
+                && crate::restored::accepted_before::handoff_replay(&tx, &frame.delivery_id)? {
+                publish_custody(&tx, account, origin, frame, Custody {
+                    v: 1, delivery_id: frame.delivery_id.clone(), outcome: CustodyOutcome::Accepted,
+                    holder: None, gen: Some(frame.gen),
+                }, now)?;
+                tx.commit_input()?;
+                return Ok(Receive::Ack);
+            }
             if !self.entorhinal_residence_current.load(Ordering::Acquire) {
                 return Ok(Receive::Delay);
             }
-            let tx = crate::board_generations::transaction_with_behavior(conn, TransactionBehavior::Immediate)?;
             let Some((status, holder, gen)) = tx.query_row("SELECT
                     CASE WHEN EXISTS(SELECT 1 FROM agent a WHERE a.agent_id=?1 AND a.terminal_reason IS NOT NULL)
                          THEN 'unclaimed' ELSE status END, holder_box, epoch
@@ -1324,7 +1336,8 @@ impl AlfonsoCoreStore {
                              if !remote::receive_question(&tx, account, origin, frame, ask_id, *revision, question, now)? {
                                  return Ok(Receive::Delay);
                              }
-                         } else if tx.execute("INSERT INTO fed_handoff_received(delivery_id) VALUES(?1) ON CONFLICT DO NOTHING", [&frame.delivery_id])? != 0 {
+                         } else if !ordinary {
+                               tx.execute("INSERT INTO fed_handoff_received(delivery_id) VALUES(?1)", [&frame.delivery_id])?;
                               if let Some(messages) = &frame.peer_messages {
                                   // A new peer must stay with its sender until the destination
                                   // can take custody. It isn't in this head's frozen snapshot.

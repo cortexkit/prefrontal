@@ -13,6 +13,7 @@ pub(crate) mod adopt_e;
 pub(crate) mod adopt_f;
 mod alarm_retention;
 mod attempt;
+pub(crate) use attempt::SEND_STARTED;
 pub mod chat;
 pub mod chat_direct;
 mod chat_sleep;

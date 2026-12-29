@@ -2,7 +2,7 @@ use prefrontal_core::rooms::{
     framed_room_effect_id, RoomEventRecord, RoomIdentity, RoomKind, RoomMutationOutcome,
 };
 use rusqlite::{params, Connection, OptionalExtension, Row};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::{hub_room_event_id, outbox, HubRoomCommand, HubRoomPayload, HubRoomRecord};
 
@@ -16,7 +16,7 @@ pub enum RoomPostAdmission {
     Echoed(HubWriteReply),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HubWriteState {
     Sending,
@@ -24,7 +24,7 @@ pub enum HubWriteState {
     Rejected,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HubWriteReply {
     pub room_id: String,
@@ -375,6 +375,22 @@ pub(crate) fn request(
             Ok((HubWriteReply { room_id: room.into(), event_id: row.get(0)?, state, reason: row.get(3)? }, row.get(2)?))
         },
     ).optional()
+}
+
+pub(crate) fn exchanged_request(
+    tx: &Connection,
+    room: &str,
+    caller: &str,
+    id: &str,
+) -> rusqlite::Result<Option<HubWriteReply>> {
+    use crate::restored::accepted_before::{self, Accepted};
+    match accepted_before::lookup_room(tx, room, caller, id)? {
+        Some(Accepted::Exact(reply)) => serde_json::from_str(&reply)
+            .map(Some)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error))),
+        Some(Accepted::Unknown) => Err(rusqlite::Error::InvalidQuery),
+        None => Ok(None),
+    }
 }
 
 /// The request with the highest attempt among `seat` and `{seat}:{n}`.

@@ -268,6 +268,9 @@ fn stored_reply(
             |row| row.get(0),
         )
         .optional()?;
+    if text.is_none() && operation == "create" {
+        return crate::restored::accepted_before::operator_room_create_reply(conn, send_id);
+    }
     text.map(|text| {
         let mut reply: Value = serde_json::from_str(&text).map_err(|e| {
             rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))

@@ -176,6 +176,17 @@ fn place_and_exchange<P: PutToRest>(
                 gone.push(fonso.id);
             }
         }
+        let live_database = paths.data.join("store.db");
+        let incomplete = store
+            .carry_before_place(
+                here_store.as_deref().or_else(|| {
+                    input
+                        .allow_unreadable_here
+                        .then_some(live_database.as_path())
+                }),
+                input.now,
+            )
+            .map_err(staged_error)?;
         let mut finished = 0;
         let counts = pass.put_to_rest(
             &store,
@@ -245,7 +256,11 @@ fn place_and_exchange<P: PutToRest>(
         staging.step(&mut cut, Step::NewRenamed)?;
         files::sync_rename(&staging.path, &paths.data).map_err(|_| Refusal::CutOff)?;
         staging.step(&mut cut, Step::NewSynced)?;
-        Ok(Placed::Placed(Some(counts)))
+        Ok(if incomplete {
+            Placed::PlacedWithoutReceipts(counts)
+        } else {
+            Placed::Placed(Some(counts))
+        })
     })();
     staging.cleanup().map_err(destination_error)?;
     result
@@ -303,6 +318,7 @@ pub(super) fn undo(data: &Path, undo: &Path) -> Result<Undone, Refusal> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum UndoStep {
+    Carried,
     TakenBack,
     TakenBackSynced,
     MarkerRemoved,
@@ -346,6 +362,28 @@ pub(super) fn undo_with_lease(
     let lease = (by_hand && live_exists)
         .then(|| take_lease(&paths.data))
         .transpose()?;
+    let incomplete = if had_data && (live_exists || took_back) {
+        let source = if live_exists {
+            &paths.data
+        } else {
+            &taken_back
+        };
+        let source = source.join("store.db");
+        if !matches!(source.try_exists(), Ok(false)) {
+            prefrontal_core_store::restored::accepted_before::carry(
+                &saved.join("store.db"),
+                &source,
+            )
+            .map_err(staged_error)?
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if cut(UndoStep::Carried) {
+        return Err(Refusal::CutOff);
+    }
     let _lease = lease_for_rename(lease);
     if live_exists {
         rename(&paths.data, &taken_back).map_err(destination_error)?;
@@ -376,7 +414,11 @@ pub(super) fn undo_with_lease(
     }
     rename(&saved, &paths.data).map_err(|_| Refusal::CutOff)?;
     files::sync_rename(&saved, &paths.data).map_err(|_| Refusal::CutOff)?;
-    Ok(Undone::Undone)
+    Ok(if incomplete {
+        Undone::UndoneWithoutReceipts
+    } else {
+        Undone::Undone
+    })
 }
 
 struct Paths {

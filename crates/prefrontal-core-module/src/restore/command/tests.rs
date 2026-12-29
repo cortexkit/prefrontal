@@ -339,6 +339,35 @@ fn service_places_and_undoes_using_the_step_when_no_data_folder_exists() {
     );
 }
 
+#[test]
+fn accepted_before_exchange_warns_in_the_place_and_undo_sentences() {
+    let rig = Rig::new();
+    fs::write(rig.data.join("store.db"), b"not a SQLite store").unwrap();
+    let mut call = rig.call("--check");
+    call.kind = CallKind::TakeOver {
+        folder: rig.folder.clone(),
+        replace: true,
+    };
+    let (handoff, digest) = open_handoff(&rig.folder, None).unwrap();
+    let answer = take_over(
+        &call,
+        &handoff,
+        &rig.data,
+        &rig.undo,
+        RUN,
+        Some(&digest),
+        None,
+        &Progress::default(),
+        |_| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(answer.result, AnswerResult::Placed);
+    assert_eq!(answer.sentence, PLACED_WITHOUT_RECEIPTS);
+    let answer = undo(&rig.data, &rig.undo, true).unwrap();
+    assert_eq!(answer.result, AnswerResult::Undone);
+    assert_eq!(answer.sentence, UNDONE_WITHOUT_RECEIPTS);
+}
+
 fn insert_fonsos(data: &Path, count: i64) {
     let c = Connection::open(data.join("store.db")).unwrap();
     c.pragma_update(None, "journal_mode", "WAL").unwrap();

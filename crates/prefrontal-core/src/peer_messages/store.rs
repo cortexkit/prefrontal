@@ -7,6 +7,7 @@ use super::types::{EnqueueMessageInput, ListInboxInput, ListInboxResult, PeerMes
 pub enum PeerMessageStoreError {
     /// The caller-provided message ID violates the format required for peer-message framing.
     InvalidMessageId,
+    AcceptedBeforeExchange,
     /// A persistence or query operation failed.
     Storage(String),
 }
@@ -19,6 +20,7 @@ impl std::fmt::Display for PeerMessageStoreError {
                 "peer-message store: invalid_message_id: id must match [A-Za-z0-9_-]{{1,64}}"
             ),
             Self::Storage(message) => write!(f, "peer-message store: {message}"),
+            Self::AcceptedBeforeExchange => f.write_str("accepted_before_exchange"),
         }
     }
 }

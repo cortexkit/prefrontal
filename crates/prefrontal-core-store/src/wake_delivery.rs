@@ -585,7 +585,16 @@ impl AlfonsoCoreStore {
                 .map(Some)
                 .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e))),
             Some(_) => Err(crate::StoreRefusal::SinkInputConflict.error()),
-            None => Ok(None),
+            None => {
+                use crate::restored::accepted_before::{self, Accepted};
+                match accepted_before::lookup(conn, "sink", key)? {
+                    Some(Accepted::Exact(reply)) => serde_json::from_str(&reply)
+                        .map(Some)
+                        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e))),
+                    Some(Accepted::Unknown) => Err(rusqlite::Error::InvalidQuery),
+                    None => Ok(None),
+                }
+            }
         }
     }
 

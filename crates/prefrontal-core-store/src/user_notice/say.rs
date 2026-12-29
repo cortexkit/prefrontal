@@ -61,12 +61,24 @@ fn say_notice_row(row: &Row<'_>, call_key: String) -> rusqlite::Result<SayNotice
 impl AlfonsoCoreStore {
     pub fn say_tool_reply(&self, call_id: &str) -> Result<Option<String>, CoreStoreError> {
         self.with_read(|conn| {
-            conn.query_row(
-                "SELECT reply_json FROM say_tool_reply WHERE call_id=?1",
-                [call_id],
-                |row| row.get(0),
-            )
-            .optional()
+            let reply = conn
+                .query_row(
+                    "SELECT reply_json FROM say_tool_reply WHERE call_id=?1",
+                    [call_id],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if reply.is_some() {
+                return Ok(reply);
+            }
+            use crate::restored::accepted_before::{self, Accepted};
+            Ok(match accepted_before::lookup(conn, "say", call_id)? {
+                Some(Accepted::Exact(reply)) => Some(reply),
+                Some(Accepted::Unknown) => {
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
+                None => None,
+            })
         })
     }
 

@@ -513,15 +513,17 @@ pub(super) fn anchor(
     }
 }
 
+pub(crate) const SEND_STARTED: &str = "a.sending_at_ms IS NOT NULL";
+
 fn repeated_landing(c: &Connection, id: &str, outcome: &ReceiptOutcome) -> rusqlite::Result<bool> {
     if !matches!(outcome, ReceiptOutcome::Landed) {
         return Ok(false);
     }
     c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM inbox_attempt WHERE attempt_id=?1 AND sending_at_ms IS NOT NULL)
+        &format!("SELECT EXISTS(SELECT 1 FROM inbox_attempt a WHERE attempt_id=?1 AND {SEND_STARTED})
          AND EXISTS(SELECT 1 FROM inbox_attempt_member WHERE attempt_id=?1 AND kept=1)
          AND NOT EXISTS(SELECT 1 FROM inbox_attempt_member m JOIN inbox_item i ON i.item_id=m.item_id
-             WHERE m.attempt_id=?1 AND m.kept=1 AND (i.state!='landed' OR i.attempt_id IS NOT ?1))",
+              WHERE m.attempt_id=?1 AND m.kept=1 AND (i.state!='landed' OR i.attempt_id IS NOT ?1))"),
         [id],
         |row| row.get(0),
     )

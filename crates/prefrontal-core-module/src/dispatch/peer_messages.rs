@@ -890,7 +890,7 @@ fn existing_enqueue_replay(
     let from_harness = sender_harness(input)?;
     let Some(existing) = store
         .get_message_by_send_id(from_harness, &input.from_session_id, send_id)
-        .map_err(|error| store_err(error.to_string()))?
+        .map_err(enqueue_store_error)?
     else {
         return Ok(None);
     };
@@ -920,6 +920,29 @@ fn existing_enqueue_replay(
             message: format!("send_id '{send_id}' was already used for a different peer message"),
             retry_after_ms: None,
         })
+    }
+}
+
+fn accepted_before_exchange() -> OpError {
+    use prefrontal_core_store::restored::accepted_before;
+    OpError {
+        code: accepted_before::CODE,
+        message: accepted_before::MESSAGE.into(),
+        detail: None,
+        retry_after_ms: None,
+    }
+}
+
+fn enqueue_store_error(
+    error: prefrontal_core::peer_messages::store::PeerMessageStoreError,
+) -> OpError {
+    if matches!(
+        error,
+        prefrontal_core::peer_messages::store::PeerMessageStoreError::AcceptedBeforeExchange
+    ) {
+        accepted_before_exchange()
+    } else {
+        store_err(error.to_string())
     }
 }
 
@@ -1079,6 +1102,9 @@ fn addressed_enqueue(
             verified,
         ) {
             Ok(disposition) => disposition,
+            Err(error) if error.code == prefrontal_core_store::restored::accepted_before::CODE => {
+                return Err(accepted_before_exchange());
+            }
             Err(error) => {
                 return to_value(DeliveryOutcome::Refused {
                     refusal: registry_refusal(error),
@@ -1119,7 +1145,7 @@ fn addressed_enqueue(
                     sender_agent_id.as_deref(),
                     verified,
                 )
-                .map_err(|error| store_err(error.to_string()))?,
+                .map_err(enqueue_store_error)?,
         };
         prefrontal_core_module::forwarding_provider::tool_display::note_peer_send(
             None,

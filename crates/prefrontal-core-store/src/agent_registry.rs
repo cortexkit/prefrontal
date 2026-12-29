@@ -3604,6 +3604,12 @@ impl AlfonsoCoreStore {
                 }
             }
 
+            if let Some((send_id, stamp)) = peer_send_id.zip(peer_stamp.as_ref()) {
+                use crate::restored::accepted_before;
+                if accepted_before::lookup_peer(&transaction, &stamp.from_harness, &stamp.from_session_id, send_id)? {
+                    return Ok(Err(AgentRegistryError::RegistryDeliveryRefusal { code: accepted_before::CODE.into() }));
+                }
+            }
             let agent = match live_agent_for_update(&transaction, agent_id)? {
                 Ok(agent) => agent,
                 Err(error) => return Ok(Err(error)),

@@ -736,6 +736,9 @@ pub(crate) fn variants(conn: &Connection, file: &Path, sql: &str) -> Vec<String>
         "inbox/peer_repair.rs" if sql.contains("INDEXED BY idx_agent_delivery_recovery") => one(inbox::peer_repair::UNFILED_SQL.to_owned()),
         "peer_messages.rs" if sql.contains("INDEXED BY peer_messages_settled_retention_idx") => one(crate::peer_messages::PRUNE_SETTLED_PEER_MESSAGES_SQL.to_owned()),
         "restored/workers.rs" if sql.contains("{LIVE_TASK}") => one(sql.replace("{LIVE_TASK}", crate::restored::LIVE_TASK)),
+        "restored/accepted_before/carry/queries.rs" if sql.contains("{sent}") || sql.contains("{SEND_STARTED}") => {
+            if sql.starts_with("WITH sent_attempt") { vec![] } else { one(crate::restored::accepted_before::plan_variant(sql)) }
+        }
         "bus_outbox.rs" if sql.contains("{COLUMNS}") => one(crate::bus_outbox::pending_family_sql()),
         "closed_execution_reclaim.rs" if sql.contains("{CLOSED_OLDER}") => one(crate::closed_execution_reclaim::closed_older_reclaim_sql()),
         "reply_receipt_retention.rs" if sql.contains("{table}") => crate::reply_receipt_retention::candidate_sqls(),

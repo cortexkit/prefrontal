@@ -1195,7 +1195,7 @@ impl WorkService {
                 .ctx
                 .store
                 .operator_launch_receipt(&parent_session_id, &launch_idempotency_key)
-                .map_err(|error| ManagerOpError::store(error.to_string()))?;
+                .map_err(ManagerOpError::from_launch_store)?;
             // An earlier launch under the same key (one already settled, or a
             // retry that already failed) is not this call's outcome. A caller that
             // names its proposed task id or start time accepts only that task, or
@@ -1226,7 +1226,7 @@ impl WorkService {
             .ctx
             .store
             .adopt_operator_launch(&parent_session_id, &launch_idempotency_key)
-            .map_err(|error| ManagerOpError::store(error.to_string()))?
+            .map_err(ManagerOpError::from_launch_store)?
         else {
             return Ok(json!({ "ok": true, "adopted": false }));
         };

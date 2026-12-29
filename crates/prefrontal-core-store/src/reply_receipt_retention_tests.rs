@@ -168,7 +168,7 @@ fn a_timed_out_reply_page_continues_to_the_cutoff() {
 }
 
 #[test]
-fn reply_receipt_retention_seeks_the_created_at_index() {
+fn reply_receipt_retention_seeks_each_receipt_time_index() {
     let (_scratch, store) = store("reply-receipt-plan");
     for table in &TABLES {
         let plan: Vec<String> = store
@@ -178,9 +178,13 @@ fn reply_receipt_retention_seeks_the_created_at_index() {
                     .collect()
             })
             .unwrap();
+        let index = if table.table == "accepted_before" {
+            "accepted_before_exchanged_at".to_owned()
+        } else {
+            format!("{}_created_at", table.table)
+        };
         assert!(
-            plan.iter()
-                .any(|detail| detail.contains(&format!("{}_created_at", table.table))),
+            plan.iter().any(|detail| detail.contains(&index)),
             "{plan:?}"
         );
         assert!(
