@@ -971,11 +971,11 @@ phrases! {
         ];
 
     work_waits_for_paid_choice() => "title",
-        "Work waits for a decision about using a pay-per-use plan.",
+        "The only model that could do the waiting work needs a key that is paid per use, and the person hasn't said yet whether Fonsos may use it.",
         [];
 
     work_waits_for_paid_choice_more(plans: Option<&Names>) => "sentence",
-        "The text below the title of `work_waits_for_paid_choice`.",
+        "The text below the title of `work_waits_for_paid_choice`. The page is in Alfonso; use its name there.",
         [
             Spec::new("plans", ValueType::Names).optional() => plans.map(Names::value)
         ];

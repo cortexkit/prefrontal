@@ -108,18 +108,18 @@ pub fn launch_wait_sentence(reason: &str, plans: &[&str]) -> String {
         }
     }
     match reason {
-        PAID_CHOICE => "TODO_HEAD_TEXT: paid_choice without recorded plans",
-        CATALOG_WITHDRAWN => "TODO_HEAD_TEXT: catalog_withdrawn",
-        ROUTING_NOT_READY => "TODO_HEAD_TEXT: routing_not_ready",
-        PROJECT_SETTINGS => "TODO_HEAD_TEXT: project_settings",
-        ROUTING_OUTAGE => "TODO_HEAD_TEXT: routing_outage",
-        "account_pool_reserve_limited" => "TODO_HEAD_TEXT: account_pool_reserve_limited",
-        "account_pool_exhausted" => "TODO_HEAD_TEXT: account_pool_exhausted",
-        "account_selection_unavailable" => "TODO_HEAD_TEXT: account_selection_unavailable",
-        "selection_unavailable" => "TODO_HEAD_TEXT: selection_unavailable",
-        "account_limit_exhausted" => "TODO_HEAD_TEXT: account_limit_exhausted",
-        "account_selection_refused" => "TODO_HEAD_TEXT: account_selection_refused",
-        _ => return format!("TODO_HEAD_TEXT: {}", field(reason, 48)),
+        PAID_CHOICE => "Only a pay-per-use key could do this job, but the person hasn't decided about it yet. They can allow it in the AI Model Routing settings.",
+        CATALOG_WITHDRAWN => "The list of models was withdrawn, so no model can be chosen until a new list arrives.",
+        ROUTING_NOT_READY => "AI Model Routing is still starting.",
+        PROJECT_SETTINGS => "The project's routing settings can't be used, so no model can be chosen.",
+        ROUTING_OUTAGE => "AI Model Routing doesn't answer.",
+        "account_pool_reserve_limited" => "What is left on every account is kept for the person's own chats.",
+        "account_pool_exhausted" => "Every account of the model is used up or blocked.",
+        "account_selection_unavailable" => "AI Model Routing couldn't choose an account.",
+        "selection_unavailable" => "AI Model Routing couldn't choose a model.",
+        "account_limit_exhausted" => "The model's account reached its usage limit.",
+        "account_selection_refused" => "No account of the model may be used right now.",
+        _ => return format!("No model can be used right now ({}).", field(reason, 48)),
     }
     .into()
 }
