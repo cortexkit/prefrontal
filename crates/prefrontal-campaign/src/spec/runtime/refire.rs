@@ -898,11 +898,11 @@ impl CampaignService {
             .map_err(ManagerOpError::store)?
             .flatten()
         {
-            receipt["rulingApplicationReportPath"] = json!(spec_ruling_application_report_path(
-                &consult.caller_directory,
-                &consult.consult_id
-            )
-            .to_string_lossy());
+            let folder = self.report_folder(ports.as_ref(), &consult).await;
+            receipt["rulingApplicationReportPath"] = json!(
+                existing_spec_ruling_application_report_path(&folder.path, &consult.consult_id)
+                    .to_string_lossy()
+            );
         }
         receipt["mintInForce"] = json!(mint.display_line());
         if let Some(line) = ruling_repeats {
