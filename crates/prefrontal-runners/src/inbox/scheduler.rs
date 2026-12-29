@@ -83,6 +83,11 @@ pub trait InboxObserver: Send + Sync {
 
 /// One delivery adapter (Broca workers, or heads on the host-effect path).
 pub trait InboxAdapter: Send + Sync {
+    /// Delay new claims while the adapter still needs to commit a known outcome.
+    fn delivery_blocked_until(&self, _target: &InboxTarget) -> Option<i64> {
+        None
+    }
+
     /// The exact wire request for `bytes`. The store keeps it with the bytes,
     /// so a recovery or resend presents the same request.
     fn wire_request(&self, attempt: &InboxAttempt, bytes: &[u8]) -> Value;
@@ -285,7 +290,7 @@ pub enum NoClaim {
     NotSent,
     /// The store's revalidation left nothing to claim.
     NothingClaimable,
-    /// An idle Runner head is waiting briefly so ordinary notices can share a turn.
+    /// A runner head is batching notices or recording the previous delivery.
     CoalescingUntil(i64),
     EpochMismatch,
     Unavailable,
@@ -916,7 +921,11 @@ impl InboxScheduler {
         if !has_driver {
             return Ok(Err(NoClaim::NoDeliveryDriver));
         }
-        if record_holds && self.adapter(kind, &residence.harness).is_none() {
+        let adapter = self.adapter(kind, &residence.harness);
+        if let Some(at) = adapter.and_then(|adapter| adapter.delivery_blocked_until(target)) {
+            return Ok(Err(NoClaim::CoalescingUntil(at)));
+        }
+        if record_holds && adapter.is_none() {
             if kind == TargetKind::Head {
                 let waiting: Vec<String> = holds
                     .iter()

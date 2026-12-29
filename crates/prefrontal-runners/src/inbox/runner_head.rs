@@ -152,6 +152,7 @@ pub struct RunnerHeadQueueState {
     >,
     unstamped_returns: std::sync::Mutex<std::collections::BTreeSet<String>>,
     unsent_deferrals: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    direct_outcomes: std::sync::Mutex<std::collections::HashMap<String, DirectOutcome>>,
     probe_observations: std::sync::Mutex<std::collections::HashMap<String, QueueProbeObservation>>,
     catalog_repeats: std::sync::Mutex<std::collections::HashMap<String, CatalogRepeat>>,
     /// Who works on a head's open sends. Followers share a head: the store
@@ -173,8 +174,74 @@ impl RunnerHeadQueueState {
         });
         report.collection("inbox.unstamped_returns", &self.unstamped_returns);
         report.collection("inbox.unsent_deferrals", &self.unsent_deferrals);
+        report.measured(
+            "inbox.direct_outcomes",
+            &self.direct_outcomes,
+            |pending, meter| {
+                let bytes = pending
+                    .iter()
+                    .map(|(id, outcome)| id.held_bytes(meter) + outcome.held_bytes(meter))
+                    .sum::<usize>();
+                (
+                    pending.len(),
+                    bytes + pending.capacity() * std::mem::size_of::<(String, DirectOutcome)>(),
+                )
+            },
+        );
         report.collection("inbox.probe_observations", &self.probe_observations);
         report.collection("inbox.catalog_repeats", &self.catalog_repeats);
+    }
+}
+
+const FIRST_OUTCOME_RETRY_MS: i64 = 250;
+
+struct DirectOutcome {
+    head: String,
+    evidence: DirectEvidence,
+    returned_at: i64,
+    retry_at: i64,
+    delay: i64,
+}
+
+enum DirectEvidence {
+    Receipt(ReceiptOutcome, Option<(&'static str, String)>),
+    Refusal {
+        reply: Result<Value, ErrorBody>,
+        plan: Option<CreatingPlan>,
+        reason: String,
+        provider_id: Option<String>,
+    },
+}
+
+impl HeldBytes for DirectOutcome {
+    fn held_bytes(&self, meter: &mut prefrontal_core::held_memory::Meter) -> usize {
+        self.head.held_bytes(meter)
+            + match &self.evidence {
+                DirectEvidence::Receipt(_, rpc) => {
+                    rpc.as_ref().map_or(0, |(_, label)| label.held_bytes(meter))
+                }
+                DirectEvidence::Refusal {
+                    reply,
+                    plan,
+                    reason,
+                    provider_id,
+                } => {
+                    let reply = match reply {
+                        Ok(value) => value.held_bytes(meter),
+                        Err(error) => {
+                            error.code.held_bytes(meter)
+                                + error.message.held_bytes(meter)
+                                + error.detail.held_bytes(meter)
+                        }
+                    };
+                    reply
+                        + reason.held_bytes(meter)
+                        + provider_id.held_bytes(meter)
+                        + plan.as_ref().map_or(0, |plan| {
+                            plan.identity.held_bytes(meter) + plan.project_root.held_bytes(meter)
+                        })
+                }
+            }
     }
 }
 
@@ -581,15 +648,21 @@ fn sign_in_provider(
     code: &str,
     attempt: &InboxAttempt,
 ) -> Option<prefrontal_core_store::user_notice::own::Thing> {
+    sign_in_provider_id(code, attempt).map(provider_subject)
+}
+
+fn sign_in_provider_id<'a>(code: &str, attempt: &'a InboxAttempt) -> Option<&'a str> {
     if !prefrontal_core_store::inbox::sign_in_refusal(code) {
         return None;
     }
     let (id, _) = routing_model_pair(attempt.wire_request.as_ref()?.get("model")?)?;
+    Some(id)
+}
+
+fn provider_subject(id: &str) -> prefrontal_core_store::user_notice::own::Thing {
     let name = crate::llm_runner_consumer::provider_display_name(id);
     let name = name.strip_prefix("Provider ").unwrap_or(&name);
-    Some(prefrontal_core_store::user_notice::own::Thing::new(
-        id, name,
-    ))
+    prefrontal_core_store::user_notice::own::Thing::new(id, name)
 }
 
 /// The `session.send` request for one delivery to a runner-hosted head.
@@ -937,6 +1010,15 @@ impl RunnerHeadAdapter {
             .chain(retry)
             .chain(
                 self.queue_state
+                    .direct_outcomes
+                    .lock()
+                    .unwrap()
+                    .values()
+                    .map(|outcome| outcome.retry_at)
+                    .min(),
+            )
+            .chain(
+                self.queue_state
                     .pause_refreshes
                     .lock()
                     .unwrap()
@@ -1085,6 +1167,7 @@ impl RunnerHeadAdapter {
     }
 
     fn retry_send_cleanup(&self, now: i64) {
+        self.retry_direct_outcomes(now);
         let unsent = self.queue_state.unsent_deferrals.lock().unwrap().clone();
         for id in unsent {
             if self.store.inbox_head_catalog_defer_unsent(&id, now).is_ok() {
@@ -1103,6 +1186,30 @@ impl RunnerHeadAdapter {
                 self.unstamped().remove(&id);
             }
         }
+    }
+
+    fn retry_direct_outcomes(&self, now: i64) {
+        self.queue_state
+            .direct_outcomes
+            .lock()
+            .unwrap()
+            .retain(|id, pending| {
+                if pending.retry_at > now {
+                    return true;
+                }
+                let retry = self
+                    .queue_state
+                    .session_users(&pending.head)
+                    .try_read_owned()
+                    .map_or(true, |_following| {
+                        self.record_direct_outcome(id, pending).is_err()
+                    });
+                if retry {
+                    pending.delay = (pending.delay * 2).min(QUEUED_PROBE_INTERVAL_MS);
+                    pending.retry_at = now.saturating_add(pending.delay);
+                }
+                retry
+            });
     }
 
     async fn reconcile_returned_sends(
@@ -1430,8 +1537,12 @@ impl RunnerHeadAdapter {
         {
             // Without status support, admission is the receipt. Write the settlement and
             // return stamp together so failed settlement leaves the attempt visible to boot recovery.
-            self.store
-                .inbox_returned_send_receipt(id, &ReceiptOutcome::Landed, now, None)?;
+            self.record_or_retry_direct_outcome(
+                id,
+                head,
+                DirectEvidence::Receipt(ReceiptOutcome::Landed, None),
+                now,
+            );
             return Ok(());
         }
         if accepted && attempt.send_returned_at_ms.is_none() {
@@ -1703,12 +1814,12 @@ impl RunnerHeadAdapter {
             }
         }
         if direct_reply {
-            self.store.inbox_returned_send_receipt(
+            self.record_or_retry_direct_outcome(
                 id,
-                &ReceiptOutcome::Unknown,
+                head,
+                DirectEvidence::Receipt(ReceiptOutcome::Unknown, Some(("failed_run", rpc_outcome))),
                 now,
-                Some(("failed_run", &rpc_outcome)),
-            )?;
+            );
         } else {
             self.store.inbox_receipt_with_rpc(
                 id,
@@ -1961,6 +2072,15 @@ impl RunnerHeadAdapter {
                 continue;
             };
             let id = attempt.attempt_id.as_str();
+            if self
+                .queue_state
+                .direct_outcomes
+                .lock()
+                .unwrap()
+                .contains_key(id)
+            {
+                continue;
+            }
             let send_id = Self::queued_send_id(attempt);
             let status = bounded_receipt_rpc(self.sender.queued_status(head, &send_id)).await;
             if self.catalog.is_some() {
@@ -2485,6 +2605,17 @@ impl RunnerHeadAdapter {
         let Some(agent_id) = Self::head(&attempt).map(str::to_owned) else {
             return;
         };
+        {
+            let pending = self.queue_state.direct_outcomes.lock().unwrap();
+            if pending.contains_key(&attempt.attempt_id) {
+                return;
+            }
+            if pending.values().any(|outcome| outcome.head == agent_id) {
+                drop(pending);
+                self.defer_before_dispatch(&attempt);
+                return;
+            }
+        }
         let eligible = self
             .expire_catalog_request(&attempt, self.receipt_now())
             .and_then(|retired| {
@@ -2666,31 +2797,113 @@ impl RunnerHeadAdapter {
             }
         }
         let receipt = reply.as_ref().ok().and_then(delivery_receipt);
-        let recorded = match (receipt, verdict(&reply)) {
-            (Some(outcome), _) => self.store.inbox_returned_send_receipt(
-                id,
-                &outcome,
-                now,
-                matches!(outcome, ReceiptOutcome::Unknown)
-                    .then_some(("direct_send_reply", "session.send:unrecognized_delivery")),
-            ),
-            (None, Verdict::Landed) => {
-                self.store
-                    .inbox_returned_send_receipt(id, &ReceiptOutcome::Landed, now, None)
+        let verdict = verdict(&reply);
+        if receipt.is_none() {
+            if let Verdict::Unknown(reason) = &verdict {
+                // No receipt is not an unsent receipt. Follow the same send ID.
+                self.stamp_for_followup(id, now).await;
+                tracing::warn!(attempt_id = id, agent_id, %reason, "runner head send outcome unknown");
+                if let Err(error) = self.store.inbox_report_progress(id, now) {
+                    tracing::error!(attempt_id = id, %error, "runner head receipt could not be recorded");
+                }
+                return;
             }
+            if matches!(verdict, Verdict::Refused(_))
+                && reply.as_ref().is_ok_and(|reply| {
+                    reply["reason"] == cortexkit_role_llm_runner::send::REASON_HOST_REFUSED
+                })
+            {
+                self.stamp_for_followup(id, now).await;
+                if let Err(error) = self
+                    .record_host_refusal(&attempt, reply.as_ref().unwrap(), now)
+                    .await
+                {
+                    tracing::error!(attempt_id = id, %error, "runner head receipt could not be recorded");
+                }
+                return;
+            }
+        }
+        let evidence = match (receipt, verdict) {
+            (Some(outcome), _) => {
+                let rpc = matches!(outcome, ReceiptOutcome::Unknown).then(|| {
+                    (
+                        "direct_send_reply",
+                        "session.send:unrecognized_delivery".into(),
+                    )
+                });
+                DirectEvidence::Receipt(outcome, rpc)
+            }
+            (None, Verdict::Landed) => DirectEvidence::Receipt(ReceiptOutcome::Landed, None),
             (None, Verdict::Refused(reason)) => {
                 tracing::warn!(attempt_id = id, agent_id, %reason, "runner head send refused");
-                if reply.as_ref().is_ok_and(|reply| {
-                    reply["reason"] == cortexkit_role_llm_runner::send::REASON_HOST_REFUSED
-                }) {
-                    self.stamp_for_followup(id, now).await;
-                    self.record_host_refusal(&attempt, reply.as_ref().unwrap(), now)
-                        .await
-                } else if reply.as_ref().is_err_and(|body| {
+                let provider_id = reply
+                    .as_ref()
+                    .err()
+                    .and_then(|body| sign_in_provider_id(&body.code, &attempt))
+                    .map(str::to_owned);
+                DirectEvidence::Refusal {
+                    reply,
+                    plan: refused_plan,
+                    reason,
+                    provider_id,
+                }
+            }
+            (None, Verdict::Unknown(_)) => unreachable!("an unknown outcome is not recorded"),
+        };
+        self.record_or_retry_direct_outcome(id, &agent_id, evidence, now);
+    }
+
+    fn record_or_retry_direct_outcome(
+        &self,
+        id: &str,
+        head: &str,
+        evidence: DirectEvidence,
+        now: i64,
+    ) {
+        let pending = DirectOutcome {
+            head: head.to_owned(),
+            evidence,
+            returned_at: now,
+            retry_at: now.saturating_add(FIRST_OUTCOME_RETRY_MS),
+            delay: FIRST_OUTCOME_RETRY_MS,
+        };
+        if self.record_direct_outcome(id, &pending).is_err() {
+            // Recording only the return time would hide this send from boot recovery.
+            self.queue_state
+                .direct_outcomes
+                .lock()
+                .unwrap()
+                .insert(id.to_owned(), pending);
+            self.store
+                .inbox_changed_for(&InboxTarget::Head(head.to_owned()));
+        }
+    }
+
+    fn record_direct_outcome(
+        &self,
+        id: &str,
+        pending: &DirectOutcome,
+    ) -> Result<(), prefrontal_core_store::CoreStoreError> {
+        let now = pending.returned_at;
+        let recorded = match &pending.evidence {
+            DirectEvidence::Receipt(outcome, rpc) => self.store.inbox_returned_send_receipt(
+                id,
+                outcome,
+                now,
+                rpc.as_ref()
+                    .map(|(source, label)| (*source, label.as_str())),
+            ),
+            DirectEvidence::Refusal {
+                reply,
+                plan,
+                reason,
+                provider_id,
+            } => {
+                if reply.as_ref().is_err_and(|body| {
                     session_refusal(body) || upgrade_transient(body) || send_id_spent(&body.code)
                 }) {
-                    self.record_retry_refusal(id, &reply, Some(&reason), now)
-                } else if let Some(plan) = refused_plan.filter(|_| {
+                    self.record_retry_refusal(id, reply, Some(reason), now)
+                } else if let Some(plan) = plan.as_ref().filter(|_| {
                     reply.as_ref().is_err_and(|body| {
                         body.code != FOLDER_NOT_APPROVED && !temporary_refusal(&body.code)
                     })
@@ -2698,13 +2911,13 @@ impl RunnerHeadAdapter {
                     let code = reply.as_ref().err().map_or("", |body| body.code.as_str());
                     self.store.inbox_runner_head_creating_refusal(
                         id,
-                        &plan,
+                        plan,
                         (code, reason.as_str()),
                         now,
                         reply.as_ref().err().map(|body| body.message.as_str()),
-                        sign_in_provider(code, &attempt),
+                        provider_id.as_deref().map(provider_subject),
                     )
-                } else if let Some(body) = final_refusal(&reply) {
+                } else if let Some(body) = final_refusal(reply) {
                     self.store.inbox_runner_head_final_refusal(
                         id,
                         &body.code,
@@ -2714,28 +2927,16 @@ impl RunnerHeadAdapter {
                         ),
                         now,
                         Some(&body.message),
-                        sign_in_provider(&body.code, &attempt),
+                        provider_id.as_deref().map(provider_subject),
                     )
                 } else {
-                    self.record_retry_refusal(id, &reply, Some(&reason), now)
+                    self.record_retry_refusal(id, reply, Some(reason), now)
                 }
             }
-            (None, Verdict::Unknown(reason)) => {
-                // No receipt is not an unsent receipt. Keep the same attempt
-                // open so reconciliation follows its send id without a new send.
-                self.stamp_for_followup(id, now).await;
-                tracing::warn!(attempt_id = id, agent_id, %reason, "runner head send outcome unknown");
-                self.store
-                    .inbox_report_progress(id, now)
-                    .map(|_| Default::default())
-            }
         };
-        if let Err(error) = recorded {
+        recorded.map(|_| ()).inspect_err(|error| {
             tracing::error!(attempt_id = id, %error, "runner head receipt could not be recorded");
-            // The call may already have landed. Follow the same send instead
-            // of returning its members to a new attempt on a local error.
-            self.stamp_for_followup(id, now).await;
-        }
+        })
     }
 }
 
@@ -2768,6 +2969,20 @@ pub(super) fn mark_inbox_delivery<'a>(
 }
 
 impl InboxAdapter for RunnerHeadAdapter {
+    fn delivery_blocked_until(&self, target: &InboxTarget) -> Option<i64> {
+        let InboxTarget::Head(head) = target else {
+            return None;
+        };
+        self.queue_state
+            .direct_outcomes
+            .lock()
+            .unwrap()
+            .values()
+            .filter(|outcome| &outcome.head == head)
+            .map(|outcome| outcome.retry_at)
+            .min()
+    }
+
     fn wire_request_for_items(
         &self,
         attempt: &InboxAttempt,
