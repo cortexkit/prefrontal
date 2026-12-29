@@ -194,8 +194,12 @@ struct Head {
 
 impl Head {
     fn new(role: &str) -> Self {
+        Self::new_at(role, 1)
+    }
+
+    fn new_at(role: &str, created_at_ms: i64) -> Self {
         let runtime = crate::manager_runtime::tests::runtime();
-        let agent = unsaved_builtin_head(&runtime);
+        let agent = unsaved_builtin_head_at(&runtime, created_at_ms);
         runtime
             .store
             .set_agent_persona_ref(&agent, Some(role), 3)

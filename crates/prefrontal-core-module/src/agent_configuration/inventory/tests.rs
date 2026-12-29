@@ -132,7 +132,7 @@ fn configuration_projects_direct_head_tools_from_the_applied_plan_only() {
         {"kind":"capability","item_id":"browser.use/v1","checked":true,"served_by":"prefrontal"}
     ]))
     .unwrap();
-    project_applied_head_tools(&mut inventory, &plan, &mut choices);
+    project_applied_head_tools(&mut inventory, &plan, &mut choices, ToolInventory::Standard);
 
     let page = inventory.read(&PersonaLists::default(), &choices);
     let rows = page["other"]["capabilities"].as_array().unwrap();
@@ -199,7 +199,7 @@ fn configuration_inventory_runner_served_deliveries_follow_catalog_modes() {
         inventory.applied_capabilities.as_ref().unwrap()["browser.use/v1"]["cerebellum"]
             .contains("browser_use")
     );
-    project_applied_head_tools(&mut inventory, &plan, &mut []);
+    project_applied_head_tools(&mut inventory, &plan, &mut [], ToolInventory::Standard);
     let applied = inventory.read(&lists, &[]);
     for (tag, tool, can_defer) in [
         ("browser.use/v1", "browser_use", true),
@@ -247,7 +247,7 @@ fn configuration_inventory_runner_served_deliveries_follow_catalog_modes() {
     };
     inventory.codemode = true;
     record_applied_capabilities(&mut inventory, &deferred, &lists);
-    project_applied_head_tools(&mut inventory, &deferred, &mut []);
+    project_applied_head_tools(&mut inventory, &deferred, &mut [], ToolInventory::Standard);
     let page = inventory.read(&lists, &[]);
     let browser = &page["capabilities"][0];
     assert_eq!(browser["delivery"], "pinned");
@@ -314,7 +314,12 @@ fn configuration_inventory_maps_legacy_plexus_choice_and_clears_it_on_common_edi
     let legacy_plan = json!({"composition":{"providers":[{"provider":"plexus","tools":[
         {"name":"web_search","capabilities":[LEGACY_WEB_SEARCH]}
     ]}]}});
-    project_applied_head_tools(&mut inventory, &legacy_plan, &mut choices);
+    project_applied_head_tools(
+        &mut inventory,
+        &legacy_plan,
+        &mut choices,
+        ToolInventory::Standard,
+    );
     let page = inventory.read(&lists, &choices);
     let listed = page["capabilities"].as_array().unwrap();
     let other = page["other"]["capabilities"].as_array().unwrap();
@@ -558,7 +563,7 @@ async fn configuration_inventory_reads_display_guides_without_priming_plan_cache
             root,
             &lists,
             &installed,
-            false,
+            ToolInventory::Standard,
             InventoryProviders::<_, HeadCatalog> {
                 modules: Some(&modules),
                 shared: &preflighter,
@@ -653,7 +658,7 @@ async fn configuration_inventory_without_a_folder_skips_preflight_and_keeps_fall
             None,
             &lists,
             &InstalledPackages::default(),
-            false,
+            ToolInventory::Standard,
             InventoryProviders::<_, HeadCatalog> {
                 modules: Some(&modules),
                 shared: &preflighter,
@@ -715,7 +720,7 @@ async fn configuration_inventory_preflights_in_the_rootless_heads_private_folder
             None,
             &PersonaLists::default(),
             &InstalledPackages::default(),
-            false,
+            ToolInventory::Standard,
             InventoryProviders::<_, HeadCatalog> {
                 modules: Some(&modules),
                 shared: &preflighter,
@@ -999,7 +1004,7 @@ async fn configuration_inventory_lists_both_media_groups_for_an_unsaved_head() {
             None,
             &lists,
             &InstalledPackages::default(),
-            true,
+            ToolInventory::AppliedDefaults,
             InventoryProviders::<_, HeadCatalog> {
                 modules: Some(&modules),
                 shared: &preflighter,
@@ -1008,7 +1013,12 @@ async fn configuration_inventory_lists_both_media_groups_for_an_unsaved_head() {
         )
         .await
         .unwrap();
-    project_applied_head_tools(&mut inventory, &binding.plan, &mut []);
+    project_applied_head_tools(
+        &mut inventory,
+        &binding.plan,
+        &mut [],
+        ToolInventory::AppliedDefaults,
+    );
     let page = inventory.read(&lists, &[]);
     for (rows, tag, need, names) in [
         (
@@ -1101,7 +1111,7 @@ async fn a_program_only_tool_is_pinned_or_searched_and_offered_only_when_a_plan_
                 None,
                 &lists,
                 &InstalledPackages::default(),
-                false,
+                ToolInventory::Standard,
                 InventoryProviders::<_, HeadCatalog> {
                     modules: Some(&modules),
                     shared: &preflighter,
@@ -1186,7 +1196,7 @@ async fn persona_preview_lists_preset_only_and_selection_only_provider_tools() {
             None,
             &lists,
             &InstalledPackages::default(),
-            false,
+            ToolInventory::Standard,
             InventoryProviders::<_, HeadCatalog> {
                 modules: Some(&modules),
                 shared: &preflighter,
@@ -1239,6 +1249,82 @@ async fn persona_preview_lists_preset_only_and_selection_only_provider_tools() {
 }
 
 #[tokio::test]
+async fn configured_runner_inventory_offers_the_unchecked_sibling_when_the_provider_goes_down() {
+    let runtime = runtime();
+    let browser = json!({"name":"browser_use","capabilities":["browser.use/v1"]});
+    let computer = json!({"name":"computer_use","capabilities":["computer.use/v1"]});
+    let plan = json!({
+        "tool_items":[{"provider":"cerebellum","params":{
+            "tools":["browser_use","computer_use","ability_use"],"direct":["browser_use"]
+        }}],
+        "composition":{"providers":[{"provider":"cerebellum","tools":[browser]}]}
+    });
+    let binding = RunnerHeadBinding {
+        agent_id: seed_head(&runtime),
+        runner_module: "broca".into(),
+        harness: "opencode".into(),
+        native_session: "ses_configured".into(),
+        project_root: runtime.data_dir().unwrap().display().to_string(),
+        model: json!({}),
+        plan,
+        plan_identity: "applied-plan".into(),
+        host_started_at_ms: Some(1),
+        adopted_at_ms: Some(1),
+    };
+    let port = Arc::new(HeadCatalog {
+        available: true,
+        recorded: BTreeMap::from([(
+            "cerebellum".into(),
+            (json!({"tools":[]}), json!({"tools":[browser, computer]})),
+        )]),
+        ..Default::default()
+    });
+    let preflighter = Preflighter::new(Arc::new(ManifestCache::new()), port.clone(), "test");
+    let mode = ToolInventory::Configured;
+
+    for (ready, state) in [(true, "served"), (false, "provider_down")] {
+        let modules = [json!({"module_id":"cerebellum","ready":ready,
+            "capabilities":{"provides":["tool-provider/v1"]}})];
+        let mut inventory = runtime
+            .configuration_inventory_from_catalog(
+                None,
+                Some(&binding),
+                None,
+                &PersonaLists::default(),
+                &InstalledPackages::default(),
+                mode,
+                InventoryProviders {
+                    modules: Some(&modules),
+                    shared: &preflighter,
+                    scoped_head: Some(&preflighter),
+                },
+            )
+            .await
+            .unwrap();
+        project_applied_head_tools(&mut inventory, &binding.plan, &mut [], mode);
+        let page = inventory.read(&PersonaLists::default(), &[]);
+        let row = page["other"]["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["tag"] == "computer.use/v1")
+            .unwrap_or_else(|| panic!("{state}: {page}"));
+        assert_eq!(row["checked"], false);
+        assert_eq!(row["state"], state);
+    }
+    let calls = port.calls.lock().unwrap();
+    let catalog_calls: Vec<_> = calls
+        .iter()
+        .filter(|(op, ..)| *op == "tool.catalog")
+        .collect();
+    assert_eq!(catalog_calls.len(), 1, "{calls:?}");
+    assert_eq!(
+        catalog_calls[0].3["params"]["direct"],
+        json!(["browser_use", "computer_use"])
+    );
+}
+
+#[tokio::test]
 async fn running_provider_with_a_refused_catalog_read_is_not_provider_down() {
     let runtime = runtime();
     let port = Arc::new(HeadCatalog {
@@ -1264,7 +1350,7 @@ async fn running_provider_with_a_refused_catalog_read_is_not_provider_down() {
             Some("/repo"),
             &lists,
             &InstalledPackages::default(),
-            false,
+            ToolInventory::Standard,
             InventoryProviders::<_, HeadCatalog> {
                 modules: Some(&modules),
                 shared: &preflighter,
@@ -1308,7 +1394,7 @@ async fn running_provider_with_an_empty_catalog_is_catalog_unavailable() {
             Some("/repo"),
             &lists,
             &InstalledPackages::default(),
-            false,
+            ToolInventory::Standard,
             InventoryProviders::<_, HeadCatalog> {
                 modules: Some(&modules),
                 shared: &preflighter,
@@ -1431,7 +1517,7 @@ async fn the_page_asks_the_context_provider_for_the_tools_of_a_compacted_session
             Some("/repo"),
             &lists,
             &InstalledPackages::default(),
-            false,
+            ToolInventory::Standard,
             InventoryProviders::<_, Context> {
                 modules: Some(&modules),
                 shared: &preflighter,

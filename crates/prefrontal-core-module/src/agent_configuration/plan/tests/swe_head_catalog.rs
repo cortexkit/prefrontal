@@ -346,7 +346,11 @@ async fn saving_catalog_swe_head_defaults_keeps_media_searchable() {
 
 /// A built-in SWE head held on this computer, with no saved configuration.
 fn unsaved_builtin_head(runtime: &ManagerRuntime) -> String {
-    let agent = crate::runner_head_runtime::persona_option_test_head(runtime);
+    unsaved_builtin_head_at(runtime, 1)
+}
+
+fn unsaved_builtin_head_at(runtime: &ManagerRuntime, created_at_ms: i64) -> String {
+    let agent = crate::runner_head_runtime::persona_option_test_head_at(runtime, created_at_ms);
     runtime
         .store
         .set_agent_persona_ref(&agent, Some("swe-head"), 2)

@@ -115,6 +115,36 @@ fn person_saved_configuration(
     })
 }
 
+pub(super) fn has_saved_configuration(
+    configured: &persona::Configured,
+    persona_ref: Option<&str>,
+    saved: Option<&AgentConfiguration>,
+    options: &PersonaOptionValues,
+) -> bool {
+    let saved = saved.filter(|row| !row.autonomy_only);
+    let lists = &configured.lists;
+    if lists.private_catalog_defaults {
+        lists.private_catalog_base
+            || private_choices::has_choice(
+                lists,
+                saved
+                    .filter(|row| super::has_persona_choices(row, &configured.persona))
+                    .map_or(&[], |row| row.items.as_slice()),
+                options,
+            )
+    } else {
+        person_saved_configuration(&configured.persona.id, persona_ref, saved, options)
+    }
+}
+
+pub(super) fn restricts_default_tools(
+    configured: &persona::Configured,
+    has_saved_configuration: bool,
+) -> bool {
+    configured.lists.private_catalog_base
+        || matches!(configured.source, persona::Source::Catalog { .. }) && has_saved_configuration
+}
+
 pub(super) fn runner_capability_group(tag: &str) -> Option<&'static str> {
     match tag {
         "browser.use/v1" | "cerebellum:browser.use/v1" => Some("browser.use/v1"),
@@ -192,6 +222,7 @@ fn runner_provider_choices(stored: &[AgentConfigurationItem]) -> Vec<AgentConfig
 
 pub(crate) struct HeadPlanInput {
     configured: persona::Configured,
+    grandfathered_tools: bool,
     protected_head_tools: bool,
     pub(super) saved: Option<AgentConfiguration>,
     installed: Arc<InstalledPackages>,
@@ -275,24 +306,49 @@ impl HeadPlanInput {
                 tag
             }
         };
-        choices(&self.configured.persona, &self.saved)
-            .iter()
-            .all(|item| {
-                item.kind != ConfigurationItemKind::Capability
-                    || runner_capability_group(&item.item_id) != Some(tag)
-                    || (item.checked
-                        && !item.unticked_tools.as_ref().is_some_and(|tools| {
-                            // Plexus serves one tool per search capability. Keep
-                            // a saved exclusion even if that tool has been renamed.
-                            if item.served_by.as_deref() == Some(PLEXUS_HEAD_PROVIDER)
-                                && is_plexus_head_search_capability(tag)
-                            {
-                                !tools.is_empty()
-                            } else {
-                                tools.iter().any(|tool| tool == name)
-                            }
-                        }))
+        let stored = choices(&self.configured.persona, &self.saved);
+        let relevant_choices = || {
+            stored.iter().filter(|item| {
+                item.kind == ConfigurationItemKind::Capability
+                    && runner_capability_group(&item.item_id) == Some(tag)
             })
+        };
+        // Untouched heads keep the runner's default grants. For configured heads,
+        // the provider's catalog is not itself a grant.
+        if !self.grandfathered_tools
+            && restricts_default_tools(
+                &self.configured,
+                has_saved_configuration(
+                    &self.configured,
+                    self.guard.inputs.persona_ref.as_deref(),
+                    self.saved.as_ref(),
+                    &self.saved_options,
+                ),
+            )
+            && !self
+                .configured
+                .lists
+                .capabilities
+                .iter()
+                .any(|item| runner_capability_group(&item.capability) == Some(tag))
+            && relevant_choices().next().is_none()
+        {
+            return false;
+        }
+        relevant_choices().all(|item| {
+            item.checked
+                && !item.unticked_tools.as_ref().is_some_and(|tools| {
+                    // Plexus serves one tool per search capability. Keep
+                    // a saved exclusion even if that tool has been renamed.
+                    if item.served_by.as_deref() == Some(PLEXUS_HEAD_PROVIDER)
+                        && is_plexus_head_search_capability(tag)
+                    {
+                        !tools.is_empty()
+                    } else {
+                        tools.iter().any(|tool| tool == name)
+                    }
+                })
+        })
     }
 }
 
@@ -695,6 +751,8 @@ impl ManagerRuntime {
                         | prefrontal_core_store::agent_configuration::ConfigurationItemKind::Flow
                 ) && super::model::is_catalog(&item.item_id)
             });
+        let grandfathered_tools =
+            super::grandfathered_tools::inherits_defaults(agent.created_at_ms, saved.as_ref());
         private_choices::filter_saved_rows(&configured.lists, &mut saved);
         let guard = Guard {
             inputs,
@@ -704,6 +762,7 @@ impl ManagerRuntime {
         };
         Ok(Some(HeadPlanInput {
             configured,
+            grandfathered_tools,
             protected_head_tools,
             saved,
             installed,
@@ -899,24 +958,15 @@ impl ManagerRuntime {
         let stored = stored.as_slice();
         let runner_choices = runner_head(spec).then(|| runner_provider_choices(stored));
         let stored = runner_choices.as_deref().unwrap_or(stored);
-        let has_saved_configuration = if input.configured.lists.private_catalog_defaults {
-            lists.private_catalog_base
-                || private_choices::has_choice(
-                    &input.configured.lists,
-                    choices(persona, saved),
-                    &input.saved_options,
-                )
-        } else {
-            person_saved_configuration(
-                &persona.id,
-                input.guard.inputs.persona_ref.as_deref(),
-                saved.as_ref(),
-                &input.saved_options,
-            )
-        };
-        let strict_tools = lists.private_catalog_base
-            || has_saved_configuration
-                && matches!(input.configured.source, persona::Source::Catalog { .. });
+        let persona_ref = input.guard.inputs.persona_ref.as_deref();
+        let has_saved_configuration = has_saved_configuration(
+            &input.configured,
+            persona_ref,
+            saved.as_ref(),
+            &input.saved_options,
+        );
+        let strict_tools = !input.grandfathered_tools
+            && restricts_default_tools(&input.configured, has_saved_configuration);
         let catalog_defaults = !has_saved_configuration
             && (input.configured.lists.private_catalog_defaults
                 || matches!(input.configured.source, persona::Source::Catalog { .. }));
@@ -1617,7 +1667,7 @@ async fn apply_runner_provider<P: PreflightPort>(
     preflighter: &Preflighter<P>,
     root: &Path,
     provider: &Provider,
-    configured: &BTreeSet<&str>,
+    legacy_defaults: Option<&BTreeSet<&str>>,
     selection: &mut HeadSelection,
 ) -> Result<(), ErrorBody> {
     let module = provider.item.provider.as_str();
@@ -1629,14 +1679,16 @@ async fn apply_runner_provider<P: PreflightPort>(
         return Ok(());
     };
     let (mut checked, mut direct) = provider.select(selection);
-    for tool in &provider.manifest.tools {
-        if !tool
-            .capabilities
-            .iter()
-            .any(|tag| configured.contains(tag.as_str()))
-        {
-            checked.insert(tool.name.clone());
-            direct.insert(tool.name.clone());
+    if let Some(configured) = legacy_defaults {
+        for tool in &provider.manifest.tools {
+            if !tool
+                .capabilities
+                .iter()
+                .any(|tag| configured.contains(tag.as_str()))
+            {
+                checked.insert(tool.name.clone());
+                direct.insert(tool.name.clone());
+            }
         }
     }
     if checked != direct {
@@ -1825,8 +1877,16 @@ async fn apply_selection<P: PreflightPort>(
     let runner_head = runner_head(spec);
     for (module, provider) in providers {
         if runner_head && runner_served_provider(&module) {
-            apply_runner_provider(spec, preflighter, root, &provider, configured, selection)
-                .await?;
+            let legacy_defaults = (!strict_tools).then_some(configured);
+            apply_runner_provider(
+                spec,
+                preflighter,
+                root,
+                &provider,
+                legacy_defaults,
+                selection,
+            )
+            .await?;
             continue;
         }
         let (mut checked, mut direct) = provider.select(selection);
