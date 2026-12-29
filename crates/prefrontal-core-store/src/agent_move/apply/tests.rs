@@ -32,6 +32,7 @@ pub(super) fn header() -> MoveHeader {
         chat_switches: vec![],
         accepted_handoffs: BTreeMap::new(),
         peer_messages: vec![],
+        ask_extras: Default::default(),
     }
 }
 
@@ -467,4 +468,34 @@ fn imported_mute_cannot_reuse_a_deleted_local_id() {
         .query_row("SELECT id FROM user_notice_mute", [], |row| row.get(0))
         .unwrap();
     assert!(id > 42);
+}
+
+/// A reader refuses a row with a column that it doesn't know, so a column added to one of
+/// these tables stops every Fonso that has such a row from moving to a computer with an
+/// older version, and an archive of the older version from being restored here. Leave a new
+/// column out of the rows and carry it in the header, as `ask_extras` does.
+#[test]
+fn carried_rows_have_the_columns_that_published_versions_read() {
+    let dir = ScratchDir::new("carried-columns");
+    let store = open_cut_migrated_for_tests(&dev_descriptor(
+        "carried-columns",
+        dir.join("store.sqlite").to_string_lossy(),
+    ))
+    .unwrap();
+    let columns = store
+        .with_board_write_for_test(|c| {
+            let mut lines = Vec::new();
+            for table in super::super::membership::tables() {
+                let columns: Vec<_> = super::wire_columns(c, table)?.into_iter().collect();
+                lines.push(format!("{}: {}\n", table.name, columns.join(",")));
+            }
+            lines.sort();
+            Ok(lines.concat())
+        })
+        .unwrap();
+    if let Some(output) = std::env::var_os("UPDATE_CARRIED_COLUMNS") {
+        std::fs::write(output, &columns).unwrap();
+        return;
+    }
+    assert_eq!(columns, include_str!("carried_columns.txt"));
 }
