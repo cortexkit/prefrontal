@@ -399,9 +399,12 @@ impl AlfonsoCoreStore {
         self.with_inbox_reader("head_wake_sequences", |c| head_wake_sequences(c, head))
     }
 
-    /// Future sweep, release and refusal clocks. The completed pass has
-    /// already considered elapsed clocks; errors must not acknowledge its revision.
-    pub fn inbox_scheduler_next_action_at(&self, now: i64) -> Result<Option<i64>, CoreStoreError> {
+    /// Sweep, release and refusal clocks after `since`, the start of the pass:
+    /// it has considered every earlier one. Errors must not acknowledge its revision.
+    pub fn inbox_scheduler_next_action_at(
+        &self,
+        since: i64,
+    ) -> Result<Option<i64>, CoreStoreError> {
         self.with_inbox_reader("scheduler_clock", |c| {
             let action: Option<i64> = self.read_undelivered_inbox(
             "SELECT MIN(at) FROM (
@@ -420,9 +423,9 @@ impl AlfonsoCoreStore {
                 UNION ALL SELECT retry_at_ms FROM inbox_release WHERE state='pending'
                 UNION ALL SELECT COALESCE(sending_at_ms,created_at_ms)+?3 FROM inbox_attempt WHERE phase='sending' AND adapter IN ('opencode','pi')
             ) WHERE at>?1",
-                |sql| c.query_row(sql, params![now, super::unconfirmed::UNCONFIRMED_BOUND_MS, super::head_status::HEAD_CLOCK_MS, super::account_continuation::FAMILY], |r| r.get(0)),
+                |sql| c.query_row(sql, params![since, super::unconfirmed::UNCONFIRMED_BOUND_MS, super::head_status::HEAD_CLOCK_MS, super::account_continuation::FAMILY], |r| r.get(0)),
             )?;
-            let account = continuation_block_deadline(c, now, action.unwrap_or(i64::MAX))?;
+            let account = continuation_block_deadline(c, since, action.unwrap_or(i64::MAX))?;
             Ok(action.into_iter().chain(account).min())
         })
     }
