@@ -39,8 +39,9 @@ pub(crate) fn execution_slot(
     .optional()
 }
 
-// Old captures did not record their author. A slot with two possible authors cannot prove
-// either one's delivery. The indexed lookups are limited to executions of this one item.
+// Old captures did not record their author. Keep all possible authors except tasks known to
+// have been created after the capture. When a completed worker is revived for another prompt,
+// its execution link's timestamp changes; the task's creation time does not.
 pub(crate) fn legacy_slot_ambiguous(
     conn: &Connection,
     item: &str,
@@ -48,10 +49,22 @@ pub(crate) fn legacy_slot_ambiguous(
     task: &str,
 ) -> rusqlite::Result<bool> {
     conn.query_row(
-        "SELECT EXISTS (SELECT 1 FROM work_dispatch_intent WHERE item_id=?1 AND ordinal=?2 AND bg_task_id<>?3)
-             OR (?2=1 AND EXISTS (SELECT 1 FROM work_item_executions e
-                 WHERE e.work_item_id=?1 AND e.background_task_id<>?3
-                   AND NOT EXISTS (SELECT 1 FROM work_dispatch_intent d WHERE d.bg_task_id=e.background_task_id)))",
+        "WITH candidates(task_id) AS (
+           SELECT bg_task_id FROM work_dispatch_intent WHERE item_id=?1 AND ordinal=?2
+           UNION ALL
+           SELECT e.background_task_id FROM work_item_executions e
+           WHERE ?2=1 AND e.work_item_id=?1
+             AND NOT EXISTS (SELECT 1 FROM work_dispatch_intent d WHERE d.bg_task_id=e.background_task_id)
+         )
+         SELECT EXISTS (
+           SELECT 1 FROM delivery_snapshot s
+           WHERE s.work_item_id=?1 AND s.execution_generation=?2 AND (
+             EXISTS (SELECT 1 FROM manager_task t
+                     WHERE t.background_task_id=?3 AND t.time_created>s.built_at_ms)
+             OR EXISTS (SELECT 1 FROM candidates c LEFT JOIN manager_task t
+                          ON t.background_task_id=c.task_id
+                        WHERE c.task_id<>?3 AND (t.time_created IS NULL OR t.time_created<=s.built_at_ms)))
+         )",
         params![item, slot, task],
         |r| r.get(0),
     )
@@ -258,6 +271,53 @@ impl AlfonsoCoreStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_snapshot_uses_task_creation_not_the_follow_up_timestamp() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(
+            "CREATE TABLE delivery_snapshot(work_item_id TEXT, execution_generation INTEGER, built_at_ms INTEGER);
+             CREATE TABLE manager_task(background_task_id TEXT PRIMARY KEY, time_created INTEGER);
+             CREATE TABLE work_dispatch_intent(item_id TEXT, ordinal INTEGER, bg_task_id TEXT);
+             CREATE TABLE work_item_executions(work_item_id TEXT, background_task_id TEXT, created_at INTEGER);
+             INSERT INTO delivery_snapshot VALUES ('wi',1,1000);
+             INSERT INTO manager_task VALUES ('bg_owner',100), ('bg_later',2000);
+             INSERT INTO work_item_executions VALUES ('wi','bg_owner',100), ('wi','bg_later',2000);",
+        )
+        .unwrap();
+        let ambiguous = |task| legacy_slot_ambiguous(&conn, "wi", 1, task).unwrap();
+        assert!(!ambiguous("bg_owner"));
+        assert!(ambiguous("bg_later"));
+
+        conn.execute_batch(
+            "INSERT INTO manager_task VALUES ('bg_prior',900);
+             INSERT INTO work_item_executions VALUES ('wi','bg_prior',900);
+             UPDATE work_item_executions SET created_at=2100 WHERE background_task_id='bg_prior';",
+        )
+        .unwrap();
+        assert!(
+            ambiguous("bg_owner"),
+            "a previous author remains possible after following up"
+        );
+        conn.execute(
+            "UPDATE manager_task SET time_created=1000 WHERE background_task_id='bg_prior'",
+            [],
+        )
+        .unwrap();
+        assert!(
+            ambiguous("bg_owner"),
+            "a same-millisecond author remains possible"
+        );
+        conn.execute(
+            "DELETE FROM manager_task WHERE background_task_id='bg_prior'",
+            [],
+        )
+        .unwrap();
+        assert!(
+            ambiguous("bg_owner"),
+            "a missing task cannot rule out an author"
+        );
+    }
 
     #[test]
     fn pending_delivery_snapshot_query_reads_only_the_pending_index() {

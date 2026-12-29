@@ -48,7 +48,8 @@ fn run(task: &ManagerTaskRecord) -> Value {
 fn candidate_plan_and_steps(store: &AlfonsoCoreStore) -> (String, i32) {
     store
         .with_read(|conn| {
-            let sql = SLOT_PROMPTS.sql(conn, LIST_SQL)?;
+            let indexed = format!("SELECT *{CANDIDATES}");
+            let sql = SLOT_PROMPTS.sql(conn, &indexed)?;
             let plan =
                 conn.query_row(&format!("EXPLAIN QUERY PLAN {sql}"), [], |row| row.get(3))?;
             let mut stmt = conn.prepare(&sql)?;
