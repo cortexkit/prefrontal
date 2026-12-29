@@ -568,8 +568,7 @@ impl AlfonsoCoreStore {
     }
 
     /// Plan on a reader, then delete whole consult groups in separate writer
-    /// transactions. A summary mismatch blocks the entire group. The same lap
-    /// shrinks a few stored panel rounds of consults that ended a week ago.
+    /// transactions. A summary mismatch blocks the entire group.
     pub fn prune_raw_consult_attempts(
         &self,
         now: i64,
@@ -589,9 +588,6 @@ impl AlfonsoCoreStore {
         let result = self.apply_raw_consult_attempt_prune(plan, cutoff, limit);
         if let Err(error) = self.run_raw_attempt_diagnostics(now, cutoff, limit) {
             eprintln!("[alfonso-core] WARN: raw attempt retention diagnostics failed: {error}");
-        }
-        if let Err(error) = self.strip_ended_panel_records(now) {
-            eprintln!("[alfonso-core] WARN: shrinking ended panel rounds failed: {error}");
         }
         result.map_err(|error| ConsultStoreError(error.to_string()))
     }
@@ -859,6 +855,18 @@ impl AlfonsoCoreStore {
         retention_days: i64,
         limit: usize,
     ) -> Result<usize, ConsultStoreError> {
+        match self.compact_ended_panel_shortfalls(now, terminal_cutoff(now, retention_days)) {
+            Ok(report) if report.compacted != 0 || report.guarded != 0 => {
+                eprintln!(
+                    "[alfonso-core] INFO: shrinking ended panel rounds compacted={} guarded={} days={retention_days}",
+                    report.compacted, report.guarded
+                );
+            }
+            Ok(_) => {}
+            Err(error) => {
+                eprintln!("[alfonso-core] WARN: shrinking ended panel rounds failed: {error}")
+            }
+        }
         self.prune_child_table(
             "spec_round",
             "campaign_id",

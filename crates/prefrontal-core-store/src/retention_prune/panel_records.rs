@@ -1,115 +1,178 @@
-//! Shrinking the panel rounds of ended consults.
-//!
-//! Older versions stored a copy of the panel's whole record in every member of a
-//! round. The round keeps that record itself, so the copies can go once nothing
-//! drives the consult any more.
+//! Bounded retention for the diagnostic candidate lists in ended panels.
 
 use rusqlite::{params, OptionalExtension, Transaction, TransactionBehavior};
-use serde_json::{json, Value};
+use serde_json::json;
 
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
-const KEPT_AFTER_END_MS: i64 = 7 * 24 * 60 * 60 * 1000;
-/// A round can hold several hundred kilobytes, so one write takes only a few.
-const ROUNDS_PER_STEP: i64 = 10;
-/// The row of `module_config` that names the last round examined: when its consult
-/// ended, the consult, and the round. A consult's end is recorded once and never
-/// changes, so no step has to look at an earlier round again.
-const FLOOR_KEY: &str = "ended_panel_records_floor";
+#[path = "panel_shortfalls.rs"]
+mod panel_shortfalls;
+use panel_shortfalls::RoundPayload;
 
-// The index of ended consults gives both the start and the order of this page.
-const NEXT_ENDED_ROUNDS_SQL: &str = "SELECT t.terminal_at,t.consult_id,p.round,p.panel_json
-     FROM consult_terminal_tombstone t CROSS JOIN panel_round p ON p.consult_id=t.consult_id
+const ROUNDS_PER_STEP: i64 = 10;
+// The old floor tracked a different operation: removing members' copies of routing records.
+const FLOOR_KEY: &str = "ended_panel_shortfall_floor";
+
+const NEXT_ENDED_ROUNDS_SQL: &str = "SELECT t.terminal_at,t.consult_id,p.round
+     FROM consult_terminal_tombstone t INDEXED BY idx_consult_terminal_tombstone_retention
+     CROSS JOIN panel_round p ON p.consult_id=t.consult_id
      WHERE t.terminal_at>=?1 AND t.terminal_at<=?4
        AND (t.terminal_at,t.consult_id,p.round)>(?1,?2,?3)
      ORDER BY t.terminal_at,t.consult_id,p.round LIMIT ?5";
 
-const STRIP_ROUND_SQL: &str = "UPDATE panel_round SET panel_json=?3
-     WHERE consult_id=?1 AND round=?2 AND panel_json=?4
-       AND EXISTS (SELECT 1 FROM consult c WHERE c.consult_id=?1
-         AND c.phase IN ('done','failed','superseded'))";
+const ELIGIBLE_SQL: &str = include_str!("panel_shortfall_eligible.sql");
+const PAYLOAD_SQL: &str =
+    "SELECT p.panel_json,p.runner_up_json,p.shortfall_json,p.selection_meta_json,
+           c.roster_json,c.available_models_json,c.exclude_route_keys_json,c.prompt_json
+     FROM panel_round p CROSS JOIN consult c USING(consult_id)
+     WHERE p.consult_id=?1 AND p.round=?2";
+const UPDATE_SQL: &str = "UPDATE panel_round
+     SET panel_json=COALESCE(?3,panel_json),shortfall_json=COALESCE(?4,shortfall_json),
+         selection_meta_json=COALESCE(?5,selection_meta_json)
+     WHERE consult_id=?1 AND round=?2 AND panel_json=?6 AND runner_up_json=?7
+       AND shortfall_json IS ?8 AND selection_meta_json IS ?9";
 
-struct EndedRound {
-    ended_at: i64,
-    consult_id: String,
-    round: i64,
-    panel_json: String,
+#[cfg(test)]
+pub(super) fn query_plans(conn: &rusqlite::Connection) -> rusqlite::Result<Vec<String>> {
+    [
+        (NEXT_ENDED_ROUNDS_SQL, 5),
+        (ELIGIBLE_SQL, 2),
+        (PAYLOAD_SQL, 2),
+        (UPDATE_SQL, 9),
+    ]
+    .into_iter()
+    .map(|(query, count)| {
+        conn.prepare(&format!("EXPLAIN QUERY PLAN {query}"))?
+            .query_map(rusqlite::params_from_iter(0..count), |row| {
+                row.get::<_, String>(3)
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map(|steps| steps.join("\n"))
+    })
+    .collect()
+}
+
+type RoundKey = (i64, String, i64);
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(super) struct PanelRetention {
+    pub(super) compacted: usize,
+    pub(super) guarded: usize,
 }
 
 impl AlfonsoCoreStore {
-    /// Remove the copies from the next few rounds of consults that ended more than
-    /// a week ago, in one short transaction. Returns how many rounds shrank.
-    pub(super) fn strip_ended_panel_records(&self, now: i64) -> Result<usize, CoreStoreError> {
-        let rounds = self.with_read(|conn| {
-            let (ended_at, consult_id, round) = conn
+    fn panel_shortfall_eligible(
+        &self,
+        conn: &rusqlite::Connection,
+        consult_id: &str,
+        cutoff: i64,
+    ) -> rusqlite::Result<bool> {
+        self.read_undelivered_inbox(ELIGIBLE_SQL, |sql| {
+            Ok(conn
+                .prepare_cached(sql)?
+                .query_row(params![consult_id, cutoff], |_| Ok(()))
+                .optional()?
+                .is_some())
+        })
+    }
+
+    pub(super) fn compact_ended_panel_shortfalls(
+        &self,
+        now: i64,
+        cutoff: i64,
+    ) -> Result<PanelRetention, CoreStoreError> {
+        let (floor, rounds, guarded) = self.with_read(|conn| {
+            let floor = conn
                 .query_row(
                     "SELECT value_json FROM module_config WHERE key=?1",
                     [FLOOR_KEY],
                     |row| row.get::<_, String>(0),
                 )
-                .optional()?
-                .and_then(|raw| serde_json::from_str::<(i64, String, i64)>(&raw).ok())
-                .unwrap_or((0, String::new(), -1));
-            let cutoff = now.saturating_sub(KEPT_AFTER_END_MS);
-            let mut page = conn.prepare(NEXT_ENDED_ROUNDS_SQL)?;
-            let rows = page.query_map(
-                params![ended_at, consult_id, round, cutoff, ROUNDS_PER_STEP],
-                |row| {
-                    Ok(EndedRound {
-                        ended_at: row.get(0)?,
-                        consult_id: row.get(1)?,
-                        round: row.get(2)?,
-                        panel_json: row.get(3)?,
-                    })
-                },
-            )?;
-            rows.collect::<rusqlite::Result<Vec<_>>>()
+                .optional()?;
+            let (ended_at, consult_id, round): RoundKey = floor
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok())
+                .unwrap_or((i64::MIN, String::new(), -1));
+            let keys = conn
+                .prepare_cached(NEXT_ENDED_ROUNDS_SQL)?
+                .query_map(
+                    params![ended_at, consult_id, round, cutoff, ROUNDS_PER_STEP],
+                    |row| Ok((row.get(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?)),
+                )?
+                .collect::<rusqlite::Result<Vec<RoundKey>>>()?;
+            let Some(last) = keys.last() else {
+                return Ok((None, Vec::new(), 0));
+            };
+            let mut rounds = Vec::new();
+            let mut guarded = 0;
+            let mut payload = conn.prepare_cached(PAYLOAD_SQL)?;
+            for (_, id, number) in &keys {
+                if self.panel_shortfall_eligible(conn, id, cutoff)? {
+                    if let Some(row) = payload
+                        .query_row(params![id, number], RoundPayload::read)
+                        .optional()?
+                    {
+                        rounds.push((id.clone(), *number, row));
+                    }
+                } else {
+                    guarded += 1;
+                }
+            }
+            Ok((Some((floor, json!(last).to_string())), rounds, guarded))
         })?;
-        let Some(last) = rounds.last() else {
-            return Ok(0);
+        let Some((old_floor, next_floor)) = floor else {
+            return Ok(PanelRetention::default());
         };
-        let floor = json!([last.ended_at, last.consult_id, last.round]).to_string();
-        let shrunk = rounds
-            .iter()
-            .filter_map(|round| Some((round, without_member_records(&round.panel_json)?)))
-            .collect::<Vec<_>>();
+
+        // Parse and rewrite JSON before taking the writer. Each update checks both
+        // the owner and the payload again in case either moved since the read.
+        let changes: Vec<_> = rounds
+            .into_iter()
+            .filter_map(|(id, number, before)| {
+                let after = before.compacted()?;
+                Some((id, number, before, after))
+            })
+            .collect();
         self.with_conn(|conn| {
             let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-            let mut changed = 0;
-            for (round, panel_json) in &shrunk {
-                changed += tx.execute(
-                    STRIP_ROUND_SQL,
-                    params![round.consult_id, round.round, panel_json, round.panel_json],
-                )?;
-            }
-            tx.execute(
+            // A concurrent pass may already have advanced the floor.
+            if tx.execute(
                 "INSERT INTO module_config (key, value_json, updated_at) VALUES (?1, ?2, ?3)
-                 ON CONFLICT(key) DO UPDATE SET value_json=?2, updated_at=?3",
-                params![FLOOR_KEY, floor, now],
-            )?;
+                 ON CONFLICT(key) DO UPDATE SET value_json=?2, updated_at=?3
+                 WHERE module_config.value_json IS ?4",
+                params![FLOOR_KEY, next_floor, now, old_floor],
+            )? == 0
+            {
+                return Ok(PanelRetention::default());
+            }
+            let mut result = PanelRetention {
+                compacted: 0,
+                guarded,
+            };
+            for (id, number, before, after) in changes {
+                if self.panel_shortfall_eligible(&tx, &id, cutoff)? {
+                    let compacted = tx.execute(
+                        UPDATE_SQL,
+                        params![
+                            id,
+                            number,
+                            after.panel,
+                            after.shortfall,
+                            after.meta,
+                            before.panel,
+                            before.runner_up,
+                            before.shortfall,
+                            before.meta
+                        ],
+                    )?;
+                    result.compacted += compacted;
+                    result.guarded += usize::from(compacted == 0);
+                } else {
+                    result.guarded += 1;
+                }
+            }
             tx.commit()?;
-            Ok(changed)
+            Ok(result)
         })
     }
-}
-
-/// The panel without its members' copies, or `None` if it holds none.
-fn without_member_records(panel_json: &str) -> Option<String> {
-    if !panel_json.contains("\"panel_record\"") {
-        return None;
-    }
-    let mut members: Vec<Value> = serde_json::from_str(panel_json).ok()?;
-    let mut removed = false;
-    for member in &mut members {
-        if let Some(params) = member
-            .get_mut("promptParams")
-            .and_then(Value::as_object_mut)
-        {
-            removed |= params.remove("panel_record").is_some();
-        }
-    }
-    if !removed {
-        return None;
-    }
-    serde_json::to_string(&members).ok()
 }
