@@ -1615,6 +1615,48 @@ fn room_fold_read_delivers_new_posts_without_changing_the_in_flight_digest() {
 }
 
 #[test]
+fn a_replaced_digest_settles_the_posts_that_its_read_shows() {
+    let f = Fixture::new();
+    f.conn.execute("INSERT INTO room_members(room_id,harness,session_id,agent_id,role,rsvp,created_at,updated_at,member_key)
+        VALUES('room-a','pi','session-a','head-a','member','accepted',1,1,'agent:6:head-a')", []).unwrap();
+    f.room_post(1, "first post");
+    f.room_post(2, "second post");
+    let digest = |key: &str, generation: i64| {
+        f.post(
+            "room_post",
+            head("head-a"),
+            key,
+            Attention::Wake,
+            false,
+            json!({"room_fold":{"room_id":"room-a","agent_id":"head-a","generation":generation}}),
+        )
+    };
+    let replaced = digest("older", 1);
+    let newer = digest("newer", 2);
+    f.conn
+        .execute(
+            "UPDATE inbox_item SET state='retired' WHERE item_id=?1",
+            [&replaced],
+        )
+        .unwrap();
+
+    let read = |id: &str, now| {
+        f.call("session-a", INBOX_READ, json!({"item_id": id}), now)
+            .unwrap()["body"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let shown = read(&replaced, T0 + 1);
+    assert!(shown.contains("first post") && shown.contains("second post"));
+    let again = read(&newer, T0 + 2);
+    assert!(
+        !again.contains("first post") && !again.contains("second post"),
+        "{again}"
+    );
+}
+
+#[test]
 fn bounded_fold_read_matches_claim_bodies_mandatory_posts_and_omitted_range() {
     let bounded = || {
         let f = Fixture::new();
