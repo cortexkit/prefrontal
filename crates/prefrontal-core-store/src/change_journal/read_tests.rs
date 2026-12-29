@@ -211,7 +211,7 @@ fn pending_ask_journal_pages_for_one_edit_and_receipt() {
     store.with_conn(|conn| {
         crate::app_read_pages_tests::print_plan(
             conn,
-            &format!("{} WHERE a.request_id=?1 AND {}", super::ASK_TOKEN_SELECT, super::PENDING_ASK),
+            &format!("{} WHERE a.request_id=?1 AND {}", super::ask_token_select(), super::PENDING_ASK),
             ["user-47"],
         );
         conn.execute_batch(

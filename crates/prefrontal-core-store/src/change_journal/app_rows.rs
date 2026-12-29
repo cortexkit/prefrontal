@@ -39,17 +39,24 @@ pub(crate) fn resolve_review_ask_ids_in(
     }
     let bindings = serde_json::to_string(reviews)
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-    let mut statement = conn.prepare_cached(
-        "SELECT r.ask_request_id FROM json_each(?1) ids
+    let mut statement = conn.prepare_cached(&format!(
+        "SELECT r.review_id, {} FROM json_each(?1) ids
            LEFT JOIN review r ON r.review_id = ids.value",
-    )?;
-    let asks = statement.query_map([bindings], |row| row.get::<_, Option<String>>(0))?;
+        crate::reviews::REVIEW_ASK_LINK,
+    ))?;
+    let asks = statement.query_map([bindings], |row| {
+        Ok((
+            row.get::<_, Option<String>>(0)?,
+            row.get::<_, Option<String>>(1)?,
+        ))
+    })?;
     let mut found = BTreeSet::new();
     for ask in asks {
-        let Some(id) = ask? else {
+        let (review, ask) = ask?;
+        if review.is_none() {
             return Ok(None);
-        };
-        found.insert(id);
+        }
+        found.extend(ask);
     }
     Ok(Some(found))
 }

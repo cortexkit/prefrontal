@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use super::{
     add_loaded_ask_extras, extras_from_row, hire_decision, json_err, keep_for_later, lineage,
-    newest_ask_artifact_pointers, response_photos, AskArtifactPointer, AskForm, WireExtras,
+    newest_ask_artifact_pointers, response_photos, review_news, AskArtifactPointer, AskForm,
+    WireExtras,
 };
 use prefrontal_core::ask::types::{AskRecipientKind, AskRequest};
 use rusqlite::{Connection, Row};
@@ -68,8 +69,10 @@ fn metadata_sql() -> String {
         CASE WHEN head_agent_id IS NULL THEN NULL
              WHEN {WORKER_ASK_SQL} THEN head_agent_id END AS head_agent_id,
         asker_agent_id, supervisor_agent_id,
-        (SELECT review_id FROM review WHERE ask_request_id=a.request_id) AS review
-        FROM ask_requests a WHERE a.request_id IN (SELECT value FROM json_each(?1))",
+         (SELECT review_id FROM review WHERE ask_request_id=a.request_id) AS review,
+         attachments_revised_at_ms, n.notice_seq, n.notice_at_ms, n.notice_deliver, n.notice_flags
+         FROM ask_requests a LEFT JOIN ask_review_news n ON n.request_id=a.request_id AND n.notice_seq>0
+         WHERE a.request_id IN (SELECT value FROM json_each(?1))",
         response_photos::supports_answer_photos_sql("a.request_id")
     )
 }
@@ -84,6 +87,8 @@ struct Metadata {
     asker: Option<String>,
     supervisor: Option<String>,
     review: Option<String>,
+    attachments_revised_at_ms: Option<i64>,
+    review_notice: Option<serde_json::Value>,
 }
 
 fn metadata(row: &Row<'_>) -> rusqlite::Result<Metadata> {
@@ -110,6 +115,18 @@ fn metadata(row: &Row<'_>) -> rusqlite::Result<Metadata> {
     let revision_deliver = row
         .get::<_, Option<i64>>("revision_deliver_revision")?
         .zip(row.get::<_, Option<String>>("revision_deliver")?);
+    let review_notice = if let Some(seq) = row.get::<_, Option<i64>>("notice_seq")? {
+        let flags: i64 = row.get("notice_flags")?;
+        Some(serde_json::json!({
+            "seq": seq,
+            "atMs": row.get::<_, i64>("notice_at_ms")?,
+            "deliver": row.get::<_, String>("notice_deliver")?,
+            "replied": flags & review_news::REPLIED != 0,
+            "changed": flags & review_news::CHANGED != 0,
+        }))
+    } else {
+        None
+    };
     Ok(Metadata {
         deliver: row.get("deliver")?,
         answer_photos: row.get("answer_photos")?,
@@ -125,6 +142,8 @@ fn metadata(row: &Row<'_>) -> rusqlite::Result<Metadata> {
         asker: row.get("asker_agent_id")?,
         supervisor: row.get("supervisor_agent_id")?,
         review: row.get("review")?,
+        attachments_revised_at_ms: row.get("attachments_revised_at_ms")?,
+        review_notice,
     })
 }
 
@@ -193,6 +212,7 @@ pub(crate) fn ask_wire_projections_in(
     lineage::add_to_projections_in(conn, &ids, &mut projections)?;
     keep_for_later::add_to_projections_in(conn, &ids, &mut projections)?;
     super::open_again::add_to_projections_in(conn, &ids, &mut projections)?;
+    review_news::add_to_projections_in(conn, &ids, &mut projections)?;
     let mut proposals = hire_decision::wire_proposals(conn, requests, include_hire_change_titles)?;
     for (request, projection) in requests.iter().zip(&mut projections) {
         if let Some(proposal) = proposals.remove(&request.request_id) {
@@ -241,6 +261,12 @@ fn ask_wire_projection_with_metadata_in(
     // A review-request ask names the review it was filed with.
     if let Some(review) = &metadata.review {
         projection["review"] = serde_json::json!(review);
+    }
+    if let Some(at) = metadata.attachments_revised_at_ms {
+        projection["attachmentsRevisedAtMs"] = serde_json::json!(at);
+    }
+    if let Some(notice) = &metadata.review_notice {
+        projection["reviewNotice"] = notice.clone();
     }
     if let Some(parent) = request.parent_session_id.as_deref() {
         let revision = metadata.extras.extras.revision;

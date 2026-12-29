@@ -56,6 +56,7 @@ pub(super) const TABLES: &[(Class, &[&str])] = &[
             "say_retraction",
             "push_presence_delivery",
             "ask_push_delivery",
+            "ask_review_news",
             "ask_tool_completion",
             "room_hub_push_intent",
         ],

@@ -53,6 +53,7 @@ pub(super) fn replace_current_in(
         [request_id],
     )?;
     insert_ask_artifacts_conn(conn, request_id, &ids)?;
+    super::review_news::attachment_changed_in(conn, request_id, at)?;
     if let Some(form) = form.as_mut() {
         form.revision += 1;
         forms::write_form_conn(conn, request_id, form)?;

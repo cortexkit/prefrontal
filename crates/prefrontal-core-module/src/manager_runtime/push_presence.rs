@@ -36,14 +36,7 @@ impl ManagerRuntime {
         now: i64,
         ask_target: Option<&prefrontal_core_store::presence_delivery::AskPresenceTarget>,
     ) -> (cortexkit_presence::Deliver, bool) {
-        let holder = self.status_line_holder();
-        let mut decision = holder.presence.push_decision(item, kind, agent, now).await;
-        if decision.0 == cortexkit_presence::Deliver::Phone && self.no_phone_rings(now).await {
-            // The computer's notification waits there for a person who is away.
-            // The push still runs and finds a phone that takes alerts by then.
-            decision.0 = cortexkit_presence::Deliver::Desktop;
-        }
-        holder.presence_changed();
+        let decision = self.read_push_presence(item, kind, agent, now).await;
         if let Err(error) = self.store.record_presence_delivery(
             kind,
             item,
@@ -54,6 +47,26 @@ impl ManagerRuntime {
         ) {
             tracing::warn!(%error, item, kind, "Cannot record presence push decision");
         }
+        decision
+    }
+
+    /// Read presence without changing a row whose pending event may have changed
+    /// while the device lookup was in flight.
+    pub(super) async fn read_push_presence(
+        &self,
+        item: &str,
+        kind: &str,
+        agent: &str,
+        now: i64,
+    ) -> (cortexkit_presence::Deliver, bool) {
+        let holder = self.status_line_holder();
+        let mut decision = holder.presence.push_decision(item, kind, agent, now).await;
+        if decision.0 == cortexkit_presence::Deliver::Phone && self.no_phone_rings(now).await {
+            // The computer's notification waits there for a person who is away.
+            // The push still runs and finds a phone that takes alerts by then.
+            decision.0 = cortexkit_presence::Deliver::Desktop;
+        }
+        holder.presence_changed();
         decision
     }
 }

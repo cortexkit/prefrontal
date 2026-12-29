@@ -61,9 +61,8 @@ pub enum JournalOp {
 /// Forms, threads, revisions and reminder state are columns of ask_requests;
 /// Parent-notice receipts come from completed `effect_intent` records or
 /// landed inbox items and their frozen send attempts;
-/// agent residence identifies the inbox recipient's session; review names the
-/// review a review-request ask was filed with; review_round supplies the file's
-/// attachment time when the round's snapshot_artifact_id names that file.
+/// agent residence identifies the inbox recipient's session. Reviews supply
+/// attachment summaries and, when a round names the file, its attachment time.
 const PENDING_ASK_INPUTS: &[&str] = &[
     "ask_requests",
     "ask_previous_outcome",
@@ -75,6 +74,9 @@ const PENDING_ASK_INPUTS: &[&str] = &[
     "effect_intent",
     "review",
     "review_round",
+    "review_note",
+    "review_reply",
+    "ask_review_news",
     "policy_parked_ask",
     "inbox_item",
     "inbox_attempt",
@@ -123,9 +125,8 @@ pub(crate) const ROOM_LIST_KEYED_INPUTS: &[&str] = &[
 ];
 
 /// Inputs covered by the per-question token when enumerating the pending set.
-/// The feed cannot always capture their IDs, e.g. a review can lose its old
-/// question link during a conflict replacement, so keyed reads use the feed's
-/// narrower list instead.
+/// The feed cannot always capture their IDs, so reads for specific questions
+/// use the feed's narrower list instead.
 const PENDING_ASK_TOKEN_INPUTS: &[&str] = &[
     "ask_requests",
     "ask_previous_outcome",
@@ -134,6 +135,9 @@ const PENDING_ASK_TOKEN_INPUTS: &[&str] = &[
     "ask_artifact_replacement",
     "review",
     "review_round",
+    "review_note",
+    "review_reply",
+    "ask_review_news",
     "policy_parked_ask",
 ];
 
@@ -1529,9 +1533,9 @@ thread_local! {
 
 /// One change token per pending ask (the same set
 /// `pending_asks_for_any_user_filter` reads), from a single query over the
-/// rows keyed to that ask: the ask row, its keep-for-later mark, what had closed it before, its attachment
-/// and replacement rows, the review it was filed with and that review's
-/// rounds, whether it is a parked permission ask, and its hire proposal. These
+/// rows keyed to that ask: the ask row, its keep-for-later mark, what had closed it
+/// before, its attachment and replacement rows, its linked reviews and last notice,
+/// whether it is a parked permission ask, and its hire proposal. These
 /// are the `PENDING_ASK_TOKEN_INPUTS` (plus `hire_decisions`); any column of
 /// them the served record reads is in the token.
 const ASK_TOKEN_SELECT: &str = "SELECT a.request_id, a.*,
@@ -1547,12 +1551,15 @@ const ASK_TOKEN_SELECT: &str = "SELECT a.request_id, a.*,
                   || quote(r.revision) || quote(r.attached_at_ms), ','
                   ORDER BY r.replacing_artifact_id, r.replaced_artifact_id, r.revision)
                FROM ask_artifact_replacement r WHERE r.request_id = a.request_id) AS replacements,
-            (SELECT group_concat(quote(v.review_id) || ':' || COALESCE(
+            (SELECT group_concat(json_array(r.review_id,r.ask_request_id,r.subject_json,r.created_at_ms,
+                  {review_counts},
                   (SELECT group_concat(quote(rr.snapshot_artifact_id) || quote(rr.created_at_ms), ','
                        ORDER BY rr.created_at_ms, rr.snapshot_artifact_id)
-                     FROM review_round rr WHERE rr.review_id = v.review_id), ''), ','
-                  ORDER BY v.review_id)
-               FROM review v WHERE v.ask_request_id = a.request_id) AS reviews,
+                     FROM review_round rr WHERE rr.review_id = r.review_id)), ','
+                   ORDER BY r.review_id)
+               FROM review r WHERE {review_link} = a.request_id) AS reviews,
+            (SELECT json_array(n.notice_seq,n.notice_at_ms,n.notice_deliver,n.notice_flags)
+               FROM ask_review_news n WHERE n.request_id=a.request_id AND n.notice_seq>0) AS review_notice,
             EXISTS(SELECT 1 FROM policy_parked_ask p WHERE p.ask_id = a.request_id) AS parked,
             -- Not a journal input, but the served record carries the proposal;
             -- an ask whose proposal changed is projected again the next time
@@ -1561,6 +1568,12 @@ const ASK_TOKEN_SELECT: &str = "SELECT a.request_id, a.*,
             (SELECT quote(h.action_json) || quote(h.agent_id) || quote(h.reply)
                FROM hire_decisions h WHERE h.ask_id = a.request_id) AS hire
           FROM ask_requests a";
+
+pub(crate) fn ask_token_select() -> String {
+    ASK_TOKEN_SELECT
+        .replace("{review_counts}", crate::ask::review_news::REVIEW_COUNTS)
+        .replace("{review_link}", crate::reviews::REVIEW_ASK_LINK)
+}
 
 mod ask_watch;
 pub use ask_watch::WatchAskRow;
@@ -1572,9 +1585,10 @@ pub(crate) fn pending_asks_with_tokens_in(
     conn: &rusqlite::Connection,
 ) -> rusqlite::Result<Vec<(AskRequest, blake3::Hash)>> {
     let mut statement = conn.prepare_cached(&format!(
-        "{ASK_TOKEN_SELECT}
+        "{}
           WHERE {PENDING_ASK}
           ORDER BY a.asked_at ASC, a.request_id ASC",
+        ask_token_select(),
     ))?;
     let columns = statement.column_count();
     let rows = statement.query_map([], |row| ask_with_token(row, columns))?;
@@ -1598,7 +1612,8 @@ pub(crate) fn pending_ask_with_token_in(
     request_id: &str,
 ) -> rusqlite::Result<Option<(AskRequest, blake3::Hash)>> {
     let mut statement = conn.prepare_cached(&format!(
-        "{ASK_TOKEN_SELECT} WHERE a.request_id = ?1 AND {PENDING_ASK}"
+        "{} WHERE a.request_id = ?1 AND {PENDING_ASK}",
+        ask_token_select(),
     ))?;
     let columns = statement.column_count();
     statement

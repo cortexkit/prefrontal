@@ -45,6 +45,7 @@ pub use hire_decision::DECLINE_REPLY_REFUSAL;
 mod app_list;
 mod ownership;
 mod projection;
+pub mod review_news;
 pub use app_list::{AppAskCursor, AppAskScope, APP_ASK_PAGE_SIZE};
 pub(crate) use ownership::{ask_visible_to_head, head_owns_user_ask_in};
 pub(crate) use projection::{ask_wire_projection_in, ask_wire_projections_in, WORKER_ASK_SQL};
@@ -343,6 +344,12 @@ pub(crate) fn replace_review_subject_conn(
             |row| row.get(0),
         )
         .optional()?;
+    let unchanged_bytes = previous_subject
+        .as_deref()
+        .map(|previous| crate::artifact::artifact_in_connection(conn, previous))
+        .transpose()?
+        .flatten()
+        .is_some_and(|previous| previous.digest.is_some() && previous.digest == artifact.digest);
     conn.execute(
         "UPDATE ask_artifact SET is_current=0 WHERE request_id=?1",
         [request_id],
@@ -380,6 +387,9 @@ pub(crate) fn replace_review_subject_conn(
         )?;
     }
     insert_ask_artifacts_conn(conn, request_id, &thread_artifacts)?;
+    if !unchanged_bytes {
+        review_news::attachment_changed_in(conn, request_id, at)?;
+    }
     Ok(())
 }
 
@@ -2976,6 +2986,9 @@ impl AlfonsoCoreStore {
                     )?;
                     insert_ask_artifacts_conn(&transaction, &input.request_id, artifact_ids)?;
                 }
+            }
+            if attachments_changed || artifacts_changed {
+                review_news::attachment_changed_in(&transaction, &input.request_id, input.at)?;
             }
             if let (Some(mut form), Some((title, questions))) = (form, replacement) {
                 form.title = title;

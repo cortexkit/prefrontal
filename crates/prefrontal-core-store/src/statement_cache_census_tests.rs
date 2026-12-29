@@ -108,7 +108,7 @@ fn expand(conn: &Connection, root: &Path, file: &Path, sql: &str) -> Vec<String>
         ],
         "change_journal/ask_watch.rs" => {
             use crate::AppAskScope::{Caller, PendingUser};
-            let select = constant(Path::new("change_journal.rs"), "ASK_TOKEN_SELECT");
+            let select = crate::change_journal::ask_token_select();
             [
                 PendingUser {
                     asker_session: None,
@@ -124,7 +124,7 @@ fn expand(conn: &Connection, root: &Path, file: &Path, sql: &str) -> Vec<String>
             ]
             .map(|scope| {
                 sql.replace("{predicate}", scope.query_filter().0)
-                    .replace("{ASK_TOKEN_SELECT}", &select)
+                    .replace("{select}", &select)
             })
             .to_vec()
         }

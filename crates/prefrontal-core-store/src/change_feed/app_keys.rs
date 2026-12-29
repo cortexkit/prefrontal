@@ -84,8 +84,10 @@ fn input(table: &str) -> Option<(AppScope, &str, bool)> {
         | "ask_previous_outcome"
         | "ask_kept_for_later"
         | "ask_artifact"
-        | "ask_artifact_replacement" => (AppScope::Asks, "request_id", false),
-        "review_round" => (AppScope::Asks, "review_id", true),
+        | "ask_artifact_replacement"
+        | "ask_review_news" => (AppScope::Asks, "request_id", false),
+        "review" => (AppScope::Asks, "", false),
+        "review_round" | "review_note" | "review_reply" => (AppScope::Asks, "review_id", true),
         "rooms"
         | "room_events"
         | "room_members"
@@ -106,6 +108,9 @@ pub(super) fn app_columns(table: &str, event: &str) -> Option<(String, String)> 
     let arg = |skip, row| {
         if skip {
             "NULL".to_owned()
+        } else if table == "review" {
+            // A review can be unlinked, or its link can change in this write.
+            crate::reviews::REVIEW_ASK_LINK.replace("r.", &format!("{row}."))
         } else {
             // A present row without a text key is not the same as an absent
             // OLD/NEW side. Make it fail closed instead of silently omitting it.
