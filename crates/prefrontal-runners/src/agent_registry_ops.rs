@@ -1798,7 +1798,7 @@ pub fn dispatch_with_residence(
     _workspace_authority: &dyn WorkspaceAuthority,
     authority_agreement: &dyn AuthorityAgreement,
     residence_environment: &dyn ResidenceEnvironment,
-    _caller: &RegistryCaller,
+    caller: &RegistryCaller,
 ) -> Result<Value, RegistryOpError> {
     dispatch_with_environment_impl(
         method,
@@ -1808,8 +1808,7 @@ pub fn dispatch_with_residence(
         _workspace_authority,
         authority_agreement,
         Some(residence_environment),
-        #[cfg(any(test, feature = "fault-seams"))]
-        _caller,
+        caller,
         #[cfg(any(test, feature = "fault-seams"))]
         None,
     )
@@ -2196,19 +2195,6 @@ pub fn stamp_delivery_sender(
         body.insert("from_agent".into(), json!(live_agent(store, agent)?.name));
     }
     Ok(())
-}
-
-fn peer_delivery_sender_agent_id(
-    store: &AlfonsoCoreStore,
-    body: &Map<String, Value>,
-) -> Option<String> {
-    if body.get("kind").and_then(Value::as_str) != Some("peer_message") {
-        return None;
-    }
-    let sender_name = body.get("from_agent").and_then(Value::as_str)?;
-    resolve_agent_target_name(store, sender_name.to_owned(), None)
-        .ok()
-        .map(|sender| sender.agent_id)
 }
 
 /// Decode a closed core request, then construct the authority's identity-only
@@ -2682,7 +2668,6 @@ fn dispatch_with_environment(
         _workspace_authority,
         authority_agreement,
         residence_environment,
-        #[cfg(any(test, feature = "fault-seams"))]
         &RegistryCaller::LocalResidence,
         #[cfg(any(test, feature = "fault-seams"))]
         None,
@@ -2697,7 +2682,7 @@ pub fn dispatch_with_reconciler(
     store: &AlfonsoCoreStore,
     _workspace_authority: &dyn WorkspaceAuthority,
     authority_agreement: &dyn AuthorityAgreement,
-    _caller: &RegistryCaller,
+    caller: &RegistryCaller,
     _reconciler: &Arc<FlowReconciler>,
 ) -> Result<Value, RegistryOpError> {
     dispatch_with_environment_impl(
@@ -2708,8 +2693,7 @@ pub fn dispatch_with_reconciler(
         _workspace_authority,
         authority_agreement,
         None,
-        #[cfg(any(test, feature = "fault-seams"))]
-        _caller,
+        caller,
         #[cfg(any(test, feature = "fault-seams"))]
         Some(_reconciler),
     )
@@ -2736,7 +2720,7 @@ fn dispatch_with_environment_impl(
     #[cfg(any(test, feature = "fault-seams"))] workspace_authority: &dyn WorkspaceAuthority,
     authority_agreement: &dyn AuthorityAgreement,
     residence_environment: Option<&dyn ResidenceEnvironment>,
-    #[cfg(any(test, feature = "fault-seams"))] caller: &RegistryCaller,
+    caller: &RegistryCaller,
     #[cfg(any(test, feature = "fault-seams"))] reconciler: Option<&Arc<FlowReconciler>>,
 ) -> Result<Value, RegistryOpError> {
     if method == OP_IMPORT {
@@ -2761,12 +2745,18 @@ fn dispatch_with_environment_impl(
                 ));
             }
             let (canonical_request_hash, canonical_body_bytes) = delivery_hash(&request)?;
-            let sender_agent_id = peer_delivery_sender_agent_id(store, &request.body);
+            let sender_agent_id = match caller {
+                RegistryCaller::ScopedAgent(agent) => Some(agent.as_str()),
+                _ => None,
+            };
             if let Some(recorded) = store
                 .get_agent_delivery_replay(&request.agent_id, &request.delivery_id)
                 .map_err(registry_error)?
             {
-                if recorded.canonical_request_hash != canonical_request_hash {
+                if recorded.canonical_request_hash != canonical_request_hash
+                    || matches!((recorded.sender_agent_id.as_deref(), sender_agent_id),
+                        (Some(prior), Some(current)) if prior != current)
+                {
                     return Err(RegistryOpError::new(
                         "idempotency_conflict",
                         "delivery_id conflicts with recorded input",
@@ -2812,7 +2802,7 @@ fn dispatch_with_environment_impl(
                     &canonical_body_bytes,
                     request.urgency.as_str(),
                     request.expected_residence_epoch,
-                    sender_agent_id.as_deref(),
+                    sender_agent_id,
                     None,
                     false,
                 )
@@ -3626,7 +3616,7 @@ mod tests {
             &DisabledWorkspaceAuthority,
             &RegistryActiveAgreement,
             &environment,
-            &RegistryCaller::Unauthenticated,
+            &RegistryCaller::ScopedAgent(sender_agent_id.clone()),
         )
         .expect("acceptance queues without calling the failing residence driver");
         assert_eq!(reply["disposition"], "queued");

@@ -746,6 +746,7 @@ pub struct AgentDeliveryReplay {
     pub canonical_request_hash: String,
     pub accepted_disposition: Option<String>,
     pub committed_order: Option<i64>,
+    pub sender_agent_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2241,72 +2242,6 @@ fn internal_bounce_envelope(
     Ok((bounce_id, canonical_body, canonical_request_hash))
 }
 
-fn stored_delivery_sender_agent_id(
-    transaction: &Connection,
-    delivery: &AgentDeliveryRow,
-) -> rusqlite::Result<Option<String>> {
-    resolve_delivery_sender_agent_id(
-        transaction,
-        delivery,
-        delivery_sender_name(delivery).as_ref(),
-    )
-}
-
-fn delivery_sender_name(delivery: &AgentDeliveryRow) -> Option<NormalizedAgentName> {
-    if delivery.sender_agent_id.is_some() {
-        return None;
-    }
-    let body = serde_json::from_slice::<serde_json::Value>(&delivery.canonical_body_bytes).ok()?;
-    normalize_agent_name(body.get("from_agent")?.as_str()?).ok()
-}
-
-fn resolve_delivery_sender_agent_id(
-    transaction: &Connection,
-    delivery: &AgentDeliveryRow,
-    sender_name: Option<&NormalizedAgentName>,
-) -> rusqlite::Result<Option<String>> {
-    if let Some(sender_agent_id) = &delivery.sender_agent_id {
-        return Ok(Some(sender_agent_id.clone()));
-    }
-    let Some(normalized) = sender_name else {
-        return Ok(None);
-    };
-    let mut statement = transaction.prepare(
-        "SELECT claim.agent_id
-           FROM agent_name_claim AS claim
-           JOIN agent ON agent.agent_id=claim.agent_id
-          WHERE claim.released_at_ms IS NULL
-            AND claim.name_normalization_version=?1
-            AND claim.normalized_name=?2
-            AND claim.namespace_kind=(
-                SELECT target_claim.namespace_kind
-                  FROM agent_name_claim AS target_claim
-                 WHERE target_claim.agent_id=?3
-                 ORDER BY target_claim.claim_id DESC LIMIT 1
-            )
-            AND claim.namespace_key=(
-                SELECT target_claim.namespace_key
-                  FROM agent_name_claim AS target_claim
-                 WHERE target_claim.agent_id=?3
-                 ORDER BY target_claim.claim_id DESC LIMIT 1
-            )
-            AND agent.terminal_reason IS NULL
-          ORDER BY claim.agent_id
-          LIMIT 2",
-    )?;
-    let candidates = statement
-        .query_map(
-            params![
-                normalized.normalization_version,
-                normalized.normalized_name,
-                delivery.agent_id,
-            ],
-            |row| row.get::<_, String>(0),
-        )?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    Ok((candidates.len() == 1).then(|| candidates[0].clone()))
-}
-
 fn bounce_agent_delivery(
     transaction: &Connection,
     delivery: &AgentDeliveryRow,
@@ -2314,8 +2249,7 @@ fn bounce_agent_delivery(
     reason: &str,
     now_ms: i64,
 ) -> rusqlite::Result<Option<String>> {
-    let sender = stored_delivery_sender_agent_id(transaction, delivery)?;
-    let bounce = prepare_delivery_bounce(delivery, target_name, reason, sender)?;
+    let bounce = prepare_delivery_bounce(delivery, target_name, reason)?;
     write_delivery_bounce(transaction, delivery, bounce.as_ref(), reason, now_ms)
 }
 
@@ -2330,9 +2264,12 @@ fn prepare_delivery_bounce(
     delivery: &AgentDeliveryRow,
     target_name: &str,
     reason: &str,
-    sender: Option<String>,
 ) -> rusqlite::Result<Option<PreparedDeliveryBounce>> {
-    sender
+    // A display name does not authorize sending a preview to a live agent
+    // that happens to have that name now.
+    delivery
+        .sender_agent_id
+        .clone()
         .map(|sender_agent_id| {
             let (bounce_id, canonical_body, canonical_request_hash) =
                 internal_bounce_envelope(delivery, &sender_agent_id, target_name, reason)?;
@@ -2543,7 +2480,6 @@ pub(crate) fn bounce_set_aside_delivery(
 struct PreparedDeliveryExpiry {
     delivery: AgentDeliveryRow,
     target_name: String,
-    sender_name: Option<NormalizedAgentName>,
     bounce: Option<PreparedDeliveryBounce>,
 }
 
@@ -3524,12 +3460,13 @@ impl AlfonsoCoreStore {
         self.with_read(|connection| {
             connection
                 .query_row(
-                    "SELECT canonical_request_hash,accepted_disposition,committed_order FROM agent_delivery WHERE agent_id=?1 AND delivery_id=?2",
+                    "SELECT canonical_request_hash,accepted_disposition,committed_order,sender_agent_id FROM agent_delivery WHERE agent_id=?1 AND delivery_id=?2",
                     params![agent_id, delivery_id],
                     |row| Ok(AgentDeliveryReplay {
                         canonical_request_hash: row.get(0)?,
                         accepted_disposition: row.get(1)?,
                         committed_order: row.get(2)?,
+                        sender_agent_id: row.get(3)?,
                     }),
                 )
                 .optional()
@@ -3976,10 +3913,8 @@ impl AlfonsoCoreStore {
                     return Ok(None);
                 }
                 let target_name = row.get::<_, String>(15)?;
-                let sender_name = delivery_sender_name(&delivery);
-                let sender = resolve_delivery_sender_agent_id(connection, &delivery, sender_name.as_ref())?;
-                let bounce = prepare_delivery_bounce(&delivery, &target_name, "delivery_ttl_expired", sender)?;
-                Ok(Some(PreparedDeliveryExpiry { delivery, target_name, sender_name, bounce }))
+                let bounce = prepare_delivery_bounce(&delivery, &target_name, "delivery_ttl_expired")?;
+                Ok(Some(PreparedDeliveryExpiry { delivery, target_name, bounce }))
             })?.filter_map(Result::transpose).collect();
             rows
         })
@@ -4039,20 +3974,8 @@ impl AlfonsoCoreStore {
                 if !self.peer_delivery_expired(&transaction, &current, now_ms)? {
                     continue;
                 }
-                let sender = resolve_delivery_sender_agent_id(
-                    &transaction,
-                    &current,
-                    prepared.sender_name.as_ref(),
-                )?;
-                if current != *delivery
-                    || target_name != prepared.target_name
-                    || sender.as_deref()
-                        != prepared
-                            .bounce
-                            .as_ref()
-                            .map(|bounce| bounce.sender_agent_id.as_str())
-                {
-                    // A rename or sender-claim change invalidates the encoded bounce.
+                if current != *delivery || target_name != prepared.target_name {
+                    // A rename or changed receipt invalidates the encoded bounce.
                     // Roll back the batch and prepare fresh bytes without the writer.
                     return Ok(None);
                 }

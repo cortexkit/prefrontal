@@ -1,7 +1,7 @@
 use super::{catalog::Snapshot, schedule::Retries, Arc, ManagerRuntime, Notify, HEADS_AT_ONCE};
 use crate::clock::now_ms;
 use futures_util::{stream::FuturesUnordered, StreamExt};
-use prefrontal_core_store::runner_head_session_hold::Wanted;
+use prefrontal_core_store::runner_head_session_hold::{Evidence, Wanted};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     future::pending,
@@ -14,6 +14,13 @@ use tokio::{sync::watch, time::Instant};
 /// nothing. A runner that was listed as ready while it couldn't answer yet
 /// gives no signal when it can.
 const LIFT_RETRY_MAX: Duration = Duration::from_secs(30);
+const ROSTER_RETRY: Duration = Duration::from_secs(1);
+
+fn lift_may_wait(evidence: Option<&Evidence>) -> bool {
+    // A confirmed lift is only conclusive if no later write could have put
+    // the runner back to sleep. An unreadable record is not proof of a lift.
+    evidence.is_none_or(|value| !super::super::session_hold::matches_wanted(value, false))
+}
 
 pub(super) async fn watch(
     manager: &ManagerRuntime,
@@ -41,6 +48,7 @@ pub(super) async fn watch(
     let mut expired = HashSet::<String>::new();
     let mut active = HashSet::new();
     let mut attempts = FuturesUnordered::new();
+    let mut roster_retry = None;
     changed.notify_one();
     loop {
         // Keep listening while a runner is away. An expiry doesn't have to
@@ -66,10 +74,16 @@ pub(super) async fn watch(
             Instant::now() + Duration::from_millis(ms.saturating_sub(now_ms()).max(0) as u64)
         });
         tokio::select! {
-            _ = changed.notified() => {
+            _ = async {
+                tokio::select! {
+                    _ = changed.notified() => {},
+                    _ = sleep_until(roster_retry) => {},
+                }
+            } => {
                 feed.take();
                 match manager.store.runner_head_wanted_holds() {
                     Ok(current) => {
+                        roster_retry = None;
                         let at = now_ms();
                         take_expired(&mut deadlines, at, &mut expired);
                         let mut next = HashMap::new();
@@ -91,7 +105,10 @@ pub(super) async fn watch(
                         });
                         roster = next;
                     }
-                    Err(error) => tracing::warn!(%error, "Reading wanted runner session holds failed"),
+                    Err(error) => {
+                        tracing::warn!(%error, "Reading wanted runner session holds failed");
+                        roster_retry = Some(Instant::now() + ROSTER_RETRY);
+                    }
                 }
             }
             result = catalog.changed() => {
@@ -119,12 +136,7 @@ pub(super) async fn watch(
                         tracing::debug!(agent, %error, "Reconciling the runner session hold failed");
                         let lift_waits = roster.get(&agent).is_some_and(|head| {
                             !head.on_at(now_ms())
-                                && manager
-                                    .store
-                                    .runner_head_hold_evidence(&head.chat)
-                                    .is_ok_and(|evidence| {
-                                        evidence.confirmed.is_some_and(|(on, _)| on)
-                                    })
+                                && lift_may_wait(manager.store.runner_head_hold_evidence(&head.chat).ok().as_ref())
                         });
                         if lift_waits {
                             retries.failed_with_pause_up_to(&agent, Instant::now(), LIFT_RETRY_MAX);
@@ -153,5 +165,35 @@ async fn sleep_until(at: Option<Instant>) {
     match at {
         Some(at) => tokio::time::sleep_until(at).await,
         None => pending().await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_possible_lift_retries_as_quickly_as_a_confirmed_lift() {
+        for evidence in [
+            Some(Evidence {
+                confirmed: Some((true, 5)),
+                sent_rev: Some(5),
+            }),
+            Some(Evidence {
+                confirmed: Some((false, 5)),
+                sent_rev: Some(6),
+            }),
+            Some(Evidence {
+                confirmed: None,
+                sent_rev: Some(6),
+            }),
+            None,
+        ] {
+            assert!(lift_may_wait(evidence.as_ref()));
+        }
+        assert!(!lift_may_wait(Some(&Evidence {
+            confirmed: Some((false, 6)),
+            sent_rev: Some(6),
+        })));
     }
 }

@@ -326,7 +326,7 @@ pub(super) fn can_dispatch(
         && hold.snapshot_supported()
         && hold.policy.state == WorkerCatalogState::Released
         && hold.bound_to(attempt)
-        && head_catalog::members_sendable(c, &attempt.attempt_id, now)?)
+        && head_catalog::members_sendable(c, &attempt.attempt_id, now, None)?)
 }
 
 /// Compare the whole pending hold, then replace or delete it.
@@ -530,7 +530,7 @@ impl AlfonsoCoreStore {
                 && !sent.body_cleared
                 && !accepted(c, &sent)?
                 && same_residence(c, &sent)?
-                && head_catalog::members_sendable(c, attempt_id, now)?)
+                && head_catalog::members_sendable(c, attempt_id, now, None)?)
         })
     }
 

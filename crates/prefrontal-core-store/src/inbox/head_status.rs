@@ -59,12 +59,10 @@ fn stored_route(request: Option<&Value>) -> Option<(HeadEffectRoute, &Value)> {
 /// back, when an intent with that id already exists.
 pub(super) fn on_sending(
     tx: &Transaction<'_>,
-    attempt_id: &str,
+    attempt: &attempt::InboxAttempt,
     now: i64,
 ) -> rusqlite::Result<bool> {
-    let Some(attempt) = get_attempt(tx, attempt_id)? else {
-        return Ok(true);
-    };
+    let attempt_id = &attempt.attempt_id;
     if !matches!(attempt.target, InboxTarget::Head(_)) {
         return Ok(true);
     }
