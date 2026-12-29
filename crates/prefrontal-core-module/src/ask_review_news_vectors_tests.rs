@@ -20,10 +20,21 @@ fn owner_op(v: &Vectors, method: &str, params: Value) -> Value {
 fn document(v: &Vectors, bytes: &[u8]) -> String {
     use base64::Engine;
     use prefrontal_core_module::artifacts_v2::{self, ArtifactCaller};
-    artifacts_v2::create_artifact(json!({"kind":"file","title":"Design notes.md",
+    let id = artifacts_v2::create_artifact(json!({"kind":"file","title":"Design notes.md",
         "mime":"text/markdown", "bytes_b64":base64::engine::general_purpose::STANDARD.encode(bytes)}),
         &v.state.store, &ArtifactCaller {agent_id:v.head(),project_id:None}).unwrap()["artifact_id"]
-        .as_str().unwrap().to_owned()
+        .as_str().unwrap().to_owned();
+    // A Fonso attaches its file by path, and that path ties the new version to the old one.
+    v.state
+        .store
+        .with_board_write_for_test(|conn| {
+            conn.execute(
+                "UPDATE artifact SET source_path='/Users/example/Work/design-notes.md' WHERE artifact_id=?1",
+                [&id],
+            )
+        })
+        .unwrap();
+    id
 }
 
 async fn served(v: &Vectors) -> Value {
@@ -148,6 +159,10 @@ async fn ask_review_news_vectors_record_list_and_get() {
     let changed = served(&v).await;
     assert_eq!(changed["get"]["reply"]["attachmentsRevisedAtMs"], at + 1);
     assert_eq!(changed["get"]["reply"]["reviews"][0]["artifact"], artifact);
+    assert_eq!(
+        changed["get"]["reply"]["attachments"][0]["earlier"][0]["artifactId"],
+        artifact
+    );
     v.name(&(at + 1).to_string(), "\"<revised-at>\"");
 
     let told_at = v
