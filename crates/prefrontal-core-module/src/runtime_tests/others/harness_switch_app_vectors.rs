@@ -722,6 +722,32 @@ fn capture_stalled_wrap_up(samples: &mut Samples) {
     samples.status("status-aborted-wrap-up-stalled", store);
 }
 
+/// The chat needed a summary first, and a spending limit kept it from being written.
+fn capture_spend_limit(samples: &mut Samples) {
+    let (handler, _) = initialized_handler_at();
+    let state = handler.state().unwrap();
+    let store = &state.store;
+    seed_source(store, "opencode2");
+    begin(store, "claude-code");
+    reach_wrap_up(store);
+    assert!(store
+        .begin_app_runner_head_switch_wrap_up_abort(
+            ID,
+            SwitchStopCode::WrapUpFailed,
+            "This chat needs a summary before it can move, but a spending limit is reached. Nothing moved; raise the limit, or try again when it starts anew.",
+            &json!({"reason":"spend_limit", "resets_at_ms":AT + 7_200_000}),
+            AT + 1,
+        )
+        .unwrap());
+    assert!(store.abort_runner_head_switch(ID, AT + 2).unwrap());
+    assert_eq!(
+        read_status(store)["switch"]["stopped"]["causes"],
+        json!([{"code":"switch_summary_spend_limit", "group":"limit",
+            "values":{"resets":AT + 7_200_000}}])
+    );
+    samples.status("status-aborted-spend-limit", store);
+}
+
 fn capture_stalled_check(samples: &mut Samples) {
     let (handler, _) = initialized_handler_at();
     let state = handler.state().unwrap();
