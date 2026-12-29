@@ -25,6 +25,7 @@ pub(super) fn given_up_reason(stopped: &SwitchStopped) -> ChangeStop {
             Some("request_conflict") => ChangeWhy::OtherChangeOpen,
             Some("no_safe_boundary") => ChangeWhy::NoCut,
             Some("nothing_to_do") => ChangeWhy::NoHistory,
+            Some(SPEND_LIMIT) => ChangeWhy::SpendingLimit,
             _ => ChangeWhy::Other,
         },
         MemoryNotReady => ChangeWhy::MemoryNotReady,
@@ -63,9 +64,7 @@ pub(super) fn given_up_reason(stopped: &SwitchStopped) -> ChangeStop {
             ChangeWhy::Other
         }
         Cancelled | FreezeRefused | WrapUpStalled | SourceReceived | DestinationConflict
-        | TimedOut | AbortUnconfirmed | SourceAdvanced | SealStalled | SummarySpendLimit => {
-            ChangeWhy::Other
-        }
+        | TimedOut | AbortUnconfirmed | SourceAdvanced | SealStalled => ChangeWhy::Other,
     };
     ChangeStop::NotPossible(why)
 }
@@ -137,6 +136,11 @@ mod tests {
                 WrapUpFailed,
                 Some(json!({"reason":"nothing_to_do"})),
                 Why::NoHistory,
+            ),
+            (
+                WrapUpFailed,
+                Some(json!({"reason":"spend_limit","resets_at_ms":1})),
+                Why::SpendingLimit,
             ),
             (
                 MemoryNotReady,

@@ -54,7 +54,7 @@ define_cause!(
 );
 define_cause!(SWITCH_SUMMARY_STALLED, switch_summary_stalled, "wait", "The summary of the chat made no progress for an hour, so the change was given up. Nothing changed.");
 pub const SWITCH_SUMMARY_SPEND_LIMIT: StaticCauseDefinition =
-    StaticCauseDefinition::new("switch_summary_spend_limit", "limit", "TODO_HEAD_TEXT")
+    StaticCauseDefinition::new("switch_summary_spend_limit", "limit", "The chat needed a summary before the change, and a spending limit is reached. Nothing changed.")
         .with_values(&[StaticValueSpec::new("resets", ValueType::Time).optional()]);
 
 pub fn switch_summary_spend_limit(resets_at_ms: Option<u64>) -> Cause {

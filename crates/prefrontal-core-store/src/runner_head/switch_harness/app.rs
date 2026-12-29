@@ -50,7 +50,7 @@ pub use sealed::{
     sealed_switch_steps, NewestMessage, PartEnd, SealedFreezeReply, SealedHistory, SealedPart,
 };
 
-pub const STALL_WINDOW_MS: i64 = 60 * 60 * 1000;
+const STALL_WINDOW_MS: i64 = 60 * 60 * 1000;
 /// How long a frozen chat's last turn may keep the switch and the inbox waiting.
 const HOLD_LIMIT_MS: i64 = 15 * 60 * 1000;
 const STALLED_STOP_SQL: &str = "(stopped_code IN ('wrap_up_stalled','seal_stalled') OR
@@ -94,7 +94,6 @@ switch_enum!(SwitchStepState {
 switch_enum!(SwitchStopCode {
     Cancelled => "cancelled", WrapUpFailed => "wrap_up_failed", FreezeRefused => "freeze_refused",
     MemoryNotReady => "memory_not_ready", WrapUpStalled => "wrap_up_stalled",
-    SummarySpendLimit => "summary_spend_limit",
     TranslateRefused => "translate_refused", ImportRefused => "import_refused",
     CheckFailed => "check_failed", SourceReceived => "source_received", DestinationConflict => "destination_conflict",
     TimedOut => "timed_out", AbortUnconfirmed => "abort_unconfirmed", MoveFailed => "move_failed",
@@ -681,7 +680,6 @@ impl AlfonsoCoreStore {
             SwitchStopCode::WrapUpFailed
                 | SwitchStopCode::MemoryNotReady
                 | SwitchStopCode::WrapUpStalled
-                | SwitchStopCode::SummarySpendLimit
         ) {
             return Ok(false);
         }
@@ -958,43 +956,12 @@ impl AlfonsoCoreStore {
         until_ms: Option<i64>,
         now: i64,
     ) -> Result<bool, CoreStoreError> {
-        let deadline = now
-            .max(until_ms.unwrap_or(now))
-            .saturating_add(STALL_WINDOW_MS);
-        self.write_wrap_up_progress(id, progress, state, until_ms, deadline, now)
-    }
-
-    /// Waiting for the spending limit to reset does not renew the time budget.
-    pub fn record_app_runner_head_switch_spend_wait(
-        &self,
-        id: &str,
-        progress: &Value,
-        until_ms: i64,
-        deadline: i64,
-        now: i64,
-    ) -> Result<bool, CoreStoreError> {
-        self.write_wrap_up_progress(
-            id,
-            progress,
-            SwitchStepState::Waiting,
-            Some(until_ms),
-            deadline,
-            now,
-        )
-    }
-
-    fn write_wrap_up_progress(
-        &self,
-        id: &str,
-        progress: &Value,
-        state: SwitchStepState,
-        until_ms: Option<i64>,
-        deadline: i64,
-        now: i64,
-    ) -> Result<bool, CoreStoreError> {
         if !progress.is_object() || (until_ms.is_some() && state != SwitchStepState::Waiting) {
             return Ok(false);
         }
+        let deadline = now
+            .max(until_ms.unwrap_or(now))
+            .saturating_add(STALL_WINDOW_MS);
         self.write_app_switch(now, |tx| Ok(tx.execute(
              "UPDATE runner_head_harness_switch SET progress_json=json_set(json_patch(?2,
                   json_object('owner_transport',json_extract(progress_json,'$.owner_transport'))),
