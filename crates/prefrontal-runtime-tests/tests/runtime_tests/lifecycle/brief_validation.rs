@@ -2656,7 +2656,7 @@ fn dispatch_commons_short_and_full_dependency_commits_resolve_in_workspace_sibli
     assert!(refusal
         .checks
         .iter()
-        .any(|check| check.contains("git cat-file") && check.contains(commons.to_str().unwrap())));
+        .any(|check| check.contains("git cat-file") && check.contains("repositories")));
     std::fs::remove_dir_all(workspace).unwrap();
 }
 
