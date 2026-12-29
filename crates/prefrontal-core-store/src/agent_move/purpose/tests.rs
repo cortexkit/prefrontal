@@ -1,5 +1,6 @@
 use super::*;
 use crate::agent_move::chat_switches::tests::{computer, first_computer, FIRST_CUT};
+use crate::agent_move::FORMAT_V4;
 
 const PROJECT: &str = "UPDATE agent_identity_replica_agent SET role='head' WHERE agent_id='head';";
 const WORKSPACE: &str = "UPDATE agent_identity_replica_agent

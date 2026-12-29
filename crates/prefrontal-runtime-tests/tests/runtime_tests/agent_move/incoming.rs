@@ -47,7 +47,7 @@ pub(super) struct Receiver {
 impl Receiver {
     pub(super) fn new(rig: &Rig) -> Self {
         let root = rig.dir.join("checkout");
-        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
         Self {
             path: rig.dir.join("prepared.json"),
             root,

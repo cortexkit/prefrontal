@@ -386,6 +386,88 @@
       ]
     },
     {
+      "code": "fonso_files_left_more",
+      "as": "sentence",
+      "about": "The text below the title of `fonso_files_stayed_some`, or of `fonso_files_not_archived` when only some are missing. `files` names up to five of them and ends with … when there are more.",
+      "values": [
+        {
+          "name": "count",
+          "type": "count"
+        },
+        {
+          "name": "files",
+          "type": "name"
+        },
+        {
+          "name": "folder",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "fonso_files_not_archived",
+      "as": "title",
+      "about": "A Fonso was archived, but all or some of the files that it made for itself aren't in the archive.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        },
+        {
+          "name": "how",
+          "type": "choice",
+          "options": [
+            "all",
+            "some"
+          ]
+        }
+      ]
+    },
+    {
+      "code": "fonso_files_not_archived_more",
+      "as": "sentence",
+      "about": "The text below the title of `fonso_files_not_archived` when none of the files are in it.",
+      "values": [
+        {
+          "name": "folder",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "fonso_files_not_written",
+      "as": "title",
+      "about": "A Fonso arrived on this computer, but some of the files that it made for itself couldn't be written here, for example because this system doesn't allow their names.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
+      "code": "fonso_files_not_written_more",
+      "as": "sentence",
+      "about": "The text below the title of `fonso_files_not_written`. `files` names up to five of them and ends with … when there are more.",
+      "values": [
+        {
+          "name": "count",
+          "type": "count"
+        },
+        {
+          "name": "files",
+          "type": "name"
+        },
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
       "code": "fonso_files_stayed",
       "as": "title",
       "about": "A Fonso moved, but the files that it made for itself stayed on the old computer.",
@@ -410,6 +492,18 @@
         {
           "name": "folder",
           "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "fonso_files_stayed_some",
+      "as": "title",
+      "about": "A Fonso moved with the files that it made for itself, but some of them stayed on the old computer.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
         }
       ]
     },

@@ -223,10 +223,13 @@ async fn describe_declares_the_stream_format_export_writes() {
         .call(&Door::default(), "agent_data.describe", &json!({}))
         .await
         .unwrap();
-    let formats = serde_json::from_value::<DescribeReply>(described)
-        .unwrap()
-        .formats
-        .expect("describe declares formats");
+    let described: DescribeReply = serde_json::from_value(described).unwrap();
+    assert!(described
+        .features
+        .iter()
+        .flatten()
+        .any(|name| name == "prepare_receiver_reads"));
+    let formats = described.formats.expect("describe declares formats");
     assert_eq!(
         formats,
         Formats::new(
@@ -235,7 +238,8 @@ async fn describe_declares_the_stream_format_export_writes() {
                 "prefrontal-agent/1".into(),
                 "prefrontal-agent/2".into(),
                 "prefrontal-agent/3".into(),
-                "prefrontal-agent/4".into()
+                "prefrontal-agent/4".into(),
+                "prefrontal-agent/5".into(),
             ],
         )
     );

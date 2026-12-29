@@ -12,6 +12,7 @@ mod leftover;
 mod membership;
 mod missing_tools;
 mod prepare;
+mod private_files;
 mod proposals;
 mod purpose;
 mod release;
@@ -36,7 +37,12 @@ pub const FORMAT_V1: &str = "prefrontal-agent/1";
 pub const FORMAT_V2: &str = "prefrontal-agent/2";
 pub const FORMAT_V3: &str = "prefrontal-agent/3";
 pub const FORMAT_V4: &str = "prefrontal-agent/4";
-pub const READ_FORMATS: [&str; 4] = [FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4];
+pub const FORMAT_V5: &str = "prefrontal-agent/5";
+pub const READ_FORMATS: [&str; 5] = [FORMAT_V1, FORMAT_V2, FORMAT_V3, FORMAT_V4, FORMAT_V5];
+pub use private_files::{
+    FileOmissions, MoveFileJournal, PrivateFile, WorkspacePublication, PRIVATE_FILES,
+    PRIVATE_FILE_BYTES, PRIVATE_FILE_COUNT,
+};
 // Format 3 carries the agent's saved configuration and local persona packages.
 // Format 4 adds what only some Fonsos have: a home in a workspace instead of a
 // project, a purpose or one that was cleared, notices that the person muted, and
@@ -187,7 +193,7 @@ impl MoveHeader {
     pub fn home(&self) -> Option<MoveHome<'_>> {
         match (&self.project_id, &self.workspace_id) {
             (Some(project), None) => Some(MoveHome::Project(project)),
-            (None, Some(workspace)) if self.format == FORMAT_V4 => {
+            (None, Some(workspace)) if self.carries_v4_rows() => {
                 Some(MoveHome::Workspace(workspace))
             }
             _ => None,
@@ -195,7 +201,11 @@ impl MoveHeader {
     }
 
     fn carries_configuration(&self) -> bool {
-        matches!(self.format.as_str(), FORMAT_V3 | FORMAT_V4)
+        self.format == FORMAT_V3 || self.carries_v4_rows()
+    }
+
+    fn carries_v4_rows(&self) -> bool {
+        matches!(self.format.as_str(), FORMAT_V4 | FORMAT_V5)
     }
 }
 

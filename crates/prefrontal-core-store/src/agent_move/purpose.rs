@@ -6,7 +6,7 @@
 
 use rusqlite::Transaction;
 
-use super::{MoveHeader, FORMAT_V3, FORMAT_V4};
+use super::{MoveHeader, FORMAT_V3};
 
 #[cfg(test)]
 mod tests;
@@ -27,5 +27,5 @@ pub(super) fn clear_left_out(tx: &Transaction<'_>, header: &MoveHeader) -> rusql
 /// word. Those up to 0.1.4 wrote format 3 only for a Fonso without a purpose, and
 /// always said how far it had read its rooms.
 fn source_knew_purposes(header: &MoveHeader) -> bool {
-    header.format == FORMAT_V4 || header.format == FORMAT_V3 && header.rooms_told.is_some()
+    header.carries_v4_rows() || header.format == FORMAT_V3 && header.rooms_told.is_some()
 }

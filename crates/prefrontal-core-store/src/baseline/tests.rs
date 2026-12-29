@@ -1157,6 +1157,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("agent_configuration", 16),
             ("agent_configuration", 17),
             ("agent_move", 16),
+            ("agent_move", 17),
             ("artifact", 5),
             ("ask", 54),
             ("ask", 55),

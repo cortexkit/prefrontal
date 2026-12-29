@@ -108,6 +108,10 @@ impl AlfonsoCoreStore {
                 MoveReleaseTarget::Holder(holder) => (holder.unwrap_or_default(), None),
                 MoveReleaseTarget::Archive(id) => ("", Some(id)),
             };
+            tx.execute("UPDATE agent_move_private_files
+                SET journal_json=json_set(journal_json,'$.Source.archived',json(?2))
+                WHERE cut_id=?1 AND json_type(journal_json,'$.Source')='object'",
+                params![cut, if archive.is_some() { "true" } else { "false" }])?;
             if archive.is_some() {
                 queue_archived_registration_end(&tx, &header, now)?;
             } else {

@@ -61,7 +61,7 @@ sha2 = { workspace = true }
 cortexkit-windows-program-info = { workspace = true }
 
 [dependencies]
-cortexkit-role-agent-data = "=0.5.3"
+cortexkit-role-agent-data = "=0.5.6"
 cortexkit-doctor = { workspace = true }
 cortexkit-restore = "0.1.6"
 fs2 = "0.4"
@@ -166,6 +166,12 @@ cortexkit-log-manifest = { workspace = true }
 # The shared held-reply/v1 vector bytes pin core's held-reply recognition.
 cortexkit-role-tool-provider = { workspace = true, features = ["test-vectors"] }
 cortexkit-role-harness = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 cortexkit-windows-program-info = { workspace = true }
