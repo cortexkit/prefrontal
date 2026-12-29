@@ -1302,8 +1302,9 @@ async fn ask_list_filters_dismissed_direction_and_words_across_pages() {
     inbound["to"] = json!("me");
     let (_, inbound) = call(&mut module, program, "ask", inbound).await;
     assert_eq!(inbound["isError"], false, "{inbound}");
-    assert_eq!(inbound["structuredContent"]["total"], 1);
-    assert_eq!(inbound["structuredContent"]["asks"][0]["id"], routed);
+    // A routed question is listed for the head it was routed to only while it's open.
+    assert_eq!(inbound["structuredContent"]["total"], 0, "{inbound}");
+    assert_ne!(inbound["structuredContent"]["asks"][0]["id"], routed);
     let (_, prior_answered) = call(&mut module, program, "ask", ask_list_args()).await;
     assert_eq!(prior_answered["structuredContent"]["total"], 1);
     assert_eq!(

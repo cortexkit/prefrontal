@@ -510,9 +510,7 @@ fn validate_ask_arguments(args: &Value) -> Result<(), ErrorBody> {
         return Err(invalid_argument("limit works only with ask list."));
     }
     if args.get("to").is_some() && args["action"] != "list" {
-        return Err(invalid_argument(
-            "TODO_HEAD_TEXT: to works only with ask list.",
-        ));
+        return Err(invalid_argument("to works only with ask list."));
     }
     if args.get("offset").is_some() && args["action"] != "read" && args["action"] != "list" {
         return Err(invalid_argument("offset works only with ask read or list."));
@@ -831,7 +829,7 @@ async fn list_asks(
             None => None,
             Some("user") => Some(AskListTo::User),
             Some("me") => Some(AskListTo::Me),
-            Some(_) => return Err(invalid_argument("TODO_HEAD_TEXT: to takes user or me.")),
+            Some(_) => return Err(invalid_argument("to takes user or me.")),
         },
         query: args["query"].as_str(),
     };
@@ -1202,9 +1200,7 @@ async fn ask_inner(
         "list" => list_asks(state, route, args, now, program).await,
         "park" | "unpark" => ask::park(state, route, args, now).await,
         "reopen" => {
-            let id = id.ok_or_else(|| {
-                invalid_argument("TODO_HEAD_TEXT: Id is required to reopen a question.")
-            })?;
+            let id = id.ok_or_else(|| invalid_argument("id is required to reopen a question."))?;
             ask::reopen(state, route, id, args, now).await
         }
         "read" => {
