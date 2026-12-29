@@ -106,6 +106,7 @@ async fn ticked_model_tools_reach_programs_and_never_the_normal_tools() {
         providers,
         &configured_capabilities(&lists, &stored),
         &mut selection,
+        false,
     )
     .await
     .unwrap();

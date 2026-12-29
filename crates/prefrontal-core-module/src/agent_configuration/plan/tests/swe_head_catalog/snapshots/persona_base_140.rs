@@ -5,6 +5,8 @@ use prefrontal_base::fetch_plan::head_tool_groups::{Selection, GROUPS, MEETINGS}
 use prefrontal_base::persona::manifest::{CapabilityDelivery, PersonaNeed};
 use prefrontal_core_store::agent_configuration::ConfigurationItemChange;
 
+mod tool_choices;
+
 const BASE: &str = "@cortexkit/persona-base";
 const CTO: &str = "@cortexkit/persona-cto";
 const CHAT: &str = "wernicke:chat.reply/v1";
