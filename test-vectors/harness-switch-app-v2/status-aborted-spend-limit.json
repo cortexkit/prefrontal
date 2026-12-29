@@ -1,0 +1,86 @@
+{
+  "consumers": [
+    "desktop",
+    "phone"
+  ],
+  "replies": [
+    {
+      "switch": {
+        "agentId": "switch-app-head",
+        "cancellable": false,
+        "endedAtMs": 1700000000002,
+        "from": {
+          "harness": "opencode2",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        },
+        "startedAtMs": 1700000000000,
+        "state": "aborted",
+        "step": "wrap_up",
+        "steps": [
+          {
+            "name": "hold",
+            "state": "done"
+          },
+          {
+            "name": "wrap_up",
+            "state": "failed"
+          },
+          {
+            "name": "translate",
+            "state": "pending"
+          },
+          {
+            "name": "check",
+            "state": "pending"
+          },
+          {
+            "name": "move_memory",
+            "state": "pending"
+          },
+          {
+            "name": "first_view",
+            "state": "pending"
+          },
+          {
+            "name": "start",
+            "state": "pending"
+          }
+        ],
+        "stopped": {
+          "causes": [
+            {
+              "code": "switch_summary_spend_limit",
+              "group": "limit",
+              "values": {
+                "resets": 1700007200000
+              }
+            }
+          ],
+          "code": "wrap_up_failed",
+          "detail": {
+            "reason": "spend_limit",
+            "resets_at_ms": 1700007200000
+          },
+          "message": "This chat needs a summary before it can move, but a spending limit is reached. Nothing moved; raise the limit, or try again when it starts anew."
+        },
+        "switchId": "00000000000000000000000000000001",
+        "to": {
+          "harness": "claude-code",
+          "model": {
+            "model": "claude",
+            "provider": "anthropic"
+          }
+        }
+      }
+    }
+  ],
+  "request": {
+    "method": "agent.switch_status",
+    "params": {
+      "agentId": "switch-app-head"
+    }
+  }
+}
