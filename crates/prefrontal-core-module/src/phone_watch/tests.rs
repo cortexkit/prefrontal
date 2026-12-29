@@ -720,6 +720,99 @@ async fn pending_ask_watch_projects_stored_picture_dimensions() {
 }
 
 #[tokio::test]
+async fn ask_review_news_updates_the_pending_watch_and_both_reads() {
+    use prefrontal_core_store::reviews::{CreateReviewInput, NoteInput, RespondInput, ReviewParty};
+
+    let mut rig = Rig::new().await;
+    let state = rig.state();
+    let ask = "ask-reviewed";
+    let at = crate::now_ms() as i64;
+    record_user_ask(&state, ask, "ses_a");
+    let phone = rig.phone(14).await;
+    let corr = rig
+        .send(phone, "ask.watch_pending_for_user", json!({}))
+        .await;
+    assert_eq!(rig.next(phone, corr).await.notice()["kind"], "resync");
+
+    state
+        .store
+        .review_create(&CreateReviewInput {
+            review_id: Some("review-watch".into()),
+            agent_id: "head".into(),
+            opened_by: ReviewParty::user(),
+            subject_kind: "file".into(),
+            subject: json!({}),
+            file_computer: None,
+            file_path: None,
+            attachment_source: None,
+            version: "first".into(),
+            snapshot: None,
+            send: None,
+            ask_request_id: Some(ask.into()),
+            notify_agent: false,
+            now: at,
+            notes: vec![NoteInput {
+                client_note_id: None,
+                kind: "comment".into(),
+                anchor: None,
+                text: "How about a shorter example?".into(),
+                replacement: None,
+                severity: None,
+                attachments: vec![],
+            }],
+        })
+        .unwrap()
+        .unwrap();
+    let opened = rig.next(phone, corr).await.notice();
+    assert_eq!(
+        opened["changed"][0]["row"]["reviews"][0]["openNotes"], 1,
+        "{opened}"
+    );
+
+    // Keep the timestamp the same so a token using only review.updated_at_ms
+    // cannot mistake the reply for the row it already sent.
+    state
+        .store
+        .review_respond(&RespondInput {
+            review_id: "review-watch".into(),
+            note_id: "n1".into(),
+            author: ReviewParty::agent("head"),
+            text: "Yes; I can do that.".into(),
+            send: None,
+            notify_agent: false,
+            now: at,
+        })
+        .unwrap()
+        .unwrap();
+    let replied = rig.next(phone, corr).await.notice();
+    let summary = &replied["changed"][0]["row"]["reviews"];
+    assert_eq!(summary[0]["agentReplies"], 1, "{replied}");
+    let list = rig
+        .read(phone, "ask.list_pending_for_user", json!({}))
+        .await
+        .unwrap();
+    let detail = rig
+        .read(phone, "ask.get", json!({"requestID":ask}))
+        .await
+        .unwrap();
+    assert_eq!(summary, &list[0]["reviews"]);
+    assert_eq!(summary, &detail["reviews"]);
+
+    let at = state.store.next_ask_review_news().unwrap().unwrap().due_ms;
+    state
+        .manager
+        .drive_ask_review_news_for_test(at)
+        .await
+        .unwrap();
+    let told = rig.next(phone, corr).await.notice();
+    assert_eq!(
+        told["changed"][0]["row"]["reviewNotice"]["seq"], 1,
+        "{told}"
+    );
+    rig.module.shutdown().await;
+}
+
+#[tokio::test]
 async fn pending_ask_watch_attachment_lineage_samples_match_list_and_get() {
     use prefrontal_core_store::{ArtifactKind, CreateArtifact, UpdateUserAskInput};
     let design = prefrontal_test_support::test_absolute_path!("/project/design.md");

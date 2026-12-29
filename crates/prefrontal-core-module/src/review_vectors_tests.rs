@@ -19,6 +19,8 @@ use crate::{RouteContext, ToolCallEnvelope};
 
 #[path = "ask_attachment_refresh_tests.rs"]
 mod ask_attachment_refresh_tests;
+#[path = "ask_review_news_vectors_tests.rs"]
+mod ask_review_news_vectors_tests;
 
 fn vector_root() -> PathBuf {
     std::env::var_os("REVIEW_VECTORS_OUTPUT")

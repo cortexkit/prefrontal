@@ -101,12 +101,13 @@ fn round_send_tx(
             replies: Vec::new(),
             states: Vec::new(),
             replayed: false,
+            legacy_reply_push: false,
         }
     } else {
         append_round_tx(tx, input)?
     };
     for reply in replies {
-        let reply_id = append_reply_tx(
+        let (reply_id, _) = append_reply_tx(
             tx,
             &RespondInput {
                 review_id: input.review_id.clone(),

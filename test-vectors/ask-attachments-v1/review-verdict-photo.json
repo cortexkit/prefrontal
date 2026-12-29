@@ -62,6 +62,14 @@
         "renudgeAttempts": 0,
         "requestID": "<review-ask>",
         "review": "rv_photo_vector",
+        "reviews": [
+          {
+            "agentReplies": 0,
+            "id": "rv_photo_vector",
+            "lastRoundAtMs": 1000,
+            "openNotes": 1
+          }
+        ],
         "silencePolicy": {
           "effectiveAutonomy": 0.0,
           "mode": "block"

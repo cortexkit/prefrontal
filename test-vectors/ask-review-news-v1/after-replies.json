@@ -1,0 +1,102 @@
+{
+  "get": {
+    "reply": {
+      "answerKind": "free_form",
+      "answerPhotos": true,
+      "askedAt": 1,
+      "askerAgentID": "<asking-agent>",
+      "askerSessionID": "ses_caller",
+      "attachments": [
+        {
+          "artifactId": "<original-artifact>",
+          "attachedAtMs": 1,
+          "byteCount": 18,
+          "kind": "file",
+          "mime": "text/markdown",
+          "sealed": true,
+          "sha256": "4f687e59446aa48688e767deacfaea00d027d50052b4d024f210bc2b0d479c39",
+          "title": "Design notes.md"
+        }
+      ],
+      "blocking": false,
+      "deliver": "phone",
+      "materialDamage": false,
+      "purpose": "general",
+      "question": "Is the attached design ready to build?",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "ask-review-news",
+      "reviews": [
+        {
+          "agentReplies": 4,
+          "artifact": "<original-artifact>",
+          "askRevision": 1,
+          "id": "<review-id>",
+          "lastAgentReplyAtMs": "<served-at>",
+          "openNotes": 0
+        }
+      ],
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "urgency": "normal"
+    },
+    "request": {
+      "method": "ask.get",
+      "params": {
+        "requestID": "ask-review-news"
+      }
+    }
+  },
+  "list": {
+    "reply": [
+      {
+        "answerKind": "free_form",
+        "answerPhotos": true,
+        "askedAt": 1,
+        "askerAgentID": "<asking-agent>",
+        "askerSessionID": "ses_caller",
+        "attachments": [
+          {
+            "artifactId": "<original-artifact>",
+            "attachedAtMs": 1,
+            "byteCount": 18,
+            "kind": "file",
+            "mime": "text/markdown",
+            "sealed": true,
+            "sha256": "4f687e59446aa48688e767deacfaea00d027d50052b4d024f210bc2b0d479c39",
+            "title": "Design notes.md"
+          }
+        ],
+        "blocking": false,
+        "deliver": "phone",
+        "materialDamage": false,
+        "purpose": "general",
+        "question": "Is the attached design ready to build?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-review-news",
+        "reviews": [
+          {
+            "agentReplies": 4,
+            "artifact": "<original-artifact>",
+            "askRevision": 1,
+            "id": "<review-id>",
+            "lastAgentReplyAtMs": "<served-at>",
+            "openNotes": 0
+          }
+        ],
+        "silencePolicy": {
+          "effectiveAutonomy": 0.0,
+          "mode": "block"
+        },
+        "urgency": "normal"
+      }
+    ],
+    "request": {
+      "method": "ask.list_pending_for_user",
+      "params": {}
+    }
+  }
+}

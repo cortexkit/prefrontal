@@ -432,7 +432,7 @@ fn reply(
     }
     Ok(ToolOutcome::Done {
         value,
-        push_review: answer.map(|_| review_id.to_string()),
+        push_review: write.legacy_reply_push.then(|| review_id.to_string()),
     })
 }
 
