@@ -98,5 +98,23 @@ on-disk release and reloads a prepared fork through the catalog reader. Set
 to regenerate the file. The prepare call writes the folder but does not publish
 it or produce a catalog approval card.
 
+**What changed** (`persona-release-changes/v1`; check for it first, because an
+older core refuses the member). An app sends `changes`, the entries for this
+version: 1 to 10 texts of 1 to 200 characters, plain text without links. The
+core writes the package's `CHANGELOG.md` from them, puts the entries of the
+earlier versions behind, and answers with the whole of it in `changelog`, newest
+version first (`changes`, `changes-carried-forward`). `files` in the preview
+lists the file with its digest, so an approval covers exactly these notes.
+
+- `changes: []` means that the person wrote nothing. For a first release that
+  is fine and gives no file. For a later one it is refused with `release_invalid`
+  and `{field: "changes", reason: "missing"}` (`changes-missing`).
+- An entry that the Catalog would refuse is named by its place:
+  `{field: "changes[1]", reason: "text_not_plain"}` (`changes-not-plain`). The
+  other reasons are `entry` (empty or too long) and, for the whole list,
+  `too_many_entries`. Spaces around an entry are removed.
+- Without the member a release has no changelog. The Catalog will refuse such a
+  package from its second release on.
+
 After running the recorders, refresh the checksum manifest in the output
 directory with `sha256sum editor-contract.json preview.json publish.json save-ops.json > SHA256SUMS`.

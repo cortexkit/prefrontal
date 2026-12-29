@@ -388,7 +388,11 @@ fn manifest_fields(manifest: &Manifest) -> Result<(), &'static str> {
 
 /// Check the same manifest, body and member rules as installation before the
 /// release folder exists. Archive and catalog-pin verification happen at install.
-pub fn validate_release_manifest(manifest_bytes: &[u8], prompt: &[u8]) -> Result<(), String> {
+pub fn validate_release_manifest(
+    manifest_bytes: &[u8],
+    prompt: &[u8],
+    changelog: Option<&[u8]>,
+) -> Result<(), String> {
     if manifest_bytes.len() > MANIFEST_BYTES_LIMIT {
         return Err("size".into());
     }
@@ -399,7 +403,9 @@ pub fn validate_release_manifest(manifest_bytes: &[u8], prompt: &[u8]) -> Result
     manifest_fields(&manifest)?;
     parse_forked_from(manifest.forked_from.as_ref())?;
     body::install_persona(&manifest.body, &manifest.requires.packages)?;
-    listed_prompt(&manifest, BTreeMap::from([("PROMPT.md".into(), prompt)]))
+    let mut files = BTreeMap::from([("PROMPT.md".into(), prompt)]);
+    files.extend(changelog.map(|bytes| ("CHANGELOG.md".into(), bytes)));
+    listed_prompt(&manifest, files)
         .map(|_| ())
         .map_err(|(_, field)| field)
 }

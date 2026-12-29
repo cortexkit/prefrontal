@@ -13,6 +13,7 @@ use super::{
     string,
 };
 
+mod changelog;
 mod files;
 mod manifest;
 #[cfg(test)]
@@ -83,6 +84,7 @@ fn begin(
                 "version",
                 "license",
                 "source",
+                "changes",
             ],
         )?;
         string(params, "digest")
