@@ -1256,7 +1256,7 @@ async fn quick_sessions_vectors_match_serving_handlers() {
     );
     assert_eq!(fact["project_id"], "proj_example");
     assert_eq!(fact["workload"], "session");
-    assert_eq!(fact["task"], format!("prefrontal.session.{SESSION_CHAT}"));
+    assert_eq!(fact["task"], "prefrontal.session.persona-session-chat");
     assert_eq!(fact["effective_from_ms"], NOW);
     assert_eq!(fact.get("alfonso"), Some(&Value::Null));
     assert!(fact.get("job").is_none());
