@@ -43,7 +43,7 @@ system_notice_prefixes! {
     HeadTurnFailures => ("head-turn-failures", "agents whose turns keep failing"),
     HeadDeliveryRefusals => ("head-delivery-refusals", "agents whose messages the runner keeps refusing"),
     QuotaWait => ("quota-wait", "work waiting for quota"),
-    PaidChoice => ("paid-choice", "TODO_HEAD_TEXT"),
+    PaidChoice => ("paid-choice", "work waiting for a decision about a pay-per-use key"),
     SpendLimit => ("spend-limit", "spend limits reached"),
     RemoteHeadRetirement => ("remote-head-retirement", "agents reported on another computer at the same time"),
     StalledMove => ("stalled-move", "agents waiting for the old computer to release their data"),

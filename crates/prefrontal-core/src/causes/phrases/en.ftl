@@ -837,13 +837,13 @@ work_waits_for_any_room_more = { $count ->
        *[other] { $count } tasks have waited since { $since },
     } because every model that this work may use is used up or busy. The next try is at { $next }, and the work goes on by itself.
 
-# Work waits for a decision about using a pay-per-use plan.
-work_waits_for_paid_choice = TODO_HEAD_TEXT
+# The only model that could do the waiting work needs a key that is paid per use, and the person hasn't said yet whether Fonsos may use it.
+work_waits_for_paid_choice = Work waits for your decision about a pay-per-use key.
 
-# The text below the title of `work_waits_for_paid_choice`.
+# The text below the title of `work_waits_for_paid_choice`. The page is in Alfonso; use its name there.
 work_waits_for_paid_choice_more = { $plans ->
-        [missing] TODO_HEAD_TEXT
-       *[other] TODO_HEAD_TEXT: { $plans }
+        [missing] The only model that could do it runs on a key, where you pay for each use. Decide on the page “Sign-ins & keys” whether Fonsos may use it. Without your yes, the work goes on waiting.
+       *[other] The only model that could do it runs on { $plans }, where you pay for each use. Decide on the page “Sign-ins & keys” whether Fonsos may use it. Without your yes, the work goes on waiting.
     }
 
 # Work and Fonsos wait because every account of their model is used up or busy. They go on by themselves.
