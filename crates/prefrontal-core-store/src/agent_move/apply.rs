@@ -50,6 +50,7 @@ pub struct MoveContent {
     inbox_hold_started_at_ms: Option<i64>,
     frozen_at_ms: Option<i64>,
     chat_switches: Vec<ChatSwitch>,
+    ask_extras: BTreeMap<String, super::AskExtras>,
 }
 
 pub(super) fn invalid(reason: impl Into<String>) -> rusqlite::Error {
@@ -179,10 +180,7 @@ impl MoveContent {
                 }
                 "ask_requests" => matches(&row, "asker_agent_id", agent) && null(&row, "task_id"),
                 "ask_tool_completion" => null(&row, "state"),
-                "ask_artifact"
-                | "ask_artifact_replacement"
-                | "ask_photo_response"
-                | "ask_previous_outcome" => true,
+                "ask_artifact" | "ask_artifact_replacement" | "ask_photo_response" => true,
                 "ask_kept_for_later" | "ask_stale_nudge" => header.carries_configuration(),
                 "review_round" | "review_note" | "review_reply" | "review_send"
                 | "review_event" => true,
@@ -400,7 +398,6 @@ impl MoveContent {
                 "ask_artifact"
                 | "ask_artifact_replacement"
                 | "ask_photo_response"
-                | "ask_previous_outcome"
                 | "ask_tool_completion"
                 | "ask_kept_for_later"
                 | "ask_stale_nudge" => Some(("ask_requests", "request_id")),
@@ -443,6 +440,7 @@ impl MoveContent {
             inbox_hold_started_at_ms: header.inbox_hold_started_at_ms,
             frozen_at_ms: header.frozen_at_ms,
             chat_switches: header.chat_switches.clone(),
+            ask_extras: header.ask_extras.clone(),
         })
     }
 
@@ -727,6 +725,12 @@ impl MoveContent {
             session: text(binding, "native_session")?.into(),
         };
         chat_switches::arrive(tx, agent, &current, &self.chat_switches, plan.project_root)?;
+        for row in self.rows.iter().filter(|r| r.table.name == "ask_requests") {
+            let ask = text(&row.values, "request_id")?;
+            if let Some(extras) = self.ask_extras.get(ask) {
+                super::ask_extras::arrive(tx, ask, extras)?;
+            }
+        }
         for row in self.rows.iter().filter(|r| {
             r.table.name == "ask_requests" && matches(&r.values, "recipient_kind", "supervisor")
         }) {
@@ -822,6 +826,7 @@ fn wire_columns(c: &Connection, table: &Table) -> rusqlite::Result<BTreeSet<Stri
         ))?
         .column_names()
         .into_iter()
+        .filter(|column| !super::ask_extras::is_left_out(table.name, column))
         .map(str::to_owned)
         .collect();
     if table.name == "inbox_item" {

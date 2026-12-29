@@ -52,7 +52,6 @@ const TABLES: &[Table] = &[
     Table::all("ask_artifact", "request_id,ordinal"),
     Table::all("ask_artifact_replacement", "request_id,replacing_artifact_id,revision"),
     Table::all("ask_photo_response", "request_id,kind,call_json"),
-    Table::all("ask_previous_outcome", "request_id"),
     Table::all("ask_tool_completion", "request_id"),
     Table::all("review", "review_id"),
     Table::all("review_round", "review_id,number"),
@@ -110,7 +109,8 @@ pub(super) const NOTICE_MUTE: Table = Table {
 const OWN_MUTES: &str = "(sender_kind='agent' AND sender_id=?1) OR (sender_kind='flow'
     AND sender_id IN (SELECT flow_id FROM flow_instance WHERE agent_id=?1))";
 
-pub(super) fn table(name: &str) -> rusqlite::Result<&'static Table> {
+/// Every table whose rows a package can carry.
+pub(super) fn tables() -> impl Iterator<Item = &'static Table> {
     TABLES
         .iter()
         .chain(CONFIGURATION_TABLES)
@@ -118,6 +118,10 @@ pub(super) fn table(name: &str) -> rusqlite::Result<&'static Table> {
         .chain(ASK_KEEP_TABLES)
         .chain(std::iter::once(&NOTICE_MUTE))
         .chain(board::TABLES)
+}
+
+pub(super) fn table(name: &str) -> rusqlite::Result<&'static Table> {
+    tables()
         .find(|table| table.name == name)
         .ok_or(rusqlite::Error::InvalidQuery)
 }
@@ -477,7 +481,6 @@ fn select_members(
             "ask_artifact",
             "ask_artifact_replacement",
             "ask_photo_response",
-            "ask_previous_outcome",
             "ask_tool_completion",
         ] {
             keys(c, &mut out, table, "request_id=?1", &ask)?;
@@ -706,7 +709,9 @@ pub(super) fn project(c: &Connection, table: &Table, key: &str) -> rusqlite::Res
                     ))
                 }
             };
-            values.insert(name.clone(), value);
+            if !super::ask_extras::is_left_out(table.name, name) {
+                values.insert(name.clone(), value);
+            }
         }
         if table.name == "ask_requests" {
             // Keep the serialized row for unrouted asks unchanged across the migration.
