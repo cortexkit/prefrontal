@@ -1,0 +1,39 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "answer": "Settings",
+      "answerKind": "free_form",
+      "answerPhotos": true,
+      "answeredAt": 20000,
+      "answeredAtMs": 20000,
+      "answeredBy": "operator:local-direct",
+      "askedAt": 10000,
+      "askerAgentID": "<asker-agent>",
+      "askerSessionID": "<asker-session>",
+      "blocking": false,
+      "deliver": "phone",
+      "materialDamage": false,
+      "purpose": "general",
+      "question": "Which name should we ship?",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "reopenable": true,
+      "requestID": "ask-open-again-answered",
+      "revision": 1,
+      "urgency": "normal"
+    }
+  },
+  "request": {
+    "method": "ask.get",
+    "params": {
+      "requestID": "ask-open-again-answered"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

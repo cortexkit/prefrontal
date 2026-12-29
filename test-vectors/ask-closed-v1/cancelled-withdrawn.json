@@ -14,7 +14,9 @@
       "question": "Which draft should I use?",
       "recipientKind": "user",
       "renudgeAttempts": 0,
+      "reopenable": true,
       "requestID": "ask-withdrawn",
+      "revision": 1,
       "silencePolicy": {
         "effectiveAutonomy": 0.0,
         "mode": "block"

@@ -14,9 +14,11 @@
       "question": "Which draft should I finish?",
       "recipientKind": "user",
       "renudgeAttempts": 0,
+      "reopenable": true,
       "requestID": "ask-task-ended",
       "resolution": "execution_completed",
       "resolutionAtMs": 2000,
+      "revision": 1,
       "silencePolicy": {
         "effectiveAutonomy": 0.0,
         "mode": "block"

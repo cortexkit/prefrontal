@@ -185,6 +185,8 @@ const MISSING_ASK_PUSH_SQL: &str = "SELECT a.*,
       AND COALESCE(a.updated_at, a.asked_at) < ?1
       AND COALESCE(a.updated_at, a.asked_at) > ?2
       AND COALESCE(a.escalated_at, a.asked_at) > ?2
+      AND NOT EXISTS (SELECT 1 FROM ask_previous_outcome o
+          WHERE o.request_id=a.request_id AND o.revision=a.revision)
       AND NOT EXISTS (
         SELECT 1 FROM ask_push_delivery AS p WHERE p.ask_id=a.request_id
           AND (COALESCE(a.form_round, 1) = 1 OR
@@ -321,9 +323,11 @@ impl AlfonsoCoreStore {
         self.with_read(|conn| {
             conn.query_row(
                 "SELECT revision, COALESCE(form_round,1), MAX(COALESCE(updated_at,asked_at),asked_at)
-                 FROM ask_requests
+                 FROM ask_requests a
                  WHERE request_id=?1 AND recipient_kind='user' AND answered_at IS NULL
-                 AND canceled_at IS NULL AND auto_proceeded_at IS NULL",
+                  AND canceled_at IS NULL AND auto_proceeded_at IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM ask_previous_outcome o
+                      WHERE o.request_id=a.request_id AND o.revision=a.revision)",
                 [id],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )

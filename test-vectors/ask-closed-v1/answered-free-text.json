@@ -17,9 +17,11 @@
       "question": "What should I include in the report?",
       "recipientKind": "user",
       "renudgeAttempts": 0,
+      "reopenable": true,
       "requestID": "ask-free-text",
       "resolution": "answered_delivered",
       "resolutionAtMs": 3000,
+      "revision": 1,
       "silencePolicy": {
         "effectiveAutonomy": 0.0,
         "mode": "block"

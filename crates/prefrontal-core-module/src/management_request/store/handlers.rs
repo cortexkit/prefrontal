@@ -228,7 +228,7 @@ pub(crate) fn call(
         AskUpdateUserAsk => ask::update_user_ask(params, store, ask_route()?),
         AskSupervisorAnswer => ask::supervisor_answer(params, store, ask_route()?),
         AskSupervisorEscalate => ask::supervisor_escalate(params, store, ask_route()?),
-        AskKeepForLater | AskWatchPendingForUser => Err(unknown(op)),
+        AskKeepForLater | AskReopen | AskWatchPendingForUser => Err(unknown(op)),
         AskRender => prefrontal_base::ask_render::render(&params).map_err(|error| OpError {
             detail: None,
             code: error.code,

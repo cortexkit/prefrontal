@@ -120,6 +120,46 @@ async fn pending_ask_watch_emits_keep_for_later_and_clear() {
 }
 
 #[tokio::test]
+async fn pending_ask_watch_emits_the_terminal_and_reopened_row() {
+    let mut rig = Rig::new().await;
+    let state = rig.state();
+    state
+        .store
+        .register_inbox_test_head("head-open-watch", "opencode", "ses_a")
+        .unwrap();
+    let id = "ask-open-watch";
+    record_user_ask(&state, id, "ses_a");
+    let phone = rig.phone(182).await;
+    let watch = rig
+        .send(phone, "ask.watch_pending_for_user", json!({}))
+        .await;
+    assert_eq!(rig.next(phone, watch).await.notice()["kind"], "resync");
+
+    state
+        .store
+        .persist_answer_by(id, "Earlier answer", 5000, None)
+        .unwrap();
+    let closed = rig.next(phone, watch).await.notice();
+    assert_eq!(changed_ids(&closed), vec![id]);
+    assert_eq!(closed["changed"][0]["row"]["reopenable"], true);
+    assert_eq!(closed["changed"][0]["row"]["revision"], 1);
+    let reopen = rig
+        .send(phone, "ask.reopen", json!({"id":id,"revision":1}))
+        .await;
+    let Reply::Response(opened) = rig.next(phone, reopen).await else {
+        panic!("the paired phone could not reopen the ask")
+    };
+    assert_eq!(opened["revision"], 2);
+    let opened_update = rig.next(phone, watch).await.notice();
+    assert_eq!(changed_ids(&opened_update), vec![id]);
+    let row = &opened_update["changed"][0]["row"];
+    assert_eq!(row["revision"], 2);
+    assert_eq!(row["previous"], opened["previous"]);
+    assert_eq!(row["previous"]["answer"], "Earlier answer");
+    rig.module.shutdown().await;
+}
+
+#[tokio::test]
 async fn pending_ask_watch_replays_clear_of_a_keep_the_journal_never_read() {
     let mut rig = Rig::new().await;
     let state = rig.state();

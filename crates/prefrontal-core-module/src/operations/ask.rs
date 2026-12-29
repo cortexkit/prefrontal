@@ -57,6 +57,18 @@ pub(super) static ASK_KEEP_FOR_LATER: Row = Row {
     ..mutate(crate::ask_operator::KEEP_FOR_LATER)
 };
 
+pub(super) static ASK_REOPEN: Row = Row {
+    through: Through::Admission,
+    shown: Some(Shown::new(
+        "Open a closed question again",
+        Group::Questions,
+        13,
+    )),
+    paired: Paired::AppAndPhone(116),
+    terminal: Terminal::Served,
+    ..mutate(crate::ask_operator::REOPEN)
+};
+
 pub(super) static ASK_RESOLVE_USER_ASK: Row = Row {
     shown: Some(Shown::new("Close a question", Group::Questions, 6)),
     paired: Paired::AppAndPhone(27),

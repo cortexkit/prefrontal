@@ -192,6 +192,7 @@ pub(crate) fn ask_wire_projections_in(
         .collect::<rusqlite::Result<Vec<_>>>()?;
     lineage::add_to_projections_in(conn, &ids, &mut projections)?;
     keep_for_later::add_to_projections_in(conn, &ids, &mut projections)?;
+    super::open_again::add_to_projections_in(conn, &ids, &mut projections)?;
     let mut proposals = hire_decision::wire_proposals(conn, requests, include_hire_change_titles)?;
     for (request, projection) in requests.iter().zip(&mut projections) {
         if let Some(proposal) = proposals.remove(&request.request_id) {

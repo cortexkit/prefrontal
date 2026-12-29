@@ -1,0 +1,101 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "answerKind": "form",
+      "answerPhotos": true,
+      "askedAt": 10000,
+      "askerAgentID": "<asker-agent>",
+      "askerSessionID": "<asker-session>",
+      "blocking": false,
+      "deliver": "phone",
+      "materialDamage": false,
+      "previous": {
+        "answers": {
+          "label": {
+            "source": "person",
+            "value": "Settings"
+          }
+        },
+        "at_ms": 20000,
+        "outcome": "answered"
+      },
+      "purpose": "general",
+      "question": "Naming plan",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "ask-open-again-form",
+      "revision": 2,
+      "revisionDeliver": {
+        "deliver": "none",
+        "revision": 2
+      },
+      "revisions": [
+        {
+          "question": "Naming plan",
+          "questions": [
+            {
+              "id": "label",
+              "kind": "text",
+              "recommended": "Home",
+              "title": "Label to ship"
+            }
+          ],
+          "revision": 1,
+          "supersededAtMs": "<served-at>",
+          "title": "Naming plan"
+        }
+      ],
+      "round": 2,
+      "rounds": [
+        {
+          "answers": {
+            "label": {
+              "source": "person",
+              "value": "Settings"
+            }
+          },
+          "questions": [
+            {
+              "id": "label",
+              "kind": "text",
+              "recommended": "Home",
+              "title": "Label to ship"
+            }
+          ],
+          "round": 1
+        },
+        {
+          "questions": [
+            {
+              "id": "label",
+              "kind": "text",
+              "recommended": "Home",
+              "title": "Label to ship"
+            }
+          ],
+          "round": 2
+        }
+      ],
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "title": "Naming plan",
+      "updatedAtMs": "<served-at>",
+      "urgency": "normal"
+    }
+  },
+  "request": {
+    "method": "ask.get",
+    "params": {
+      "requestID": "ask-open-again-form"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

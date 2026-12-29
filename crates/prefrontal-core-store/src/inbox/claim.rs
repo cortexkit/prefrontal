@@ -1551,6 +1551,7 @@ mod revive_tests {
         "user_answer",
         "user_clarification",
         crate::ASK_KEPT_FOR_LATER_FAMILY,
+        crate::ASK_OPENED_AGAIN_FAMILY,
         "parent_answer_to_worker",
         "user_message",
         "review",

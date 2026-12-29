@@ -266,6 +266,7 @@ fn attest_form_answers_use_the_answered_revision_after_a_form_update() {
         superseded_at_ms: 3_000,
         title: Some("Release approval".into()),
         questions: Some(answered.rounds[0].questions.clone()),
+        previous: None,
     };
     let mut updated = answered;
     updated.rounds[0].questions[0].0["title"] = serde_json::json!("A different question");

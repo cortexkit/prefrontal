@@ -17,9 +17,11 @@
         "question": "Should I rerun the nightly build?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopenable": true,
         "requestID": "ask-never-edited",
         "resolution": "dismissed",
         "resolutionAtMs": 2000,
+        "revision": 1,
         "urgency": "normal"
       }
     }
