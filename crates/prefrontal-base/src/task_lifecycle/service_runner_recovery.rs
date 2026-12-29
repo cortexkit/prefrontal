@@ -347,6 +347,16 @@ impl WorkService {
         {
             return true;
         }
+        if snapshot.step.is_some() || snapshot.state == Some(LlmRunnerLineageRunState::Completed) {
+            if let Some(run) = snapshot.run_id.as_deref() {
+                self.clear_resumed_spend_restriction(task, run, now);
+            }
+        }
+        if self.queue_spend_ended_run(task, snapshot, now)
+            || self.spend_move_cancel_pending(task, snapshot)
+        {
+            return true;
+        }
         if self.worker_is_paused(&task.background_task_id) {
             if snapshot.state == Some(LlmRunnerLineageRunState::Completed) {
                 heap_future(|| {

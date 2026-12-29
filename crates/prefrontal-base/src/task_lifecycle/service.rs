@@ -1302,6 +1302,9 @@ impl WorkService {
         )
         .ok_or_else(|| ManagerOpError::invalid("pinned launch requires routing demand"))?;
         input.run_on(substrate);
+        if routing["spendWaitingLaunch"] == true {
+            input.cost = None;
+        }
         let mut pin = json!({"model":route});
         if let Some(variant) = frozen.get("variant") {
             pin["variant"] = variant.clone();
@@ -3329,9 +3332,17 @@ impl WorkService {
     pub fn quota_model_move_launch(&self, previous: &str) -> Option<Value> {
         self.ctx
             .store
-            .get_intent(&format!("quota-model-move-{previous}"))
+            .latest_spend_model_move(previous, true)
             .ok()
             .flatten()
+            .and_then(|id| self.ctx.store.get_intent(&id).ok().flatten())
+            .or_else(|| {
+                self.ctx
+                    .store
+                    .get_intent(&format!("quota-model-move-{previous}"))
+                    .ok()
+                    .flatten()
+            })
             .and_then(|intent| serde_json::from_str::<Value>(&intent.payload_json).ok())
             .filter(|payload| payload["selected"] == true)
             .map(|payload| payload["launch"].clone())
@@ -3340,15 +3351,22 @@ impl WorkService {
     pub fn quota_model_move_pending(&self, previous: &str) -> bool {
         self.ctx
             .store
-            .get_intent(&format!("quota-model-move-{previous}"))
+            .latest_spend_model_move(previous, false)
             .ok()
             .flatten()
-            .is_some_and(|intent| {
-                matches!(
-                    intent.status,
-                    EffectStatus::SentPending | EffectStatus::OutcomeUnknown
-                )
-            })
+            .is_some()
+            || self
+                .ctx
+                .store
+                .get_intent(&format!("quota-model-move-{previous}"))
+                .ok()
+                .flatten()
+                .is_some_and(|intent| {
+                    matches!(
+                        intent.status,
+                        EffectStatus::SentPending | EffectStatus::OutcomeUnknown
+                    )
+                })
     }
 
     /// Tell routing that the provider refused the credential this run was frozen on

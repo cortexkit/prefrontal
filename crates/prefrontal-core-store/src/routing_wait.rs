@@ -103,6 +103,27 @@ pub(crate) fn refuse_cancelled_quota_move_tx(
 }
 
 impl AlfonsoCoreStore {
+    pub fn latest_spend_model_move(
+        &self,
+        task_id: &str,
+        for_launch: bool,
+    ) -> Result<Option<String>, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.query_row(
+                "SELECT effect_id FROM effect_intent WHERE effect_type='quota_model_move'
+             AND error_code='spend_limit_reached' AND json_extract(payload_json,'$.taskId')=?1
+             AND ((?2 AND status IN ('sent_pending','outcome_unknown','completed')
+                   AND json_extract(payload_json,'$.selected')=1)
+               OR (NOT ?2 AND status IN ('sent_pending','outcome_unknown')))
+             ORDER BY created_at DESC LIMIT 1",
+                params![task_id, for_launch],
+                |row| row.get(0),
+            )
+            .optional()
+        })
+        .map_err(|error| CoreStoreError::new(error.to_string()))
+    }
+
     pub fn refuse_cancelled_quota_move(&self, effect: &str) -> Result<bool, CoreStoreError> {
         self.with_conn(|conn| {
             let tx = crate::board_generations::transaction(conn)?;
@@ -157,6 +178,12 @@ impl AlfonsoCoreStore {
                 progress_json=json_set(COALESCE(progress_json,'{}'),'$.quotaModelMove',json(?3)),
                 row_version=row_version+1 WHERE background_task_id=?1",
                 params![previous,text,result])?;
+            tx.execute("UPDATE manager_task SET
+                progress_json=json_set(COALESCE(progress_json,'{}'),'$.spendMoveNotice',?2),
+                row_version=row_version+1 WHERE background_task_id=?1
+                AND EXISTS (SELECT 1 FROM effect_intent WHERE effect_id=?3
+                    AND error_code='spend_limit_reached' AND status IN ('sent_pending','outcome_unknown'))",
+                params![successor,text,effect])?;
             tx.execute("UPDATE effect_intent SET status='completed',result_json=?2,
                 settled_at=COALESCE(settled_at,?3),next_reconcile_at=NULL
                 WHERE effect_id=?1 AND effect_type='quota_model_move' AND status IN ('sent_pending','outcome_unknown')",
