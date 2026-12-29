@@ -25336,7 +25336,7 @@ Read the following references.
             .spec_drive_mint_seam(rt.owned_campaign_ports(), &snapshot)
             .await
             .unwrap());
-        let rulings = f.dir.join("detail-rulings.md");
+        let rulings = Path::new(&f.home).join("detail-rulings.md");
         std::fs::write(&rulings, "R13 The shipped pins are verified in the current manifest.\n\nR14 Regather evidence before reviewing.\n").unwrap();
         rulings
     }
@@ -43333,7 +43333,7 @@ Read the following references.
                 )
                 .unwrap();
             let prompt = replacement.map(|units| {
-                let path = f.dir.join("replace-fence-units.md");
+                let path = Path::new(&f.home).join("replace-fence-units.md");
                 std::fs::write(&path, format!("---\nfence_units: {units}\n---\n")).unwrap();
                 path
             });
@@ -43357,7 +43357,7 @@ Read the following references.
         let rt = campaign_root_runtime(&f);
         let source_id = "ct_repeat_source";
         seed_refire_source_with_front_matter(&rt, &f, source_id, "");
-        let prompt = f.dir.join("repeat-rulings.md");
+        let prompt = Path::new(&f.home).join("repeat-rulings.md");
         std::fs::write(
             &prompt,
             "R16. Slice s2 depends on s1.\n\nR16. Slice s3 depends on s1.",
@@ -43387,7 +43387,7 @@ Read the following references.
         let rt = campaign_root_runtime(&f);
         let source_id = "ct_withdraw_source";
         seed_refire_source_with_front_matter(&rt, &f, source_id, "");
-        let inherited_file = f.dir.join("inherited-rulings.md");
+        let inherited_file = Path::new(&f.home).join("inherited-rulings.md");
         std::fs::write(
             &inherited_file,
             "C3. One review round checks the five round-1 changes against C1.",
@@ -43403,7 +43403,7 @@ Read the following references.
                 inherited_file.to_str(),
             )
             .unwrap();
-        let prompt = f.dir.join("withdraw-rulings.md");
+        let prompt = Path::new(&f.home).join("withdraw-rulings.md");
         std::fs::write(
             &prompt,
             "---\nwithdraw: [C3]\n---\nC1. The `design` must require independent read grants.",
@@ -43539,7 +43539,7 @@ Read the following references.
             .unwrap();
         let before = rt.store.list_spec_decisions(source_id).unwrap();
 
-        let refused = f.dir.join("refused-withdrawal.md");
+        let refused = Path::new(&f.home).join("refused-withdrawal.md");
         std::fs::write(
             &refused,
             "---\nwithdraw: [C3]\nintegration_ref: campaign/no-such-branch\n---\nC4. Only the refused refire says this.",
@@ -43583,7 +43583,7 @@ Read the following references.
         seed_refire_source_with_front_matter(&rt, &f, source_id, "");
         let rulings = ["R1. Keep the first design.", "R2. Keep the second design."];
         let files = rulings.map(|text| {
-            let path = f.dir.join(format!("racing-{}.md", &text[..2]));
+            let path = Path::new(&f.home).join(format!("racing-{}.md", &text[..2]));
             std::fs::write(&path, text).unwrap();
             path
         });
@@ -43613,7 +43613,7 @@ Read the following references.
         let rt = campaign_root_runtime(&f);
         let id = "ct_unknown_withdraw";
         seed_refire_source_with_front_matter(&rt, &f, id, "");
-        let prompt = f.dir.join("unknown-withdraw.md");
+        let prompt = Path::new(&f.home).join("unknown-withdraw.md");
         std::fs::write(
             &prompt,
             "---\nwithdraw: [C404]\n---\nC1. Change constraints.",
@@ -43795,7 +43795,7 @@ Read the following references.
         );
         assert_eq!((inherited.iq, inherited.eq), (Some(85), Some(23)));
 
-        let rulings = f.dir.join("override-slice-pin.md");
+        let rulings = Path::new(&f.home).join("override-slice-pin.md");
         std::fs::write(
             &rulings,
             "---\nmodel: openai/gpt-6.2-sol:xhigh\niq: 90\n---\n",
@@ -43869,7 +43869,7 @@ Read the following references.
         // recorded.
         let replaces = "ct_evidence_refire_replaces";
         seed_refire_source_with_front_matter(&rt, &f, replaces, &format!("root: {}\n", f.second));
-        let rulings = f.dir.join("rulings-with-evidence.md");
+        let rulings = Path::new(&f.home).join("rulings-with-evidence.md");
         std::fs::write(
             &rulings,
             "---\nevidence: { include: [.cortexkit/prefrontal/reference/other.md] }\n---\n\nR1 Read the sibling plugin before ruling.\n",
@@ -43898,7 +43898,7 @@ Read the following references.
         // rulings file's entry follows them.
         let adds = "ct_evidence_refire_adds";
         seed_refire_source_with_front_matter(&rt, &f, adds, &with_reference);
-        let adds_other = f.dir.join("rulings-add-evidence.md");
+        let adds_other = Path::new(&f.home).join("rulings-add-evidence.md");
         std::fs::write(
             &adds_other,
             format!("---\nevidence: {{ include: [{REFERENCE_README}, .cortexkit/prefrontal/reference/other.md] }}\n---\nR4 Read both plugins.\n"),
@@ -43931,7 +43931,7 @@ Read the following references.
         // list wins outright.
         let narrows = "ct_evidence_refire_narrows";
         seed_refire_source_with_front_matter(&rt, &f, narrows, &with_reference);
-        let only_other = f.dir.join("rulings-only-evidence.md");
+        let only_other = Path::new(&f.home).join("rulings-only-evidence.md");
         std::fs::write(
             &only_other,
             "---\nevidence:\n  replace: true\n  include:\n    - .cortexkit/prefrontal/reference/other.md\n---\n",
@@ -43948,7 +43948,7 @@ Read the following references.
         // `replace: true` with an empty list clears the inherited list.
         let clears = "ct_evidence_refire_clears";
         seed_refire_source_with_front_matter(&rt, &f, clears, &with_reference);
-        let cleared = f.dir.join("rulings-clear-evidence.md");
+        let cleared = Path::new(&f.home).join("rulings-clear-evidence.md");
         std::fs::write(
             &cleared,
             "---\nevidence: { replace: true, include: [] }\n---\nR5 No files.\n",
@@ -43960,7 +43960,7 @@ Read the following references.
         assert!(frozen_include_paths(&rt, &refire_id).is_empty());
 
         // `replace:` takes only a boolean, and the refusal names the field.
-        let bad_replace = f.dir.join("rulings-bad-replace.md");
+        let bad_replace = Path::new(&f.home).join("rulings-bad-replace.md");
         std::fs::write(
             &bad_replace,
             "---\nevidence: { replace: yes, include: [] }\n---\nR6 Nothing.\n",
@@ -43986,7 +43986,7 @@ Read the following references.
         // refuses the refire by name.
         let refused = "ct_evidence_refire_refused";
         seed_refire_source_with_front_matter(&rt, &f, refused, &format!("root: {}\n", f.second));
-        let missing = f.dir.join("rulings-missing-evidence.md");
+        let missing = Path::new(&f.home).join("rulings-missing-evidence.md");
         std::fs::write(
             &missing,
             "---\nevidence: { include: [reference/absent.md] }\n---\nR2 Nothing.\n",
@@ -44001,7 +44001,7 @@ Read the following references.
             "{}",
             error.message
         );
-        let bad_key = f.dir.join("rulings-bad-key.md");
+        let bad_key = Path::new(&f.home).join("rulings-bad-key.md");
         std::fs::write(&bad_key, "---\nroot: /elsewhere\n---\nR3 Nothing.\n").unwrap();
         let error = mint_only_refire(&rt, &f, refused, Some(&bad_key))
             .await
@@ -44050,7 +44050,7 @@ Read the following references.
         // No front matter in the rulings file: the reply shows the inherited list.
         let kept = "ct_evidence_source_kept";
         seed_refire_source_with_front_matter(&rt, &f, kept, &with_reference);
-        let plain = f.dir.join("rulings-plain.md");
+        let plain = Path::new(&f.home).join("rulings-plain.md");
         std::fs::write(&plain, "R1 Keep reading the plugin README.\n").unwrap();
         let receipt = mint_only_refire_receipt(&rt, &f, kept, Some(&plain))
             .await
@@ -44413,7 +44413,7 @@ Read the following references.
         let source = "ct_mint_combined";
         seed_gathered_refire_source(&rt, &f, source, &[]);
         authorize_gathered_mint_source(&rt, source);
-        let rulings = f.dir.join("mint-includes.md");
+        let rulings = Path::new(&f.home).join("mint-includes.md");
         std::fs::write(
             &rulings,
             format!("---\nevidence: {{ include: [{REFERENCE_README}] }}\n---\n"),
@@ -44471,7 +44471,7 @@ Read the following references.
         let source = "ct_mint_replaces";
         seed_gathered_refire_source(&rt, &f, source, &[a, b]);
         authorize_gathered_mint_source(&rt, source);
-        let rulings = f.dir.join("mint-only-b.md");
+        let rulings = Path::new(&f.home).join("mint-only-b.md");
         std::fs::write(
             &rulings,
             format!("---\nevidence: {{ replace: true, include: [{b}] }}\n---\n"),
@@ -44549,7 +44549,7 @@ Read the following references.
         let source = "ct_refire_dispatch_frozen_assets";
         seed_gathered_refire_source(&rt, &f, source, &[REFERENCE_README]);
         authorize_gathered_mint_source(&rt, source);
-        let rulings = f.dir.join("approve-assets.md");
+        let rulings = Path::new(&f.home).join("approve-assets.md");
         std::fs::write(
             &rulings,
             format!("---\nevidence: {{ replace: true, include: [{approved}/, {story}] }}\n---\n"),
@@ -44692,7 +44692,7 @@ Read the following references.
             campaign_root_git(second, &["commit", "-qam", "advance checkout"]);
             std::fs::write(second.join(tracked), "// dirty checkout code\n").unwrap();
 
-            let rulings = f.dir.join("refresh-includes.md");
+            let rulings = Path::new(&f.home).join("refresh-includes.md");
             std::fs::write(&rulings, format!("---\nevidence: {{ replace: true, include: [{REFERENCE_README}, {tracked}] }}\n---\n")).unwrap();
             let receipt =
                 mint_only_refire_receipt(&rt, &f, source, explicit.then_some(rulings.as_path()))
@@ -44779,7 +44779,7 @@ Read the following references.
             Some(git_head_for_directory(second).unwrap().as_str())
         );
 
-        let rulings = f.dir.join("existing-and-deleted.md");
+        let rulings = Path::new(&f.home).join("existing-and-deleted.md");
         std::fs::write(&rulings, format!("---\nevidence: {{ replace: true, include: [{REFERENCE_README}, {deleted_range}] }}\n---\n")).unwrap();
         let receipt = mint_only_refire_receipt(&rt, &f, source, Some(&rulings))
             .await
@@ -44944,7 +44944,7 @@ Read the following references.
         let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
         conn.execute("UPDATE campaign SET spec_document_json=json_set(spec_document_json,'$.sections.intent','Implement `src/only.rs`.') WHERE campaign_id=?1", [source]).unwrap();
         drop(conn);
-        let rulings = f.dir.join("mint-ceiling.md");
+        let rulings = Path::new(&f.home).join("mint-ceiling.md");
         std::fs::write(
             &rulings,
             format!("---\nevidence: {{ include: [{a}] }}\n---\n"),
@@ -45033,7 +45033,7 @@ Read the following references.
         std::fs::write(Path::new(&f.second).join(a), vec![b'a'; 650_000]).unwrap();
         let source = "ct_rounds_ceiling";
         seed_gathered_refire_source(&rt, &f, source, &[]);
-        let rulings = f.dir.join("rounds-ceiling.md");
+        let rulings = Path::new(&f.home).join("rounds-ceiling.md");
         std::fs::write(
             &rulings,
             format!("---\nevidence: {{ include: [{a}] }}\n---\n"),
@@ -45098,7 +45098,7 @@ Read the following references.
         std::fs::write(second.join(other), "// plugin-b source\n").unwrap();
         let source = "ct_evidence_rounds_refire_adds";
         seed_gathered_refire_source(&rt, &f, source, &[]);
-        let rulings = f.dir.join("rulings-add-reference.md");
+        let rulings = Path::new(&f.home).join("rulings-add-reference.md");
         std::fs::write(
             &rulings,
             format!("---\nevidence: {{ include: [{REFERENCE_README}, {other}] }}\n---\n\nR1 Review against the sibling plugins.\n"),
@@ -45187,7 +45187,7 @@ Read the following references.
         let source = "ct_evidence_rounds_refire_replaces";
         seed_gathered_refire_source(&rt, &f, source, &[a, b]);
         std::fs::write(second.join(b), "B edited after the source fire\n").unwrap();
-        let rulings = f.dir.join("rulings-only-b.md");
+        let rulings = Path::new(&f.home).join("rulings-only-b.md");
         std::fs::write(
             &rulings,
             format!("---\nevidence:\n  replace: true\n  include:\n    - {b}\n---\n"),
@@ -45242,7 +45242,7 @@ Read the following references.
         .unwrap();
         // Front matter alone: a numbered ruling would first go to the pass that
         // applies it, before any panel seat is asked.
-        let rulings = f.dir.join("one-more-round.md");
+        let rulings = Path::new(&f.home).join("one-more-round.md");
         std::fs::write(&rulings, "---\nrounds: 1\n---\n").unwrap();
 
         let id = rounds_refire(&rt, &f, source, &rulings).await.unwrap();
@@ -45314,7 +45314,7 @@ Read the following references.
         );
         authorize_gathered_mint_source(&rt, source);
         std::fs::write(&readme, "first\nsecond again\nthird\nfourth again\n").unwrap();
-        let rulings = f.dir.join("more-lines.md");
+        let rulings = Path::new(&f.home).join("more-lines.md");
         std::fs::write(
             &rulings,
             format!("---\nevidence: {{ include: [\"{REFERENCE_README}:4-4\"] }}\n---\n"),
@@ -45366,7 +45366,7 @@ Read the following references.
         .unwrap();
         let source = "ct_evidence_refire_combined_bytes";
         seed_gathered_refire_source(&rt, &f, source, &[big]);
-        let rulings = f.dir.join("rulings-big-plus-reference.md");
+        let rulings = Path::new(&f.home).join("rulings-big-plus-reference.md");
         std::fs::write(
             &rulings,
             format!("---\nevidence: {{ include: [{big}, {REFERENCE_README}] }}\n---\n"),
@@ -45397,7 +45397,7 @@ Read the following references.
         std::fs::write(second.join(b), "bbbbbbbbbbb\n").unwrap();
         let source = "ct_evidence_refire_combined_ceiling";
         seed_gathered_refire_source(&rt, &f, source, &[a]);
-        let rulings = f.dir.join("rulings-small-pair.md");
+        let rulings = Path::new(&f.home).join("rulings-small-pair.md");
         std::fs::write(
             &rulings,
             format!("---\nevidence: {{ include: [{a}, {b}] }}\n---\n"),
