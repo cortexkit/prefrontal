@@ -1932,9 +1932,6 @@ fn start_background_tasks(
             slow,
             recovery,
             manager.spawn_inbox_owner(),
-            tokio::spawn(prefrontal_base::bus::room_hub::run_fanout(Arc::clone(
-                &store,
-            ))),
             manager
                 .campaign()
                 .spawn_consult_owner(manager.owned_campaign_ports()),

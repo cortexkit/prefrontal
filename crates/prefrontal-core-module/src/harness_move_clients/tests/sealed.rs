@@ -166,6 +166,16 @@ fn every_freeze_answer_says_where_the_chat_stands() {
         ("freeze-fits.json", answered(frozen(true), None)),
         ("freeze-does-not-fit.json", answered(frozen(false), None)),
         (
+            "freeze-too-large.json",
+            answered(
+                frozen(false).map(|history| SealedHistory {
+                    size: Some(231_400),
+                    ..history
+                }),
+                None,
+            ),
+        ),
+        (
             "freeze-formats.json",
             answered(frozen(true), Some(formats_of("head-sealed-formats.json"))),
         ),
