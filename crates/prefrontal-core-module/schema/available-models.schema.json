@@ -2,8 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {
-    "query": {"type": "string"},
-    "cursor": {"type": "string"}
+    "query": {"type": "string", "description": "words from the model's or provider's name, such as \"gemini 4 neon\"; without it, every model that can be pinned, best first"},
+    "cursor": {"type": "string", "description": "the next page: the cursor from the reply before, with the same query"}
   },
   "additionalProperties": false
 }
