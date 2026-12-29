@@ -1595,10 +1595,9 @@ impl CampaignService {
         let context = carry_block::strip(&mut payload, predecessor)?;
         payload["session_class"] = json!(Self::session_class_for_consult(consult.kind).as_str());
         let predecessor_context = if continue_at_spend_limit {
-            // Tell the model to continue the reply using its own saved progress.
             payload = crate::consult::harvest::same_session_payload(
                 &payload.to_string(),
-                "TODO_HEAD_TEXT",
+                "Your last step was stopped at a spending limit. Go on where you stopped and finish your reply. Everything above still counts, and what you already recorded is saved, so don't record it again.",
             )
             .map_err(ManagerOpError::corrupt)?;
             payload
@@ -2760,12 +2759,11 @@ impl CampaignService {
                         )
                         .await
                 {
-                    // Say the run needs a runner that can honor the cost restriction.
                     self.defer_blocked_prepared_send(
                         ports.as_ref(),
                         attempt,
                         "restricted_decision_runner_unavailable",
-                        "TODO_HEAD_TEXT".to_owned(),
+                        super::spend_recovery::NO_RUNNER_WITHOUT_EXTRA_COST.to_owned(),
                         now,
                     );
                     return;
