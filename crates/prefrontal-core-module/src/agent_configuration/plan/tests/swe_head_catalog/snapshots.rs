@@ -42,6 +42,7 @@ struct Services {
     withdrawn: Vec<&'static str>,
     /// A tool the repository provider added.
     new_repository_tool: Option<&'static str>,
+    extra_aft_tools: &'static [(&'static str, &'static [&'static str])],
     accepted: Option<prefrontal_base::runner_head_refresh::AcceptedHead>,
     /// Whose hooks the plan may hold. Everyone's, unless a test says otherwise.
     hook_policy: Option<Arc<crate::fetch_plan::module_hooks::HookPolicy>>,
@@ -326,6 +327,13 @@ impl Head {
                 .as_array_mut()
                 .unwrap()
                 .push(added["tools"][0].take());
+        }
+        if !services.extra_aft_tools.is_empty() {
+            let mut extra = answer(services.extra_aft_tools);
+            answers.get_mut("aft").unwrap()["tools"]
+                .as_array_mut()
+                .unwrap()
+                .append(extra["tools"].as_array_mut().unwrap());
         }
         answers.retain(|module, _| !services.absent.contains(&module.as_str()));
         let mut modules: Vec<_> = answers
@@ -1057,6 +1065,15 @@ async fn catalog_revision_with_embedded_base() {
 
 fn stored_private_head() -> Head {
     let head = Head::new("swe-head");
+    let version = stored_private_package();
+    let package = version.checked_package().unwrap();
+    assert_eq!(package.body["extends"], "swe-head");
+    assert!(package.closure.get("resolved").is_none());
+    commit_private_hire(&head, version);
+    head
+}
+
+fn commit_private_hire(head: &Head, version: LocalPersonaBytes) {
     let store = &head.runtime.store;
     let project = store
         .get_agent_row(&head.agent)
@@ -1079,10 +1096,7 @@ fn stored_private_head() -> Head {
         })
         .unwrap();
 
-    let version = stored_private_package();
     let package = version.checked_package().unwrap();
-    assert_eq!(package.body["extends"], "swe-head");
-    assert!(package.closure.get("resolved").is_none());
     let resolved = hire_persona::Resolved::Local {
         package: Box::new(package),
         version: version.clone(),
@@ -1101,7 +1115,6 @@ fn stored_private_head() -> Head {
     let stored = store.agent_local_persona(&head.agent).unwrap().unwrap();
     assert_eq!(stored.digest, version.digest);
     assert_eq!(stored.package_json, version.package_json);
-    head
 }
 
 fn stored_private_package() -> LocalPersonaBytes {
