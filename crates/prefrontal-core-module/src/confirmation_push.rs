@@ -352,8 +352,7 @@ impl ManagerRuntime {
     ) -> Result<Value, ErrorBody> {
         let (device, request_ref) = (&ended.device, &ended.request_ref);
         validate_identity(device, request_ref)?;
-        let inserted = self
-            .store
+        self.store
             .end_confirmation_push(device, request_ref, ended.event_ms, now())
             .map_err(store_error)?;
 
@@ -363,15 +362,30 @@ impl ManagerRuntime {
             .confirmation_push(device, request_ref)
             .map_err(store_error)?
             .ok_or_else(|| error("store_error"))?;
-        if !inserted {
-            return outcome(row.ended_outcome.as_deref().unwrap_or("not_sent"), true);
+        if let Some(status) = row.ended_outcome.as_deref() {
+            return outcome(status, true);
         }
+        outcome(
+            self.finish_confirmation_end(device, request_ref, &row, now)
+                .await?,
+            false,
+        )
+    }
 
+    // Called with the pair locked. Preparation may be interrupted and resumed,
+    // but the durable outcome before submit prevents another uncertain send.
+    async fn finish_confirmation_end(
+        &self,
+        device: &str,
+        request_ref: &str,
+        row: &ConfirmationPush,
+        now: &(dyn Fn() -> i64 + Sync),
+    ) -> Result<&'static str, ErrorBody> {
         let status = if matches!(
             row.waiting_outcome.as_str(),
             "sent" | "submit_indeterminate"
         ) {
-            let waiting = stored_waiting(&row)?;
+            let waiting = stored_waiting(row)?;
             let collapse_id = waiting.collapse_id();
             let plaintext = json!({
                 "kind": "retraction",
@@ -417,7 +431,7 @@ impl ManagerRuntime {
         self.store
             .set_confirmation_end_outcome(device, request_ref, status)
             .map_err(store_error)?;
-        outcome(status, false)
+        Ok(status)
     }
 
     pub(crate) fn spawn_phone_push_redispatch(self: &Arc<Self>, now: i64) {
@@ -472,7 +486,19 @@ impl ManagerRuntime {
                 continue;
             };
             let check = now();
-            if waiting_status(&row, check) == "retry_scheduled" && row.next_attempt_ms <= check {
+            if row.ended_event_ms.is_some()
+                && row.ended_outcome.is_none()
+                && matches!(
+                    row.waiting_outcome.as_str(),
+                    "sent" | "submit_indeterminate"
+                )
+                && row.expires_at_ms > check
+            {
+                self.finish_confirmation_end(&device, &request_ref, &row, now)
+                    .await?;
+            } else if waiting_status(&row, check) == "retry_scheduled"
+                && row.next_attempt_ms <= check
+            {
                 self.attempt_confirmation_waiting(&stored_waiting(&row)?, now)
                     .await?;
             }

@@ -13,9 +13,11 @@ fn note_rows(_rows: usize) {
     MAX_ROWS.with(|max| max.set(max.get().max(_rows)));
 }
 // Discover on a reader; each short writer rechecks clocks after any concurrent send.
-const EXPIRES: &str = "expired_at IS NULL AND ((resolved_at IS NOT NULL AND resolved_at<=?1-7*86400000)
-    OR (resolved_at IS NULL AND updated_at<=?1-CASE WHEN delivered_severity='info' THEN 7 ELSE 30 END*86400000))";
+const EXPIRES: &str = "expired_at IS NULL AND
+    (CASE WHEN resolved_at IS NOT NULL THEN resolved_at+7*86400000
+          ELSE updated_at+CASE WHEN delivered_severity='info' THEN 7 ELSE 30 END*86400000 END)<=?1";
 const DELETES: &str = "expired_at IS NOT NULL AND expired_at<=?1-30*86400000
+    AND (sender_kind!='system' OR resolved_at IS NOT NULL)
     AND (sender_kind!='system' OR (resolved_at IS NOT NULL AND resolved_at<=?1-30*86400000))";
 
 impl AlfonsoCoreStore {
@@ -131,6 +133,37 @@ impl AlfonsoCoreStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notice_retention_seeks_both_candidate_ranges_without_statistics() {
+        let conn = crate::baseline::test_connection();
+        conn.execute_batch(include_str!("../../migrations/951_user_notice_push.sql"))
+            .unwrap();
+        for (predicate, index, range) in [
+            (EXPIRES, "user_notice_expiry_due", "<expr><?"),
+            (
+                DELETES,
+                "user_notice_expired",
+                "expired_at>? AND expired_at<?",
+            ),
+        ] {
+            let plan = conn
+                .prepare(&format!(
+                    "EXPLAIN QUERY PLAN SELECT id FROM user_notice WHERE {predicate}"
+                ))
+                .unwrap()
+                .query_map([45 * DAY], |row| row.get::<_, String>(3))
+                .unwrap()
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .unwrap();
+            assert!(
+                plan.iter().any(|line| line
+                    .contains(&format!("SEARCH user_notice USING INDEX {index}"))
+                    && line.contains(range)),
+                "{plan:?}"
+            );
+        }
+    }
 
     #[test]
     fn retention_writes_in_bounded_batches() {

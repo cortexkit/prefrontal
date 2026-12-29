@@ -112,6 +112,54 @@ fn open_rounds_in_batch<'a>(
 }
 
 impl ManagerRuntime {
+    /// Record one receipt per push result.
+    pub(crate) fn record_push_results(
+        &self,
+        record_id: &str,
+        now: i64,
+        delivery_key: Option<&str>,
+        results: Vec<crate::push_sender::PushResult>,
+    ) -> Option<()> {
+        self.try_record_push_results(record_id, now, delivery_key, results)
+            .inspect_err(|error| {
+                eprintln!("[push] delivery accounting failed for {record_id}: {error}");
+            })
+            .ok()
+    }
+
+    pub(crate) fn try_record_push_results(
+        &self,
+        record_id: &str,
+        now: i64,
+        delivery_key: Option<&str>,
+        results: Vec<crate::push_sender::PushResult>,
+    ) -> Result<(), prefrontal_core::ask::store::AskStoreError> {
+        if results.is_empty() {
+            return Ok(());
+        }
+        let receipts: Vec<_> = results
+            .into_iter()
+            .map(|result| {
+                (
+                    prefrontal_core_store::AskPushDelivery {
+                        ask_id: record_id.to_owned(),
+                        device: result.device,
+                        sent_at: now,
+                        kind: result.accounting_kind,
+                        apns_status: result.apns_status,
+                        device_fingerprint: result.fingerprint,
+                        device_name: Some(result.device_name),
+                    },
+                    result.retry_policy,
+                )
+            })
+            .collect();
+        self.store.record_push_receipts(
+            delivery_key,
+            receipts.iter().map(|(row, policy)| (row, *policy)),
+        )
+    }
+
     /// Start one redispatch pass on its own task unless one is still running,
     /// so a slow vault or hosted route never delays the cadence tick.
     pub(crate) fn spawn_push_redispatch(self: &Arc<Self>, now: i64) {
@@ -134,7 +182,10 @@ impl ManagerRuntime {
             + self.recover_missing_ask_pushes(now).await
             + self.push_cards_that_await_the_phones(now).await
             + self.recover_user_notice_pushes(now).await;
-        let due = match self.store.due_push_redispatches(now, DUE_BATCH) {
+        let due = match self
+            .store
+            .prepare_push_redispatches(now, crate::clock::now_ms(), DUE_BATCH)
+        {
             Ok(due) => due,
             Err(error) => {
                 eprintln!("[push] redispatch read failed: {error}");
@@ -534,8 +585,9 @@ impl ManagerRuntime {
         {
             return Redispatch::Settled;
         }
-        let projection = match self.store.ask_wire_projection(&ask) {
-            Ok(projection) => projection,
+        let (revision, round, event_at_ms) = match self.store.open_ask_push_identity(record_id) {
+            Ok(Some(identity)) => identity,
+            Ok(None) => return Redispatch::Settled,
             Err(error) => {
                 eprintln!("[push] redispatch ask read failed for {record_id}: {error}");
                 return Redispatch::Deferred;
@@ -543,21 +595,10 @@ impl ManagerRuntime {
         };
         // The same key the delivery planner builds; a different key means a
         // newer revision or round superseded this retry.
-        let current_key = crate::push_sender::ask_delivery_key(
-            &ask.request_id,
-            projection["revision"].as_i64().unwrap_or(1),
-            projection["round"].as_i64().unwrap_or(1),
-        );
+        let current_key = crate::push_sender::ask_delivery_key(record_id, revision, round);
         if current_key != delivery_key {
             return Redispatch::Settled;
         }
-        let Ok(Some((ask, form))) = self.ask_delivery_snapshot(&ask) else {
-            return Redispatch::Deferred;
-        };
-        let event_at_ms = projection["updatedAtMs"]
-            .as_i64()
-            .unwrap_or(ask.asked_at)
-            .max(ask.asked_at);
         match self
             .push_ask_to_devices(
                 &ask,
@@ -565,11 +606,11 @@ impl ManagerRuntime {
                 event_at_ms,
                 now,
                 Some(delivery_key),
-                form.as_ref(),
+                None,
                 None,
                 Some(
                     &prefrontal_core_store::presence_delivery::AskPresenceTarget::Revision(
-                        projection["revision"].as_i64().unwrap_or(1),
+                        revision,
                     ),
                 ),
                 Some(fingerprints),
@@ -589,7 +630,10 @@ impl ManagerRuntime {
         round: u32,
         fingerprints: &HashSet<String>,
     ) -> Redispatch {
-        match self.store.tool_permission_round_is_over(record_id, round) {
+        match self
+            .store
+            .tool_permission_round_is_over(record_id, round, crate::clock::now_ms())
+        {
             Ok(false) => {}
             Ok(true) => return Redispatch::Settled,
             Err(_) => return Redispatch::Deferred,

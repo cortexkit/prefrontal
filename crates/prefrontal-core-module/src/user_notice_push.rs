@@ -464,7 +464,7 @@ impl ManagerRuntime {
                         apns_status: "200".into(),
                         retry_policy: prefrontal_core_store::PushRetryPolicy::Status,
                     }],
-                );
+                )?;
                 return Some(HashSet::new());
             }
             let filter = DeviceFilter {
@@ -543,7 +543,7 @@ impl ManagerRuntime {
                     result.accounting_kind = "notice".into();
                 }
             }
-            self.record_push_results(&push.record_id, now, Some(key), results);
+            self.record_push_results(&push.record_id, now, Some(key), results)?;
             return Some(reached);
         }
         // The notice kept changing while it was sealed; a later pass sends it.

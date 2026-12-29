@@ -138,6 +138,71 @@ fn attention_summary_members_are_not_recovered_as_single_notices() {
 }
 
 #[test]
+fn reopened_notice_leaves_its_old_summary_and_recovers_its_new_single() {
+    let (_dir, store) = store();
+    let first = send(&store, "a", "one", "attention", 100);
+    let second = send(&store, "b", "two", "attention", 100);
+    let summary = store
+        .schedule_user_notice_attention(|| 100)
+        .unwrap()
+        .unwrap();
+    store.transition_user_notice(first, true, 100).unwrap();
+    assert_eq!(send(&store, "a", "one", "attention", 100), first);
+    let retry = store
+        .user_notice_push_for_key(&summary.delivery_key, 100)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        retry.notices.iter().map(|n| n.id).collect::<Vec<_>>(),
+        [second]
+    );
+
+    let now = 100 + ATTENTION_RECOVERY_WINDOW_MS;
+    let record_summary_attempt = |status: &str, sent_at| {
+        store
+            .record_ask_push_delivery_with_key(
+                &crate::AskPushDelivery {
+                    ask_id: summary.record_id.clone(),
+                    device: "fp-a".into(),
+                    sent_at,
+                    kind: "notice_summary".into(),
+                    apns_status: status.into(),
+                    device_fingerprint: Some("fp-a".into()),
+                    device_name: None,
+                },
+                Some(&summary.delivery_key),
+            )
+            .unwrap();
+    };
+    record_summary_attempt("seal_unavailable:vault_unavailable", now);
+    let single = store
+        .schedule_user_notice_attention(|| now)
+        .unwrap()
+        .unwrap();
+    assert!(!single.summary);
+    assert_eq!(single.notices[0].id, first);
+    assert_eq!(
+        store.missing_user_notice_push_keys(now).unwrap(),
+        [single.delivery_key.clone()]
+    );
+    store.prune_user_notice_summary_pushes(now).unwrap();
+    assert!(store
+        .user_notice_push_for_key(&summary.delivery_key, now)
+        .unwrap()
+        .is_some());
+    record_summary_attempt("200", now + 1);
+    store.prune_user_notice_summary_pushes(now + 1).unwrap();
+    assert!(store
+        .user_notice_push_for_key(&summary.delivery_key, now)
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        store.missing_user_notice_push_keys(now).unwrap(),
+        [single.delivery_key]
+    );
+}
+
+#[test]
 fn recovery_uses_the_receipt_for_the_reserved_notice_update_or_summary() {
     let (_dir, store) = store();
     let window = ATTENTION_RECOVERY_WINDOW_MS;
@@ -219,6 +284,40 @@ fn recovery_uses_the_receipt_for_the_reserved_notice_update_or_summary() {
             .unwrap());
     }
     assert!(store.missing_user_notice_push_keys(now).unwrap().is_empty());
+}
+
+#[test]
+fn minute_push_queries_seek_notice_deadlines_and_both_receipt_keys() {
+    let (_dir, store) = store();
+    store
+        .with_read(|conn| {
+            let plans = |sql: &str, values: &[i64]| -> rusqlite::Result<Vec<String>> {
+                conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                    .query_map(rusqlite::params_from_iter(values), |row| {
+                        row.get::<_, String>(3)
+                    })?
+                    .collect()
+            };
+            let missing = plans(MISSING_PUSH_SQL, &[200, 0])?;
+            assert!(
+                missing.iter().any(|line| line
+                    .contains("SEARCH n USING INDEX user_notice_push_recovery")
+                    && line.contains("<expr>>?")),
+                "{missing:?}"
+            );
+            let prune = plans(PRUNE_SUMMARY_SQL, &[0])?;
+            assert_eq!(
+                prune
+                    .iter()
+                    .filter(|line| line
+                        .contains("ask_push_delivery_by_key (ask_id=? AND delivery_key=?)"))
+                    .count(),
+                2,
+                "{prune:?}"
+            );
+            Ok(())
+        })
+        .unwrap();
 }
 
 #[test]

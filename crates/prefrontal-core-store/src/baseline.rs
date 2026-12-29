@@ -389,10 +389,16 @@ pub const AFTER: &[(&str, &[Migration])] = &[
     ),
     (
         "user_notice",
-        &[Migration {
-            version: 12,
-            statements: include_str!("../migrations/945_user_notice_words.sql"),
-        }],
+        &[
+            Migration {
+                version: 12,
+                statements: include_str!("../migrations/945_user_notice_words.sql"),
+            },
+            Migration {
+                version: 13,
+                statements: include_str!("../migrations/951_user_notice_push.sql"),
+            },
+        ],
     ),
     (
         "chat_commands",

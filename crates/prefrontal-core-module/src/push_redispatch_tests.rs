@@ -217,6 +217,42 @@ async fn missing_first_delivery_is_swept_once_only_after_sixty_seconds() {
 }
 
 #[tokio::test]
+async fn partial_receipt_failure_leaves_the_whole_delivery_recoverable() {
+    let name = "push-receipt-batch";
+    let rig = rig(name, &[("phone-a", "A"), ("phone-b", "B")]).await;
+    for phone in ["phone-a", "phone-b"] {
+        acknowledge(&rig, phone).await;
+    }
+    let ask = record_ask(&rig);
+    let conn = rusqlite::Connection::open(rig._dir.join("store.sqlite")).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER refuse_b BEFORE INSERT ON ask_push_delivery
+        WHEN NEW.device='phone-b' BEGIN SELECT RAISE(ABORT, 'receipt unavailable'); END;",
+    )
+    .unwrap();
+    rig.transport
+        .retryable
+        .lock()
+        .unwrap()
+        .insert(target_of("phone-b"));
+    deliver(&rig, &ask, 1_000).await;
+    assert_eq!(rig.transport.take().len(), 2);
+    assert!(rig
+        .manager
+        .store
+        .ask_push_receipts(ASK_ID)
+        .unwrap()
+        .is_empty());
+
+    conn.execute_batch("DROP TRIGGER refuse_b").unwrap();
+    drop(conn);
+    rig.transport.retryable.lock().unwrap().clear();
+    let rig = rig.restart(name);
+    assert_eq!(rig.manager.redispatch_due_pushes(61_001).await, 1);
+    assert_eq!(statuses(&rig, "phone-b"), ["200"]);
+}
+
+#[tokio::test]
 async fn low_nonblocking_missing_first_delivery_is_never_swept() {
     let rig = rig("push-missing-low", &[("phone-a", "iPhone")]).await;
     acknowledge(&rig, "phone-a").await;
@@ -363,6 +399,13 @@ async fn delivery_no_submission_logging_fixture() {
         let rig = rig("push-no-submission-log", phones).await;
         acknowledge(&rig, "phone-a").await;
         let ask = record_ask(&rig);
+        rusqlite::Connection::open(rig._dir.join("store.sqlite"))
+            .unwrap()
+            .execute(
+                "UPDATE ask_requests SET revision=?1 WHERE request_id=?2",
+                rusqlite::params![revision, ASK_ID],
+            )
+            .unwrap();
         match revision {
             1 => rig
                 .manager
@@ -977,6 +1020,10 @@ async fn plan_follow_up(rig: &Rig) -> crate::push_sender::PlannedAskPush {
     set_presence(rig, cortexkit_presence::Where::Away);
     deliver(rig, &ask, 1_000).await;
     assert_eq!(rig.transport.take().len(), 1);
+    reopen_form(rig)
+}
+
+fn reopen_form(rig: &Rig) -> crate::push_sender::PlannedAskPush {
     rig.manager
         .store
         .persist_form_answers_by_at_revision(
@@ -1018,6 +1065,46 @@ async fn plan_follow_up(rig: &Rig) -> crate::push_sender::PlannedAskPush {
         Some("ask_redispatch:revision:2:round:2")
     );
     plan
+}
+
+#[tokio::test]
+async fn a_retry_that_sealed_before_a_follow_up_cannot_submit_the_old_round() {
+    let rig = rig("push-ask-newer-round", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    set_presence(&rig, cortexkit_presence::Where::Away);
+    let ask = record_ask(&rig);
+    rig.vault.down.store(true, Ordering::SeqCst);
+    deliver(&rig, &ask, 1_000).await;
+    rig.vault.down.store(false, Ordering::SeqCst);
+    assert_eq!(due_at(&rig, 31_000), 1);
+    let sealed = rig.vault.seals.load(Ordering::SeqCst);
+    let gate = rig.manager.push_gates.questions.lock().await;
+    let reopen = async {
+        while rig.vault.seals.load(Ordering::SeqCst) == sealed {
+            tokio::task::yield_now().await;
+        }
+        let next = reopen_form(&rig);
+        drop(gate);
+        next
+    };
+    let (resent, next) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(rig.manager.redispatch_due_pushes(31_000), reopen)
+    })
+    .await
+    .unwrap();
+    assert_eq!(resent, 0);
+    assert!(rig.transport.take().is_empty());
+    assert_eq!(due_at(&rig, 31_000), 0);
+    rig.manager.push_ask_transition(&next, 31_000).await;
+    assert_eq!(rig.transport.take().len(), 1);
+    assert_eq!(
+        rig.manager
+            .store
+            .ask_accepted_push_devices_for_key(ASK_ID, next.delivery_key.as_deref().unwrap())
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -1513,6 +1600,55 @@ impl crate::consent_client::ConsentTransport for CardStates {
 
 /// Approvals gives up telling that a card closed after a day, so only Approvals
 /// itself knows whether an older one still waits, and it tells only who filed the card.
+#[tokio::test]
+async fn card_retry_expires_while_waiting_for_the_send_gate() {
+    let rig = rig("push-card-expires-under-gate", &[("phone-a", "iPhone")]).await;
+    acknowledge(&rig, "phone-a").await;
+    let id = "el_expiring_retry";
+    let now = crate::clock::now_ms();
+    let expires = now + 1_000;
+    let body = json!({"elicitation_id":id,"purpose":"escalated","round":0,
+        "fields":{"card_kind":"config_plan","subject":"Grace","expires_at_ms":expires}});
+    rig.manager
+        .store
+        .record_tool_permission_notice(id, "escalated", &body.to_string(), None, None, &[], now)
+        .unwrap();
+    let key = crate::session_notice::elicitation_push_key_in_round(id, PushKind::Delivery, 0);
+    rig.manager
+        .store
+        .record_ask_push_delivery_with_key(
+            &prefrontal_core_store::AskPushDelivery {
+                ask_id: id.into(),
+                device: "phone-a".into(),
+                sent_at: now - 30_000,
+                kind: "delivery".into(),
+                apns_status: "seal_unavailable:vault_unavailable".into(),
+                device_fingerprint: Some("phone-a".into()),
+                device_name: None,
+            },
+            Some(&key),
+        )
+        .unwrap();
+    assert_eq!(due_at(&rig, now), 1);
+    let sealed = rig.vault.seals.load(Ordering::SeqCst);
+    let gate = rig.manager.push_gates.cards.lock().await;
+    let release = async {
+        while rig.vault.seals.load(Ordering::SeqCst) == sealed {
+            tokio::task::yield_now().await;
+        }
+        let remaining = expires.saturating_sub(crate::clock::now_ms()).max(0) as u64;
+        tokio::time::sleep(std::time::Duration::from_millis(remaining + 1)).await;
+        drop(gate);
+    };
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(rig.manager.redispatch_due_pushes(now), release)
+    })
+    .await
+    .unwrap();
+    assert!(rig.transport.take().is_empty());
+    assert_eq!(due_at(&rig, now), 0);
+}
+
 #[tokio::test]
 async fn only_a_card_that_still_waits_gets_a_late_first_alert() {
     let mut rig = rig("push-card-late", &[("phone-a", "iPhone")]).await;

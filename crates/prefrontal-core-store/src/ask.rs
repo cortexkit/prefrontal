@@ -1655,8 +1655,7 @@ impl AlfonsoCoreStore {
         delivery_key: Option<&str>,
         retry_policy: PushRetryPolicy,
     ) -> Result<(), AskStoreError> {
-        self.with_conn(|conn| push::record_push_receipt_conn(conn, row, delivery_key, retry_policy))
-            .map_err(err)
+        self.record_push_receipts(delivery_key, [(row, retry_policy)])
     }
 
     /// The `device` values that already hold an accepted (`200`) or possibly-sent

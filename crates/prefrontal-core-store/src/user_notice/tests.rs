@@ -23,6 +23,8 @@ fn schema() -> Connection {
     // The baseline is older than this column (migration 945).
     conn.execute_batch("ALTER TABLE user_notice ADD COLUMN words_json TEXT")
         .unwrap();
+    conn.execute_batch(include_str!("../../migrations/951_user_notice_push.sql"))
+        .unwrap();
     conn
 }
 

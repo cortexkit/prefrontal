@@ -990,8 +990,8 @@ impl CarriedRow {
     }
 
     fn insert(&self, tx: &Transaction<'_>, row: &Row) -> rusqlite::Result<()> {
-        let columns = row.keys().map(String::as_str).collect::<Vec<_>>();
-        let placeholders = vec!["?"; columns.len()].join(",");
+        let mut columns = row.keys().map(String::as_str).collect::<Vec<_>>();
+        let mut placeholders = vec!["?"; columns.len()];
         let update = if matches!(self.table.name, "agent_runtime" | "agent_purpose") {
             let assignments = columns
                 .iter()
@@ -1001,6 +1001,10 @@ impl CarriedRow {
                 .join(",");
             format!(" ON CONFLICT(agent_id) DO UPDATE SET {assignments}")
         } else if self.table.name == "user_notice_mute" {
+            columns.push("id");
+            placeholders.push(
+                "(SELECT last_id+1 FROM user_notice_id_floor WHERE table_name='user_notice_mute')",
+            );
             " ON CONFLICT DO UPDATE SET until=CASE
                 WHEN user_notice_mute.until IS NULL OR excluded.until IS NULL THEN NULL
                 ELSE max(user_notice_mute.until,excluded.until) END"
@@ -1020,9 +1024,10 @@ impl CarriedRow {
             .collect::<rusqlite::Result<Vec<_>>>()?;
         tx.execute(
             &format!(
-                "INSERT INTO {}({}) VALUES({placeholders}){update}",
+                "INSERT INTO {}({}) VALUES({}){update}",
                 self.table.name,
-                columns.join(",")
+                columns.join(","),
+                placeholders.join(",")
             ),
             params_from_iter(values),
         )?;
