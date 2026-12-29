@@ -11103,7 +11103,7 @@ async fn spec_include_intake_zero_capacity_is_not_a_size_refusal() {
         refusal["shortfall"]["causes"],
         json!([{"reason":"unavailable","retryAtMs":reset}])
     );
-    assert_eq!(facts["files"][0]["path"], "README.md");
+    assert_eq!(facts["largestFiles"][0]["path"], "README.md");
     let calls = routing.panel_select_calls.lock().unwrap();
     assert!(calls[0].package_tokens.is_some());
     assert_eq!(calls[1].package_tokens, None);

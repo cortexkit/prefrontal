@@ -450,7 +450,8 @@ impl CampaignService {
         let intake_facts = || {
             json!({
                 "includes":files.len(),
-                "files":files.iter().map(|(path, bytes)| json!({"path":path,"bytes":bytes})).collect::<Vec<_>>(),
+                // The caller knows its own list; it needs the files worth cutting.
+                "largestFiles":largest_files(&files),
                 "comparisonTokens":comparison_tokens(snapshot.comparison.as_ref()),
                 "includeBytes":total_bytes,"packageTokens":package_tokens,
             })
@@ -1500,6 +1501,16 @@ impl CampaignService {
             .map_err(ManagerOpError::store)?;
         Ok(())
     }
+}
+
+fn largest_files(files: &[(&str, u64)]) -> Vec<Value> {
+    let mut sorted = files.to_vec();
+    sorted.sort_by(|left, right| right.1.cmp(&left.1).then_with(|| left.0.cmp(right.0)));
+    sorted
+        .iter()
+        .take(SIZE_REFUSAL_LISTED)
+        .map(|(path, bytes)| json!({"path":path,"bytes":bytes}))
+        .collect()
 }
 
 /// The largest files of an oversized set with their sizes, a count of the
@@ -3229,4 +3240,25 @@ fn untracked_directory_files(
     }
     found.sort();
     Ok(found)
+}
+
+#[cfg(test)]
+mod largest_files_tests {
+    use super::{largest_files, SIZE_REFUSAL_LISTED};
+
+    #[test]
+    fn a_refusal_names_the_largest_files_and_not_all_of_them() {
+        let paths = (0..120)
+            .map(|n| format!("src/{n:03}.rs"))
+            .collect::<Vec<_>>();
+        let files = paths
+            .iter()
+            .enumerate()
+            .map(|(n, path)| (path.as_str(), n as u64))
+            .collect::<Vec<_>>();
+        let named = largest_files(&files);
+        assert_eq!(named.len(), SIZE_REFUSAL_LISTED);
+        assert_eq!(named[0]["path"], "src/119.rs");
+        assert_eq!(named[0]["bytes"], 119);
+    }
 }
