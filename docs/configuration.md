@@ -213,7 +213,7 @@ These values are stored per agent and changed with operations, not in a file:
 | Name | `agent.create`, `agent.rename` |
 | Short tag | `agent.create`, `agent.update_tag` |
 | Labels | `agent.set_labels` |
-| Persona | `agent.create`, `agent.set_persona` |
+| Persona | `agent.create`, `agent.set_persona`, `persona.save_for_agent` |
 | Picture | `agent.set_avatar` |
 | GitHub identity: a GitHub App or a user token, each with a reference to the credential in the vault | `agent.set_github_identity` |
 

@@ -23,7 +23,7 @@ impl ManagerRuntime {
         )
     }
 
-    pub(super) async fn refresh_runner_head(
+    pub(crate) async fn refresh_runner_head(
         &self,
         agent_id: &str,
         policy: Option<crate::runner_head_refresh::Policy>,

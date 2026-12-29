@@ -9,7 +9,9 @@ use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
 
 use crate::manager_runtime::ManagerRuntime;
+use crate::runner_head_runtime::switch_refusal;
 
+mod for_agent;
 mod layer;
 mod preview;
 mod publish;
@@ -19,6 +21,7 @@ pub(crate) use renewal::{RenewalPass, RENEWAL_RETRY};
 pub(crate) use slots::check_private_slot;
 
 pub const SAVE: &str = "persona.save";
+pub use prefrontal_core_store::local_persona::SAVE_FOR_AGENT;
 pub const DELETE: &str = "persona.delete";
 pub const REQUEST_STATUS: &str = "persona.request_status";
 pub const READ: &str = "persona.read";
@@ -95,7 +98,7 @@ pub fn dispatch(
         REQUEST_STATUS => {
             only_fields(&params, &["operation", "params"])?;
             let operation = string(&params, "operation")?;
-            if !matches!(operation, SAVE | DELETE) {
+            if !matches!(operation, SAVE | SAVE_FOR_AGENT | DELETE) {
                 return Err(invalid("operation"));
             }
             let write_params = &params["params"];
@@ -303,5 +306,6 @@ fn authoring_error(error: AuthoringRefusal<ErrorBody>) -> ErrorBody {
             "Fonsos or quick-session slots still use this version (`agents`, `slots`). Move them to another persona first.",
             json!({"agents":agents, "slots":slots}),
         ),
+        Agent(error) => switch_refusal(error),
     }
 }

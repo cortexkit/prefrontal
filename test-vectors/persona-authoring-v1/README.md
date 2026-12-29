@@ -58,6 +58,30 @@ file's `vocabularies` map. Set `PERSONA_EDITOR_CONTRACT_VECTORS_OUTPUT` and run
 `persona_editor_contract_samples_match_real_handlers` to regenerate the file.
 Run it without the variable to compare with the committed vectors.
 
+`save-for-agent.json` records `persona.save_for_agent`, which saves a private
+persona and gives it to one Fonso in one step. It takes the members of
+`persona.save`, `agent_id`, and `apply` (`now`, or `next_refresh` when absent).
+
+- If the save or the assignment is refused, neither happens (`refused-assignment`,
+  `list-after-refusal`). The codes are those of `persona.save` and
+  `agent.set_persona`.
+- The Fonso keeps the abilities it chose itself if the saved persona is a copy or
+  an edit of the one it has (`page-before`, `page-after`). A choice of an ability
+  that the new persona can't offer goes. With any other persona all of them go,
+  as with `agent.set_persona`.
+- The reply is that of `persona.save` with `agent: {agent_id, persona, plan_sent}`.
+  If the chat couldn't take the persona, that is no error: the reply also has
+  `chat: {code}` (`chat-not-reached`), and the chat gets the persona later.
+- A repeat with the same key changes nothing and answers the same (`repeat`). If
+  the chat hadn't got the persona yet, the repeat tries again and answers what
+  became of it. `persona.request_status` answers with the latest of these replies
+  (`request-status`).
+
+The two pages are answers of `agent.configuration` without `skillInventory`.
+Set `PERSONA_SAVE_FOR_AGENT_VECTORS_OUTPUT` and run
+`persona_save_for_agent_samples_match_real_handlers` to regenerate the file. Run
+the same test without the variable to compare with the committed vectors.
+
 A saved persona names the versions installed at that moment, and any installed
 version counts later: an update of its base, a flow or a skill doesn't take the
 persona away, and the next edit takes the versions installed then. A published
@@ -117,4 +141,4 @@ lists the file with its digest, so an approval covers exactly these notes.
   package from its second release on.
 
 After running the recorders, refresh the checksum manifest in the output
-directory with `sha256sum editor-contract.json preview.json publish.json save-ops.json > SHA256SUMS`.
+directory with `sha256sum editor-contract.json preview.json publish.json save-for-agent.json save-ops.json > SHA256SUMS`.

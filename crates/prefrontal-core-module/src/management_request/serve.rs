@@ -135,6 +135,7 @@ pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
         // User-facing and authorship operations.
         AgentHire => heap_future(|| people::agent_hire(request)).await,
         PersonaSave
+        | PersonaSaveForAgent
         | PersonaDelete
         | PersonaRequestStatus
         | PersonaRead

@@ -245,3 +245,118 @@ fn edit_keeps_removed_options_stored_but_not_applicable_until_restored() {
     edit("restore-option", &b["digest"], "Version C.\n", &options);
     assert!(applicable(captured()));
 }
+
+#[tokio::test]
+async fn a_copy_without_a_base_uses_the_fonsos_own_abilities_like_its_original() {
+    use prefrontal_core_store::agent_configuration::ConfigurationItemChange;
+
+    const LISTED: &str = "code.read/v1";
+    const OWN: &str = "web.search/v1";
+    let runtime = crate::manager_runtime::tests::runtime();
+    let agent = crate::runner_head_runtime::persona_option_test_head(&runtime);
+    let root = runtime.data_dir().unwrap();
+    let catalog = catalog_fixture(&runtime, root);
+    let mut original = catalog_layer(CHILD, "1.0.0", reply_option("say"), json!({}));
+    original["body"]["options"] = json!([]);
+    original["body"]["capabilities"] =
+        json!([{"capability":LISTED,"need":"recommended","delivery":"direct"}]);
+    let original = package_pin(root, original, None, "Original.\n", true);
+    catalog.publish(3, &[original]).await;
+    runtime
+        .agent_set_persona(
+            json!({"agent_id":agent, "persona":CHILD}),
+            Some("operator:test"),
+        )
+        .await
+        .unwrap();
+    let choose = |key: &str| {
+        let row = runtime.store.agent_configuration(&agent).unwrap().unwrap();
+        let changes = [LISTED, OWN].map(|ability| {
+            ConfigurationItemChange::Set(choice(
+                ability,
+                ability == OWN,
+                ConfigurationDelivery::Direct,
+                "fixture",
+                &[],
+            ))
+        });
+        runtime
+            .store
+            .apply_agent_configuration(ApplyAgentConfiguration {
+                agent_id: &agent,
+                persona_id: &row.persona_id,
+                persona_incarnation: row.persona_incarnation.as_deref(),
+                expected_revision: row.revision,
+                updated_at_ms: 2,
+                updated_by: ConfigurationActor::Person,
+                request_key: key,
+                changes: &changes,
+            })
+            .unwrap();
+    };
+    // The saved abilities that the plan uses, and whether it leaves out every
+    // tool that is neither listed nor ticked.
+    let used = || {
+        let input = runtime
+            .capture_head_plan_input(&agent, root)
+            .unwrap()
+            .unwrap();
+        let strict = restricts_default_tools(
+            &input.configured,
+            has_saved_configuration(
+                &input.configured,
+                None,
+                input.saved.as_ref(),
+                &input.saved_options,
+            ),
+        );
+        (input.saved.unwrap().items, strict)
+    };
+    choose("choose");
+    let before = used();
+    assert_eq!(before.0.len(), 2);
+    assert!(before.1);
+
+    let copy = runtime
+        .save_persona_for_agent(
+            json!({"request_key":"copy", "agent_id":agent, "slug":"copy",
+            "from":{"name":CHILD,"version":"1.0.0"}}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(used(), before);
+    let edit = |digest: &Value, body: Value| {
+        json!({"request_key":format!("edit-{digest}"), "agent_id":agent, "digest":digest,
+            "title":"Changed", "summary":"Changed", "prompt":"Changed.\n", "body":body,
+            "requires":{"packages":{}}})
+    };
+    let mut body = json!({"prompt":"prompt.md", "skills":[], "flows":[], "options":[],
+        "capabilities":[{"capability":LISTED,"need":"recommended","delivery":"direct"}]});
+    runtime
+        .save_persona_for_agent(edit(&copy["digest"], body.clone()))
+        .await
+        .unwrap();
+    assert_eq!(used(), before);
+
+    // A persona from scratch has no original whose abilities it could offer.
+    let scratch = runtime
+        .save_persona_for_agent(json!({"request_key":"scratch", "agent_id":agent,
+            "slug":"scratch", "title":"Scratch", "summary":"Scratch", "prompt":"Scratch.\n",
+            "capabilities":body["capabilities"], "skills":[], "flows":[], "options":[]}))
+        .await
+        .unwrap();
+    choose("choose-again");
+    body["options"] = json!([]);
+    runtime
+        .save_persona_for_agent(edit(&scratch["digest"], body))
+        .await
+        .unwrap();
+    let left = runtime.store.agent_configuration(&agent).unwrap().unwrap();
+    assert_eq!(
+        left.items
+            .iter()
+            .map(|item| item.item_id.as_str())
+            .collect::<Vec<_>>(),
+        [LISTED]
+    );
+}

@@ -113,6 +113,7 @@ pub(crate) async fn serve(
         DebugHeapProfile => return None,
         AgentHire
         | PersonaSave
+        | PersonaSaveForAgent
         | PersonaDelete
         | PersonaRequestStatus
         | PersonaRead
