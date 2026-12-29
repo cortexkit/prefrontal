@@ -185,7 +185,7 @@ fn contracts() -> &'static Vec<Value> {
         .expect("available_models schema decodes");
         contracts.push(json!({
             "name": crate::runner_head_tools::AVAILABLE_MODELS,
-            "description": "TODO_HEAD_TEXT: say that this searches for models the Fonso can pin for workers, showing efforts and service levels; cursor continues the search.",
+            "description": "Search the models that work(action=\"run\") can be pinned to. Use it when the user names a model, to get its exact name, or asks which ones there are. Each line has the name for `model`, its variants (effort levels), its service tiers, and whether it runs on a plan or is paid per use. A model that can't be pinned is listed only when the query names it, with the reason.",
             "wireSchema": schema,
         }));
         contracts

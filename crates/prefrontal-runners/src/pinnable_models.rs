@@ -66,23 +66,30 @@ pub struct Cause {
 }
 
 impl Cause {
+    /// Why this one model can't be pinned: a sentence for the causes that a project's own
+    /// settings bring about, otherwise Routing's code.
     pub fn sentence(&self) -> &str {
         let shared = self.detail["causes"].as_array().into_iter().flatten();
-        let sentence = shared
+        shared
             .filter_map(|cause| cause["code"].as_str())
             .chain(std::iter::once(self.code.as_str()))
-            .find_map(refusal_summary::project_provider_cause_sentence);
-        match sentence {
-            Some(sentence) => sentence,
-            None => &self.code,
-        }
+            .find_map(|code| match code {
+                "project_provider_not_allowed" => {
+                    Some("this project's settings don't allow the provider")
+                }
+                "project_provider_rule_unusable" => {
+                    Some("this project's list of allowed providers can't be used as it is written")
+                }
+                _ => None,
+            })
+            .unwrap_or(&self.code)
     }
 }
 
 pub(super) fn unavailable() -> String {
     v1_select_refusal_error(&Refusal::with(
         RefusalCode::RoutingUnavailable,
-        "This Routing build doesn't serve route.pinnable_models, so it can't check which models can be pinned.",
+        "The AI Model Routing on this computer can't list models yet; version 0.1.3 or newer can. Until then, pin only a name you have seen in full; work refuses a wrong one.",
         &json!({"operation": OPERATION}),
     ))
 }
