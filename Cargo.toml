@@ -151,9 +151,9 @@ cortexkit-occipital-refs = "=0.1.3"
 cortexkit-occipital-registry = "=0.1.11"
 # Keep the runner and kit paired: this kit requires this exact runner release.
 # The runner includes role.describe.routed_accounts (introduced in 0.8.7).
-cortexkit-role-budget = "=0.1.23"
-cortexkit-role-llm-runner = "=0.10.101"
-cortexkit-role-llm-runner-conformance = "=0.19.106"
+cortexkit-role-budget = "=0.1.29"
+cortexkit-role-llm-runner = "=0.10.112"
+cortexkit-role-llm-runner-conformance = "=0.19.119"
 cortexkit-role-compaction = "=0.5.7"
 cortexkit-role-step-transform-provider = "=0.6.3"
 cortexkit-role-agent-inbox = "=0.1.0"
@@ -163,7 +163,7 @@ cortexkit-role-harness = "0.1.0"
 cortexkit-session-description = "=0.1.0"
 # The routing/v1 wire contract used by core's routing consumers. The provider
 # lives in Striatum and continues to serve the same wire contract.
-cortexkit-role-routing = "=0.10.10"
+cortexkit-role-routing = "=0.10.31"
 # Reads the trust file Fusiform writes beside its catalog. Its default feature
 # changes how every crate in the build reads JSON numbers, so it stays off.
 fusiform-protocol = { version = "=0.110.0", default-features = false }
