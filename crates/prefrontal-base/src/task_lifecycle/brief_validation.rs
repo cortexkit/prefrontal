@@ -676,14 +676,14 @@ fn slash_ref_context(tokens: &[&str], words: &[&str], i: usize) -> bool {
 }
 
 fn is_format_version_tag(reference: &str) -> bool {
-    let Some((name, version)) = reference.split_once("/v") else {
+    let Some((name, version)) = reference.rsplit_once("/v") else {
         return false;
     };
     let digits = |part: &str| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
     !name.is_empty()
         && name
             .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'/'))
         && match version.split_once('.') {
             Some((major, minor)) => digits(major) && digits(minor),
             None => digits(version),
@@ -2677,7 +2677,7 @@ fn validate_impl(
                             && !explicit_ref
                             && i >= 2
                             && ts[i - 1].eq_ignore_ascii_case("tag")
-                            && ["format", "protocol"]
+                            && ["format", "protocol", "domain", "separation", "hash"]
                                 .iter()
                                 .any(|label| ts[i - 2].eq_ignore_ascii_case(label))
                             && !words[i - 2].ends_with(['.', '!', '?', ';', ','])
@@ -2727,7 +2727,7 @@ fn validate_impl(
     let mut missing_commit = |reference: &str| {
         let repositories = repositories.as_ref().unwrap();
         refs.insert(reference.to_owned());
-        checks.insert(format!("commit {reference}: tried {} repositories [git cat-file -e <ref>^{{commit}} in worker, registered project roots, workspace siblings and brief/dependency URL repositories: {}]; committed-tree fingerprint search", repositories.len(), repositories.iter().map(|repo| repo.display().to_string()).collect::<Vec<_>>().join(", ")));
+        checks.insert(format!("commit {reference}: tried {} repositories [git cat-file -e <ref>^{{commit}} in worker, registered project roots, workspace siblings and brief/dependency URL repositories]; committed-tree fingerprint search", repositories.len()));
     };
     for reference in pinned
         .iter()
