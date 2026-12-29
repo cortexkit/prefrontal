@@ -542,6 +542,20 @@ impl WorkService {
         &self,
         scope: DeliveryBackfillScope,
     ) -> usize {
+        match self
+            .ctx
+            .store
+            .pending_delivery_captures(COMPLETED_DELIVERY_BACKFILL_LIMIT as u32)
+        {
+            Ok(tasks) => {
+                for task in tasks {
+                    self.capture_delivery_snapshot_best_effort(&task).await;
+                }
+            }
+            Err(error) => eprintln!(
+                "[{PREFRONTAL_MODULE_ID}] WARN pending delivery snapshot query failed: {error}"
+            ),
+        }
         #[cfg(any(test, feature = "test-support"))]
         self.delivery_backfill_list_calls
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -688,7 +702,7 @@ impl WorkService {
         };
         self.ctx
             .store
-            .record_terminal_delivery_result(
+            .record_backfilled_delivery(
                 &task.background_task_id,
                 &result_text,
                 &source_session_id,

@@ -12,8 +12,8 @@ use prefrontal_base::task_lifecycle::launch_admission::require_folder_approval;
 pub(super) type ReportApprovals = std::collections::HashMap<PathBuf, Result<String, String>>;
 
 /// The folder that takes a consult's report.
-pub(crate) struct ReportFolder {
-    pub(crate) path: PathBuf,
+pub struct ReportFolder {
+    pub path: PathBuf,
     /// False if the registry gave no answer. The report then goes to private
     /// storage, although its repository may be fine.
     pub(crate) answered: bool,
@@ -22,7 +22,7 @@ pub(crate) struct ReportFolder {
 impl CampaignService {
     /// The consult's repository if it still belongs to the consult's project,
     /// checked as for a launch there, and private storage otherwise.
-    pub(crate) async fn report_folder(
+    pub async fn report_folder(
         &self,
         ports: &dyn CampaignPorts,
         consult: &ConsultRecord,

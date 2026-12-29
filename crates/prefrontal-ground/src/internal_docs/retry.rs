@@ -104,7 +104,7 @@ fn carry_documents(
     }
     cap_display_rows(&mut skips);
     let notes = copied.settlement_notes((!skips.is_empty()).then(|| skips.join("\n")));
-    copied.commit();
+    let notes = super::notes_with_retained_saves(notes, copied.commit());
     Ok((hashes, notes))
 }
 

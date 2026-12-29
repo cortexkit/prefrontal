@@ -398,6 +398,7 @@ pub(super) const TABLES: &[(Class, &[&str])] = &[
             "consult_usage_model",
             "consult_usage_summary",
             "cortexkit_schema_version",
+            "delivery_capture",
             "delivery_snapshot",
             "diagnostics_tool_cursor",
             "diagnostics_tool_dump",

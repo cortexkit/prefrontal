@@ -348,19 +348,11 @@ struct InstallReceipt {
 struct InstalledDirectory {
     path: PathBuf,
     directory_identity: String,
-    /// Logical bytes of the tree's regular files, credited to the write ledger
-    /// each time the tree seeds a clone. Counting means visiting every entry
-    /// of `node_modules`, so it is done once and kept here. Receipts recorded
-    /// before this field existed lack it; the first clone they seed counts the
-    /// tree and stores the number in the source receipt.
+    /// Logical bytes of the tree's regular files when the receipt was recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     payload_bytes: Option<u64>,
-    /// True when a full walk of this tree, or of the tree it was cloned from,
-    /// found no excluded caches, migration leftovers or embedded checkouts.
-    /// A source with this mark is not walked again before it seeds a clone.
-    /// The mark is only as current as `directory_identity`, which receipt
-    /// validation rechecks and which covers the tree's first-level entries
-    /// (where package managers and tools put such caches and leftovers).
+    /// Whether a full walk found no excluded caches, leftovers or embedded checkouts.
+    /// This describes the installed tree at receipt time, not its mutable descendants now.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     clean_tree: bool,
 }
@@ -2375,7 +2367,7 @@ fn hydrate_recorded(
             candidate.display()
         );
     };
-    for (candidate, state) in candidates {
+    'candidate: for (candidate, state) in candidates {
         if candidate == root {
             continue;
         }
@@ -2422,7 +2414,7 @@ fn hydrate_recorded(
             None => None,
             Some(_) => installed_receipt(&candidate, &expected),
         };
-        let Some(mut receipt) = receipt else {
+        let Some(receipt) = receipt else {
             reject(
                 &candidate,
                 "no receipt matching this lockfile, manager version and layout, or its recorded tree changed",
@@ -2454,41 +2446,9 @@ fn hydrate_recorded(
                 continue;
             }
         }
-        // A receipt that already carries a clean mark spares the full walk;
-        // an older receipt is walked, and a clean result is stored in it below.
-        let mut learned = false;
-        let mut dirty = false;
-        for directory in &mut receipt.directories {
-            if directory.clean_tree {
-                continue;
-            }
-            let path = candidate.join(&directory.path);
-            let clean = if directory.payload_bytes.is_none() {
-                clean_tree_payload(&path).map(|bytes| {
-                    directory.payload_bytes = bytes;
-                    bytes.is_some()
-                })
-            } else {
-                clean_tree(&path)
-            };
-            if !clean.unwrap_or(false) {
-                dirty = true;
-                break;
-            }
-            directory.clean_tree = true;
-            learned = true;
-        }
-        if dirty {
-            reject(
-                &candidate,
-                "contains excluded caches, migration leftovers or embedded worktrees",
-            );
-            choice = "source contains excluded caches, migration leftovers or embedded worktrees";
-            continue;
-        }
         let mut cloned = true;
         let mut facts = BTreeMap::new();
-        for directory in &mut receipt.directories {
+        for directory in &receipt.directories {
             super::refuse_tracked_hydration_directory(&candidate, &directory.path)?;
             super::refuse_tracked_hydration_directory(root, &directory.path)?;
             let source = candidate.join(&directory.path);
@@ -2498,19 +2458,14 @@ fn hydrate_recorded(
                 cloned = false;
                 break;
             }
-            // The ledger counts the logical bytes a clone makes visible. The
-            // source receipt holds that number; only an older receipt without
-            // it costs a walk, and the result is stored in it below.
-            let payload_bytes = *directory.payload_bytes.get_or_insert_with(|| {
-                learned = true;
-                crate::tracked_io::tree_payload(&source)
-            });
-            crate::tracked_io::credit(
-                prefrontal_core::write_ledger::Domain::NodeModulesClone,
-                "",
-                payload_bytes,
-                0,
-            );
+            // A lease excludes core's own writers, not external package tools. Inspect the
+            // private staged tree once for both excluded entries and its logical byte count.
+            let Ok(Some(payload_bytes)) = clean_tree_payload(&staged) else {
+                choice = "cloned tree contains excluded caches, migration leftovers or embedded worktrees, or could not be read";
+                reject(&candidate, choice);
+                super::clear_partial_hydration_temp(&temp)?;
+                continue 'candidate;
+            };
             facts.insert(
                 directory.path.clone(),
                 TreeFacts {
@@ -2530,20 +2485,6 @@ fn hydrate_recorded(
                 super::clear_partial_hydration_temp(&temp)?;
                 continue;
             }
-            if learned {
-                // Store what this clone had to compute, so the next clone from
-                // this source skips the walks. The shared lease is still held
-                // and the bun store was just rechecked, so the receipt still
-                // describes this tree. A failed write costs only the next walk.
-                if let Err(error) =
-                    admin(&candidate).and_then(|admin| atomic_state(&admin.join(RECEIPT), &receipt))
-                {
-                    eprintln!(
-                        "[{PREFRONTAL_MODULE_ID}] node_modules hydration: {}: could not store the byte count and clean mark in its receipt: {error}",
-                        candidate.display()
-                    );
-                }
-            }
             remove_module_directories(root, before_remove)?;
             for directory in &receipt.directories {
                 super::refuse_tracked_hydration_directory(root, &directory.path)?;
@@ -2553,6 +2494,12 @@ fn hydrate_recorded(
                 std::fs::rename(temp.join(&directory.path), destination)
                     .map_err(|e| e.to_string())?;
             }
+            crate::tracked_io::credit(
+                prefrontal_core::write_ledger::Domain::NodeModulesClone,
+                "",
+                facts.values().filter_map(|facts| facts.payload_bytes).sum(),
+                0,
+            );
             record(root, expected.clone(), &facts)?;
             eprintln!(
                 "[{PREFRONTAL_MODULE_ID}] node_modules hydration: {} {} {}: directory CoW clone into {} from {} ({provenance}; {})",
@@ -4863,7 +4810,31 @@ ln -s .bun/client/node_modules/client node_modules/client
     }
 
     #[test]
-    fn clone_credits_the_source_receipt_byte_count_without_walking_the_source() {
+    fn a_nested_cache_added_after_the_install_receipt_does_not_seed_a_clone() {
+        let fixture = fixture();
+        let _clone = CloneOverride::new(fixture_clone);
+        assert!(receipt_of(&fixture.primary).directories[0].clean_tree);
+        let cache = "node_modules/.bun/pkg@1.0.0/node_modules/pkg/.cache";
+        std::fs::create_dir_all(fixture.primary.join(cache)).unwrap();
+        std::fs::write(
+            fixture.primary.join(cache).join("stale"),
+            b"not a dependency",
+        )
+        .unwrap();
+        let next = worker(&fixture, "bg_node_nested_cache");
+        hydrate_counting(&fixture, &next, false);
+
+        assert!(
+            install_trace(&next).is_some(),
+            "the dirty source cannot seed a clone"
+        );
+        assert!(!Path::new(&next.path).join(cache).exists());
+        assert_complete_package(&next);
+        assert!(super::super::remove_task_worktree(&next, true).removed);
+    }
+
+    #[test]
+    fn clone_credits_validated_staged_bytes_without_walking_the_source() {
         let fixture = fixture();
         let _clone = CloneOverride::new(fixture_clone);
         let walked = crate::tracked_io::tree_payload(&fixture.primary.join("node_modules"));
@@ -4883,11 +4854,11 @@ ln -s .bun/client/node_modules/client node_modules/client
         assert_complete_package(&next);
         assert_eq!(
             counts["tree_payload_walk"], 0,
-            "the clone credits the receipt's byte count instead of walking the source"
+            "the staged verification counts the clone instead of walking the source"
         );
         assert_eq!(
-            counts["clean_tree_walk"], 0,
-            "the receipt's clean mark spares the source walk"
+            counts["clean_tree_walk"], 1,
+            "the staged tree is checked once"
         );
         let root = Path::new(&next.path);
         let cloned = receipt_of(root);
@@ -4914,7 +4885,7 @@ ln -s .bun/client/node_modules/client node_modules/client
     }
 
     #[test]
-    fn receipt_without_byte_count_or_clean_mark_is_walked_once_and_stores_both() {
+    fn clone_from_older_receipt_validates_once_and_only_certifies_destination() {
         crate::tracked_io::take_tree_payload_entries();
         crate::tracked_io::take_tree_payload_walks();
         let fixture = fixture();
@@ -4965,7 +4936,7 @@ ln -s .bun/client/node_modules/client node_modules/client
             (0, 0),
             "combined walks use entry metadata instead of path-based payload stats"
         );
-        let stored = receipt_of(&fixture.primary);
+        let stored = receipt_of(Path::new(&first.path));
         let standalone_bytes =
             crate::tracked_io::tree_payload(&fixture.primary.join("node_modules"));
         let standalone_stats = crate::tracked_io::take_tree_payload_entries();
@@ -4973,14 +4944,15 @@ ln -s .bun/client/node_modules/client node_modules/client
         assert_eq!(stored.directories[0].payload_bytes, Some(standalone_bytes));
         assert!(stored.directories[0].clean_tree);
         assert_eq!(
-            stored.directories[0].directory_identity,
-            legacy.directories[0].directory_identity
+            receipt_of(&fixture.primary).directories[0].payload_bytes,
+            None,
+            "the staged check does not certify the mutable source"
         );
         let warm = worker(&fixture, "bg_node_legacy_warm");
         let warm_counts = hydrate_counting(&fixture, &warm, false);
         assert!(install_trace(&warm).is_none());
         assert_eq!(warm_counts["tree_payload_stat"], 0);
-        assert_eq!(warm_counts["clean_tree_walk"], 0);
+        assert_eq!(warm_counts["clean_tree_walk"], 1);
 
         // The clean mark covers only the tree its identity describes. A cache
         // added to node_modules changes that identity, so the source is

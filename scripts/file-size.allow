@@ -3,7 +3,7 @@
 # The ceiling is the file's current length and only goes down. Never add a row:
 # split a file that would cross the cap instead.
 crates/prefrontal-runners/src/llm_runner_consumer/mod.rs 11292 connects worker sessions to the Broca runner
-crates/prefrontal-ground/src/worktree.rs 12347 manages task worktree creation, hydration, and reclamation
+crates/prefrontal-ground/src/worktree.rs 12325 manages task worktree creation, hydration, and reclamation
 crates/prefrontal-core-module/src/main.rs 7171 wires the core module and admits requests before dispatch
 crates/prefrontal-core-module/src/manager_runtime.rs 12321 holds ManagerRuntime's fields, constructors and runtime methods
 crates/prefrontal-core-store/src/consult.rs 6121 stores consult attempts, validation runs, and snapshots

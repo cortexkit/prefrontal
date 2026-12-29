@@ -1396,6 +1396,21 @@ impl WorkService {
                 .and_then(|result| result.result_text.as_deref());
             newest_delivered |= newest_can_deliver && result_text.is_some();
             if selected {
+                use prefrontal_core_store::delivery_snapshot::CaptureStatus;
+                let capture_warning = match self
+                    .ctx
+                    .store
+                    .delivery_capture_status(id)
+                    .map_err(ManagerOpError::store)?
+                {
+                    Some(CaptureStatus::Pending) => {
+                        return Err(super::capture_wait::pending());
+                    }
+                    Some(CaptureStatus::Failed { reason }) => {
+                        Some(format!("This worker's report files couldn't be saved ({reason}). They are only in its checkout, which is kept, and this review doesn't list them."))
+                    }
+                    _ => None,
+                };
                 let internal_docs_json = self
                     .ctx
                     .store
@@ -1521,7 +1536,7 @@ impl WorkService {
                             settlement_notes: settlement.as_ref().and_then(|row| row.notes.clone()),
                             settled: settlement.is_some(),
                             terminal,
-                            header: None,
+                            header: capture_warning.clone(),
                         });
                     } else {
                         let inventory = crate::delivery_review::append_internal_docs(
@@ -1533,6 +1548,12 @@ impl WorkService {
                         if !inventory.is_empty() {
                             delivery_review = Some(inventory);
                         }
+                    }
+                    if let Some(warning) = capture_warning.filter(|_| plan.delivery.is_none()) {
+                        delivery_review = Some(match delivery_review {
+                            Some(review) => format!("{warning}\n\n{review}"),
+                            None => warning,
+                        });
                     }
                 } else if state == "running"
                     && task
@@ -2024,7 +2045,10 @@ impl WorkService {
             if let Some(view) = settled_view.as_ref() {
                 let header = crate::delivery_review::render_settled_delivery(&item_id, view);
                 if let Some(read) = plan.delivery.as_mut() {
-                    read.header = Some(header);
+                    read.header = Some(match read.header.take() {
+                        Some(warning) => format!("{warning}\n\n{header}"),
+                        None => header,
+                    });
                 } else {
                     delivery_review = Some(match delivery_review {
                         Some(review) => format!("{header}\n\n{review}"),
@@ -2216,22 +2240,34 @@ impl WorkService {
             matches!(params.get(*key), Some(Value::Bool(true)))
                 || params.get(*key).and_then(Value::as_str) == Some("true")
         });
-        let runtime = ports.clone();
         let caller =
             opt_str(&params, "callerSessionID").or_else(|| opt_str(&params, "callerSession"));
         let fallback_subject = subject.clone();
-        let (mut shown, mut plan) = match self
-            .show_reads
-            .run(Phase::Store, subject.clone(), move || {
-                let (reader, reader_ports) = runtime.work_show_reader()?;
-                reader.task_lifecycle_work_surface_snapshot(
-                    reader_ports.as_ref(),
-                    "work.show_composite",
-                    params,
-                )
-            })
-            .await
-        {
+        let captured_by = tokio::time::Instant::now() + super::capture_wait::LIMIT;
+        let read = loop {
+            let runtime = ports.clone();
+            let params = params.clone();
+            let read = self
+                .show_reads
+                .run(Phase::Store, subject.clone(), move || {
+                    let (reader, reader_ports) = runtime.work_show_reader()?;
+                    reader.task_lifecycle_work_surface_snapshot(
+                        reader_ports.as_ref(),
+                        "work.show_composite",
+                        params,
+                    )
+                })
+                .await;
+            // Only the read knows which delivery it shows, so it runs again
+            // until that one's files are saved.
+            if !matches!(&read, Ok(Err(error)) if error.code == super::capture_wait::CODE)
+                || tokio::time::Instant::now() >= captured_by
+            {
+                break read;
+            }
+            tokio::time::sleep(super::capture_wait::REREAD).await;
+        };
+        let (mut shown, mut plan) = match read {
             Ok(snapshot) => snapshot?,
             Err(reason) => {
                 // No authorization or item snapshot completed. Do not fabricate

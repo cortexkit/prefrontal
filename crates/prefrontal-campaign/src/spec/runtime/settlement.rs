@@ -258,12 +258,13 @@ impl CampaignService {
                 // deleted, and would be left out. It is held until the files are published, because
                 // a file the main checkout has lost meanwhile is copied from it.
                 let hold = prefrontal_base::worktree::hold_checkout(&worktree.path);
-                let docs = self.work.prepare_accepted_delivery_internal_docs(
+                let (docs, _) = self.work.prepare_accepted_delivery_internal_docs(
                     Some(task_id.as_str()),
                     &context.item_id,
                     &context.repo_path,
                     hold.as_ref().map(|_| worktree.path.as_str()),
                     &[],
+                    false,
                 )?;
                 (docs, hold)
             }
@@ -321,10 +322,16 @@ impl CampaignService {
                     .map_err(ManagerOpError::store)
             })();
             let settled = match settled {
-                Ok(outcome) => {
-                    for copied in [copied_docs, worktree_docs].into_iter().flatten() {
-                        copied.commit();
-                    }
+                Ok(mut outcome) => {
+                    let retained = [copied_docs, worktree_docs]
+                        .into_iter()
+                        .flatten()
+                        .flat_map(|copied| copied.commit())
+                        .collect();
+                    outcome.notes = prefrontal_base::internal_docs::notes_with_retained_saves(
+                        outcome.notes.take(),
+                        retained,
+                    );
                     Ok(outcome)
                 }
                 Err(error) => Err(with_document_rollback(error, [copied_docs, worktree_docs])),

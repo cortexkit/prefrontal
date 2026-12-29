@@ -275,8 +275,10 @@ async fn a_hold_that_ends_during_a_slow_receipt_is_lifted_in_the_next_pass() {
         .unwrap()
         .unwrap();
     assert!(!failed);
+    // If this pass already ended the hold itself, that change asks for the next pass.
+    let ended = f.rt.store.inbox_dnd_layers().unwrap().is_empty();
     assert!(
-        next.is_some_and(|at| at <= until),
+        ended || next.is_some_and(|at| at <= until),
         "the end of the hold must still ask for a pass: {next:?}, until {until}"
     );
 

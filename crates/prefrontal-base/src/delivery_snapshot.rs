@@ -235,6 +235,27 @@ pub fn build_delivery_snapshot(
                 "delivery snapshot source is absent for {work_item_id} generation {execution_generation}"
             ))
         })?;
+    build_snapshot(store, context, None)
+}
+
+pub fn capture_delivery_snapshot(
+    store: &AlfonsoCoreStore,
+    request: &prefrontal_core_store::delivery_snapshot::CaptureRequest,
+) -> Result<DeliverySnapshotRow, DeliverySnapshotBuildError> {
+    let context = store.delivery_capture_context(request)?.ok_or_else(|| {
+        DeliverySnapshotBuildError(format!(
+            "delivery snapshot source is absent for {}",
+            request.background_task_id
+        ))
+    })?;
+    build_snapshot(store, context, Some(request))
+}
+
+fn build_snapshot(
+    store: &AlfonsoCoreStore,
+    context: prefrontal_core_store::delivery_snapshot::DeliverySnapshotBuildContext,
+    request: Option<&prefrontal_core_store::delivery_snapshot::CaptureRequest>,
+) -> Result<DeliverySnapshotRow, DeliverySnapshotBuildError> {
     let worktree: Value = serde_json::from_str(&context.worktree_json).map_err(|error| {
         DeliverySnapshotBuildError(format!(
             "stored delivery worktree is not valid JSON: {error}"
@@ -262,6 +283,13 @@ pub fn build_delivery_snapshot(
         .flatten()
         .collect();
     let worktree_path = worktree_field(&worktree, "path", "path")?;
+    if request.is_some()
+        && !std::fs::metadata(worktree_path).is_ok_and(|metadata| metadata.is_dir())
+    {
+        return Err(DeliverySnapshotBuildError(format!(
+            "delivery checkout is not readable: {worktree_path}"
+        )));
+    }
     let primary = crate::worktree::primary_checkout(repo_root).ok();
     let mut internal_docs = crate::internal_docs::capture(worktree_path, primary.as_deref())
         .map_err(DeliverySnapshotBuildError)?;
@@ -305,24 +333,26 @@ pub fn build_delivery_snapshot(
         + symbol_outline_json.as_deref().unwrap_or("").len();
     let logical = logical + internal_docs_json.len();
     let scope_id = context.background_task_id.clone();
-    let row = store
-        .refresh_delivery_snapshot(&NewDeliverySnapshot {
-            work_item_id: context.work_item_id,
-            execution_generation: context.execution_generation,
-            base_sha,
-            head_sha,
-            changed_paths_json,
-            gate_entries_json,
-            skip_reasons_json,
-            hydration_manifest_json,
-            internal_docs_json,
-            file_fence_json,
-            acceptance_criteria_text: context.acceptance_criteria_text,
-            symbol_outline_json,
-            policy_digest,
-            built_at_ms: now_ms(),
-        })
-        .map_err(DeliverySnapshotBuildError::from)?;
+    let input = NewDeliverySnapshot {
+        work_item_id: context.work_item_id,
+        execution_generation: context.execution_generation,
+        base_sha,
+        head_sha,
+        changed_paths_json,
+        gate_entries_json,
+        skip_reasons_json,
+        hydration_manifest_json,
+        internal_docs_json,
+        file_fence_json,
+        acceptance_criteria_text: context.acceptance_criteria_text,
+        symbol_outline_json,
+        policy_digest,
+        built_at_ms: now_ms(),
+    };
+    let row = match request {
+        Some(request) => store.publish_delivery_capture(request, &input),
+        None => store.refresh_delivery_snapshot(&input),
+    }?;
     prefrontal_core::write_ledger::credit(
         prefrontal_core::write_ledger::Domain::DeliveryReview,
         scope_id,

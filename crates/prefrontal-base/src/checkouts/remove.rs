@@ -1143,6 +1143,11 @@ impl Checkouts {
         };
         let intent_version = fresh.worktree_version;
         let wt_try = current_worktree;
+        if crate::worktree_runtime::service_items::delivery_capture_reclaim_hold(store_try, &fresh)
+            .is_some()
+        {
+            return true;
+        }
         if resume_branch_cleanup && !matches!(Path::new(&wt_try.path).try_exists(), Ok(false)) {
             return false;
         }
@@ -1450,7 +1455,13 @@ impl Checkouts {
                 crate::worktree::remove_kept_worktree_after_teardown(&kept, delete_branch)
             }
         };
-        if !res.removed && !filesystem_only {
+        if !res.removed
+            && !filesystem_only
+            && !res
+                .error
+                .as_deref()
+                .is_some_and(|error| error.starts_with(crate::worktree::LATE_CARRIED_FILE))
+        {
             if let Some(husk) = reclaim_husk_after_git_failure(
                 store_try.as_ref(),
                 &task_id_try,

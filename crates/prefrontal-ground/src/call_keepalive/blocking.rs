@@ -77,6 +77,13 @@ pub fn output(mut command: prefrontal_process::Command) -> io::Result<std::proce
     }
 }
 
+pub fn output_with_input(
+    command: prefrontal_process::Command,
+    input: &[u8],
+) -> io::Result<std::process::Output> {
+    supervised_output(command, Some(input), deadline())
+}
+
 pub(crate) fn supervised_output(
     command: prefrontal_process::Command,
     input: Option<&[u8]>,

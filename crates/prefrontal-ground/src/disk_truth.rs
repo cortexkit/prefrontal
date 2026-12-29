@@ -209,6 +209,9 @@ pub fn parse_evidence_consult_id(name: &OsStr) -> Result<String, String> {
     if snapshot_hash.len() != 16 || !snapshot_hash.chars().all(|ch| ch.is_ascii_hexdigit()) {
         return Err("evidence snapshot hash is not 16 hexadecimal characters".to_string());
     }
+    let (source, slug) = slug
+        .strip_prefix("source-")
+        .map_or(("", slug), |slug| ("source-", slug));
     let suffix = slug
         .strip_prefix("ct-")
         .ok_or_else(|| "evidence basename does not carry a consult id".to_string())?;
@@ -222,7 +225,7 @@ pub fn parse_evidence_consult_id(name: &OsStr) -> Result<String, String> {
     {
         return Err("evidence consult id is not canonical".to_string());
     }
-    Ok(format!("ct_{suffix}"))
+    Ok(format!("{source}ct_{suffix}"))
 }
 
 /// Return the filesystem identity obtained from an lstat-style metadata read.
@@ -725,11 +728,9 @@ fn enumerate_evidence_container(
                 continue;
             }
         };
-        if !entry
-            .file_name()
-            .to_str()
-            .is_some_and(|name| name.starts_with("evidence-ct-"))
-        {
+        if !entry.file_name().to_str().is_some_and(|name| {
+            name.starts_with("evidence-ct-") || name.starts_with("evidence-source-ct-")
+        }) {
             continue;
         }
         let path = entry.path();
@@ -754,18 +755,12 @@ fn enumerate_evidence_container(
         let consult_id = match parse_evidence_consult_id(entry.file_name().as_os_str()) {
             Ok(consult_id) => consult_id,
             Err(error) => {
-                if entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| name.starts_with("evidence-ct-"))
-                {
-                    diagnostics.push(DiskTruthDiagnostic {
-                        path,
-                        task_id: None,
-                        check: "evidence_canonical_name".to_string(),
-                        error,
-                    });
-                }
+                diagnostics.push(DiskTruthDiagnostic {
+                    path,
+                    task_id: None,
+                    check: "evidence_canonical_name".to_string(),
+                    error,
+                });
                 continue;
             }
         };
