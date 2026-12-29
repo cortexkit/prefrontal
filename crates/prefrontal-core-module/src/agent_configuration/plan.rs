@@ -57,6 +57,7 @@ mod private_choices;
 mod retained;
 mod skill_pins;
 pub use direct_tools::{compose_persona_direct_tools, DirectTools};
+pub(super) use private_choices::uses_ability;
 use skill_pins::{shapes_tools, PlanSkillPins};
 
 #[cfg(test)]

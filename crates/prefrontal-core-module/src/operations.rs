@@ -219,6 +219,7 @@ mod worker;
 operations! {
     AgentHire => agent::AGENT_HIRE,
     PersonaSave => persona::PERSONA_SAVE,
+    PersonaSaveForAgent => persona::PERSONA_SAVE_FOR_AGENT,
     PersonaDelete => persona::PERSONA_DELETE,
     PersonaRequestStatus => persona::PERSONA_REQUEST_STATUS,
     PersonaRead => persona::PERSONA_READ,

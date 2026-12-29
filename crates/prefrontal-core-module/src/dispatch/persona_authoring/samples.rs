@@ -12,6 +12,7 @@ mod installed_catalog;
 mod preview;
 mod publish;
 mod request_status;
+mod save_for_agent;
 
 struct Capture {
     module: ModuleHarness,

@@ -34,6 +34,7 @@ pub(crate) mod skills;
 mod swe_head_rollout;
 mod uses;
 pub use knowhow_bridge::{knowhow_refusal, KnowhowInventory};
+pub(crate) use persona::private_offer;
 pub(crate) use plan::HeadPlanInput;
 pub use plan::{compose_persona_direct_tools, DirectTools};
 use plugin_delivery::PluginUpdate;
@@ -218,6 +219,7 @@ struct PersonaLists {
     capabilities: Vec<PersonaCapability>,
     protected_head_tools: bool,
     private_catalog_defaults: bool,
+    /// The private persona builds on a Catalog persona, or was copied from one.
     private_catalog_base: bool,
     embedded_capability_defaults: std::collections::BTreeSet<String>,
     flows: Vec<CatalogFlowRef>,

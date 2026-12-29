@@ -1,9 +1,12 @@
 use std::future::Future;
 
 use prefrontal_base::agent_hire::persona::{self, Package};
+use prefrontal_base::catalog_install::InstalledPackages;
 use prefrontal_base::persona::catalog::loader::{
     head_persona_package, legacy_swe_head_package, local_parent_package, DEFAULT_HEAD_PERSONA,
 };
+use prefrontal_core_store::agent_configuration::{AgentConfiguration, AgentConfigurationError};
+use prefrontal_core_store::catalog_plan::Inputs;
 use prefrontal_core_store::catalog_reconcile::SwitchAgentPersona;
 use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
@@ -12,8 +15,52 @@ use super::{refuse, ManagerRuntime};
 use crate::agent_configuration::{refusal, refuse_held_elsewhere, write_refusal};
 use crate::runner_head_refresh::{head_lock, Policy, RefreshAction, RefreshOutcome};
 
-fn default_apply() -> Value {
+pub(crate) fn default_apply() -> Value {
     json!("next_refresh")
+}
+
+/// When the chat gets a changed persona: now, or with its next refresh.
+pub(crate) fn refresh_policy(apply: &Value) -> Result<Option<Policy>, ErrorBody> {
+    match apply.as_str() {
+        Some("now") => Ok(Some(Policy::Immediately)),
+        Some("next_refresh") => Ok(None),
+        _ => Err(refuse(
+            "invalid_request",
+            "apply must be \"now\" or \"next_refresh\"",
+        )),
+    }
+}
+
+/// The automations of the Catalog persona that a Fonso leaves, by both names.
+pub(crate) fn outgoing_flows<'a>(
+    installed: &'a InstalledPackages,
+    current: &Inputs,
+    configuration: Option<&AgentConfiguration>,
+) -> Vec<(&'a str, &'a str)> {
+    if current.local_digest.is_some() {
+        return Vec::new();
+    }
+    configuration
+        .filter(|row| !row.autonomy_only)
+        .and_then(|row| installed.persona(&row.persona_id))
+        .map(|material| {
+            material
+                .flows
+                .iter()
+                .map(|flow| (flow.mapped_id.as_str(), flow.package.as_str()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub(crate) fn switch_refusal(error: AgentConfigurationError) -> ErrorBody {
+    match error.configuration_code() {
+        "agent_not_head" => refuse(
+            "agent_not_head",
+            "That agent isn't a head, and only heads take a persona. Nothing changed.",
+        ),
+        _ => write_refusal(error),
+    }
 }
 
 const INVALID_PERSONA_PARAMS: &str =
@@ -36,7 +83,7 @@ impl ManagerRuntime {
         &self,
         params: Value,
         operator: Option<&str>,
-        mut refresh: impl FnMut(String, Option<Policy>) -> F,
+        refresh: impl FnMut(String, Option<Policy>) -> F,
     ) -> Result<Value, ErrorBody>
     where
         F: Future<Output = Result<RefreshOutcome, ErrorBody>>,
@@ -52,16 +99,7 @@ impl ManagerRuntime {
         }
         let request: Request = serde_json::from_value(params)
             .map_err(|_| refuse("invalid_params", INVALID_PERSONA_PARAMS))?;
-        let policy = match request.apply.as_str() {
-            Some("now") => Some(Policy::Immediately),
-            Some("next_refresh") => None,
-            _ => {
-                return Err(refuse(
-                    "invalid_request",
-                    "apply must be \"now\" or \"next_refresh\"",
-                ))
-            }
-        };
+        let policy = refresh_policy(&request.apply)?;
         let package = match &request.persona {
             Value::Null | Value::String(_) => None,
             Value::Object(_) => Some(
@@ -82,6 +120,29 @@ impl ManagerRuntime {
         }
         let (changed, local_digest) =
             self.record_agent_persona(agent_id, request.persona.as_str(), package.as_ref())?;
+        let plan_sent = self
+            .send_stored_persona(agent_id, policy, changed, refresh)
+            .await?;
+        let persona = if let (Some(digest), Some(selector)) = (local_digest, package) {
+            json!({"package": selector.package, "version": digest})
+        } else {
+            request.persona
+        };
+        Ok(json!({"agent_id": agent_id, "persona": persona, "plan_sent": plan_sent}))
+    }
+
+    /// Give the chat the plan with the persona that is stored for its Fonso, and
+    /// return whether it got one. An error leaves the persona stored.
+    pub(crate) async fn send_stored_persona<F>(
+        &self,
+        agent_id: &str,
+        policy: Option<Policy>,
+        changed: bool,
+        mut refresh: impl FnMut(String, Option<Policy>) -> F,
+    ) -> Result<bool, ErrorBody>
+    where
+        F: Future<Output = Result<RefreshOutcome, ErrorBody>>,
+    {
         let mut plan_sent = false;
         if policy.is_some()
             && self
@@ -106,7 +167,7 @@ impl ManagerRuntime {
         {
             let mut composed = 1;
             let outcome = loop {
-                match refresh(agent_id.clone(), policy).await {
+                match refresh(agent_id.to_owned(), policy).await {
                     Ok(outcome) => break outcome,
                     Err(error)
                         if error.code == "runner_head_refresh_changed"
@@ -137,12 +198,7 @@ impl ManagerRuntime {
                 | RefreshAction::Reconciled => {}
             }
         }
-        let persona = if let (Some(digest), Some(selector)) = (local_digest, package) {
-            json!({"package": selector.package, "version": digest})
-        } else {
-            request.persona
-        };
-        Ok(json!({"agent_id": agent_id, "persona": persona, "plan_sent": plan_sent}))
+        Ok(plan_sent)
     }
 
     fn chosen_persona_waits(&self, agent_id: &str) -> Result<bool, ErrorBody> {
@@ -209,23 +265,11 @@ impl ManagerRuntime {
             .catalog_plan_inputs(agent_id)
             .map_err(|_| refusal("store_error"))?;
         let fallback_persona = head_persona_package(expected.persona_ref.as_deref());
-        let flows = if expected.local_digest.is_none() {
-            self.store
-                .agent_configuration(agent_id)
-                .map_err(|_| refusal("store_error"))?
-                .filter(|row| !row.autonomy_only)
-                .and_then(|row| installed.persona(&row.persona_id))
-                .map(|material| {
-                    material
-                        .flows
-                        .iter()
-                        .map(|flow| (flow.mapped_id.as_str(), flow.package.as_str()))
-                        .collect()
-                })
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+        let configuration = self
+            .store
+            .agent_configuration(agent_id)
+            .map_err(|_| refusal("store_error"))?;
+        let flows = outgoing_flows(&installed, &expected, configuration.as_ref());
         self.store
             .switch_agent_persona(SwitchAgentPersona {
                 agent_id,
@@ -241,15 +285,11 @@ impl ManagerRuntime {
                 now: crate::clock::now_ms(),
             })
             .map_err(|error| match error.configuration_code() {
-                "agent_not_head" => refuse(
-                    "agent_not_head",
-                    "That agent isn't a head, and only heads take a persona. Nothing changed.",
-                ),
                 "private_persona_missing" => persona::private_persona_missing(&Package {
                     package: id.to_owned(),
                     version: local_digest.clone(),
                 }),
-                _ => write_refusal(error),
+                _ => switch_refusal(error),
             })
             .map(|changed| (changed, local_digest))
     }
@@ -257,4 +297,4 @@ impl ManagerRuntime {
 
 #[cfg(test)]
 #[path = "agent_persona_tests.rs"]
-mod tests;
+pub(crate) mod tests;

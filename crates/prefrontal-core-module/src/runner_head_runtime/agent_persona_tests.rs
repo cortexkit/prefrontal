@@ -13,7 +13,7 @@ const OTHER: &str = "@example/persona-notes";
 const REFRESH_FAILED: &str =
     "The persona is saved, but the chat didn't get it yet. Choose the persona again to retry.";
 
-fn sent() -> RefreshOutcome {
+pub(crate) fn sent() -> RefreshOutcome {
     RefreshOutcome {
         status: Value::Null,
         owner_notice: None,
@@ -21,9 +21,9 @@ fn sent() -> RefreshOutcome {
     }
 }
 
-async fn adopted_head(agent: &str, session: &str) -> Arc<ManagerRuntime> {
+pub(crate) async fn adopted_head(agent: &str, session: &str) -> Arc<ManagerRuntime> {
     let manager = crate::test_runtime::runtime::runtime();
-    let root = manager.core_ctx.project_root.join("persona");
+    let root = manager.data_dir().unwrap().to_path_buf();
     let pin = |name: &str, title: &str| {
         package_pin(
             &root,

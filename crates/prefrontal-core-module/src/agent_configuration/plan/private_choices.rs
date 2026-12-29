@@ -6,6 +6,18 @@ use prefrontal_core_store::agent_configuration::{
 
 use super::super::PersonaLists;
 
+/// Whether a Fonso with this persona can use an ability that it chose itself.
+pub(in crate::agent_configuration) fn uses_ability(lists: &PersonaLists, id: &str) -> bool {
+    // The Tools page can save a capability the private persona did not name.
+    !lists.private_catalog_defaults
+        || lists.private_catalog_base
+        || lists.capabilities.iter().any(|item| {
+            item.capability == id
+                || is_coarse_tag(id) && COARSE_GROUPS.contains(&item.capability.as_str())
+        })
+        || is_coarse_tag(id) && lists.protected_head_tools
+}
+
 pub(super) fn filter_saved_rows(lists: &PersonaLists, saved: &mut Option<AgentConfiguration>) {
     if !lists.private_catalog_defaults {
         return;
@@ -14,16 +26,7 @@ pub(super) fn filter_saved_rows(lists: &PersonaLists, saved: &mut Option<AgentCo
         saved.items.retain(|row| {
             let id = row.item_id.as_str();
             match row.kind {
-                ConfigurationItemKind::Capability => {
-                    // The Tools page can save a capability the private persona did not name.
-                    lists.private_catalog_base
-                        || lists.capabilities.iter().any(|item| {
-                            item.capability == id
-                                || is_coarse_tag(id)
-                                    && COARSE_GROUPS.contains(&item.capability.as_str())
-                        })
-                        || is_coarse_tag(id) && lists.protected_head_tools
-                }
+                ConfigurationItemKind::Capability => uses_ability(lists, id),
                 ConfigurationItemKind::Flow => {
                     lists.flows.iter().any(|item| item.package == id)
                         || lists.catalog_flows.iter().any(|item| item.package == id)
