@@ -392,6 +392,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
         }],
     ),
     (
+        "folder_change",
+        &[Migration {
+            version: 1,
+            statements: include_str!("../migrations/947_folder_change.sql"),
+        }],
+    ),
+    (
         "persona_release_notes",
         &[Migration {
             version: 1,
