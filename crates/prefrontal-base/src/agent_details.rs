@@ -16,6 +16,9 @@ use std::{
 use crate::task_lifecycle::failure_reason::app_failure_state;
 use crate::{catalog_install::InstalledPackages, op_error::ManagerOpError};
 
+mod execution_cache;
+pub use execution_cache::ExecutionCache;
+
 pub const OP: &str = "agent.details";
 pub const OPEN_WORK_OP: &str = "agent.open_work";
 pub const WORK_ROW_OP: &str = "work.row";
@@ -505,6 +508,7 @@ fn work_entries(
     agent: &str,
     mut rows: Vec<WorkRow>,
     now: i64,
+    cache: Option<&ExecutionCache>,
 ) -> Result<(Vec<Work>, Vec<Work>), ManagerOpError> {
     let visible = rows.len();
     let key = |row: &WorkRow| (row.kind.clone(), row.id.clone());
@@ -545,9 +549,11 @@ fn work_entries(
         start = rows.len();
         rows.extend(next);
     }
-    let executions = store
-        .agent_details_executions(&rows)
-        .map_err(|e| ManagerOpError::store(e.to_string()))?;
+    let executions = match cache {
+        Some(cache) => cache.read(store, agent, &rows),
+        None => store.agent_details_executions(&rows),
+    }
+    .map_err(|e| ManagerOpError::store(e.to_string()))?;
     let mut entries = rows
         .into_iter()
         .zip(executions)
@@ -831,7 +837,7 @@ pub fn build_work_row(
         .agent_details_work_row_owner(&row)
         .map_err(ManagerOpError::store)?;
     let agent = agent.as_deref().unwrap_or("");
-    let (mut entries, _) = work_entries(store, agent, vec![row], now)?;
+    let (mut entries, _) = work_entries(store, agent, vec![row], now, None)?;
     entries[0].owner_agent_id = owner_agent_id;
     Ok(json!(entries[0]))
 }
@@ -873,6 +879,28 @@ pub fn build(
     now: i64,
     runner_harnesses: &RunnerHarnesses,
     installed: &InstalledPackages,
+) -> Result<Value, ManagerOpError> {
+    build_inner(store, params, now, runner_harnesses, installed, None)
+}
+
+pub fn build_retained(
+    store: &AlfonsoCoreStore,
+    params: Value,
+    now: i64,
+    runner_harnesses: &RunnerHarnesses,
+    installed: &InstalledPackages,
+    cache: &ExecutionCache,
+) -> Result<Value, ManagerOpError> {
+    build_inner(store, params, now, runner_harnesses, installed, Some(cache))
+}
+
+fn build_inner(
+    store: &AlfonsoCoreStore,
+    params: Value,
+    now: i64,
+    runner_harnesses: &RunnerHarnesses,
+    installed: &InstalledPackages,
+    cache: Option<&ExecutionCache>,
 ) -> Result<Value, ManagerOpError> {
     let mut request: Request = serde_json::from_value(params)
         .map_err(|e| ManagerOpError::invalid(format!("invalid agent.details request: {e}")))?;
@@ -1011,7 +1039,7 @@ pub fn build(
     } else {
         false
     };
-    let (mut work, parents) = work_entries(store, &request.agent_id, work, now)?;
+    let (mut work, parents) = work_entries(store, &request.agent_id, work, now, cache)?;
     if omit_prompt {
         // Drop prompts after titles and execution labels have been derived from them.
         for row in work.iter_mut() {
@@ -1240,6 +1268,10 @@ pub fn build(
     }
     Ok(reply)
 }
+
+#[cfg(test)]
+#[path = "agent_details/execution_cache_tests.rs"]
+mod execution_cache_tests;
 
 #[cfg(test)]
 mod tests {
