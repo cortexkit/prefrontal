@@ -226,3 +226,18 @@ fn a_forgotten_change_keeps_the_description_of_a_plan_that_the_runner_had_before
     let applied = store.applied_session_description(&row.scope).unwrap();
     assert_eq!(applied.unwrap().plan_id, plan("2"));
 }
+
+#[test]
+fn a_sessions_task_has_only_characters_that_its_reader_takes() {
+    for (persona, task) in [
+        ("@cortexkit/persona-session-chat", "persona-session-chat"),
+        ("@acme/persona-notes", "acme.persona-notes"),
+        ("local:persona-quick-helper", "local.persona-quick-helper"),
+        (
+            "local:persona-quick-helper@sha256:0a1b",
+            "local.persona-quick-helper",
+        ),
+    ] {
+        assert_eq!(session_task(persona), format!("prefrontal.session.{task}"));
+    }
+}
