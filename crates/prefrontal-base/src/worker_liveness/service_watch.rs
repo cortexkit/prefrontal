@@ -163,8 +163,7 @@ impl WorkService {
                 continue;
             }
             if self.worker_session_is_paused(&s.session_id)
-                || self.worker_session_has_refused_send(&s.session_id)
-                || self.runner_outage_for_session(&s.session_id)
+                || self.worker_session_delivery_blocked(&s.session_id)
             {
                 self.forget_blocked_stall_nudge(&s.session_id);
                 continue;

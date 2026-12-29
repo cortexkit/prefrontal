@@ -31,6 +31,7 @@ mod checkout_reclaim_pass;
 mod checkout_settings;
 mod completion_recovery;
 mod delivery_backfill;
+mod drain_owner_safety;
 mod feature_adapters;
 mod findings_op;
 mod harness_delivery;
@@ -5196,7 +5197,7 @@ impl ManagerRuntime {
             loop {
                 tick.tick().await;
                 drains_rt
-                    .run_cadence_pass("drains", drains_rt.run_drains())
+                    .run_cadence_pass("drains", drains_rt.run_drain_steps(false, false))
                     .await;
             }
         });
@@ -6550,12 +6551,12 @@ impl ManagerRuntime {
     /// reserves a stack slot for each pass's future in this one poll frame (546 KB on
     /// macOS arm64 with 18 passes), and that frame stays under every nested pass.
     pub async fn run_drains(self: &Arc<Self>) {
-        self.run_drain_steps(false).await;
+        self.run_drain_steps(false, true).await;
     }
 
-    /// The drains in their fixed order. A forced sweep also runs the user veto pass here, which
-    /// otherwise has its own timer.
-    async fn run_drain_steps(self: &Arc<Self>, user_vetoes: bool) {
+    /// The drains in their fixed order. Explicit sweeps wait for delivery, and the
+    /// management sweep also runs the user veto pass, which normally has its own timer.
+    async fn run_drain_steps(self: &Arc<Self>, user_vetoes: bool, explicit_delivery: bool) {
         // Scope the existing task-local label across each step's awaits. Restoring
         // it afterwards leaves calls between steps under the enclosing drains label.
         macro_rules! step {
@@ -6673,20 +6674,15 @@ impl ManagerRuntime {
         let _ = self.store.prune_primary_session_evidence(
             now.saturating_sub(PRIMARY_SESSION_EVIDENCE_RETENTION_MS),
         );
-        // A post may have committed just before core stopped. Resume its frozen
-        // recipients even when no caller retries and no new room event arrives.
-        if let Err(error) = self.store.drain_room_post_fanout(64) {
-            crate::log_throttle::throttled!(warn, "rooms.fanout_retry", error.to_string(); %error, "rooms.fanout.retry");
+        if explicit_delivery {
+            if let Err(error) = self.store.drain_room_post_fanout(64) {
+                crate::log_throttle::throttled!(warn, "rooms.fanout_retry", error.to_string(); %error, "rooms.fanout.retry");
+            }
+            let _ = step!(
+                "inbox_scheduler",
+                heap_future(|| self.run_inbox_scheduler_pass()).await
+            );
         }
-        // Answers, silence-gate proceeds, ask wakes and reminders recorded by
-        // the passes above are inbox items. Deliver them on this same cadence,
-        // as their direct sends were, instead of waiting for the slow
-        // recovery cadence's pass. Claims are fenced in the store, so this
-        // pass and the recovery one never deliver an item twice.
-        let _ = step!(
-            "inbox_scheduler",
-            heap_future(|| self.run_inbox_scheduler_pass()).await
-        );
     }
 
     /// Record a freshly asked blocking question's parent wake by calling the helper
