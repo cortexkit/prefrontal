@@ -417,6 +417,10 @@ fn the_store_readers_behind_each_replaced_read_read_only_declared_inputs() {
     let mut failures = Vec::new();
     for (name, declared, read) in &cases {
         let mut declared: BTreeSet<String> = declared.iter().map(|t| t.to_string()).collect();
+        // The fleet names the few rows of the settings that it watches, not the whole table.
+        if declared.contains("fonso_admission_config") {
+            declared.insert("module_config".to_owned());
+        }
         let prepare: &dyn Fn(&AlfonsoCoreStore) = if *name == "board versions" {
             declared.extend(generation_covered.iter().cloned());
             &board_bump

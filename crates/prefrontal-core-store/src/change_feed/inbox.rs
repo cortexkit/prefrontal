@@ -302,7 +302,13 @@ mod tests {
             for table in EVERYBODY_INPUTS.iter().copied().chain(["inbox_item", "inbox_receipt", "room_members", "room_hub_store"]) {
                 let kind: String = c.query_row("SELECT type FROM sqlite_schema WHERE name=?1", [table], |r| r.get(0))?;
                 let triggers: u32 = c.query_row("SELECT count(*) FROM sqlite_temp_schema WHERE type='trigger' AND tbl_name=?1 AND name GLOB 'core_change_feed_touch_*'", [table], |r| r.get(0))?;
-                assert_eq!(triggers, if kind == "view" { 0 } else { 3 }, "{table}");
+                let expected = match table {
+                    // The fleet watches a few of its rows with triggers of their own.
+                    "module_config" => 6,
+                    _ if kind == "view" => 0,
+                    _ => 3,
+                };
+                assert_eq!(triggers, expected, "{table}");
             }
             Ok(())
         }).unwrap();

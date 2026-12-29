@@ -201,7 +201,13 @@ fn change_feed_triggers_sit_exactly_on_the_tables_some_watch_reads() {
     for table in crate::change_journal::feed_observed_tables() {
         if real_tables.contains(table) {
             expected.insert(table.to_owned());
-            assert_eq!(per_table.get(table), Some(&3), "{table} lacks its triggers");
+            // The fleet watches a few rows of the settings with triggers of their own.
+            let triggers = if table == "module_config" { 6 } else { 3 };
+            assert_eq!(
+                per_table.get(table),
+                Some(&triggers),
+                "{table} lacks its triggers"
+            );
         }
     }
     // And no table outside those lists carries one.
