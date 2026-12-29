@@ -482,6 +482,9 @@ where
             if let Some(wait) = execution.get("routingWait").and_then(Value::as_str) {
                 sections.push(wait.to_string());
             }
+            if let Some(notice) = execution.get("spendMoveNotice").and_then(Value::as_str) {
+                sections.push(notice.to_string());
+            }
         }
     }
     let mut text = sections

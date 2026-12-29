@@ -993,7 +993,8 @@ pub fn routing_select_input(
     completion: Option<CompletionKind>,
 ) -> Option<RouteSelectInput> {
     Some(RouteSelectInput {
-        cost: None,
+        cost: super::spend_limit::worker_restriction(routing)
+            .and_then(|restriction| restriction.cost_at(crate::clock::now_ms().max(0) as u64)),
         tier_consumer: None,
         project_root: routing
             .get("project_root")

@@ -2,7 +2,8 @@
 
 use super::{
     mode3_capability_advertised, LlmRunnerConsumer, LlmRunnerConsumerError,
-    LlmRunnerLineageRunState, LlmRunnerSendReply, LlmRunnerSendResponse, OP_SESSION_SEND,
+    LlmRunnerLineageRunState, LlmRunnerSendReply, LlmRunnerSendResponse, RecordedSend,
+    OP_SESSION_SEND,
 };
 use cortexkit_role_budget::{RefuseReason, Scope, SpendLimit, SpendLimitReached};
 use cortexkit_role_llm_runner::{
@@ -124,6 +125,25 @@ pub struct SpendRestriction {
     pub resets_at_ms: Option<u64>,
     pub next_try_at_ms: Option<u64>,
     pub switch_attempts: u32,
+}
+
+pub const WORKER_RESTRICTION: &str = "spendRestriction";
+pub const WORKER_SPEND_CONTINUATION: &str = "worker_spend_continuation";
+
+pub fn worker_restriction(routing: &Value) -> Option<SpendRestriction> {
+    serde_json::from_value(routing.get(WORKER_RESTRICTION)?.clone()).ok()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkerSpendRefusal {
+    pub effect_id: String,
+    pub send_id: String,
+    pub run_id: Option<String>,
+    pub restriction: Option<SpendRestriction>,
+}
+
+pub fn worker_send_refuses_at_limit(send: &RecordedSend) -> bool {
+    send.request[ON_SPEND_LIMIT_FIELD] == "refuse"
 }
 
 impl SpendRestriction {

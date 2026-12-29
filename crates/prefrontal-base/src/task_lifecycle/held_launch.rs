@@ -625,10 +625,14 @@ impl WorkService {
         let evidence = params["_routing_launch_error"].as_str().unwrap_or(&message);
         let now = now.max(now_ms());
         let clock = self.awake.outage_clock(&wait, now);
-        let next = RoutingWait::routing_outage(evidence, clock, wait.deadline, failures)
-            .map(|mut wait| {
-                wait.retry_at += now - clock;
-                wait
+        let next = super::work_service_launch::worker_spend_fallback_wait(&params, now, failures)
+            .or_else(|| {
+                RoutingWait::routing_outage(evidence, clock, wait.deadline, failures).map(
+                    |mut wait| {
+                        wait.retry_at += now - clock;
+                        wait
+                    },
+                )
             })
             .or_else(|| {
                 crate::routing_wait::mason_selection_wait(evidence, now, failures).filter(|wait| {

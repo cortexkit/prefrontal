@@ -81,6 +81,17 @@ pub(super) fn launch_readiness_note(reason: &str) -> Option<&'static str> {
     }
 }
 
+pub(super) fn worker_spend_fallback_wait(
+    params: &Value,
+    now: i64,
+    failures: i64,
+) -> Option<crate::routing_wait::RoutingWait> {
+    if params["routing"]["spendWaitingLaunch"] != true {
+        return None;
+    }
+    crate::routing_wait::mason_account_wait("account_pool_exhausted", None, now, failures)
+}
+
 impl WorkService {
     #[cfg(feature = "test-support")]
     pub async fn promote_prompt_slots_for_test(self: &Arc<Self>, cx: OwnedWorkCx) {
@@ -1726,6 +1737,7 @@ impl WorkService {
                 work_item_id.as_deref(),
                 &task_id,
             )?;
+            self.inherit_worker_spend_restriction(&mut params, work_item_id.as_deref(), &task_id);
             self.complete_mason_launch_pin(
                 &mut params,
                 &workload,
@@ -1765,29 +1777,35 @@ impl WorkService {
                 .unwrap_or(&error.message);
             let is_runner_mason = workload == BROCA_MASON_WORKLOAD && substrate.is_llm_runner();
             let probe_at = now_ms();
-            if let Some(wait) =
-                crate::routing_wait::RoutingWait::routing_outage(evidence, probe_at, i64::MAX, 0)
-                    .or_else(|| {
-                        crate::routing_wait::mason_selection_wait(evidence, probe_at, 0).filter(
-                            |wait| {
-                                is_runner_mason
-                                    || wait.reason == crate::routing_wait::CONCURRENCY_FULL
-                            },
+            if let Some(wait) = worker_spend_fallback_wait(&params, probe_at, 0)
+                .or_else(|| {
+                    crate::routing_wait::RoutingWait::routing_outage(
+                        evidence,
+                        probe_at,
+                        i64::MAX,
+                        0,
+                    )
+                })
+                .or_else(|| {
+                    crate::routing_wait::mason_selection_wait(evidence, probe_at, 0).filter(
+                        |wait| {
+                            is_runner_mason || wait.reason == crate::routing_wait::CONCURRENCY_FULL
+                        },
+                    )
+                })
+                .or_else(|| {
+                    if !is_runner_mason {
+                        return None;
+                    }
+                    params["_quotaMoveRetryAt"].as_i64().and_then(|retry| {
+                        crate::routing_wait::mason_account_wait(
+                            "account_pool_exhausted",
+                            Some(&json!({"reset_at_ms":retry})),
+                            now_ms(),
+                            0,
                         )
                     })
-                    .or_else(|| {
-                        if !is_runner_mason {
-                            return None;
-                        }
-                        params["_quotaMoveRetryAt"].as_i64().and_then(|retry| {
-                            crate::routing_wait::mason_account_wait(
-                                "account_pool_exhausted",
-                                Some(&json!({"reset_at_ms":retry})),
-                                now_ms(),
-                                0,
-                            )
-                        })
-                    })
+                })
             {
                 let wait = wait.retry_at_next_recheck(now_ms());
                 // Answer `waiting` only once the hold is stored: queue recovery
@@ -2358,6 +2376,9 @@ impl WorkService {
         if workload != BROCA_MASON_WORKLOAD || !substrate.is_llm_runner() {
             return Ok(());
         }
+        if params["routing"]["spendWaitingLaunch"] == true {
+            return Ok(());
+        }
         if params
             .pointer("/routing/modelPin")
             .and_then(Value::as_str)
@@ -2388,26 +2409,34 @@ impl WorkService {
         input.target_agent = "mason".into();
         input.consumer = Some(prefrontal_core::module_name!(".mason").into());
         input.run_on(substrate);
+        let spend_move = params["routing"]["spendMoveFrom"].is_string();
+        if spend_move {
+            input.cost = Some(cortexkit_role_routing::cost::Cost::NothingExtra);
+        }
         // The winner launches through slot admission, like the host's selection.
         let requirements = input.requirements.clone();
-        let selected = self
-            .ctx
-            .route_cooldown_recorder
-            .select_route(input)
-            .await
-            .map_err(|error| {
-                // Preserve routing's typed refusal in the failed worker row;
-                // the human launch reply may summarize its blocking causes.
-                params["_routing_launch_error"] = json!(&error);
-                if !policy_refusals.is_empty() && selection_found_no_route(&error) {
-                    policy_refusal_no_route_error(policy_refusals, &requirements, &error)
-                } else {
-                    ManagerOpError {
-                        code: "broca_route_unavailable",
-                        message: crate::routing_cooldown::broca_route_unavailable(&error),
-                    }
+        let selected = self.ctx.route_cooldown_recorder.select_route(input).await;
+        if selected.is_err() && spend_move && params["routing"]["spendFallbackModel"].is_object() {
+            // Routing may lose the restricted option between the preflight and this scope's
+            // own selection. Wait on the original model, not on a different paid route.
+            params["model"] = params["routing"]["spendFallbackModel"].clone();
+            params["routing"]["routeKey"] = params["routing"]["spendFallbackRoute"].clone();
+            params["routing"]["spendWaitingLaunch"] = json!(true);
+            return Ok(());
+        }
+        let selected = selected.map_err(|error| {
+            // Preserve routing's typed refusal in the failed worker row;
+            // the human launch reply may summarize its blocking causes.
+            params["_routing_launch_error"] = json!(&error);
+            if !policy_refusals.is_empty() && selection_found_no_route(&error) {
+                policy_refusal_no_route_error(policy_refusals, &requirements, &error)
+            } else {
+                ManagerOpError {
+                    code: "broca_route_unavailable",
+                    message: crate::routing_cooldown::broca_route_unavailable(&error),
                 }
-            })?;
+            }
+        })?;
         selected
             .selected
             .broca_runner()
@@ -2440,6 +2469,18 @@ impl WorkService {
         params["routing"]["decisionSurface"] = json!(selected.decision_surface);
         params["routing"]["selectionDecisionID"] = json!(selected.decision_id);
         params["routing"]["selectionDecisionSurface"] = json!(selected.decision_surface);
+        if spend_move {
+            let limit = params["routing"]["spendRestriction"]["limit_id"].clone();
+            // Name the limit and the model continuing at no extra cost.
+            params["routing"]["spendMoveNotice"] = json!(format!(
+                "TODO_HEAD_TEXT: {limit}, {}",
+                selected.selected.route_key
+            ));
+            params["routing"]
+                .as_object_mut()
+                .unwrap()
+                .remove("spendMoveFrom");
+        }
         Ok(())
     }
 

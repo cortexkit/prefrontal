@@ -34,6 +34,8 @@ impl ManagerRuntime {
         Box::pin(async move {
             let first_send = intent.effect_type == "prompt_session"
                 && intent.effect_id.starts_with("initial-prompt-");
+            let spend_continuation = intent.effect_id.starts_with("spend-model-move-")
+                && intent.effect_id.ends_with("-continue");
             let mut adjusted_intent = None;
             if let Some(task) = intent
                 .task_id
@@ -70,7 +72,7 @@ impl ManagerRuntime {
                 self.work
                     .reconcile_mason_account_pause(self.work_context().ports, &task, now)
                     .await;
-                if self.work.queue_quota_model_move(&task, now) {
+                if !spend_continuation && self.work.queue_worker_model_move(&task, now) {
                     return;
                 }
             }
@@ -229,7 +231,7 @@ impl ManagerRuntime {
                         return;
                     }
                 }
-                if self.work.queue_quota_model_move(&task, now) {
+                if !spend_continuation && self.work.queue_worker_model_move(&task, now) {
                     return;
                 }
             }
