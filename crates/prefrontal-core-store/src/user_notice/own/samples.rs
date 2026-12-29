@@ -159,6 +159,61 @@ pub fn notice_cases() -> Vec<(&'static str, UserNoticeContent)> {
             .content(),
         ),
         (
+            "fonso-files-not-archived",
+            FonsoFilesNotCarried {
+                fonso: fonso(),
+                folder: Some("/workspace/example".into()),
+                archive: true,
+                omissions: None,
+            }
+            .content(),
+        ),
+        (
+            "fonso-files-not-written",
+            FonsoFilesNotCarried {
+                fonso: fonso(),
+                folder: None,
+                archive: false,
+                omissions: Some(crate::agent_move::FileOmissions {
+                    count: 2,
+                    names: vec!["draft: one.md".into(), "aux.txt".into()],
+                }),
+            }
+            .content(),
+        ),
+        (
+            "fonso-files-some-not-archived",
+            FonsoFilesNotCarried {
+                fonso: fonso(),
+                folder: Some("/workspace/example".into()),
+                archive: true,
+                omissions: Some(crate::agent_move::FileOmissions {
+                    count: 1,
+                    names: vec!["clip.mov".into()],
+                }),
+            }
+            .content(),
+        ),
+        (
+            "fonso-files-some-stayed",
+            FonsoFilesNotCarried {
+                fonso: fonso(),
+                folder: Some("/workspace/example".into()),
+                archive: false,
+                omissions: Some(crate::agent_move::FileOmissions {
+                    count: 7,
+                    names: vec![
+                        "a.bin".into(),
+                        "b.bin".into(),
+                        "c.bin".into(),
+                        "d.bin".into(),
+                        "e.bin".into(),
+                    ],
+                }),
+            }
+            .content(),
+        ),
+        (
             "fonso-files-stayed",
             FonsoFilesStayed {
                 fonso: fonso(),
