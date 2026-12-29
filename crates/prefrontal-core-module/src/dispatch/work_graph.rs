@@ -2057,15 +2057,14 @@ caller_identity: Some(prefrontal_core_store::ProjectIdentitySnapshot {
         }
         drop(connection);
 
-        let report_path = project_root
-            .join(".cortexkit/prefrontal/task-outputs")
+        let task_outputs = project_root.join(".cortexkit/prefrontal/task-outputs");
+        let report_path = task_outputs
             .join(format!("consult-{campaign_id}"))
             .join("owner-loop-round-0.md");
         std::fs::create_dir_all(report_path.parent().unwrap()).unwrap();
         std::fs::write(&report_path, "owner review report").unwrap();
 
-        let view =
-            campaign_view_op(&json!({"id": campaign_id}), &store, Some(&project_root)).unwrap();
+        let view = campaign_view_for_id(campaign_id.clone(), &store, Some(&task_outputs)).unwrap();
         let rendered = prefrontal_core_module::work_view_render::dispatch(
             prefrontal_core_module::work_view_render::OP_RENDER_SHOW,
             &json!({"value": view.clone(), "now_ms": now_ms()}),
