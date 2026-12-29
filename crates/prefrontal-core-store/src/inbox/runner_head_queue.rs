@@ -175,9 +175,17 @@ pub(super) fn idle_coalescing_deadline(
         })
         .min()
         .unwrap();
-    let anchor = first_arrival
-        .max(last_send.unwrap_or(i64::MIN))
-        .max(reading.last_turn_end_ms.unwrap_or(i64::MIN));
+    // A turn that ended because no account could pay did no work, so nobody has anything to
+    // answer. Its end starts no wait, or a head would stand still after a change of its model.
+    let ended_without_account = reading.last_finished_run.is_some()
+        && reading.last_finished_run == reading.last_account_wait_run;
+    let anchor = if ended_without_account {
+        first_arrival
+    } else {
+        first_arrival
+            .max(last_send.unwrap_or(i64::MIN))
+            .max(reading.last_turn_end_ms.unwrap_or(i64::MIN))
+    };
     let deadline = anchor.saturating_add(ORDINARY_IDLE_COALESCE_MS);
     Ok((now < deadline).then_some(deadline))
 }

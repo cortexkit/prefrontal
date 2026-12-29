@@ -199,6 +199,43 @@ pub(super) fn peer_wake_ready_at(f: &Fixture) -> i64 {
     now + 60_001
 }
 
+/// A person changes the model of a head without credit. Its waiting notices must not sit out the
+/// minute that follows an ordinary turn.
+#[tokio::test]
+async fn a_turn_that_no_account_could_pay_starts_no_idle_minute() {
+    for (account_wait, claimed) in [(None, false), (Some("run-ended"), true)] {
+        let f = peer_fixture();
+        let id = "pm_1234567890abcdef";
+        enqueue_room_notice(&f, id, "Waits for its reader", PeerMessageUrgency::Low);
+        let created = pending_peer(&f, id).created_at_ms;
+        let binding = f.store.runner_head_binding(RECIPIENT).unwrap().unwrap();
+        let ended = created + 50_000;
+        assert!(f
+            .store
+            .record_runner_head_observation(
+                &binding,
+                &prefrontal_core_store::runner_head::RunnerHeadObservation {
+                    busy: Some(false),
+                    observed_at_ms: Some(ended),
+                    last_turn_end_ms: Some(ended),
+                    last_finished_run: Some("run-ended".into()),
+                    last_account_wait_run: account_wait.map(str::to_owned),
+                    ..Default::default()
+                },
+            )
+            .unwrap());
+        let claim = f
+            .scheduler()
+            .claim_target(
+                &InboxTarget::Head(RECIPIENT.into()),
+                false,
+                created + 60_001,
+            )
+            .unwrap();
+        assert_eq!(claim.is_ok(), claimed, "account wait {account_wait:?}");
+    }
+}
+
 #[tokio::test]
 async fn inbox_scheduler_rearms_runner_coalescing_after_restart() {
     use super::{ManualAdapter, Observer};
