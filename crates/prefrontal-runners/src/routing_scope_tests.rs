@@ -230,7 +230,7 @@ async fn panel_estimate_choice_and_replacement_scope_names_the_review_project() 
     let record = selected.policy.unwrap()[routing_panels::PANEL_RECORD].clone();
     fixture
         .recorder
-        .replace_panel(record, 0, vec![])
+        .replace_panel(record, 0, vec![], None)
         .await
         .unwrap();
 

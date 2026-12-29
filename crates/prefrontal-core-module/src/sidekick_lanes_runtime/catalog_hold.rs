@@ -516,6 +516,7 @@ impl BrocaSession {
                 None,
                 crate::short_model_calls::SIDEKICK_READER,
                 scope.as_ref(),
+                None,
             )
             .await
             .map_err(|error| {

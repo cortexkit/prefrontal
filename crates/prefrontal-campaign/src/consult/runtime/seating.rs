@@ -1026,6 +1026,7 @@ impl CampaignService {
             .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
         let requested_panel_size = executed.panel_spec.size.unwrap_or(1).max(1);
         let input = RouteSelectPanelInput {
+            cost: None,
             consumer: prefrontal_core::module_name!(".athena").to_string(),
             project_root: Some(snapshot.consult.caller_directory.clone()),
             package_tokens: None,
@@ -2050,6 +2051,7 @@ impl CampaignService {
                 .ctx
                 .route_cooldown_recorder
                 .select_route_pin_only(RouteSelectInput {
+                    cost: None,
                     project_root: Some(consult.caller_directory.clone()),
                     tier_consumer: None,
                     service_tier: None,
@@ -2319,7 +2321,7 @@ impl CampaignService {
             let replacement = match self
                 .ctx
                 .route_cooldown_recorder
-                .replace_panel(record, slot as u64, exclude)
+                .replace_panel(record, slot as u64, exclude, None)
                 .await
             {
                 Ok((Some(member), _)) => {

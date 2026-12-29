@@ -624,6 +624,7 @@ fn route_input(
     exclude_route_keys: Vec<String>,
 ) -> RouteSelectInput {
     RouteSelectInput {
+        cost: None,
         // A worker's sidekick runs in the worker's temporary checkout. Routing
         // reads project and workspace settings (service tiers among them) from
         // the primary checkout, so name that one.
@@ -2805,6 +2806,7 @@ impl BrocaSession {
                         first.then_some(tools),
                         crate::short_model_calls::SIDEKICK_READER,
                         scope.as_ref(),
+                        None,
                     )
                     .await
                     .map_err(|error| {
@@ -2980,6 +2982,7 @@ impl BrocaSession {
                         Some(json!([])),
                         crate::short_model_calls::SIDEKICK_READER,
                         scope.as_ref(),
+                        None,
                     )
                     .await
                     .map_err(|error| {

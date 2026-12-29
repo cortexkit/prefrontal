@@ -94,7 +94,7 @@ impl CampaignService {
         match self
             .ctx
             .route_cooldown_recorder
-            .replace_panel(record, slot as u64, used.iter().cloned().collect())
+            .replace_panel(record, slot as u64, used.iter().cloned().collect(), None)
             .await
         {
             Ok((Some(member), _)) => Ok(Some(member)),

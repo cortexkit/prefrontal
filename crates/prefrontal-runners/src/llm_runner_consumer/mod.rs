@@ -215,6 +215,7 @@ pub fn runner_read_unavailable(error: &LlmRunnerConsumerError) -> bool {
 mod outage;
 mod readiness;
 mod session_routes;
+pub mod spend_limit;
 
 /// A new message refused by a paused run was not delivered and did not resume that run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3040,13 +3041,15 @@ impl LlmRunnerConsumer {
         tools: Option<Value>,
         policy: crate::short_model_calls::ShortModelCall,
         scope: Option<&subc_client_rs::ScopeSelector>,
+        on_spend_limit: Option<spend_limit::OnSpendLimit>,
     ) -> Result<AdmissionSend, LlmRunnerConsumerError> {
-        let params = if let Some(tools) = tools {
+        let mut params = if let Some(tools) = tools {
             Self::short_tool_send_request(session, send_id, payload, tools, policy)?
         } else {
             policy.apply(&mut payload);
             inherited_send_request(session, send_id, payload)?
         };
+        spend_limit::set_send_option(&mut params, on_spend_limit);
         Box::pin(self.prepare_admission_send_in(root, session, scope, params))
             .await
             .map_err(outage::short_send_preparation_error)
@@ -3657,6 +3660,7 @@ impl LlmRunnerConsumer {
             params["model"] = model;
         }
         let description = self.describe_for_send_admission().await?;
+        spend_limit::check_send_group(&params, &description)?;
         let advertises = |group| mode3_capability_advertised(&description, group);
         // Retention and message marks depend on whether the session has opened.
         let retention_policy_due = session_retention::RetainedSessionKind::of_session(session)
@@ -3796,9 +3800,10 @@ impl LlmRunnerConsumer {
                 send.request.as_ref().clone(),
             )
             .await
-            .map_err(|error| match error {
-                CallError::Module(body) => mapped_module_error(OP_SESSION_SEND, body),
-                other => msg(other.to_string()),
+            .map_err(|error| match outage::local_send_failure(error) {
+                Ok(failure) => failure,
+                Err(CallError::Module(body)) => mapped_module_error(OP_SESSION_SEND, body),
+                Err(other) => msg(other.to_string()),
             })?;
         self.decode_live_reply(OP_SESSION_SEND, &bytes).await
     }
@@ -5643,15 +5648,27 @@ pub fn build_send_payload(
     payload: Value,
     tool_declarations: Value,
 ) -> Result<String, LlmRunnerConsumerError> {
+    build_send_payload_with_spend_limit(session, send_id, payload, tool_declarations, None)
+}
+
+/// Build a seat's send payload with its spend policy in the body saved for retries.
+pub fn build_send_payload_with_spend_limit(
+    session: &str,
+    send_id: &str,
+    payload: Value,
+    tool_declarations: Value,
+    on_spend_limit: Option<spend_limit::OnSpendLimit>,
+) -> Result<String, LlmRunnerConsumerError> {
     if !tool_declarations.is_array() {
         return Err(msg("session.send tool declarations must be an array"));
     }
-    let normalized = send_request(
+    let mut normalized = send_request(
         session,
         send_id,
         payload,
         SendToolMode::Custom(tool_declarations),
     )?;
+    spend_limit::set_send_option(&mut normalized, on_spend_limit);
     serde_json::to_string(&normalized).map_err(|error| {
         msg(format!(
             "could not serialize normalized session.send payload: {error}"
@@ -7306,6 +7323,33 @@ pub fn prepare_task_worker_send_or_replay(
     replay: Option<&Value>,
     state: &mut LlmRunnerRunState,
 ) -> Result<Value, LlmRunnerConsumerError> {
+    prepare_task_worker_send_or_replay_with_spend_limit(
+        task,
+        work_item_title,
+        session,
+        send_id,
+        payload,
+        delivery,
+        replay,
+        state,
+        None,
+    )
+}
+
+/// Choose the policy for a new worker send. A repeated send always keeps its
+/// original policy, even if the caller now supplies a different option.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_task_worker_send_or_replay_with_spend_limit(
+    task: &ManagerTaskRecord,
+    work_item_title: Option<&str>,
+    session: &str,
+    send_id: &str,
+    payload: Value,
+    delivery: SendDelivery,
+    replay: Option<&Value>,
+    state: &mut LlmRunnerRunState,
+    on_spend_limit: Option<spend_limit::OnSpendLimit>,
+) -> Result<Value, LlmRunnerConsumerError> {
     if let Some(request) = replay {
         let replay_send_id = request
             .get("send_id")
@@ -7330,6 +7374,10 @@ pub fn prepare_task_worker_send_or_replay(
         let mut request = frozen.clone();
         if frozen["send_id"].as_str() != Some(send_id) {
             send_policy::apply_fresh_worker_admission_policy(task, &payload, state, &mut request);
+            if let Some(params) = request.as_object_mut() {
+                params.remove(spend_limit::ON_SPEND_LIMIT_FIELD);
+            }
+            spend_limit::set_send_option(&mut request, on_spend_limit);
         }
         if let Some(author) = payload.get(crate::message_marks::AUTHOR) {
             request[crate::message_marks::AUTHOR] = author.clone();
@@ -7350,7 +7398,7 @@ pub fn prepare_task_worker_send_or_replay(
         });
         Ok(request)
     } else {
-        prepare_task_worker_send_with_title(
+        let mut request = prepare_task_worker_send_with_title(
             task,
             work_item_title,
             session,
@@ -7358,7 +7406,14 @@ pub fn prepare_task_worker_send_or_replay(
             payload,
             delivery,
             state,
-        )
+        )?;
+        if on_spend_limit.is_some() {
+            spend_limit::set_send_option(&mut request, on_spend_limit);
+            if let Some(send) = state.last_send.as_mut() {
+                send.request = request.clone().into();
+            }
+        }
+        Ok(request)
     }
 }
 

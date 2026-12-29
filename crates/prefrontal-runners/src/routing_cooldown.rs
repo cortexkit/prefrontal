@@ -15,13 +15,14 @@ use std::time::Duration;
 use crate::catalog_follower::CatalogConsumer;
 use crate::peer_presence::{BoxFuture, ClientLease, LazyClient};
 use crate::routing_wire::{ConcurrencySlotState, NativeUsageFacts, RouteOutcome};
-use cortexkit_role_routing::capabilities::SELECT_HARNESS_CAPABILITIES;
+use cortexkit_role_routing::capabilities::{COST_NOTHING_EXTRA, SELECT_HARNESS_CAPABILITIES};
+use cortexkit_role_routing::cost::Cost;
 use cortexkit_role_routing::describe::{check_describe, RoleDescribe};
 use cortexkit_role_routing::errors::{NoRouteDetail, NoRouteReason, Refusal, RefusalCode};
 use cortexkit_role_routing::placement::HarnessCapability;
 use cortexkit_role_routing::select::{
-    check_answer, is_provider_id, is_route_key, ConcurrencySlot, Modality, Requirements,
-    SelectAnswer, SelectRequest, SelectSettings,
+    check_answer, is_provider_id, is_route_key, AnswerProblem, ConcurrencySlot, Modality,
+    Requirements, SelectAnswer, SelectRequest, SelectSettings,
 };
 use prefrontal_core::manager::rate_limit::ProviderWallClass;
 use prefrontal_core::manager::substrate::WorkerSubstrate;
@@ -198,6 +199,7 @@ pub struct RouteSelectInput {
     pub tier_consumer: Option<String>,
     pub project_root: Option<String>,
     pub service_tier: Option<cortexkit_role_routing::service_tier::ServiceTier>,
+    pub cost: Option<Cost>,
     pub target_agent: String,
     /// The role whose operator exclusion group applies. Absent on legacy records
     /// whose worker identity does not identify a routing consumer.
@@ -437,6 +439,7 @@ impl SelectedRoute {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RouteSelectPanelInput {
+    pub cost: Option<Cost>,
     pub consumer: String,
     pub project_root: Option<String>,
     pub package_tokens: Option<usize>,
@@ -848,6 +851,7 @@ pub fn v1_select_request(
     if let Some(tier) = input.service_tier {
         request = request.with_service_tier(tier);
     }
+    request.cost = input.cost;
     if let Some(slot) = slot {
         request = request.with_pin_slot(slot);
     } else if let Some(pin) = &input.pin {
@@ -931,8 +935,10 @@ fn route_select_from_v1(
     request: &SelectRequest,
     answer: SelectAnswer,
 ) -> Result<RouteSelectResult, String> {
-    check_answer(request, &answer)
-        .map_err(|problem| format!("Core refused routing's selection answer because it doesn't match the request ({problem}). This is a routing defect; report it to routing's owner."))?;
+    check_answer(request, &answer).map_err(|problem| match problem {
+        AnswerProblem::CostEcho => cost_restriction_error("echo_mismatch"),
+        problem => format!("Core refused routing's selection answer because it doesn't match the request ({problem}). This is a routing defect; report it to routing's owner."),
+    })?;
     let runner_model = &answer.runner.model;
     let credential = answer
         .runner
@@ -1012,6 +1018,24 @@ fn route_select_from_v1(
 
 /// Marks the refusal body inside a routing/v1 selection error.
 const V1_REFUSAL_MARKER: &str = "routing_v1_refusal=";
+
+/// Local refusal: no decision is known to satisfy the cost restriction.
+pub const COST_RESTRICTION_UNCONFIRMED: &str = "cost_restriction_unconfirmed";
+
+fn cost_restriction_error(reason: &str) -> String {
+    v1_select_refusal_error(&Refusal::with(
+        RefusalCode::parse(COST_RESTRICTION_UNCONFIRMED),
+        "TODO_HEAD_TEXT",
+        &json!({"reason": reason}),
+    ))
+}
+
+fn require_cost_group(cost: Option<Cost>, description: &RoleDescribe) -> Result<(), String> {
+    if cost.is_some() && !description.serves(COST_NOTHING_EXTRA) {
+        return Err(cost_restriction_error("group_undeclared"));
+    }
+    Ok(())
+}
 
 #[path = "routing_refusal_summary.rs"]
 mod refusal_summary;
@@ -1491,6 +1515,7 @@ pub trait RouteCooldownRecorder: Send + Sync {
         _record: Value,
         _slot: u64,
         _exclude: Vec<String>,
+        _cost: Option<Cost>,
     ) -> BoxFuture<'a, Result<(Option<PanelMember>, Value), String>> {
         Box::pin(async { Err("route.select_panel replacement unavailable".into()) })
     }
@@ -1499,6 +1524,11 @@ pub trait RouteCooldownRecorder: Send + Sync {
     /// loaded; a fact that isn't `known` when the loaded list lacks the model.
     fn cached_budget_fact(&self, _route: &str) -> Option<RouteModelFact> {
         None
+    }
+
+    /// Capability groups of the router on this recorder's bound connection.
+    fn routing_capability_groups(&self) -> BoxFuture<'_, Result<Vec<String>, String>> {
+        Box::pin(async { Ok(Vec::new()) })
     }
 
     fn model_fact<'a>(
@@ -2122,6 +2152,10 @@ impl LazyRoutingCooldownRecorder {
         mut request: SelectRequest,
         provider: &V1Provider,
     ) -> Result<RouteSelectResult, String> {
+        if let Err(error) = require_cost_group(request.cost, &provider.description) {
+            self.forget_discovery(lease);
+            return Err(error);
+        }
         if !provider.description.serves_select_pin_origin() {
             request.pin_origin = None;
         }
@@ -2743,8 +2777,9 @@ impl RouteCooldownRecorder for LazyRoutingCooldownRecorder {
         record: Value,
         slot: u64,
         exclude: Vec<String>,
+        cost: Option<Cost>,
     ) -> BoxFuture<'a, Result<(Option<PanelMember>, Value), String>> {
-        Box::pin(async move { self.public_replacement(record, slot, exclude).await })
+        Box::pin(async move { self.public_replacement(record, slot, exclude, cost).await })
     }
 
     fn cached_budget_fact(&self, route: &str) -> Option<RouteModelFact> {
@@ -2752,6 +2787,13 @@ impl RouteCooldownRecorder for LazyRoutingCooldownRecorder {
         let mut fact = snapshot.fact(route);
         fact.max_output_tokens = snapshot.raw_output(route);
         Some(fact)
+    }
+
+    fn routing_capability_groups(&self) -> BoxFuture<'_, Result<Vec<String>, String>> {
+        Box::pin(async move {
+            let lease = self.lease().await?;
+            Ok(self.v1_provider(&lease).await?.description.capabilities)
+        })
     }
 
     fn model_fact<'a>(
@@ -3486,6 +3528,46 @@ pub mod v1_select_wire_tests {
             .collect()
     }
 
+    #[tokio::test]
+    async fn spend_cost_single_selection_requires_declaration_and_echo() {
+        let mut input = broca_input();
+        input.cost = Some(Cost::NothingExtra);
+        let mut undeclared: RoleDescribe =
+            cortexkit_role_routing::wire::read_reply(&describe_reply()).unwrap();
+        undeclared
+            .capabilities
+            .retain(|group| group != COST_NOTHING_EXTRA);
+        let (reader, peer) = routing(
+            Ok(cortexkit_role_routing::wire::reply_body(&undeclared).unwrap()),
+            vec![],
+        );
+        let error = reader.select_route(input.clone()).await.unwrap_err();
+        let refusal = v1_select_refusal(&error).unwrap();
+        assert_eq!(refusal.code.as_str(), COST_RESTRICTION_UNCONFIRMED);
+        assert_eq!(refusal.detail["reason"], "group_undeclared");
+        assert!(bodies(&peer, ROUTE_SELECT_OP).is_empty());
+
+        let answer = answer("openai", "model", None);
+        let (reader, peer) = routing(
+            Ok(describe_reply()),
+            vec![
+                Ok(answer_reply(&answer)),
+                Ok(answer_reply(&answer.with_cost(Cost::NothingExtra))),
+            ],
+        );
+        let error = reader.select_route(input.clone()).await.unwrap_err();
+        let refusal = v1_select_refusal(&error).unwrap();
+        assert_eq!(refusal.code.as_str(), COST_RESTRICTION_UNCONFIRMED);
+        assert_eq!(refusal.detail["reason"], "echo_mismatch");
+        assert_eq!(
+            reader.select_route(input).await.unwrap().decision_id,
+            "dec_v1"
+        );
+        for body in bodies(&peer, ROUTE_SELECT_OP) {
+            assert_eq!(body["params"]["cost"], "nothing_extra");
+        }
+    }
+
     #[test]
     fn submit_tool_completion_needs_submit_tool_and_plans() {
         assert_eq!(
@@ -3744,6 +3826,7 @@ pub mod v1_select_wire_tests {
 
     pub(super) fn broca_input() -> RouteSelectInput {
         let mut input = RouteSelectInput {
+            cost: None,
             project_root: None,
             tier_consumer: None,
             service_tier: None,

@@ -993,6 +993,7 @@ pub fn routing_select_input(
     completion: Option<CompletionKind>,
 ) -> Option<RouteSelectInput> {
     Some(RouteSelectInput {
+        cost: None,
         tier_consumer: None,
         project_root: routing
             .get("project_root")

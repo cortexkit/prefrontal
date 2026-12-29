@@ -2,6 +2,7 @@
 //! by these names, so every call about a session and the final close must use the
 //! same ones: a close with other names would leave the route open.
 
+use cortexkit_role_budget::SPEND_KEYS_EXHAUSTED_CONSUMER;
 use std::time::Duration;
 use subc_client_rs::{CallOptions, CloseRouteOptions};
 
@@ -17,11 +18,15 @@ pub(super) fn call_options(timeout: Duration) -> CallOptions {
     }
     .with_consumer_capability(SESSION_NEUTRAL_ROLES)
     .expect("a valid capability name")
+    .with_consumer_capability(SPEND_KEYS_EXHAUSTED_CONSUMER)
+    .expect("a valid capability name")
 }
 
 pub(super) fn close_options() -> CloseRouteOptions {
     CloseRouteOptions::default()
         .with_consumer_capability(SESSION_NEUTRAL_ROLES)
+        .expect("a valid capability name")
+        .with_consumer_capability(SPEND_KEYS_EXHAUSTED_CONSUMER)
         .expect("a valid capability name")
 }
 
@@ -32,7 +37,10 @@ mod tests {
     #[test]
     fn a_sessions_calls_and_its_close_name_the_same_route() {
         let call = call_options(Duration::from_secs(1)).consumer_capabilities();
-        assert_eq!(call, ["session-neutral-roles/v1"]);
+        assert_eq!(
+            call,
+            ["session-neutral-roles/v1", "spend-keys-exhausted/v1"]
+        );
         assert_eq!(close_options().consumer_capabilities(), call);
     }
 }

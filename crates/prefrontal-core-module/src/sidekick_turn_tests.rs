@@ -1183,7 +1183,7 @@ impl LaneSession for PreparingTurn {
         let send = self.0.prepare_short_admission_send_in(
             root, "sidekick-drain", "send-sidekick-drain",
                 json!({"prompt":message,"model":{"provider":"openai","model":"gpt-5"},"delivery":"steer"}),
-            None, prefrontal_base::short_model_calls::SIDEKICK_READER, None,
+            None, prefrontal_base::short_model_calls::SIDEKICK_READER, None, None,
         ).await.map_err(|error| checked_runner_error(&self.0, error.is_daemon_refusal(), consumer_stage_error("send_failed", error)))?;
         self.0
             .send_short_admission(

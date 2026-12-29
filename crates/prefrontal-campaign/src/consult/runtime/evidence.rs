@@ -461,6 +461,7 @@ impl CampaignService {
                 .map_err(|error| ManagerOpError::executor(error.to_string()))?;
             let normalized = normalized_panel_class(&class);
             let probe_input = RouteSelectPanelInput {
+                cost: None,
                 consumer: prefrontal_core::module_name!(".athena").to_string(),
                 project_root: Some(params.repository_directory().to_owned()),
                 package_tokens: Some(package_tokens),
