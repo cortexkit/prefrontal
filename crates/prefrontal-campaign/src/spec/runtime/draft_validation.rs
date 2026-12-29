@@ -4,6 +4,42 @@ use super::*;
 use prefrontal_core::campaign::spec::parse_spec_fence_units;
 
 impl CampaignService {
+    pub(crate) async fn spec_project_folders(&self, caller_directory: &str) -> Vec<String> {
+        use prefrontal_base::projects_consumer::{
+            ProjectAdmission, ProjectResolveVia, RootIdentity, PROJECTS_CONSUMER_TIMEOUT,
+        };
+
+        let Ok(caller) = canonical_spec_caller(caller_directory) else {
+            return Vec::new();
+        };
+        let caller = caller.to_string_lossy();
+        // Use the registry census that launch admission uses, not the draft's
+        // location or requested root. Only the caller's folder is allowed if
+        // the registry cannot establish project membership.
+        let Ok(ProjectAdmission::Resolved {
+            via:
+                ProjectResolveVia::Registered | ProjectResolveVia::Walk | ProjectResolveVia::Containment,
+            gone: Some(false),
+            scope,
+            ..
+        }) = tokio::time::timeout(
+            PROJECTS_CONSUMER_TIMEOUT,
+            self.ctx.projects_consumer.resolve_admission(&caller, None),
+        )
+        .await
+        else {
+            return Vec::new();
+        };
+        match scope.root_records {
+            Some(records) => records
+                .into_iter()
+                .filter(|record| record.identity != Some(RootIdentity::Retired))
+                .map(|record| record.root)
+                .collect(),
+            None => scope.roots,
+        }
+    }
+
     pub fn backfill_legacy_spec_draft_snapshot(
         &self,
         ports: &dyn CampaignPorts,
@@ -971,7 +1007,7 @@ pub fn validate_spec_draft_with_section_gate(
     expected_digest: Option<&str>,
     require_sections: bool,
 ) -> Result<ValidatedSpecDraft, String> {
-    let (path, bytes) = read_spec_draft_under_caller(caller_directory, reference)?;
+    let (path, bytes) = read_spec_draft_under_caller(caller_directory, &[], reference)?;
     validate_spec_draft_snapshot_with_section_gate(path, bytes, expected_digest, require_sections)
 }
 
@@ -983,7 +1019,7 @@ pub fn validate_spec_draft_for_fire(
     expected_digest: Option<&str>,
     require_sections: bool,
 ) -> Result<ValidatedSpecDraft, ManagerOpError> {
-    let (path, bytes) = read_spec_draft_under_caller(caller_directory, reference)
+    let (path, bytes) = read_spec_draft_under_caller(caller_directory, &[], reference)
         .map_err(ManagerOpError::draft_invalid)?;
     validate_spec_draft_snapshot_for_fire(path, bytes, expected_digest, require_sections)
 }
@@ -1153,9 +1189,10 @@ fn strip_plain_replacement_old_span(item: &SpecRulingItem, text: &mut String) {
 
 pub fn read_spec_draft_under_caller(
     caller_directory: &str,
+    registered_folders: &[String],
     reference: &str,
 ) -> Result<(PathBuf, Vec<u8>), String> {
-    read_spec_file_under_caller(caller_directory, reference).map_err(|error| {
+    read_spec_file_under_caller(caller_directory, registered_folders, reference).map_err(|error| {
         let violation = match error {
             SpecCallerFileError::CallerUnavailable(error) => {
                 format!("caller directory is unavailable: {error}")
@@ -1170,7 +1207,9 @@ pub fn read_spec_draft_under_caller(
             SpecCallerFileError::Unresolved { joined, error, translated: false } => {
                 format!("draft file does not exist at {}: {error}", joined.display())
             }
-            SpecCallerFileError::OutsideCaller => "draft file must be under the caller directory".to_string(),
+            SpecCallerFileError::OutsideProject(folders) => {
+                format!("the draft must be in one of this project's folders: {folders}")
+            }
             SpecCallerFileError::Unreadable(error) => format!("draft file cannot be read: {error}"),
         };
         format_spec_draft_shape_refusal(&[violation])
@@ -1184,18 +1223,19 @@ pub(super) enum SpecCallerFileError {
         error: std::io::Error,
         translated: bool,
     },
-    OutsideCaller,
+    OutsideProject(String),
     Unreadable(std::io::Error),
 }
 
 pub(super) fn read_spec_file_under_caller(
     caller_directory: &str,
+    registered_folders: &[String],
     reference: &str,
 ) -> Result<(PathBuf, Vec<u8>), SpecCallerFileError> {
-    let caller = std::fs::canonicalize(prefrontal_core::stored_path::resolve_stored_path(
-        caller_directory,
-    ))
-    .map_err(SpecCallerFileError::CallerUnavailable)?;
+    use prefrontal_process::{path_starts_with, paths_equal, strip_windows_verbatim_prefix};
+
+    let caller =
+        canonical_spec_caller(caller_directory).map_err(SpecCallerFileError::CallerUnavailable)?;
     let translated = prefrontal_core::stored_path::resolve_stored_path(reference);
     let candidate = translated.as_path();
     let joined = if candidate.is_absolute() {
@@ -1208,11 +1248,31 @@ pub(super) fn read_spec_file_under_caller(
         error,
         translated: translated.as_path() != std::path::Path::new(reference),
     })?;
-    if !path.starts_with(&caller) {
-        return Err(SpecCallerFileError::OutsideCaller);
+    if !path_starts_with(&path, &caller) {
+        // The registry supplies canonical folder paths. Resolving those paths
+        // again could let a replaced folder's new symlink expand the boundary.
+        let folders: BTreeSet<&Path> = registered_folders
+            .iter()
+            .map(Path::new)
+            .filter(|folder| folder.is_absolute() && !paths_equal(folder, &caller))
+            .collect();
+        if !folders.iter().any(|folder| path_starts_with(&path, folder)) {
+            let listed = std::iter::once(caller.as_path())
+                .chain(folders)
+                .map(|folder| strip_windows_verbatim_prefix(folder).display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(SpecCallerFileError::OutsideProject(listed));
+        }
     }
     let bytes = std::fs::read(&path).map_err(SpecCallerFileError::Unreadable)?;
     Ok((path, bytes))
+}
+
+fn canonical_spec_caller(caller_directory: &str) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(prefrontal_core::stored_path::resolve_stored_path(
+        caller_directory,
+    ))
 }
 
 pub fn validate_spec_draft_snapshot_with_section_gate(

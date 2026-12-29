@@ -957,6 +957,7 @@ mod draft_path_tests {
         std::fs::write(root.join(".cortexkit/alfonso/drafts/d.md"), "draft\n").unwrap();
         let error = read_spec_draft_under_caller(
             &root.to_string_lossy(),
+            &[],
             &root
                 .join(".cortexkit/alfonso/drafts/d.md")
                 .to_string_lossy(),
@@ -982,6 +983,7 @@ mod draft_path_tests {
         std::fs::create_dir_all(root.join(".cortexkit/prefrontal/drafts")).unwrap();
         let missing = read_spec_draft_under_caller(
             &root.to_string_lossy(),
+            &[],
             &root
                 .join(".cortexkit/prefrontal/drafts/none.md")
                 .to_string_lossy(),

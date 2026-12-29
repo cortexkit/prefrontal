@@ -426,7 +426,9 @@ pub(super) async fn spec(work: &Work<'_>) -> Result<String, ErrorBody> {
         } else {
             "/repo/rulings.md".into()
         };
-        return Ok(format!("Error: work spec prompt_file must be an absolute path inside the calling session's repository, for example {example}."));
+        return Ok(format!(
+            "Error: work spec prompt_file must be an absolute path, for example {example}."
+        ));
     }
     if !prompt_file.is_empty() && work.arg("prompt").is_some() {
         return Ok(
