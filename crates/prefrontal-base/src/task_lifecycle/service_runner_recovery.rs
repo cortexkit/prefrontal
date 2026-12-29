@@ -1,3 +1,4 @@
+use super::run_failure::RunFailure;
 use crate::clock::now_ms;
 use crate::effect_dispatch::EffectDispatchInput;
 use crate::heap_future::heap_future;
@@ -327,12 +328,13 @@ impl WorkService {
                 .as_ref()
                 .is_some_and(spending_placement_run_error)
         {
-            self.terminalize_session(
+            self.terminalize_session_failure(
                 ports,
                 session_id,
                 TaskTransitionEvent::SessionError,
                 SPENDING_PLACEMENT_CHANGED,
                 None,
+                RunFailure::from_error(task, snapshot.error.as_ref()),
             )
             .await;
             return true;
@@ -379,12 +381,13 @@ impl WorkService {
                 Err(error) => eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: account_changed cancel for run {run} failed: {error}"),
             }
             // Cancellation failure must not turn an unrecoverable account switch into auth retries.
-            self.terminalize_session(
+            self.terminalize_session_failure(
                 ports,
                 session_id,
                 TaskTransitionEvent::SessionError,
                 "account_changed",
                 Some(format!("Run {run}: account_changed — the credential now belongs to a different account than the one admitted for this run; the task needs relaunching in a new run.")),
+                RunFailure::from_error(task, snapshot.error.as_ref()),
             ).await;
             return true;
         }
@@ -414,12 +417,13 @@ impl WorkService {
                         "window": detail.window, "size": detail.size, "cause": detail.cause,
                     }))), now);
             }
-            self.terminalize_session(
+            self.terminalize_session_failure(
                 ports,
                 session_id,
                 TaskTransitionEvent::SessionError,
                 reason,
                 snapshot.resource_limit_report(),
+                RunFailure::from_error(task, snapshot.error.as_ref()),
             )
             .await;
             return true;
@@ -566,7 +570,14 @@ impl WorkService {
             // The provider's quota or account limit ended the run: reroute a launch that
             // has not run a tool yet, otherwise fail it resumably (see the handler).
             if self
-                .handle_broca_quota_exhaustion(ports, task, session_id, &quota, now)
+                .handle_run_quota_exhaustion(
+                    ports,
+                    task,
+                    session_id,
+                    &quota,
+                    RunFailure::from_error(task, snapshot.error.as_ref()),
+                    now,
+                )
                 .await
             {
                 return true;
@@ -595,7 +606,7 @@ impl WorkService {
                 let described = crate::llm_runner_consumer::describe_broca_run_error(error)
                     .unwrap_or_else(|| "The runner reported a stream cut".into());
                 heap_future(|| {
-                    self.resume_retryable_session_error(
+                    self.resume_retryable_run_error(
                         ports,
                         task,
                         session_id,
@@ -605,6 +616,7 @@ impl WorkService {
                         )),
                         RetryableSessionErrorClass::StreamCut,
                         crate::llm_runner_consumer::is_response_deadline(error),
+                        RunFailure::from_error(task, Some(error)),
                         false,
                         now,
                     )
@@ -633,7 +645,7 @@ impl WorkService {
             let Some(detail) = broca_permanent_error_detail(error) else {
                 return false;
             };
-            self.terminalize_session(
+            self.terminalize_session_failure(
                 ports,
                 session_id,
                 TaskTransitionEvent::SessionError,
@@ -641,6 +653,7 @@ impl WorkService {
                 Some(format!(
                     "The runner ended run {run} with a provider error a retry cannot fix ({detail}); sending the worker more work would fail the same way until someone fixes the account, credential or request"
                 )),
+                RunFailure::from_error(task, Some(error)),
             )
             .await;
             return true;
@@ -769,8 +782,8 @@ impl WorkService {
                         .zip(resume.last_resume_head.as_ref())
                         .is_some_and(|(head, old)| head != old);
                 if !progressed {
-                    self.terminalize_session(ports, session_id, TaskTransitionEvent::HostInterrupted,
-                        "broca_interrupted", Some(format!("broca_interrupt_no_progress: run {run} interrupted again with no new tool result or commit since the last resume; core stopped retrying"))).await;
+                    self.terminalize_session_failure(ports, session_id, TaskTransitionEvent::HostInterrupted,
+                        "broca_interrupted", Some(format!("broca_interrupt_no_progress: run {run} interrupted again with no new tool result or commit since the last resume; core stopped retrying")), RunFailure::from_error(task, snapshot.error.as_ref())).await;
                     return true;
                 }
             }
@@ -889,11 +902,11 @@ impl WorkService {
                     .await;
                     return true;
                 }
-                self.terminalize_session(ports, session_id, TaskTransitionEvent::HostInterrupted,
+                self.terminalize_session_failure(ports, session_id, TaskTransitionEvent::HostInterrupted,
                     "broca_provider_outage", Some(format!(
                         "broca_provider_outage: {} outage interrupted run {run}; core already delivered {BROCA_OUTAGE_RESUME_MAX} not-counted resumes in the last hour, so it stopped retrying the provider ({})",
                         cause.provider_name(), sanitize_broca_text(&cause.evidence)
-                    ))).await;
+                    )), RunFailure::from_error(task, snapshot.error.as_ref())).await;
                 return true;
             }
             if cause.counted() && resume.count >= BROCA_INTERRUPT_RESUME_MAX {
@@ -903,12 +916,13 @@ impl WorkService {
                     sanitize_broca_text(&cause.evidence),
                     resume.count
                 );
-                self.terminalize_session(
+                self.terminalize_session_failure(
                     ports,
                     session_id,
                     TaskTransitionEvent::HostInterrupted,
                     "broca_interrupted",
                     Some(message),
+                    RunFailure::from_error(task, snapshot.error.as_ref()),
                 )
                 .await;
                 return true;
@@ -1158,6 +1172,7 @@ impl WorkService {
         if run_state.status_run_id() != Some(run) {
             return true;
         }
+        let run_failure = RunFailure::from_error(&task, snapshot.error.as_ref());
         let error = BrocaProviderError::from_wire(snapshot.error.as_ref().unwrap_or(&Value::Null));
         let root = task_project_root(&self.ctx.project_root, &task);
         let credential_id = BrocaRetryCredentialId::for_run(&task, &root, session, run);
@@ -1248,18 +1263,19 @@ impl WorkService {
             } else {
                 detail
             };
-            self.terminalize_session(
+            self.terminalize_session_failure(
                 ports,
                 session,
                 TaskTransitionEvent::SessionError,
                 "session_error",
                 Some(detail),
+                run_failure,
             )
             .await;
             return true;
         }
         if run_state.send_for_run(&root, session, run).is_none() {
-            self.terminalize_session(
+            self.terminalize_session_failure(
                 ports,
                 session,
                 TaskTransitionEvent::SessionError,
@@ -1267,6 +1283,7 @@ impl WorkService {
                 Some(format!(
                     "{detail}; cannot retry safely: the admitting turn is not recorded"
                 )),
+                run_failure,
             )
             .await;
             return true;
@@ -1327,6 +1344,7 @@ impl WorkService {
             routing_probes: 0,
             run_id: run.into(),
             error: error.clone(),
+            runner_causes: run_failure.map(|failure| failure.causes.to_value()),
             credential_id: credential_id.clone(),
             retry_at,
             routing_deadline: retry_at.saturating_add(crate::routing_wait::MAX_ROUTING_WAIT_MS),
@@ -1405,6 +1423,12 @@ impl WorkService {
         let Some(provider) = task.owner_provider_id.as_deref() else {
             return;
         };
+        let run_failure = || {
+            let causes = prefrontal_core::manager::runner_causes::RunnerCauses::from_value(
+                wait.runner_causes.as_ref()?,
+            )?;
+            Some(RunFailure::new(&task, causes))
+        };
         // The effect dispatcher freezes the first attempted request and reuses its
         // id after ambiguous transport failures. Only a new admission asks routing;
         // replaying an already frozen send must not change its bytes or account.
@@ -1425,7 +1449,7 @@ impl WorkService {
                 {
                     return;
                 }
-                self.terminalize_session(
+                self.terminalize_session_failure(
                     ports,
                     session,
                     TaskTransitionEvent::SessionError,
@@ -1435,6 +1459,7 @@ impl WorkService {
                         wait.error.message(&task, &wait.run_id),
                         terminal_effect_message(intent.error_json.as_deref())
                     )),
+                    run_failure(),
                 )
                 .await;
                 return;
@@ -1602,7 +1627,7 @@ impl WorkService {
                         return;
                     }
                 }
-                self.terminalize_session(
+                self.terminalize_session_failure(
                     ports,
                     session,
                     TaskTransitionEvent::SessionError,
@@ -1611,6 +1636,7 @@ impl WorkService {
                         "{}; provider retry routing refused: {error}",
                         wait.error.message(&task, &wait.run_id)
                     )),
+                    run_failure(),
                 )
                 .await;
                 return;
@@ -1621,8 +1647,8 @@ impl WorkService {
             (runner.placement() == stored_placement).then_some(()).ok_or_else(|| format!("the worker was placed on runner {} harness {}, but routing now selects runner {} harness {}", stored_placement.module, stored_placement.harness, runner.placement().module, runner.placement().harness))
         }) {
             let _ = self.ctx.route_cooldown_recorder.cancel_route_decision(&selected.decision_id).await;
-            self.terminalize_session(ports, session, TaskTransitionEvent::SessionError, "session_error",
-                Some(format!("{}; provider retry route is not admitted by the runner: {error}", wait.error.message(&task, &wait.run_id)))).await;
+            self.terminalize_session_failure(ports, session, TaskTransitionEvent::SessionError, "session_error",
+                Some(format!("{}; provider retry route is not admitted by the runner: {error}", wait.error.message(&task, &wait.run_id))), run_failure()).await;
             return;
         }
         routing["routeKey"] = json!(selected.selected.route_key);
@@ -2050,8 +2076,8 @@ impl WorkService {
                 self.persist_progress_key(&task.background_task_id, BROCA_CONTEXT_REVIVAL_KEY,
                     Some(json!({"handoff": handoff, "runId": run, "failure": format!("context_overflow_preservation_failed: {error}"),
                         "retainWorktreeForRecovery": true, "worktreePath": path, "overflowedSession": session_id})), now);
-                self.terminalize_session(ports, session_id, TaskTransitionEvent::SessionError, "context_overflow_preservation_failed",
-                    Some(format!("context_overflow_preservation_failed: {error}. The checkout is kept at {path}: recover the earlier session's files by hand. Once it is clean and at least seven days old, prefrontal removes the checkout but keeps the task branch. No fresh session was sent.\n\n{handoff}"))).await;
+                self.terminalize_session_failure(ports, session_id, TaskTransitionEvent::SessionError, "context_overflow_preservation_failed",
+                    Some(format!("context_overflow_preservation_failed: {error}. The checkout is kept at {path}: recover the earlier session's files by hand. Once it is clean and at least seven days old, prefrontal removes the checkout but keeps the task branch. No fresh session was sent.\n\n{handoff}")), RunFailure::from_error(task, snapshot.error.as_ref())).await;
                 return true;
             }
         }
@@ -2059,8 +2085,8 @@ impl WorkService {
             self.persist_progress_key(&task.background_task_id, BROCA_CONTEXT_REVIVAL_KEY,
                 Some(json!({"handoff": handoff, "runId": run, "previousRunId": previous, "failure": "context overflow twice",
                     "overflowedSession": session_id})), now);
-            self.terminalize_session(ports, session_id, TaskTransitionEvent::SessionError, "context_overflow",
-                Some(format!("The runner hit context overflow twice in a row (runs {previous} and {run}); core stopped the mason instead of opening a third session. The complete handoff is retained in work show history.\n\n{handoff}"))).await;
+            self.terminalize_session_failure(ports, session_id, TaskTransitionEvent::SessionError, "context_overflow",
+                Some(format!("The runner hit context overflow twice in a row (runs {previous} and {run}); core stopped the mason instead of opening a third session. The complete handoff is retained in work show history.\n\n{handoff}")), RunFailure::from_error(task, snapshot.error.as_ref())).await;
             return true;
         }
         resume.prune_outages(now);
@@ -2071,8 +2097,8 @@ impl WorkService {
                 Some(json!({"handoff": handoff, "runId": run, "overflowedSession": session_id})),
                 now,
             );
-            self.terminalize_session(ports, session_id, TaskTransitionEvent::SessionError, "context_overflow",
-                Some(format!("Context overflow in run {run}; core already delivered {BROCA_OUTAGE_RESUME_MAX} not-counted resumes in the last hour, so it stopped retrying.\n\n{handoff}"))).await;
+            self.terminalize_session_failure(ports, session_id, TaskTransitionEvent::SessionError, "context_overflow",
+                Some(format!("Context overflow in run {run}; core already delivered {BROCA_OUTAGE_RESUME_MAX} not-counted resumes in the last hour, so it stopped retrying.\n\n{handoff}")), RunFailure::from_error(task, snapshot.error.as_ref())).await;
             return true;
         }
         let current = match self
@@ -2728,14 +2754,14 @@ impl WorkService {
             return true;
         }
         if let Some(previous) = resume.last_output_ceiling_run_id.as_deref() {
-            self.terminalize_session(ports, session_id, TaskTransitionEvent::SessionError, "output_ceiling",
-                Some(format!("The runner hit the output ceiling twice in a row (runs {previous} and {run}); core stopped the mason instead of attempting a third run."))).await;
+            self.terminalize_session_failure(ports, session_id, TaskTransitionEvent::SessionError, "output_ceiling",
+                Some(format!("The runner hit the output ceiling twice in a row (runs {previous} and {run}); core stopped the mason instead of attempting a third run.")), RunFailure::from_error(task, snapshot.error.as_ref())).await;
             return true;
         }
         resume.prune_outages(now);
         if resume.outage_resume_at.len() >= BROCA_OUTAGE_RESUME_MAX {
-            self.terminalize_session(ports, session_id, TaskTransitionEvent::SessionError, "output_ceiling",
-                Some(format!("Output ceiling in run {run}; core already delivered {BROCA_OUTAGE_RESUME_MAX} not-counted resumes in the last hour, so it stopped retrying."))).await;
+            self.terminalize_session_failure(ports, session_id, TaskTransitionEvent::SessionError, "output_ceiling",
+                Some(format!("Output ceiling in run {run}; core already delivered {BROCA_OUTAGE_RESUME_MAX} not-counted resumes in the last hour, so it stopped retrying.")), RunFailure::from_error(task, snapshot.error.as_ref())).await;
             return true;
         }
         let prompt = "The runner stopped your previous run at the output ceiling. Continue on this session: change files with small edits; write a large new file in several parts instead of one call.";

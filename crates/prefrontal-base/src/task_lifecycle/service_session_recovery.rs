@@ -1118,6 +1118,26 @@ impl WorkService {
         terminal_reason: &str,
         last_error: Option<String>,
     ) -> bool {
+        self.terminalize_session_failure(
+            ports,
+            session_id,
+            event,
+            terminal_reason,
+            last_error,
+            None,
+        )
+        .await
+    }
+
+    pub(super) async fn terminalize_session_failure(
+        &self,
+        ports: &dyn WorkPorts,
+        session_id: &str,
+        event: TaskTransitionEvent,
+        terminal_reason: &str,
+        last_error: Option<String>,
+        run_failure: Option<super::run_failure::RunFailure>,
+    ) -> bool {
         if self.worker_session_is_paused(session_id) {
             return false;
         }
@@ -1133,7 +1153,15 @@ impl WorkService {
         // terminal transition through heap_future keeps this future, and so each of their
         // stack slots for it, small.
         heap_future(|| {
-            self.finalize_terminal(ports, &task, event, terminal_reason, last_error, false)
+            self.finalize_runner_failure(
+                ports,
+                &task,
+                event,
+                terminal_reason,
+                last_error,
+                false,
+                run_failure.as_ref(),
+            )
         })
         .await
         .unwrap_or(false)
@@ -1232,7 +1260,7 @@ impl WorkService {
         };
         // A Broca worker's session error is only the stream's summary of a run that ended;
         // the run's own status names the provider error behind it.
-        let (error, class, response_deadline) = match self
+        let (error, class, response_deadline, run_failure) = match self
             .broca_session_error(ports, session_id, error, now)
             .await
         {
@@ -1241,7 +1269,8 @@ impl WorkService {
                 error,
                 class,
                 response_deadline,
-            } => (error, class, response_deadline),
+                run_failure,
+            } => (error, class, response_deadline, run_failure),
         };
         let error_text = error.clone().unwrap_or_default();
         let Some(class) = class else {
@@ -1258,12 +1287,13 @@ impl WorkService {
                 return false;
             }
             return self
-                .terminalize_session(
+                .terminalize_session_failure(
                     ports,
                     session_id,
                     TaskTransitionEvent::SessionError,
                     "session_error",
                     error,
+                    run_failure,
                 )
                 .await;
         };
@@ -1271,13 +1301,39 @@ impl WorkService {
         let Ok(Some(task)) = self.ctx.store.get_task_by_session(session_id) else {
             return false;
         };
-        self.resume_retryable_session_error(
+        self.resume_retryable_run_error(
             ports,
             &task,
             session_id,
             error,
             class,
             response_deadline,
+            run_failure,
+            new_occurrence,
+            now,
+        )
+        .await
+    }
+
+    pub async fn resume_retryable_session_error(
+        &self,
+        ports: &dyn WorkPorts,
+        task: &ManagerTaskRecord,
+        session_id: &str,
+        error: Option<String>,
+        class: RetryableSessionErrorClass,
+        response_deadline: bool,
+        new_occurrence: bool,
+        now: i64,
+    ) -> bool {
+        self.resume_retryable_run_error(
+            ports,
+            task,
+            session_id,
+            error,
+            class,
+            response_deadline,
+            None,
             new_occurrence,
             now,
         )
@@ -1287,7 +1343,7 @@ impl WorkService {
     /// Apply the durable budget and progress fence after either a host error or a Broca
     /// status poll has classified the failure. Keeping classification outside this helper
     /// lets a poll reuse its snapshot and avoids nesting the full error-decoding path.
-    pub async fn resume_retryable_session_error(
+    pub(super) async fn resume_retryable_run_error(
         &self,
         ports: &dyn WorkPorts,
         task: &ManagerTaskRecord,
@@ -1295,6 +1351,7 @@ impl WorkService {
         error: Option<String>,
         class: RetryableSessionErrorClass,
         response_deadline: bool,
+        run_failure: Option<super::run_failure::RunFailure>,
         new_occurrence: bool,
         now: i64,
     ) -> bool {
@@ -1336,7 +1393,7 @@ impl WorkService {
                 }
                 if !progressed {
                     return self
-                        .terminalize_session(
+                        .terminalize_session_failure(
                             ports,
                             session_id,
                             TaskTransitionEvent::SessionError,
@@ -1344,6 +1401,7 @@ impl WorkService {
                             Some(format!(
                                 "stream_cut_no_progress: the provider cut the response stream again right after an automatic resume, with no worker progress (new tool result or commit) in between; not resuming again (last: {error_text})"
                             )),
+                            run_failure,
                         )
                         .await;
                 }
@@ -1369,12 +1427,13 @@ impl WorkService {
                 error
             };
             return self
-                .terminalize_session(
+                .terminalize_session_failure(
                     ports,
                     session_id,
                     TaskTransitionEvent::SessionError,
                     "session_error",
                     last_error,
+                    run_failure,
                 )
                 .await;
         }
@@ -1408,6 +1467,10 @@ impl WorkService {
             );
             state.handled_error = Some(error_text.clone());
             state.handled_at = Some(now);
+            state.pending_runner_failure = run_failure
+                .as_ref()
+                .filter(|failure| failure.matches(fresh))
+                .and_then(super::run_failure::RunFailure::for_scheduled_resume);
             state.scheduled_class = Some(class);
             state.response_deadline = response_deadline;
             state.landed_at = None;
@@ -1440,12 +1503,13 @@ impl WorkService {
                         .await;
                 }
                 return self
-                    .terminalize_session(
+                    .terminalize_session_failure(
                         ports,
                         session_id,
                         TaskTransitionEvent::SessionError,
                         "session_error",
                         Some(retryable_session_error_exhausted_message(class, &error_text)),
+                        run_failure,
                     )
                     .await;
             }
@@ -1532,6 +1596,7 @@ impl WorkService {
         self.update_progress_with_retry(task_id, now, |task| {
             let mut state = session_error_auto_resume_state(task.progress_json.as_deref());
             state.resume_at = None;
+            state.pending_runner_failure = None;
             state.scheduled_class = None;
             match class {
                 RetryableSessionErrorClass::TransportTransient => state.landed_at = Some(now),
@@ -1615,12 +1680,16 @@ impl WorkService {
                             .to_string()
                     }
                 });
-                self.terminalize_session(
+                let run_failure = state.pending_runner_failure.as_ref().and_then(|pending| {
+                    super::run_failure::RunFailure::from_scheduled_resume(&task, pending)
+                });
+                self.terminalize_session_failure(
                     ports,
                     session_id,
                     TaskTransitionEvent::SessionError,
                     "session_error",
                     Some(error),
+                    run_failure,
                 )
                 .await;
                 continue;
