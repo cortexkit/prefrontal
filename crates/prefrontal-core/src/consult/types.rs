@@ -362,6 +362,13 @@ pub struct LlmAttemptRecord {
     pub sent_at: Option<i64>,
     pub settled_at: Option<i64>,
 }
+
+/// Durable subject shared by the ordinary spec merger and its retry attempts.
+/// The ruling application and mint-only generation legs use separate subjects
+/// even when both were run in merge at round zero.
+/// Historical `spec-aggregator-continuation-N` subjects are intentionally excluded.
+pub const SPEC_AGGREGATOR_SUBJECT: &str = "spec-aggregator";
+
 crate::held_bytes!(LlmAttemptRecord {
     attempt_id,
     consult_id,

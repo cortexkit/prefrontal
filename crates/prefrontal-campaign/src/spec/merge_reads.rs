@@ -37,20 +37,14 @@ pub use prefrontal_base::llm_runner_consumer::service_items::SPEC_MERGE_CHECKOUT
 /// Registry-context key holding the commit that checkout is detached at.
 pub const SPEC_MERGE_COMMIT_CONTEXT_KEY: &str = "repositoryReadCommit";
 
-/// The subject key of the aggregator's round-merge attempt. Its re-asks and
-/// replacements keep a subject key that starts with it.
-const SPEC_AGGREGATOR_SUBJECT: &str = "spec-aggregator";
-
-/// The module id this process declares its own tools under.
-
 /// True for the aggregator's round-merge send (and its re-asks), the only send that
-/// gets repository reads. The pass that applies a refire's chair rulings to the draft
-/// runs in the fanout phase, and an extra evidence gather requested during the merge
-/// runs under its own request key, so neither matches.
+/// gets repository reads. A spec campaign started again for mint only can also
+/// use merge at round zero to apply rulings and generate a plan, but those legs
+/// have their own subjects and do not merge any panel verdicts.
 pub fn is_spec_aggregator_merge(kind: ConsultKind, phase: ConsultPhase, subject_key: &str) -> bool {
     kind == ConsultKind::Spec
         && phase == ConsultPhase::Merge
-        && subject_key.starts_with(SPEC_AGGREGATOR_SUBJECT)
+        && subject_key == prefrontal_core::consult::SPEC_AGGREGATOR_SUBJECT
 }
 
 /// Pick the merge's read tools out of an AFT catalog: only the names in
