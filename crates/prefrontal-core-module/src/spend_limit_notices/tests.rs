@@ -419,3 +419,62 @@ async fn empty_first_follow_saves_a_cursor_and_skips_crossings_that_reset_during
     );
     assert_eq!(f.counts(), (0, 0));
 }
+
+#[tokio::test]
+async fn a_cursor_that_the_owner_no_longer_knows_starts_over_and_tells_nothing_twice() {
+    let refusal = |code: &str| {
+        subc_client_rs::CallError::Module(subc_protocol::ErrorBody::new(code, "not a cursor"))
+    };
+    let read_error = subscription::read_error;
+    assert!(matches!(
+        read_error(&refusal("invalid_request"), true),
+        ReadError::UnknownCursor
+    ));
+    for (code, resumes) in [("invalid_request", false), ("internal", true)] {
+        assert!(matches!(
+            read_error(&refusal(code), resumes),
+            ReadError::Other(_)
+        ));
+    }
+
+    let f = Fixture::new();
+    let follow = |pages: Vec<Result<EventPage, ReadError>>| {
+        let mut pages = VecDeque::from(pages);
+        let f = &f;
+        async move {
+            let mut requested = Vec::new();
+            let result = f
+                .feed()
+                .drain(
+                    None,
+                    |after| {
+                        requested.push(after);
+                        ready(pages.pop_front().unwrap())
+                    },
+                    || NOW,
+                    |_, _| ready(()),
+                )
+                .await;
+            (result, requested)
+        }
+    };
+    let sample = || decode_page(EVENTS).unwrap();
+    follow(vec![Ok(sample())]).await.0.unwrap();
+    let told = f.counts();
+    let cursor = f.store.spend_limit_cursor(OWNER).unwrap();
+    assert!(cursor.is_some());
+
+    let (result, requested) = follow(vec![Err(ReadError::UnknownCursor), Ok(sample())]).await;
+    result.unwrap();
+    assert_eq!(requested, [cursor.clone(), None]);
+    assert_eq!(f.counts(), told);
+    assert_eq!(f.store.spend_limit_cursor(OWNER).unwrap(), cursor);
+
+    let (result, requested) = follow(vec![
+        Err(ReadError::UnknownCursor),
+        Err(ReadError::UnknownCursor),
+    ])
+    .await;
+    assert!(result.is_err());
+    assert_eq!(requested.len(), 2, "a refused start must not loop");
+}
