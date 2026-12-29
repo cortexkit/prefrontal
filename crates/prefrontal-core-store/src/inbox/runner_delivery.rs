@@ -132,6 +132,7 @@ pub fn group(family: &str, source: &Value, attention: Attention) -> Option<Group
         | "stale_user_ask"
         | "parent_answer_to_worker"
         | "runner_head_refresh"
+        | super::HEAD_TEAM_TRANSFER
         | "flow_digest"
         | "flow_owner_notice"
         | "flow_template_expiry"
