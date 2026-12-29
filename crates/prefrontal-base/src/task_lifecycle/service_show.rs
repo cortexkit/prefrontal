@@ -1664,7 +1664,7 @@ impl WorkService {
                 .as_ref()
                 .and_then(|progress| progress.get("spendMoveNotice"))
             {
-                execution["spendMoveNotice"] = notice.clone();
+                execution["spendMoveNotice"] = notice["text"].clone();
             }
             if let Some(task) = task.as_ref() {
                 if crate::llm_runner_consumer::first_send_probe::first_send_unconfirmed(task) {

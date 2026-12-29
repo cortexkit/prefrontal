@@ -169,8 +169,11 @@ impl WorkService {
             };
             prompt
         } else {
-            // Tell the worker to resume the saved work and not to repeat completed tools or edits.
-            let Ok(prompt) = worker_nudge_payload(task, session, "TODO_HEAD_TEXT") else {
+            let Ok(prompt) = worker_nudge_payload(
+                task,
+                session,
+                "Your last step was stopped at a spending limit. Go on where you stopped: your files and everything above are as you left them. Don't repeat edits or commands that already ran; if you aren't sure whether the last one did, check first.",
+            ) else {
                 return false;
             };
             prompt

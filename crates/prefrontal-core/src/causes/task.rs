@@ -131,6 +131,7 @@ define_cause!(
     "other",
     "The run was stopped by something other than the Fonso, for example a restart."
 );
+define_cause!(TASK_GOES_ON_WITHOUT_EXTRA_COST, task_goes_on_without_extra_cost, "limit", "A spending limit was reached, so the task goes on with a model that costs nothing extra. Nothing for the person to do.");
 define_cause!(
     TASK_WENT_ON_ELSEWHERE,
     task_went_on_elsewhere,

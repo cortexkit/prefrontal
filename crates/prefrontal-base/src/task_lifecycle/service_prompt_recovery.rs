@@ -511,7 +511,7 @@ impl WorkService {
             if self
                 .ctx
                 .store
-                .complete_quota_model_move(&intent.effect_id, &id, &id, &text, now)
+                .complete_quota_model_move(&intent.effect_id, &id, &id, &text, false, now)
                 .is_ok()
             {
                 Box::pin(self.reconcile_mason_account_pause(ports.as_ref(), &task, now)).await;
@@ -822,9 +822,11 @@ impl WorkService {
             .map(|route| route.route_key)
             .unwrap_or_default();
         let text = if spend_move {
-            let limit = &payload["launch"]["routing"][WORKER_RESTRICTION]["limit_id"];
-            // Name the limit and actual successor model, including if it had to wait on the original model.
-            format!("TODO_HEAD_TEXT: {old}, {limit}, {new}")
+            if new == old {
+                format!("A spending limit is reached, and no model without extra cost can take this work. It waits on {old}, with its saved work. The person has a card about the limit; the work goes on when they allow more, or when the limit starts anew.")
+            } else {
+                format!("A spending limit is reached for {old}. This work goes on with {new}, which costs nothing extra, at the same demand. The new worker continues from the saved work.")
+            }
         } else {
             format!("{old} ran out of quota on every account, so core moved this work to {new} at the same demand. The new worker continues from the saved work.")
         };
@@ -833,6 +835,7 @@ impl WorkService {
             &id,
             &successor.background_task_id,
             &text,
+            new != old,
             now,
         );
     }

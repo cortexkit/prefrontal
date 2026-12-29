@@ -245,7 +245,7 @@ struct Work {
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    spend_move_notice: Option<String>,
+    spend_move: Option<SpendMove>,
     #[serde(skip_serializing_if = "Option::is_none")]
     variant: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -287,6 +287,20 @@ struct Wait {
     #[serde(skip_serializing_if = "Option::is_none")]
     next_try_at_ms: Option<i64>,
     causes: prefrontal_core::causes::Causes,
+}
+
+/// Why this work runs on another model than the one that was chosen for it first.
+#[derive(Serialize)]
+struct SpendMove {
+    causes: prefrontal_core::causes::Causes,
+}
+
+fn spend_move(task: &prefrontal_core::manager::ManagerTaskRecord) -> Option<SpendMove> {
+    let progress: Value = serde_json::from_str(task.progress_json.as_deref()?).ok()?;
+    (progress["spendMoveNotice"]["other_model"] == true).then_some(())?;
+    let cause = prefrontal_core::causes::task::task_goes_on_without_extra_cost();
+    let causes = prefrontal_ground::cause_answer::for_answer([cause])?;
+    Some(SpendMove { causes })
 }
 
 fn waiting_work(work: &Work) -> Option<WaitingWork<'_>> {
@@ -455,10 +469,7 @@ fn work_entry(
         paused_total_ms,
         broca_run_ended: ended,
         model,
-        spend_move_notice: task.as_ref().and_then(|task| {
-            let progress: Value = serde_json::from_str(task.progress_json.as_deref()?).ok()?;
-            progress["spendMoveNotice"].as_str().map(str::to_owned)
-        }),
+        spend_move: task.as_ref().and_then(spend_move),
         variant,
         demand,
         started_at_ms: row.started_at_ms,

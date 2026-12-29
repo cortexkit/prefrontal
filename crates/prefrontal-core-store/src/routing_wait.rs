@@ -157,6 +157,7 @@ impl AlfonsoCoreStore {
         previous: &str,
         successor: &str,
         text: &str,
+        other_model: bool,
         now: i64,
     ) -> Result<(), CoreStoreError> {
         self.with_conn(|conn| {
@@ -181,11 +182,12 @@ impl AlfonsoCoreStore {
                 row_version=row_version+1 WHERE background_task_id=?1",
                 params![previous,text,result])?;
             tx.execute("UPDATE manager_task SET
-                progress_json=json_set(COALESCE(progress_json,'{}'),'$.spendMoveNotice',?2),
+                progress_json=json_set(COALESCE(progress_json,'{}'),'$.spendMoveNotice',
+                    json_object('text',?2,'other_model',json(?4))),
                 row_version=row_version+1 WHERE background_task_id=?1
                 AND EXISTS (SELECT 1 FROM effect_intent WHERE effect_id=?3
                     AND error_code='spend_limit_reached' AND status IN ('sent_pending','outcome_unknown'))",
-                params![successor,text,effect])?;
+                params![successor,text,effect,other_model.to_string()])?;
             tx.execute("UPDATE effect_intent SET status='completed',result_json=?2,
                 settled_at=COALESCE(settled_at,?3),next_reconcile_at=NULL
                 WHERE effect_id=?1 AND effect_type='quota_model_move' AND status IN ('sent_pending','outcome_unknown')",
