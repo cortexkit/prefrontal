@@ -155,15 +155,26 @@ impl FillJob {
                 None => return,
             };
 
+            let identity = settings.model_identity(reply.dimensions);
+            let piece = cache::bind_bootstrap_piece(entry, text, &identity, limit);
+            let reading = piece.clone();
+            let Ok(hash) =
+                tokio::task::spawn_blocking(move || reading.validated_hash(reading.text().len()))
+                    .await
+            else {
+                return;
+            };
             // Hold the state lock through the write so switching off or
             // changing identity cannot invalidate the reply between check and save.
             let mut state = self.state.lock().unwrap();
             if !self.is_current(&state) {
                 return;
             }
-            let identity = settings.model_identity(reply.dimensions);
-            let piece = cache::bind_bootstrap_piece(entry, text, &identity, limit);
-            if piece.save_if_current(&store, &reply.vectors[0]).is_ok() {
+            if hash.is_none_or(|hash| {
+                piece
+                    .save_validated_vector(&store, &hash, &reply.vectors[0])
+                    .is_ok()
+            }) {
                 // The dimension is part of the fill identity. Now that it is
                 // known, keep these refused versions out of ordinary fill too.
                 for version in &refused {

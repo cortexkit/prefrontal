@@ -561,7 +561,11 @@ fn select_members(
         c,
         &mut out,
         "artifact",
-        "owner_agent_id=?1 AND sealed=1",
+        // Bundle-only files expire here. Explicit ask, review and inbox
+        // references were selected above and still carry their artifacts.
+        "owner_agent_id=?1 AND sealed=1
+         AND NOT EXISTS (SELECT 1 FROM page_bundle WHERE bundle_id=artifact.artifact_id)
+         AND NOT EXISTS (SELECT 1 FROM page_bundle_file WHERE artifact_id=artifact.artifact_id)",
         agent,
     )?;
     let mut seen = BTreeSet::new();

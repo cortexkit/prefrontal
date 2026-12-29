@@ -278,6 +278,11 @@ impl MoveContent {
                         }
                         row.insert("persona_incarnation".into(), Value::Null);
                     }
+                    // V3 snapshots can omit unset persona options, but import
+                    // validation compares rows against the full carried column set.
+                    if header.format == super::FORMAT_V3 {
+                        row.entry("options_json".into()).or_insert(Value::Null);
+                    }
                     let level = row.entry("autonomy_level".into()).or_insert(Value::Null);
                     if !level.is_null()
                         && !level

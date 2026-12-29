@@ -31,6 +31,11 @@ pub struct CreateAttachmentUpload {
     pub expires_at: i64,
 }
 
+#[cfg(test)]
+thread_local! {
+    static LANDED_MAP_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn decode_landed_map(raw: String) -> rusqlite::Result<Vec<i64>> {
     let mut offsets: Vec<i64> = serde_json::from_str(&raw).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(
@@ -39,6 +44,8 @@ fn decode_landed_map(raw: String) -> rusqlite::Result<Vec<i64>> {
             Box::new(error),
         )
     })?;
+    #[cfg(test)]
+    LANDED_MAP_DECODES.with(|count| count.set(count.get() + offsets.len()));
     offsets.sort_unstable();
     offsets.dedup();
     Ok(offsets)
@@ -172,28 +179,30 @@ impl AlfonsoCoreStore {
             .map_err(|error| CoreStoreError::new(error.to_string()))
     }
 
-    /// Merge one landed offset after its spool write has been flushed. The shared
-    /// connection lock keeps concurrent read-modify-write updates from losing offsets.
+    /// Merge one offset from the locked upload after flushing its spool write.
+    /// Compare the ledger and state so a stale caller cannot replace newer offsets.
     pub fn record_attachment_offset(
         &self,
-        attachment_id: &str,
+        upload: AttachmentUploadRecord,
         offset: i64,
     ) -> Result<Vec<i64>, CoreStoreError> {
+        let mut offsets = upload.landed_offsets;
+        let encode = |map: &[i64]| {
+            serde_json::to_string(map).map_err(|error| CoreStoreError::new(error.to_string()))
+        };
+        let previous = encode(&offsets)?;
+        if let Err(index) = offsets.binary_search(&offset) {
+            offsets.insert(index, offset);
+        }
+        let encoded = encode(&offsets)?;
         self.with_conn(|conn| {
-            let raw: String = conn.query_row(
-                "SELECT landed_map FROM attachment_upload WHERE attachment_id=?1",
-                params![attachment_id],
-                |row| row.get(0),
-            )?;
-            let mut offsets = decode_landed_map(raw)?;
-            if let Err(index) = offsets.binary_search(&offset) {
-                offsets.insert(index, offset);
-                let encoded = serde_json::to_string(&offsets)
-                    .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-                conn.execute(
-                    "UPDATE attachment_upload SET landed_map=?2 WHERE attachment_id=?1",
-                    params![attachment_id, encoded],
-                )?;
+            if conn.execute(
+                "UPDATE attachment_upload SET landed_map=?2
+                 WHERE attachment_id=?1 AND state='staging' AND landed_map=?3",
+                params![upload.attachment_id, encoded, previous],
+            )? != 1
+            {
+                return Err(rusqlite::Error::InvalidQuery);
             }
             Ok(offsets)
         })
@@ -241,17 +250,6 @@ impl AlfonsoCoreStore {
                  SET state='expired',landed_map='[]',expires_at=?2
                  WHERE attachment_id=?1 AND state!='expired'",
                 params![attachment_id, expired_at],
-            )?;
-            Ok(())
-        })
-        .map_err(|error| CoreStoreError::new(error.to_string()))
-    }
-
-    pub fn delete_attachment_upload(&self, attachment_id: &str) -> Result<(), CoreStoreError> {
-        self.with_conn(|conn| {
-            conn.execute(
-                "DELETE FROM attachment_upload WHERE attachment_id=?1",
-                params![attachment_id],
             )?;
             Ok(())
         })
@@ -422,6 +420,14 @@ const RETAINED_INBOX_ATTACHMENT_REFS_SQL: &str =
      WHERE item.principal='user'
        AND item.delegated_source IN ('user_message','user_answer','user_clarification')";
 
+const INDEXED_INBOX_ATTACHMENT_REFS_SQL: &str =
+    "SELECT json_extract(part.value,'$.attachment_id') AS attachment_id
+     FROM inbox_item AS item INDEXED BY inbox_item_files_idx,
+          json_each(item.source_json,'$.file_parts') AS part
+     WHERE json_type(item.source_json,'$.file_parts')='array'
+       AND item.principal='user'
+       AND item.delegated_source IN ('user_message','user_answer','user_clarification')";
+
 /// The batch behind `releasable_attachment_pins`. Pins a retained user inbox
 /// item names are dropped first, from `inbox_ids`; the rest are checked against
 /// their upload rows and then the effect intents.
@@ -446,33 +452,59 @@ fn releasable_pins(
 
 fn read_releasable_pins(
     conn: &Connection,
-    pin_ids: &[impl serde::Serialize],
+    pin_ids: &[impl serde::Serialize + AsRef<str>],
     expired_cutoff: i64,
     fresh_inbox: bool,
 ) -> rusqlite::Result<Vec<String>> {
     let ids = serde_json::to_string(pin_ids)
         .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-    let mut statement = conn.prepare_cached(&batched_pin_sql(fresh_inbox))?;
-    let rows = statement
-        .query_map(params![ids, expired_cutoff], |row| row.get(0))?
-        .collect::<rusqlite::Result<Vec<String>>>()?;
-    Ok(rows)
+    let mut statement = conn.prepare_cached(&batched_pin_sql(conn, fresh_inbox)?)?;
+    let mut rows = statement.query(params![ids, expired_cutoff])?;
+    let mut unheld = std::collections::BTreeSet::new();
+    let mut unmatched: std::collections::BTreeSet<_> = pin_ids.iter().map(AsRef::as_ref).collect();
+    while let Some(row) = rows.next()? {
+        if row.get::<_, bool>(0)? {
+            let payload: String = row.get(1)?;
+            // The old predicate matched this exact literal even in a malformed
+            // payload. Extract ids once per payload instead of searching it for
+            // every eligible pin. Managed pin names never contain a quote.
+            let key = "\"attachment_id\":\"";
+            let mut remaining = payload.as_str();
+            while let Some(at) = remaining.find(key) {
+                let value = &remaining[at + key.len()..];
+                if let Some((id, _)) = value.split_once('"') {
+                    unmatched.remove(id);
+                }
+                // In malformed payloads the opening quote may begin another key.
+                remaining = &remaining[at + key.len() - 1..];
+            }
+        } else {
+            unheld.insert(row.get::<_, String>(1)?);
+        }
+    }
+    Ok(unheld
+        .into_iter()
+        .filter(|id| unmatched.contains(id.as_str()))
+        .collect())
 }
 
-fn batched_pin_sql(fresh_inbox: bool) -> String {
-    // Materialize the effect payloads that can possibly match once. The prefix
-    // predicate also lets SQLite use effect_intent_attachment_refs_idx. Match
-    // the same literal substrings as the single-pin check, including non-JSON
-    // payloads and not accepting whitespace between the key and value.
+fn batched_pin_sql(conn: &Connection, fresh_inbox: bool) -> rusqlite::Result<String> {
     let inbox_filter = if fresh_inbox {
+        let inbox = if crate::startup_indexes::INBOX_FILES.present(conn)? {
+            INDEXED_INBOX_ATTACHMENT_REFS_SQL
+        } else {
+            RETAINED_INBOX_ATTACHMENT_REFS_SQL
+        };
         format!(
-            "WHERE id NOT IN (SELECT attachment_id FROM ({RETAINED_INBOX_ATTACHMENT_REFS_SQL})
+            "WHERE id NOT IN (SELECT attachment_id FROM ({inbox})
                               WHERE attachment_id IS NOT NULL)"
         )
     } else {
         String::new()
     };
-    format!(
+    // Both branches share a read snapshot. Read effect bodies only if some
+    // pin is still eligible after checking retained inbox items.
+    Ok(format!(
         "WITH eligible(id) AS MATERIALIZED (
            SELECT pin.value FROM json_each(?1) AS pin
            WHERE NOT EXISTS (
@@ -480,18 +512,15 @@ fn batched_pin_sql(fresh_inbox: bool) -> String {
              WHERE upload.attachment_id=pin.value
                AND NOT (upload.state='expired' AND upload.expires_at<=?2)
            )
-         ), effect_payloads AS MATERIALIZED (
-           SELECT payload_json FROM effect_intent
-           WHERE EXISTS (SELECT 1 FROM eligible)
-             AND instr(payload_json, '\"attachment_id\":') > 0
-         ), effect_ids AS MATERIALIZED (
-           SELECT DISTINCT pin.id FROM effect_payloads AS intent CROSS JOIN eligible AS pin
-           WHERE instr(intent.payload_json, '\"attachment_id\":\"' || pin.id || '\"') > 0
-         ), unheld AS (
-           SELECT id FROM eligible WHERE id NOT IN (SELECT id FROM effect_ids)
-         )
-         SELECT id FROM unheld {inbox_filter} ORDER BY id"
-    )
+          ), unheld AS MATERIALIZED (
+            SELECT id FROM eligible {inbox_filter}
+          )
+          SELECT 0, id FROM unheld
+          UNION ALL
+          SELECT 1, payload_json FROM effect_intent
+          WHERE EXISTS (SELECT 1 FROM unheld)
+            AND instr(payload_json, '\"attachment_id\":') > 0"
+    ))
 }
 
 /// The statement behind `attachment_pin_is_releasable`: one row holding
@@ -805,6 +834,7 @@ mod tests {
             r#"{"attachment_id":"prefix-longer"}"#,
             r#"{"attachment_id": "spaced"}"#,
             r#"unparsed text with "attachment_id":"effect""#,
+            r#"unparsed text with "attachment_id":"attachment_id":"overlap""#,
         ] {
             c.execute("INSERT INTO effect_rows VALUES(?1)", [payload])
                 .unwrap();
@@ -815,7 +845,7 @@ mod tests {
         )
         .unwrap();
         let pins = [
-            "recent", "live", "boundary", "prefix", "spaced", "effect", "inbox", "free",
+            "recent", "live", "boundary", "prefix", "spaced", "effect", "inbox", "free", "overlap",
         ];
         let expected: Vec<_> = pins
             .iter()
@@ -842,8 +872,8 @@ mod tests {
             "each free pin used to expand every retained source"
         );
         assert_eq!(
-            payloads, 56,
-            "53 effect rows plus one result read for each payload with the marker"
+            payloads, 58,
+            "54 effect rows plus one result read for each payload with the marker"
         );
         assert!(
             old_payloads >= payloads * 4,
@@ -886,24 +916,29 @@ mod tests {
     fn landed_offsets_merge_without_duplicates_and_stay_sorted() {
         let store = store("landed-map");
         let upload = create(&store, 10, 20);
+        let current = || {
+            store
+                .attachment_upload(&upload.attachment_id)
+                .unwrap()
+                .unwrap()
+        };
+        LANDED_MAP_DECODES.with(|count| count.set(0));
         assert_eq!(
             store
-                .record_attachment_offset(&upload.attachment_id, 47_613)
+                .record_attachment_offset(upload.clone(), 47_613)
                 .unwrap(),
             vec![47_613]
         );
+        assert!(store.record_attachment_offset(upload.clone(), 0).is_err());
         assert_eq!(
-            store
-                .record_attachment_offset(&upload.attachment_id, 0)
-                .unwrap(),
+            store.record_attachment_offset(current(), 0).unwrap(),
             vec![0, 47_613]
         );
         assert_eq!(
-            store
-                .record_attachment_offset(&upload.attachment_id, 47_613)
-                .unwrap(),
+            store.record_attachment_offset(current(), 47_613).unwrap(),
             vec![0, 47_613]
         );
+        assert_eq!(LANDED_MAP_DECODES.with(std::cell::Cell::get), 3);
     }
 
     #[test]
@@ -1058,8 +1093,15 @@ mod tests {
         let store = store("pin-reference-index");
         reference_in_effect(&store, "att_00000000000000fe");
         store
+            .with_conn(|conn| {
+                conn.execute_batch(include_str!(
+                    "startup_indexes/907_inbox_file_items_index.sql"
+                ))
+            })
+            .unwrap();
+        store
             .with_read(|conn| {
-                let sql = format!("EXPLAIN QUERY PLAN {}", batched_pin_sql(true));
+                let sql = format!("EXPLAIN QUERY PLAN {}", batched_pin_sql(conn, true)?);
                 let details = conn
                     .prepare(&sql)?
                     .query_map(params![r#"["att_00000000000000ff"]"#, 200], |row| {
@@ -1077,6 +1119,12 @@ mod tests {
                 );
                 assert!(
                     !details.iter().any(|plan| plan == "SCAN effect_intent"),
+                    "{details:?}"
+                );
+                assert!(
+                    details
+                        .iter()
+                        .any(|plan| plan.contains("USING INDEX inbox_item_files_idx")),
                     "{details:?}"
                 );
                 Ok(())
