@@ -7,10 +7,7 @@
           "causes": [
             {
               "code": "turn_running",
-              "group": "wait",
-              "values": {
-                "name": "qs_orchard"
-              }
+              "group": "wait"
             }
           ],
           "kind": "quick_session",
@@ -21,10 +18,7 @@
           "causes": [
             {
               "code": "turn_running",
-              "group": "wait",
-              "values": {
-                "name": "qs_orchard_two"
-              }
+              "group": "wait"
             }
           ],
           "kind": "quick_session",
