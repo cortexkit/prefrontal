@@ -29,7 +29,19 @@ impl From<BindingRefusal> for crate::op_error::ManagerOpError {
 }
 
 pub fn refusal(code: &str, root: &str, binding: &str, approval: &str) -> String {
-    format!("{code}: root {root}; binding={binding}; approval={approval}. Run `ck projects approve {root}`; if project identity is unavailable, retry after Entorhinal recovers.")
+    // What helps depends on what failed: approving changes only a missing approval.
+    let next = if code == "project_identity_unavailable" {
+        "Fonsos and Projects didn't answer. Try again in a moment.".to_owned()
+    } else if binding == "replaced" {
+        format!("This isn't the folder that was approved any more, for example because it became a Git repository since then. The person runs `ck projects rebind \"{root}\"` and then `ck projects approve \"{root}\"`.")
+    } else if binding == "absent" {
+        format!("The folder belongs to no project. Choose a folder of your project, or the person adds this one with `ck projects add-root <project> \"{root}\"`.")
+    } else if approval == "approved" {
+        "The folder is approved already, so approving it again doesn't help.".to_owned()
+    } else {
+        format!("The person approves the folder with `ck projects approve \"{root}\"`.")
+    };
+    format!("{code}: root {root}; binding={binding}; approval={approval}. {next}")
 }
 
 /// The folder belongs to a project other than `expected`. Approving it can't

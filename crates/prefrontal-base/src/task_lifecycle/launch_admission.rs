@@ -795,7 +795,7 @@ pub mod tests {
             error.contains("root_not_approved")
                 && error.contains("binding=bound")
                 && error.contains("approval=unapproved")
-                && error.contains(&format!("ck projects approve {}", f.second))
+                && error.contains(&format!("ck projects approve \"{}\"", f.second))
         );
     }
     #[cfg(test)]
@@ -1028,6 +1028,23 @@ pub mod tests {
             .unwrap_err()
             .contains("container_outside_pool_root"));
         assert_eq!(std::fs::read_dir(outside).unwrap().count(), 0);
+    }
+
+    // Windows' own canonical form starts with `\\?\`, which the project registry refuses.
+    #[cfg(test)]
+    #[tokio::test]
+    async fn a_checkout_folder_is_attached_in_the_registrys_spelling() {
+        let f = Fixture::new();
+        let admission = f.launch(&f.home).await.unwrap().unwrap();
+        let binding = admission.binding.unwrap();
+        let config = crate::worktree::WorktreesConfig {
+            root: Some(f.dir.join("worktrees").to_string_lossy().into_owned()),
+            ..Default::default()
+        };
+        let container = prepare_binding_container(&config, &binding).unwrap();
+        for path in [&container, Path::new(&admission.source)] {
+            assert!(!path.to_string_lossy().starts_with(r"\\?\"), "{path:?}");
+        }
     }
 
     #[cfg(test)]

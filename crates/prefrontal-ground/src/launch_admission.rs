@@ -26,7 +26,7 @@ pub fn root_admission_is_sticky(
     root: &str,
     project: Option<&str>,
 ) -> Result<bool, String> {
-    let canonical = std::fs::canonicalize(root).ok();
+    let canonical = registry_path(root).ok();
     let root = canonical.as_ref().and_then(|p| p.to_str()).unwrap_or(root);
     let mut keys = vec![
         format!("root_admission_required:root:{root}"),
@@ -116,8 +116,17 @@ pub fn manager_error(message: impl Into<String>) -> crate::op_error::ManagerOpEr
     crate::op_error::ManagerOpError { code, message }
 }
 
+/// The canonical path in the spelling that the project registry uses and accepts. On Windows
+/// `std::fs::canonicalize` alone gives the `\\?\` form, which the registry refuses and which
+/// equals none of its roots.
+fn registry_path(path: impl AsRef<Path>) -> Result<PathBuf, String> {
+    cortexkit_paths::ProjectRootId::from_path(path)
+        .map(cortexkit_paths::ProjectRootId::into_path_buf)
+        .map_err(|e| e.to_string())
+}
+
 fn canonical(path: &str) -> Result<String, String> {
-    std::fs::canonicalize(path)
+    registry_path(path)
         .map(|p| p.to_string_lossy().into_owned())
         .map_err(|_| refusal("root_identity_unverifiable", path, "unknown", "unknown"))
 }
@@ -994,8 +1003,8 @@ pub fn prepare_binding_container(
         }
     }
     std::fs::create_dir_all(&container).map_err(|e| e.to_string())?;
-    let container = std::fs::canonicalize(container).map_err(|e| e.to_string())?;
-    if !container.starts_with(&pool) || container == pool {
+    let resolved = std::fs::canonicalize(&container).map_err(|e| e.to_string())?;
+    if !resolved.starts_with(&pool) || resolved == pool {
         return Err(refusal(
             "container_outside_pool_root",
             &binding.root,
@@ -1003,7 +1012,7 @@ pub fn prepare_binding_container(
             "approved",
         ));
     }
-    Ok(container)
+    registry_path(container)
 }
 
 /// Which checkout each repository name in the spec refers to. Explicit names
@@ -1089,7 +1098,7 @@ pub async fn registered_roots(
     use crate::projects_consumer::PROJECTS_CONSUMER_TIMEOUT;
     let translated = prefrontal_core::stored_path::resolve_stored_path(own);
     let own = translated.as_path();
-    let own_canonical = own.canonicalize().unwrap_or_else(|_| own.to_path_buf());
+    let own_canonical = registry_path(own).unwrap_or_else(|_| own.to_path_buf());
     let own_name = root_name(own);
     let mut directory = RootDirectory {
         own: own.to_path_buf(),
@@ -1137,9 +1146,7 @@ pub async fn registered_roots(
             0 => continue,
             1 => {
                 let root = candidates.into_iter().next().unwrap_or_default();
-                let canonical = Path::new(&root)
-                    .canonicalize()
-                    .unwrap_or_else(|_| PathBuf::from(&root));
+                let canonical = registry_path(&root).unwrap_or_else(|_| PathBuf::from(&root));
                 if canonical == own_canonical {
                     Ok(own.to_path_buf())
                 } else {
@@ -1171,8 +1178,7 @@ async fn admit_sibling(
     use crate::projects_consumer::{
         ProjectAdmission, ProjectResolveVia, PROJECTS_CONSUMER_TIMEOUT,
     };
-    let foreign = prefrontal_core::stored_path::resolve_stored_path(root)
-        .canonicalize()
+    let foreign = registry_path(prefrontal_core::stored_path::resolve_stored_path(root))
         .map_err(|error| format!("registered root {root} cannot be resolved: {error}"))?;
     let foreign_text = foreign.to_string_lossy().into_owned();
     let caller = tokio::time::timeout(
