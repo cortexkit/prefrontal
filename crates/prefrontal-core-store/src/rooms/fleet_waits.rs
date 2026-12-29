@@ -334,7 +334,7 @@ pub(super) fn validate_board_wait_with_fleet(
             {
                 return sql_bail(
                     RoomStoreErrorCode::WaitFlowNotOwned,
-                    "This flow isn't one a board item can wait on. Wait on a timer or watch flow you started, one of your catalog flow copies, or a flow that has already delivered to you.",
+                    format!("{reference:?} isn't a flow that a board item can wait on. Wait on a timer or watch flow you started, one of your catalog flow copies, or a flow that has already delivered to you."),
                 );
             }
         }

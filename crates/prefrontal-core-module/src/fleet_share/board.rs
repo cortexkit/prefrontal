@@ -75,7 +75,20 @@ async fn note_own_flows(state: &CoreState, agent: &str, operations: &Value) {
         _ => return,
     };
     let basal = state.manager.flows.basal_client();
-    match tokio::time::timeout(OWN_FLOW_WAIT, basal.own_running_flows(agent, &unknown)).await {
+    // Scripts first: only what isn't one is looked for among the running copies.
+    let own = async {
+        let mut own = basal.own_running_flows(agent, &unknown).await?;
+        let rest: Vec<_> = unknown
+            .iter()
+            .filter(|flow| !own.contains(flow))
+            .cloned()
+            .collect();
+        if !rest.is_empty() {
+            own.extend(basal.own_live_instances(agent, &rest).await?);
+        }
+        Ok::<_, prefrontal_base::basal_core_client::BasalCoreError>(own)
+    };
+    match tokio::time::timeout(OWN_FLOW_WAIT, own).await {
         Ok(Ok(own)) => {
             for flow in own {
                 if let Err(error) = state.store.note_own_flow(agent, &flow) {
@@ -84,10 +97,10 @@ async fn note_own_flows(state: &CoreState, agent: &str, operations: &Value) {
             }
         }
         Ok(Err(error)) => {
-            tracing::warn!(%agent, ?unknown, ?error, "Automations didn't say who wrote an automation that a board item waits on")
+            tracing::warn!(%agent, ?unknown, ?error, "Automations didn't say whose an automation is that a board item waits on")
         }
         Err(_) => {
-            tracing::warn!(%agent, ?unknown, "Automations took too long to say who wrote an automation that a board item waits on")
+            tracing::warn!(%agent, ?unknown, "Automations took too long to say whose an automation is that a board item waits on")
         }
     }
 }
