@@ -2891,7 +2891,7 @@ mod build_output_tests {
             for text in [shown, listed] {
                 assert!(text.contains(queue_line), "{text}");
                 assert!(text.contains(why), "{text}");
-                assert!(text.contains("next try at 1970-01-01T12:01:00Z"), "{text}");
+                assert!(text.contains("Next try at 1970-01-01T12:01:00Z."), "{text}");
             }
         }
     }

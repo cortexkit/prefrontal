@@ -189,12 +189,15 @@ pub struct WorkWaitsForPaidChoice {
 impl OwnNotice for WorkWaitsForPaidChoice {
     fn content(&self) -> UserNoticeContent {
         let body = self.plans.as_ref().map_or_else(
-            || "TODO_HEAD_TEXT".to_owned(),
-            |plans| format!("TODO_HEAD_TEXT: {}", forms::names(plans)),
+            || "The only model that could do it runs on a key, where you pay for each use. Decide on the page “Sign-ins & keys” whether Fonsos may use it. Without your yes, the work goes on waiting.".to_owned(),
+            |plans| format!("The only model that could do it runs on {}, where you pay for each use. Decide on the page “Sign-ins & keys” whether Fonsos may use it. Without your yes, the work goes on waiting.", forms::names(plans)),
         );
         content(
             "attention",
-            Line::new("TODO_HEAD_TEXT", p::work_waits_for_paid_choice()),
+            Line::new(
+                "Work waits for your decision about a pay-per-use key.",
+                p::work_waits_for_paid_choice(),
+            ),
             Some(Line::new(
                 body,
                 p::work_waits_for_paid_choice_more(self.plans.as_ref()),

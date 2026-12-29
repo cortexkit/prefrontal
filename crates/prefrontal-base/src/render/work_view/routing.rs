@@ -136,14 +136,14 @@ pub(super) fn queue_line(execution: &Value) -> Option<String> {
             .filter_map(Value::as_str)
             .collect::<Vec<_>>();
         let why = prefrontal_runners::routing_cooldown::launch_wait_sentence(reason, &plans);
-        line.push_str(&format!("; {why}"));
+        line.push_str(&format!(". {why}"));
     }
     if let Some(next) = queue["nextTryAt"]
         .as_i64()
         .and_then(chrono::DateTime::from_timestamp_millis)
     {
         line.push_str(&format!(
-            "; next try at {}",
+            " Next try at {}.",
             next.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
         ));
     }
