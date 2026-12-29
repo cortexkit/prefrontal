@@ -125,6 +125,7 @@ impl Driver<'_> {
         let answer = match reply(row, SwitchCall::Check)? {
             Some(
                 answer @ (MoveCheck::Ok
+                | MoveCheck::OkWithPromptTokens { .. }
                 | MoveCheck::Refused(_)
                 | MoveCheck::LegacyRefused
                 | MoveCheck::OwnerRefused(_)),
@@ -155,7 +156,26 @@ impl Driver<'_> {
                 }
             }
         };
+        // A passed provider check omits the new runner's own prompt and tools.
+        let answer = match answer {
+            MoveCheck::OkWithPromptTokens { prompt_tokens }
+                if is_sealed(row) && Self::exceeds_first_request_limit(row, prompt_tokens)? =>
+            {
+                MoveCheck::Refused(MoveCheckRefusal {
+                    obstacles: vec![json!({"code": "first_request_too_large"})],
+                    truncated: false,
+                })
+            }
+            answer => answer,
+        };
         match answer {
+            MoveCheck::Refused(_) | MoveCheck::OwnerRefused(_)
+                if is_sealed(row)
+                    && !progress(row).steps.contains_key(&SwitchStep::WrapUp)
+                    && first_request_too_large(&answer) =>
+            {
+                return self.retry_with_summary(row).await;
+            }
             MoveCheck::Refused(refusal) => {
                 let detail = json!(refusal);
                 if self.store().begin_app_runner_head_switch_check_abort(
@@ -225,6 +245,7 @@ impl Driver<'_> {
                 Owner::Answer(MoveCheck::Busy) | Owner::Retry => backoff.next(),
                 Owner::Answer(
                     answer @ (MoveCheck::Ok
+                    | MoveCheck::OkWithPromptTokens { .. }
                     | MoveCheck::Refused(_)
                     | MoveCheck::LegacyRefused
                     | MoveCheck::OwnerRefused(_)),
@@ -299,6 +320,18 @@ impl Driver<'_> {
         };
         self.begin_abort(step, code)?;
         Ok(false)
+    }
+}
+
+fn first_request_too_large(answer: &MoveCheck) -> bool {
+    let code = "first_request_too_large";
+    match answer {
+        MoveCheck::Refused(refusal) => refusal
+            .obstacles
+            .iter()
+            .any(|obstacle| obstacle["code"] == code),
+        MoveCheck::OwnerRefused(refusal) => refusal.code == code,
+        _ => false,
     }
 }
 

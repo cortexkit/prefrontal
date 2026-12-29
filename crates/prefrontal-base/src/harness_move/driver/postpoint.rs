@@ -87,7 +87,7 @@ impl Driver<'_> {
                     .post_rpc(SwitchCall::Check, self.shared.mc.move_check(&request))
                     .await?
                 {
-                    Owner::Answer(MoveCheck::Ok) => {
+                    Owner::Answer(MoveCheck::Ok | MoveCheck::OkWithPromptTokens { .. }) => {
                         self.store().set_app_runner_head_switch_recheck(
                             self.id,
                             false,
