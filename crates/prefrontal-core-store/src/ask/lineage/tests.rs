@@ -250,7 +250,15 @@ fn attachment_review_round_follows_replacements_without_replacing_the_ask() {
         saved.rounds[1].snapshot_artifact_id.as_deref(),
         Some(third.as_str())
     );
-    assert_eq!(projection(&store, "ask"), before);
+    // The round shows only among the ask's reviews; the ask itself stays as it was.
+    let without_reviews = |mut ask: Value| {
+        ask.as_object_mut().unwrap().remove("reviews");
+        ask
+    };
+    assert_eq!(
+        without_reviews(projection(&store, "ask")),
+        without_reviews(before)
+    );
     assert_eq!(
         store.ask_artifact_pointers("ask").unwrap()[0].artifact_id,
         evidence
