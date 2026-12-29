@@ -664,3 +664,39 @@ mod forked_from_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod changelog_tests {
+    use super::*;
+
+    /// A listed `CHANGELOG.md` neither stops a skill nor reaches its text.
+    #[test]
+    fn a_skill_reads_the_same_with_and_without_a_changelog() {
+        let texts = [
+            &include_bytes!(
+                "../../../test-vectors/ck-catalog-v1/changelog-v1/archives/skill-1.0.0.tar"
+            )[..],
+            &include_bytes!(
+                "../../../test-vectors/ck-catalog-v1/changelog-v1/archives/skill-1.0.1.tar"
+            )[..],
+        ]
+        .map(|archive| {
+            let manifest = read_ustar(archive).unwrap()["ck.json"];
+            let named: serde_json::Value = serde_json::from_slice(manifest).unwrap();
+            let pin = CatalogPin {
+                name: "@acme/skill-demo".into(),
+                version: named["version"].as_str().unwrap().into(),
+                incarnation: None,
+                kind: PackageKind::Skill,
+                manifest_sha256: digest(manifest),
+                archive_sha256: digest(archive),
+                publisher_fingerprint: String::new(),
+                publisher: None,
+                root: true,
+                github: None,
+            };
+            validate_skill(&pin, manifest, archive).unwrap()
+        });
+        assert_eq!(texts[0].text, texts[1].text);
+    }
+}
