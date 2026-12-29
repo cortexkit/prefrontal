@@ -289,7 +289,7 @@ pub(crate) fn forget_arriving_fonso(
     marker.deleted_fonsos.remove(agent);
     marker.chats.agents.remove(agent);
     marker.chats.abort_started.remove(agent);
-    super::folders::forget_head_folder(tx, agent)?;
+    super::forget_head_folder(tx, agent)?;
     // Drop the restore's sleep claims before installing the claims from the move.
     tx.execute(
         "DELETE FROM inbox_move_hold_claim WHERE agent_id=?1 AND claim IN ('replaced','person')",
