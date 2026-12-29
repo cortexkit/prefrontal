@@ -1193,6 +1193,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("quick_sessions", 5),
             ("quick_sessions", 6),
             ("quick_sessions", 7),
+            ("quick_sessions", 8),
             ("replaced_computer", 1),
             ("room_hub", 20),
             ("room_hub", 21),

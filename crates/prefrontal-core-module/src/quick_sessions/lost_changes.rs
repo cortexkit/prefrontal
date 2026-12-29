@@ -52,6 +52,9 @@ pub(super) fn read_model(answer: Result<Value, CallError>) -> Option<ModelRef> {
 /// again for the time in the store, so the stored time can be a little higher.
 const RECORDED_LATER_MS: i64 = 1_000;
 
+// The lost message can still arrive after the runner first says it hasn't seen it.
+pub(super) const BEFORE_BELIEVING_A_NO: Duration = Duration::from_secs(30);
+
 /// The pauses between the questions about one session.
 fn question_pauses() -> impl Iterator<Item = Duration> {
     const FIRST_PAUSES_SECONDS: [u64; 4] = [1, 2, 7, 20];
@@ -138,8 +141,6 @@ impl Service {
     }
 
     async fn follow(&self, id: &str, inherited: bool, port: &dyn SessionPort) {
-        // The lost message can still arrive for a while.
-        const BEFORE_BELIEVING_A_NO: Duration = Duration::from_secs(30);
         let followed = match self.store.open_quick_session_changes(Some(id)) {
             Ok(open) => open.into_iter().next(),
             Err(error) => {

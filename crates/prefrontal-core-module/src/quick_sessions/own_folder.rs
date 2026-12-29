@@ -15,6 +15,10 @@ struct Workspace {
 
 impl Workspace {
     fn for_session(root: &Path, id: &str) -> io::Result<Self> {
+        Self::at(root, id, false)
+    }
+
+    fn at(root: &Path, id: &str, fresh: bool) -> io::Result<Self> {
         if !quick_session_folders::valid_id(id) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -27,6 +31,9 @@ impl Workspace {
         // normalizing the path to the form the daemon puts in scope stamps.
         for component in [root, parent.as_path(), path.as_path()] {
             match fs::symlink_metadata(component) {
+                Ok(_) if fresh && component == path.as_path() => {
+                    return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+                }
                 Ok(metadata) if real_directory(&metadata) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error),
@@ -120,22 +127,44 @@ fn workspace_id(id: &str, epoch: u64) -> String {
     }
 }
 
-/// A restore never erases or reuses the quick session's old folder. Using the
-/// next scope epoch makes a retry after creating the new folder pick it again.
+/// A restore never erases or reuses a workspace. Reserve the epoch before
+/// creating its folder so a restart can continue with the same unused path.
 pub(crate) fn create_restored(
     store: &AlfonsoCoreStore,
-    id: &str,
-    epoch: u64,
-) -> io::Result<String> {
-    let workspace = Workspace::for_session(&root(store)?, &workspace_id(id, epoch + 1))?;
-    private_state::create_private_dir(&workspace.parent)?;
-    private_state::create_private_dir(&workspace.path)?;
-    if fs::read_dir(&workspace.path)?.next().transpose()?.is_some() {
-        return Err(io::Error::other(
-            "restored quick session workspace is not empty",
-        ));
+    session: &prefrontal_core_store::restored::RestoredQuickFolder,
+) -> io::Result<Option<String>> {
+    let root = root(store)?;
+    let mut occupied = 0;
+    while let Some(epoch) = store
+        .reserve_restored_quick_epoch(session, occupied)
+        .map_err(io::Error::other)?
+    {
+        let workspace = match Workspace::at(&root, &workspace_id(&session.id, epoch), true) {
+            Ok(workspace) => workspace,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                occupied = epoch;
+                continue;
+            }
+            Err(error) => return Err(error),
+        };
+        private_state::create_private_dir(&workspace.parent)?;
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        match builder.create(&workspace.path) {
+            Ok(()) => {
+                #[cfg(windows)]
+                private_state::create_private_dir(&workspace.path)?;
+                return Ok(Some(workspace.spelling));
+            }
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => occupied = epoch,
+            Err(error) => return Err(error),
+        }
     }
-    Ok(workspace.spelling)
+    Ok(None)
 }
 
 /// The folder that Prefrontal made for the session, and the root it lies under.

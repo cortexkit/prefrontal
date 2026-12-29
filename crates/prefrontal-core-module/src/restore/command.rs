@@ -532,7 +532,7 @@ fn backup_machine_id(handoff: &Handoff) -> &str {
         .unwrap_or_default()
 }
 
-struct PutToRest;
+pub(super) struct PutToRest;
 
 impl super::PutToRest for PutToRest {
     type Counts = ();
