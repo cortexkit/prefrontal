@@ -50,9 +50,15 @@ async fn worker_role_acceptance_reader_lanes_deliver_exact_grants_and_sections()
             let (call, stop) = backend_call(&rt, root.clone(), tasks.clone());
             bind_caller_scope(&rt, &call.caller_session);
             let guard = CallPinGuard::new(call.request_id.clone());
-            worker_role::admit(&rt.persona, &rt.store, None, &guard)
-                .await
-                .unwrap();
+            worker_role::admit(
+                &rt.persona,
+                &rt.store,
+                None,
+                &guard,
+                crate::catalog_consumer::LOAD_BUDGET,
+            )
+            .await
+            .unwrap();
             let backend = BrocaLanesBackend::new(
                 rt.clone(),
                 &call,
@@ -173,4 +179,50 @@ async fn worker_role_acceptance_reader_lanes_deliver_exact_grants_and_sections()
             assert!(follower.await.unwrap_err().is_cancelled());
         }
     }
+}
+
+/// On 29 December 2026 two lookups lost their finished steps, because the first read of the
+/// installed roles took longer than ten seconds after a restart.
+#[tokio::test]
+async fn a_lookup_that_goes_on_after_a_restart_waits_for_its_role() {
+    use crate::catalog_consumer::LOAD_BUDGET;
+    use crate::manager_runtime::sidekick_lanes_runtime::role_wait::role_wait;
+
+    assert_eq!(role_wait(false), LOAD_BUDGET);
+    assert!(role_wait(true) > 10 * LOAD_BUDGET);
+
+    let event = sidekick_event_runner(Duration::ZERO, Duration::ZERO, "answer");
+    let rt = routed_manager(&event, Arc::new(BackendRouting::default()));
+    let scratch = ScratchDir::new("worker-role-late");
+    let mut wire = Wire::default();
+    let pin = wire.worker("@example/reader-late", READER, &parity_template(READER));
+    wire.set_install("reader-late", std::slice::from_ref(&pin));
+    let consumer = Arc::new(wire).attach(&rt, &scratch);
+
+    let guard = CallPinGuard::new("call_unread");
+    let refused = worker_role::admit(
+        &rt.persona,
+        &rt.store,
+        None,
+        &guard,
+        std::time::Duration::from_millis(20),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.code, "catalog_roles_unavailable");
+
+    let waiting = {
+        let rt = rt.clone();
+        tokio::spawn(async move {
+            let guard = CallPinGuard::new("call_goes_on");
+            worker_role::admit(&rt.persona, &rt.store, None, &guard, role_wait(true)).await
+        })
+    };
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(!waiting.is_finished());
+    assert_eq!(check_install(&consumer, &[pin]).await.unwrap()["ok"], true);
+    let follower =
+        tokio::spawn(async move { consumer.follow_install_roles(&Default::default()).await });
+    waiting.await.unwrap().unwrap();
+    follower.abort();
 }
