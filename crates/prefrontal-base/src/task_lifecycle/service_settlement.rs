@@ -85,7 +85,7 @@ fn automatic_changes_note(paths: &[String]) -> String {
     note
 }
 
-const CHECKOUT_NOT_JOINED: &str = "The project's folder was moved, and this worker's checkout isn't joined to the new folder yet. Nothing was changed. Try again in a minute. If it stays like this, run `git worktree repair` with the checkout's path in the project's new folder.";
+const CHECKOUT_NOT_JOINED: &str = "The project's folder was moved, and this worker's checkout isn't joined to the new folder yet. Nothing was changed. Try again in a minute. If it stays like this, run `git worktree repair` in the project's new folder.";
 
 const REPORTS_NOT_SAVED: &str = "The worker's report files weren't saved, because reading its checkout had failed. The checkout is kept.";
 

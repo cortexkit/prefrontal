@@ -969,7 +969,7 @@ phrases! {
         [];
 
     worker_folder_not_joined_more(folder: &str) => "sentence",
-        "The text below the title of `worker_folder_not_joined`. `folder` stands in a command that is typed as it is.",
+        "The text below the title of `worker_folder_not_joined`. The command at its end is typed as it is, so it stays in English.",
         [
             Spec::new("folder", ValueType::Name) => Some(Value::name(clean(folder, 400)))
         ];

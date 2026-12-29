@@ -1984,7 +1984,7 @@
     {
       "code": "worker_folder_not_joined_more",
       "as": "sentence",
-      "about": "The text below the title of `worker_folder_not_joined`. `folder` stands in a command that is typed as it is.",
+      "about": "The text below the title of `worker_folder_not_joined`. The command at its end is typed as it is, so it stays in English.",
       "values": [
         {
           "name": "folder",
