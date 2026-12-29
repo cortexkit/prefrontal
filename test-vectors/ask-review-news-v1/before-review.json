@@ -15,6 +15,7 @@
           "mime": "text/markdown",
           "sealed": true,
           "sha256": "4f687e59446aa48688e767deacfaea00d027d50052b4d024f210bc2b0d479c39",
+          "sourcePath": "/Users/example/Work/design-notes.md",
           "title": "Design notes.md"
         }
       ],
@@ -56,6 +57,7 @@
             "mime": "text/markdown",
             "sealed": true,
             "sha256": "4f687e59446aa48688e767deacfaea00d027d50052b4d024f210bc2b0d479c39",
+            "sourcePath": "/Users/example/Work/design-notes.md",
             "title": "Design notes.md"
           }
         ],

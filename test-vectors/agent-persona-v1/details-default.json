@@ -13,7 +13,9 @@
           "askId": "ask_text",
           "closedAtMs": 600,
           "outcome": "answered",
-          "question": "Which design?"
+          "question": "Which design?",
+          "reopenable": true,
+          "revision": 1
         }
       ],
       "paused": [],

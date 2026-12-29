@@ -28,7 +28,9 @@
         "question": "Deploy the release now?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopen_blocked": "asker_gone",
         "requestID": "ask-desk-choice",
+        "revision": 1,
         "silencePolicy": {
           "effectiveAutonomy": 0.0,
           "mode": "block"

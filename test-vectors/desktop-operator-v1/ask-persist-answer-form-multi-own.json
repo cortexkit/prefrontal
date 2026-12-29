@@ -20,6 +20,7 @@
         "question": "Release plan",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopen_blocked": "asker_gone",
         "requestID": "ask-desk-form-multi-own",
         "reversibility": 0.5,
         "revision": 1,

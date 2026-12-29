@@ -45,9 +45,11 @@
         "question": "Hire a new Fonso named partial-alfonso?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopen_blocked": "hire",
         "requestID": "ask-hire-partial",
         "resolution": "runner_unsupported",
         "resolutionAtMs": 1700000000002,
+        "revision": 1,
         "urgency": "normal",
         "whyItMatters": "New issues wait days for a first reply.",
         "words": {
@@ -174,9 +176,11 @@
         "question": "Hire a new Fonso named proposed-alfonso?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopen_blocked": "hire",
         "requestID": "ask-hire-started",
         "resolution": "started",
         "resolutionAtMs": 1700000000002,
+        "revision": 1,
         "urgency": "normal",
         "whyItMatters": "New issues wait days for a first reply.",
         "words": {
@@ -290,9 +294,11 @@
         "question": "Retire the hired Fonso hiree?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopen_blocked": "hire",
         "requestID": "ask-retire",
         "resolution": "retired",
         "resolutionAtMs": 1700000000002,
+        "revision": 1,
         "urgency": "normal",
         "whyItMatters": "New issues wait days for a first reply.",
         "words": {
@@ -351,9 +357,11 @@
         "question": "Retire the hired Fonso start-failed?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopen_blocked": "hire",
         "requestID": "ask-retire-merged",
         "resolution": "retire_target_merged",
         "resolutionAtMs": 1700000000002,
+        "revision": 1,
         "urgency": "normal",
         "whyItMatters": "New issues wait days for a first reply.",
         "words": {
@@ -440,9 +448,11 @@
         "question": "Hire a new Fonso named Issue Triage?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopen_blocked": "hire",
         "requestID": "ask-paired-desktop-change-first",
         "resolution": "started",
         "resolutionAtMs": 1700000000002,
+        "revision": 1,
         "urgency": "normal",
         "whyItMatters": "New issues wait days for a first reply."
       }
@@ -503,7 +513,9 @@
           "question": "Hire a new Fonso named proposed-alfonso?",
           "recipientKind": "user",
           "renudgeAttempts": 0,
+          "reopen_blocked": "hire",
           "requestID": "ask-hire-declined-with-reply",
+          "revision": 1,
           "urgency": "normal",
           "whyItMatters": "New issues wait days for a first reply.",
           "words": {
@@ -636,7 +648,9 @@
           "question": "Hire a new Fonso named proposed-alfonso?",
           "recipientKind": "user",
           "renudgeAttempts": 0,
+          "reopen_blocked": "hire",
           "requestID": "ask-hire-declined-without-reply",
+          "revision": 1,
           "urgency": "normal",
           "whyItMatters": "New issues wait days for a first reply.",
           "words": {
@@ -2443,7 +2457,9 @@
         "question": "Hire a new Fonso named titled-config?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopen_blocked": "hire",
         "requestID": "ask-titled-configuration-sample",
+        "revision": 1,
         "revisionDeliver": {
           "deliver": "phone",
           "revision": 1
@@ -2543,7 +2559,9 @@
         "question": "Hire a new Fonso named titled-config?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopen_blocked": "hire",
         "requestID": "ask-titled-configuration-sample",
+        "revision": 1,
         "revisionDeliver": {
           "deliver": "phone",
           "revision": 1
@@ -2970,7 +2988,9 @@
         "question": "Hire a new Fonso named titled-config?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopen_blocked": "hire",
         "requestID": "ask-titled-configuration-sample",
+        "revision": 1,
         "revisionDeliver": {
           "deliver": "phone",
           "revision": 1
@@ -3064,7 +3084,9 @@
         "question": "Hire a new Fonso named titled-config?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopen_blocked": "hire",
         "requestID": "ask-titled-configuration-sample",
+        "revision": 1,
         "revisionDeliver": {
           "deliver": "phone",
           "revision": 1
