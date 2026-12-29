@@ -44,8 +44,8 @@ fn spec_status_dispatch_row(task: &SpecStatusDispatch) -> Value {
 
 impl CampaignService {
     /// Catch up a cancelled slice without accepting or scoring its stopped worker.
-    /// A replacement supplies a captured delivery whose content must be present at
-    /// merged_ref on the campaign branch. Manual work is an explicit owner attestation.
+    /// A replacement supplies a captured delivery to verify in the campaign's
+    /// integration history. Manual work is an explicit owner attestation.
     pub async fn spec_settle_outside_graph(
         &self,
         ports: &dyn CampaignPorts,
@@ -199,14 +199,45 @@ impl CampaignService {
                 return Err(ManagerOpError::invalid("replaced_by belongs to another repository; use a delivery in the campaign repository"));
             }
             base.clone_from(&worktree.base_sha);
+            let completed = ports
+                .store()
+                .completed_settlement(replacement, source.execution_generation)
+                .map_err(ManagerOpError::store)?;
+            // Later commits may edit the replacement's files. Verify at the
+            // recorded merge only if it is in the requested commit's history.
+            let mut comparison_ref = merged.as_str();
+            if let Some(recorded) = &completed {
+                if recorded.integrated
+                    && prefrontal_base::worktree::is_ancestor(
+                        &context.repo_path,
+                        &recorded.resolved_merged_ref,
+                        &merged,
+                    )
+                    .map_err(|error| ManagerOpError {
+                        code: error.code,
+                        message: error.message,
+                    })?
+                {
+                    comparison_ref = &recorded.resolved_merged_ref;
+                }
+            }
             let integration_ref = format!("refs/heads/{branch}");
             let verified = prefrontal_base::worktree::verify_and_apply_git_effect(prefrontal_base::worktree::VerifyAndApplyGitEffectInput {
-                repo_path: &context.repo_path, merged_ref: &merged, expected_integration_head: &tip,
+                repo_path: &context.repo_path, merged_ref: comparison_ref, expected_integration_head: &tip,
                 git_effect_policy: prefrontal_base::worktree::GitEffectPolicy::VerifyOnly,
                 left_out: &[], merged_with_changes: &[], superseded_branch: None,
                 idempotency_key: &idempotency_key, integration_ref: Some(&integration_ref),
                 delivery_tip: Some(&provenance), delivery_base: Some(&base),
-            }).map_err(|error| ManagerOpError { code: "replacement_not_integrated", message: format!("replaced_by {replacement} is not contained at merged_ref {requested}: {}. Merge that delivery into the campaign branch, then retry settle.", error.message) })?;
+            }).map_err(|error| {
+                // Containment reports these fields only when the delivery tip
+                // is already in the comparison commit's history.
+                let remedy = if completed.is_none() && error.detail.as_ref().is_some_and(|detail| detail.get("changed_later").is_some()) {
+                    format!("If these files were changed after {replacement} was merged, there are two ways. Settle {replacement} first and then retry this call: its recorded merge then counts. Or leave out replaced_by and name {replacement} in the notes: the slice is then recorded on your word.")
+                } else {
+                    "Merge that delivery into the campaign branch, then retry settle.".into()
+                };
+                ManagerOpError { code: "replacement_not_integrated", message: format!("replaced_by {replacement} is not contained at merged_ref {requested}: {}. {remedy}", error.message) }
+            })?;
             receipt = verified.git_receipt;
             attribution = format!("replaced_by: {replacement}; captured delivery {provenance}");
             accepted = Some((source_task_id.to_string(), worktree));
