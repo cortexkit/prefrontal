@@ -838,5 +838,17 @@
     "category": "execution-id",
     "sha256": "cfa17a03772470aee52daa0968ca79620b65944dd9099398891718ee48a0f724",
     "reason": "Model Runner's recorded answer from a throwaway service with a stand-in provider; the run id is part of the exact bytes and names no real run."
+  },
+  {
+    "path": "test-vectors/broca-creating-repeat-0297/1-session.send_status.response.json",
+    "category": "execution-id",
+    "sha256": "662c405b9af3d6808a89ae4f72a09a7a6df716939df60306602ef1e1d423e80e",
+    "reason": "Model Runner's own test service made this run id up while it recorded these replies with synthetic data."
+  },
+  {
+    "path": "test-vectors/broca-creating-repeat-0297/2-session.send_status.response.json",
+    "category": "execution-id",
+    "sha256": "662c405b9af3d6808a89ae4f72a09a7a6df716939df60306602ef1e1d423e80e",
+    "reason": "Model Runner's own test service made this run id up while it recorded these replies with synthetic data."
   }
 ]

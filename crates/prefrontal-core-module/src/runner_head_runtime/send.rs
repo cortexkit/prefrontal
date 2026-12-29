@@ -752,10 +752,14 @@ impl ManagerRuntime {
                             | "runner_head_catalog_dispatch_deferred"
                     ) || crate::llm_runner_consumer::refusal_rule::daemon_route_refusal(
                         "", &body.code,
+                    ) || crate::llm_runner_consumer::refusal_rule::repeat_refused_for_unnamed_model(
+                        body,
+                        sent.as_ref(),
                     )
                 })
             {
-                // Failure to dispatch the replay says nothing about the first call.
+                // Failure to dispatch the replay says nothing about the first call. Neither
+                // does a runner that takes an exact repeat for a different message.
                 return Err(refuse(
                     "runner_head_outcome_unknown",
                     first_send_pending().message,

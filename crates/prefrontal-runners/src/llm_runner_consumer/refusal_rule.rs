@@ -49,6 +49,18 @@ pub fn send_id_spent(code: &str) -> bool {
     send_retracted(code) || code == cortexkit_role_llm_runner::errors::SEND_ID_REUSE
 }
 
+/// Model Runner up to 0.4.298 can refuse the exact repeat of a session's first send as "the
+/// model differs" when only the plan names the model. It has the first one then, so the ID
+/// isn't spent: sending the message again under a new one would deliver it twice.
+pub fn repeat_refused_for_unnamed_model(error: &ErrorBody, request: Option<&Value>) -> bool {
+    error.code == cortexkit_role_llm_runner::errors::SEND_ID_REUSE
+        && error
+            .detail
+            .as_ref()
+            .is_some_and(|detail| detail["field"] == "model")
+        && request.is_some_and(|request| request.get("model").is_none())
+}
+
 /// Evidence from a refusal, not from the existence or terminal state of a run.
 pub fn prewrite_refusal(code: &str, message: &str, detail: Option<&Value>) -> bool {
     if spending_placement_send_refusal(code, detail) {

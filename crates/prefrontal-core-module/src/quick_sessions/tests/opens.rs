@@ -388,6 +388,14 @@ fn only_a_runner_that_knows_nothing_of_a_send_proves_that_it_never_got_it() {
             Ok(json!({"result":{"state":"finished","reason":"error"}})),
             SendFate::Taken,
         ),
+        // Model Runner had refused the exact repeat of this send as a different message.
+        (
+            Ok(serde_json::from_str(include_str!(
+                "../../../../../test-vectors/broca-creating-repeat-0297/1-session.send_status.response.json"
+            ))
+            .unwrap()),
+            SendFate::Taken,
+        ),
         (state("not_delivered"), SendFate::NotTaken),
         (refused("unknown_send"), SendFate::NotTaken),
         (state("something-new"), SendFate::Unknown),

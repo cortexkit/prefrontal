@@ -2388,6 +2388,39 @@ async fn final_unknown_send_releases_the_fonso_first_send_gate_without_applying_
 }
 
 #[tokio::test]
+async fn an_exact_first_send_repeat_refused_for_its_unnamed_model_keeps_its_id() {
+    let (runtime, backend, params, _dir) = broca_fixture();
+    runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
+    let agent = params["agent_id"].as_str().unwrap();
+    let refuse = |body: &str| subc_client_rs::CallError::Module(serde_json::from_str(body).unwrap());
+    let model = include_str!("../../../../../../test-vectors/broca-creating-repeat-0297/1-session.send.error.json");
+    let prompt = include_str!("../../../../../../test-vectors/broca-llm-runner-0811-v1/core-after/session.send.refused.json");
+    let port = StandInRunner {
+        store: backend.store.clone(),
+        agent_id: agent.into(),
+        calls: backend.calls.clone(),
+        fail_adopt_once: backend.fail_adopt_once.clone(),
+        refusal_once: Arc::new(Mutex::new(None)),
+    };
+    let first = json!({"send_id":"first","prompt":"may already be there"});
+    for (refusal, code, kept) in [
+        (subc_client_rs::CallError::OutcomeUnknown("the answer was lost".into()),
+            "runner_head_outcome_unknown", Some("first")),
+        (refuse(model), "runner_head_outcome_unknown", Some("first")),
+        (refuse(prompt), "send_id_reuse", None),
+    ] {
+        *port.refusal_once.lock().unwrap() = Some((OP_SESSION_SEND, refusal));
+        let error = runtime.runner_head_send_using(agent, first.clone(), &port, &captured_describe()).await.unwrap_err();
+        assert_eq!(error.code, code);
+        let saved = saved_first_send(&backend.store, agent).and_then(|first| first.send_id);
+        assert_eq!(saved.as_deref(), kept);
+    }
+    let calls = backend.calls.lock().unwrap();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[1].1, calls[0].1);
+}
+
+#[tokio::test]
 async fn plan_stale_broca_first_send_replaces_the_saved_plan_and_recomposes_once() {
     use crate::fetch_plan::{plan::FetchPlan, step_transform::tests::ChangingDeclaration};
     use prefrontal_core_store::runner_head::RunnerHeadBinding;
