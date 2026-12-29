@@ -42,7 +42,7 @@ async fn work_show_restores_only_the_latest_stored_spec_fold_in_an_approved_fold
     std::fs::create_dir_all(&outputs).unwrap();
     std::fs::write(&old, "The previous fold").unwrap();
     assert!(!current.exists());
-    let runtime = crate::ManagerRuntime::new_with_sqlite_path(
+    let runtime = crate::ManagerRuntime::new_for_tests(
         store.clone(),
         database_path.with_extension("nats"),
         database_path.clone(),

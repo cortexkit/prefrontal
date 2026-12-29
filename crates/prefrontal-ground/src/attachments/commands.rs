@@ -333,11 +333,14 @@ pub fn finish_begin(
 /// already there. Never truncates: an existing file is either the other begin's
 /// finished initialization or a spool with landed bytes.
 fn ensure_spool_initialized(spool: &Path, upload: &AttachmentUploadRecord) -> std::io::Result<()> {
-    if !upload.landed_offsets.is_empty() || spool_file(spool, &upload.attachment_id).exists() {
+    let path = spool_file(spool, &upload.attachment_id);
+    if !upload.landed_offsets.is_empty() || path.is_file() {
         return Ok(());
     }
     match create_spool_file(spool, upload) {
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        // A non-directory blocking the spool parent also yields AlreadyExists.
+        // Only a competing initialization of this upload's file is success.
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && path.is_file() => Ok(()),
         other => other,
     }
 }
