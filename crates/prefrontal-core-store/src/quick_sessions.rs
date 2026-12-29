@@ -103,6 +103,20 @@ pub(crate) fn next_version(conn: &Connection) -> rusqlite::Result<i64> {
     )
 }
 
+/// The kind of work that a session's cost is counted under. Its reader takes only
+/// lower-case letters, digits, `_`, `-` and dots, so a persona's package name loses
+/// its other characters: `@acme/persona-notes` becomes `acme.persona-notes`. Our own
+/// personas go without the scope, and private ones without their exact version.
+fn session_task(persona: &str) -> String {
+    let name = private_slot(persona).map_or(persona, |(name, _)| name);
+    let name = name.strip_prefix("@cortexkit/").unwrap_or(name);
+    let name = name.to_ascii_lowercase().replace(
+        |c: char| !matches!(c, 'a'..='z' | '0'..='9' | '_' | '-' | '.'),
+        ".",
+    );
+    format!("prefrontal.session.{}", name.trim_matches('.'))
+}
+
 /// A private slot names an exact version rather than following the latest one.
 pub fn private_slot(persona: &str) -> Option<(&str, Option<&str>)> {
     persona.strip_prefix("local:persona-")?;
@@ -344,7 +358,7 @@ impl AlfonsoCoreStore {
                         None,
                         None,
                         "session",
-                         Some(format!("prefrontal.session.{}", row.persona)),
+                         Some(session_task(&row.persona)),
                         row.project_id.clone(),
                         row.created_at_ms,
                         now,
