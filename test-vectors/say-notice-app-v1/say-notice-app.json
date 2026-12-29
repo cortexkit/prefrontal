@@ -33,7 +33,7 @@
         },
         {
           "attachments": null,
-          "body": "Report is saved",
+          "body": "Report is saved: Read the report (example.test)",
           "createdAt": 1700000000000,
           "id": 3,
           "key": null,
@@ -55,7 +55,11 @@
           "senderName": "release-head",
           "severity": "info",
           "state": "unread",
-          "title": "Report is saved",
+          "taggedBody": {
+            "dialect": "rich-ui/1",
+            "text": "Report is saved: <LinkCard href=\"https://example.test/reports/7\" title=\"Read the report\" />"
+          },
+          "title": "Report is saved: Read the report (example.test)",
           "updatedAt": 1700000000000
         },
         {
@@ -240,7 +244,7 @@
               "notices": [
                 {
                   "attachments": null,
-                  "body": "Report is saved",
+                  "body": "Report is saved: Read the report (example.test)",
                   "createdAt": 1700000000000,
                   "id": 3,
                   "key": null,
@@ -262,7 +266,11 @@
                   "senderName": "release-head",
                   "severity": "info",
                   "state": "unread",
-                  "title": "Report is saved",
+                  "taggedBody": {
+                    "dialect": "rich-ui/1",
+                    "text": "Report is saved: <LinkCard href=\"https://example.test/reports/7\" title=\"Read the report\" />"
+                  },
+                  "title": "Report is saved: Read the report (example.test)",
                   "updatedAt": 1700000000000
                 },
                 {
@@ -374,7 +382,7 @@
                 },
                 {
                   "attachments": null,
-                  "body": "Report is saved",
+                  "body": "Report is saved: Read the report (example.test)",
                   "createdAt": 1700000000000,
                   "id": 3,
                   "key": null,
@@ -396,7 +404,11 @@
                   "senderName": "release-head",
                   "severity": "info",
                   "state": "unread",
-                  "title": "Report is saved",
+                  "taggedBody": {
+                    "dialect": "rich-ui/1",
+                    "text": "Report is saved: <LinkCard href=\"https://example.test/reports/7\" title=\"Read the report\" />"
+                  },
+                  "title": "Report is saved: Read the report (example.test)",
                   "updatedAt": 1700000000000
                 },
                 {
@@ -481,7 +493,7 @@
                 },
                 {
                   "attachments": null,
-                  "body": "Report is saved",
+                  "body": "Report is saved: Read the report (example.test)",
                   "createdAt": 1700000000000,
                   "id": 3,
                   "key": null,
@@ -503,7 +515,11 @@
                   "senderName": "release-head",
                   "severity": "info",
                   "state": "unread",
-                  "title": "Report is saved",
+                  "taggedBody": {
+                    "dialect": "rich-ui/1",
+                    "text": "Report is saved: <LinkCard href=\"https://example.test/reports/7\" title=\"Read the report\" />"
+                  },
+                  "title": "Report is saved: Read the report (example.test)",
                   "updatedAt": 1700000000000
                 },
                 {
