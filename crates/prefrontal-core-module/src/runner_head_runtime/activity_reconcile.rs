@@ -114,7 +114,7 @@ impl RunnerHeadSubscription {
             }
             // A live subscription has no resume cursor until its first accepted
             // control. Reopening it now could drop the held start and later frames.
-            tokio::time::sleep(retries.next_head_read_delay()).await;
+            tokio::time::sleep(retries.next_frame_retry_delay()).await;
             if !self.eligible.load(std::sync::atomic::Ordering::Acquire)
                 || self.runtime.strong_count() == 0
             {

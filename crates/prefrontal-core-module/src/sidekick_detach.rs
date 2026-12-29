@@ -644,7 +644,6 @@ impl ManagerRuntime {
             .store
             .read_sidekick_item(request_id, caller_session, None)
         {
-            Ok((SidekickRead::Owned(_), _)) => return true,
             Ok((SidekickRead::Missing, _)) => {}
             _ => return false,
         }

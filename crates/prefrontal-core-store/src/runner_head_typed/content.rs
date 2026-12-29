@@ -224,7 +224,7 @@ impl PreparedText {
     }
 }
 
-pub(super) fn comparison_body_in(conn: &Connection, key: &str) -> rusqlite::Result<Option<Value>> {
+pub(crate) fn comparison_body_in(conn: &Connection, key: &str) -> rusqlite::Result<Option<Value>> {
     conn.query_row(
         "SELECT body FROM runner_head_plan WHERE content_key=?1",
         [key],

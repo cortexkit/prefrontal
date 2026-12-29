@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use crate::fleet_status::{residence_in, FleetGroup};
-use crate::hire_request::START_STATUS_INPUTS;
+use rusqlite::OptionalExtension;
+
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
 pub struct Approval {
@@ -21,21 +21,31 @@ pub struct ApprovalWorker {
 }
 
 pub fn input_tables() -> Vec<&'static str> {
-    let mut tables = FleetGroup::Residence.input_tables().to_vec();
-    // `residence_in` doesn't read the hires.
-    tables.retain(|table| !START_STATUS_INPUTS.contains(table));
-    tables.extend([
+    vec![
+        "agent",
+        "agent_identity_cutover",
+        "agent_identity_replica_agent",
+        "agent_residence",
         "awaited_work",
         "session_scope",
         "work_item_executions",
         "work_owner",
-    ]);
-    tables
+    ]
 }
+
+// A chat requires a residence row anyway. Starting from that row keeps a
+// dormant agent eligible for a card without loading the rest of the fleet.
+const REPLICA_CHAT: &str = "SELECT d.residence_harness,d.residence_address_json
+    FROM agent_residence d LEFT JOIN agent_identity_replica_agent a ON a.agent_id=d.agent_id
+    WHERE d.agent_id=?1 AND a.terminal_reason IS NULL";
+
+#[cfg(any(test, feature = "fault-seams"))]
+const LEGACY_CHAT: &str = "SELECT residence_harness,residence_address_json
+    FROM agent WHERE agent_id=?1 AND terminal_reason IS NULL";
 
 impl AlfonsoCoreStore {
     pub fn awaited_work_approvals(&self) -> Result<Vec<Approval>, CoreStoreError> {
-        let cut = self.fleet_status_cut();
+        let _cut = self.fleet_status_cut();
         self.with_read(|conn| {
             // A linked worker follows the work item's owner. Without an item
             // owner, use the task owner or the head scope recorded at launch.
@@ -76,15 +86,58 @@ impl AlfonsoCoreStore {
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             if !rows.is_empty() {
-                let chats: BTreeMap<_, _> = residence_in(conn, cut, self.is_read_only())?
-                    .into_iter()
-                    .filter_map(|agent| Some((agent.agent_id, agent.harness.zip(agent.session)?)))
-                    .collect();
+                let query = REPLICA_CHAT;
+                #[cfg(any(test, feature = "fault-seams"))]
+                let query = if _cut { query } else { LEGACY_CHAT };
+                let mut stmt = conn.prepare_cached(query)?;
+                let mut chats = BTreeMap::new();
                 for row in &mut rows {
-                    row.chat = chats.get(&row.agent_id).cloned();
+                    if !chats.contains_key(&row.agent_id) {
+                        let chat = stmt.query_row([&row.agent_id], |r| {
+                            let harness: Option<String> = r.get(0)?;
+                            let address: Option<String> = r.get(1)?;
+                            Ok(harness.zip(address.as_deref().and_then(crate::residence_session::address_session_text)))
+                        }).optional()?.flatten();
+                        chats.insert(row.agent_id.clone(), chat);
+                    }
+                    row.chat = chats[&row.agent_id].clone();
                 }
             }
             Ok(rows)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn awaited_approval_chat_queries_seek_by_agent() {
+        let scratch = crate::ScratchDir::new("awaited-approval-chat-plan");
+        let store = crate::open_migrated_for_tests(&crate::dev_descriptor(
+            "awaited-approval-chat-plan",
+            scratch.path().join("core.sqlite").to_string_lossy(),
+        ))
+        .unwrap();
+        store
+            .with_read(|conn| {
+                for sql in [REPLICA_CHAT, LEGACY_CHAT] {
+                    let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                    let plan = stmt
+                        .query_map(["agent-a"], |r| r.get::<_, String>(3))?
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    assert!(
+                        !plan.is_empty()
+                            && plan
+                                .iter()
+                                .all(|line| line.starts_with("SEARCH ")
+                                    && line.contains("(agent_id=?)")),
+                        "{plan:?}"
+                    );
+                }
+                Ok(())
+            })
+            .unwrap();
     }
 }

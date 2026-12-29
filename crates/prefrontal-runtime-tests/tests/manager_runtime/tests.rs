@@ -12378,6 +12378,67 @@ async fn interrupted_run_resume_names_the_core_sidekick_request_that_started() {
     );
 }
 
+#[tokio::test]
+async fn interrupted_run_does_not_promise_cancelled_or_delivered_sidekick_results() {
+    let request_id = "sk_worker_ended";
+    for delivered in [false, true] {
+        let (rt, _, session, now) = interrupted_on_core_tool_fixture();
+        rt.store
+            .admit_worker_tool_call(
+                &session,
+                "lineage:436",
+                Some("call_2211"),
+                "sidekick",
+                request_id,
+                now - 400_000,
+            )
+            .unwrap();
+        crate::sidekick_test_fixtures::seed_sidekick_item(
+            &rt.store,
+            request_id,
+            &session,
+            now - 300_000,
+        );
+        if delivered {
+            rt.store
+                .settle_worker_tool_call(
+                    &session,
+                    "lineage:436",
+                    r#"{"kind":"completed","text":"already answered"}"#,
+                    now - 200_000,
+                )
+                .unwrap();
+            crate::sidekick_test_fixtures::finish_sidekick_item(
+                &rt.store,
+                request_id,
+                "already answered",
+                now - 200_000,
+            );
+            rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap().execute(
+                "UPDATE awaited_work SET delivered_at_ms=?2 WHERE module_id='prefrontal' AND work_key=?1",
+                rusqlite::params![request_id, now - 100_000],
+            ).unwrap();
+        } else {
+            assert!(rt
+                .store
+                .cancel_sidekick_item(request_id, now - 100_000)
+                .unwrap());
+        }
+        rt.run_unconditional_completion_sweep(now).await;
+        let prompts = interrupt_resume_prompts(&rt);
+        assert_eq!(prompts.len(), 1, "{prompts:?}");
+        let text = &prompts[0].2;
+        let expected = if delivered {
+            format!("already reached you as a message naming {request_id}")
+        } else {
+            format!("running as {request_id}, was cancelled, so no answer will arrive")
+        };
+        assert!(text.contains(&expected), "{text}");
+        assert!(!text.contains("its result arrives by itself"), "{text}");
+        assert!(!text.contains("Call it again"), "{text}");
+    }
+}
+
 /// A sidekick call that settled in the foreground lost its reply with the interrupted
 /// run; the reply is queued as a notice, so it too arrives by itself.
 #[tokio::test]
