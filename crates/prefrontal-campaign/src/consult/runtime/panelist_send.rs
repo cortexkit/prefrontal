@@ -92,7 +92,10 @@ impl CampaignService {
         // A continuation keeps its session's grants. A fresh send prepared by an
         // older process may have the same declarations but no provider grants yet.
         let grants_key = repository_session::CATALOG_PANELIST_GRANTS;
-        if digest == attempt.payload_digest && (continued || grants == context[grants_key]) {
+        let spend_continuation = continued && context["spendWaitPredecessor"].is_string();
+        if digest == attempt.payload_digest
+            && (continued && !spend_continuation || grants == context[grants_key])
+        {
             return Ok(ports
                 .store()
                 .get_llm_attempt_lean(&attempt.attempt_id)
@@ -120,6 +123,16 @@ impl CampaignService {
         let mut context = Some(context.to_string());
         if restore_fresh_session_form(&mut payload) {
             context = fresh_session_registry_context(context, "panelist_material_changed");
+            if spend_continuation {
+                // The old session already saw these items. Its replacement needs a
+                // copy in the prompt so it knows which findings not to record again.
+                context = super::attempts::carry_block::append(
+                    ports.store(),
+                    &mut payload,
+                    attempt,
+                    context,
+                )?;
+            }
         }
         let send_payload_json = payload.to_string();
         let registry_context_json = repository_session::mark_new(

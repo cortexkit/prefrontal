@@ -156,7 +156,9 @@ fn may_switch(evidence: &Value) -> bool {
 }
 
 fn timed_refusal(error: &str, now: u64) -> Option<u64> {
-    prefrontal_base::routing_cooldown::v1_select_refusal(error)?.detail["reset_at_ms"]
+    prefrontal_base::routing_cooldown::v1_select_refusal(error)?
+        .detail
+        .get("reset_at_ms")?
         .as_u64()
         .filter(|reset| *reset > now)
 }
