@@ -465,7 +465,7 @@
           "type": "string"
         },
         "reversibility": {
-          "description": "How undoable this is, 0..1. Anchors: rename a local variable \u2248 0.95, delete an uncommitted file \u2248 0.3, force-push \u2248 0.05, charge a card or rotate a credential \u2248 0.0. Score a new action by analogy.",
+          "description": "How undoable this is, 0..1. Anchors: rename a local variable ≈ 0.95, delete an uncommitted file ≈ 0.3, force-push ≈ 0.05, charge a card or rotate a credential ≈ 0.0. Score a new action by analogy.",
           "maximum": 1,
           "minimum": 0,
           "type": "number"
@@ -1526,7 +1526,7 @@
             "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1"
           },
           "reads": [],
-          "source": "<ToolHeader icon=\"room\" title={input.action == \"post\" ? (input.urgent == true ? \"Room post \u00b7 urgent\" : \"Room post\") : input.action == \"create\" ? \"Opened a room\" : input.action == \"invite\" ? \"Invited to a room\" : input.action == \"join\" ? \"Joined a room\" : input.action == \"leave\" ? \"Left a room\" : input.action == \"adjourn\" ? \"Closed a room\" : input.action == \"mute\" ? \"Muted a room\" : input.action == \"unmute\" ? \"Unmuted a room\" : \"Listed rooms\"} subtitle={input.action == \"create\" ? input.title : null}>\n<Slot width=\"narrow\" needs={view.record}>\n{view.record.outcome == \"error\" ? <ToolText tone=\"danger\" text=\"Failed\" /> : input.action == \"post\" && view.record.seq != null ? <ToolText tone=\"muted\" text={\"#\" + Text(view.record.seq)} /> : null}\n</Slot>\n</ToolHeader>\n\n{input.action == \"post\" ? <ToolText markdown={true} maxLines={3} text={input.text ?? \"\"} /> : null}\n"
+          "source": "<ToolHeader icon=\"room\" title={input.action == \"post\" ? (input.urgent == true ? \"Room post · urgent\" : \"Room post\") : input.action == \"create\" ? \"Opened a room\" : input.action == \"invite\" ? \"Invited to a room\" : input.action == \"join\" ? \"Joined a room\" : input.action == \"leave\" ? \"Left a room\" : input.action == \"adjourn\" ? \"Closed a room\" : input.action == \"mute\" ? \"Muted a room\" : input.action == \"unmute\" ? \"Unmuted a room\" : \"Listed rooms\"} subtitle={input.action == \"create\" ? input.title : null}>\n<Slot width=\"narrow\" needs={view.record}>\n{view.record.outcome == \"error\" ? <ToolText tone=\"danger\" text=\"Failed\" /> : input.action == \"post\" && view.record.seq != null ? <ToolText tone=\"muted\" text={\"#\" + Text(view.record.seq)} /> : null}\n</Slot>\n</ToolHeader>\n\n{input.action == \"post\" ? <ToolText markdown={true} maxLines={3} text={input.text ?? \"\"} /> : null}\n"
         },
         "page": {
           "schema": "occipital.template/1",
@@ -1682,7 +1682,7 @@
             "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1"
           },
           "reads": [],
-          "source": "<ToolHeader icon=\"question\" title={input.action == \"update\" ? \"Updated the ask\" : input.action == \"append\" ? \"Answered your note on the ask\" : input.action == \"dismiss\" ? \"Closed the ask\" : input.action == \"list\" ? \"Listed asks\" : input.action == \"read\" ? \"Read an ask\" : \"Asked you\"}>\n<Slot width=\"long\" needs={view.record}>\n{view.record.outcome == \"error\" ? <ToolText tone=\"danger\" text=\"Not sent\" /> : input.action != null && input.action != \"create\" ? null : view.completion == null ? <ToolText tone=\"warning\" text=\"Waiting for you\" /> : view.completion.state == \"answered\" ? <ToolText tone=\"success\" text={view.completion.option != null ? \"You answered: \" + (input.options ?? [])[view.completion.option] : view.completion.answered != null ? \"You answered \" + Text(view.completion.answered) + \" of \" + Text(Count(input.questions ?? [])) : \"You answered in your own words\"} /> : view.completion.state == \"default\" ? <ToolText tone=\"muted\" text={view.completion.option != null ? \"No answer \u00b7 went ahead with \" + (input.options ?? [])[view.completion.option] : \"No answer \u00b7 the default applied\"} /> : view.completion.state == \"cancelled\" ? <ToolText tone=\"muted\" text=\"Cancelled \u00b7 the work it was for ended\" /> : <ToolText tone=\"muted\" text=\"Dismissed\" />}\n</Slot>\n</ToolHeader>\n\n{input.action == null || input.action == \"create\" ? <ToolText font=\"serif\" maxLines={3} text={input.title ?? input.question ?? \"\"} /> : null}\n"
+          "source": "<ToolHeader icon=\"question\" title={input.action == \"update\" ? \"Updated the ask\" : input.action == \"append\" ? \"Answered your note on the ask\" : input.action == \"dismiss\" ? \"Closed the ask\" : input.action == \"list\" ? \"Listed asks\" : input.action == \"read\" ? \"Read an ask\" : \"Asked you\"}>\n<Slot width=\"long\" needs={view.record}>\n{view.record.outcome == \"error\" ? <ToolText tone=\"danger\" text=\"Not sent\" /> : input.action != null && input.action != \"create\" ? null : view.completion == null ? <ToolText tone=\"warning\" text=\"Waiting for you\" /> : view.completion.state == \"answered\" ? <ToolText tone=\"success\" text={view.completion.option != null ? \"You answered: \" + (input.options ?? [])[view.completion.option] : view.completion.answered != null ? \"You answered \" + Text(view.completion.answered) + \" of \" + Text(Count(input.questions ?? [])) : \"You answered in your own words\"} /> : view.completion.state == \"default\" ? <ToolText tone=\"muted\" text={view.completion.option != null ? \"No answer · went ahead with \" + (input.options ?? [])[view.completion.option] : \"No answer · the default applied\"} /> : view.completion.state == \"cancelled\" ? <ToolText tone=\"muted\" text=\"Cancelled · the work it was for ended\" /> : <ToolText tone=\"muted\" text=\"Dismissed\" />}\n</Slot>\n</ToolHeader>\n\n{input.action == null || input.action == \"create\" ? <ToolText font=\"serif\" maxLines={3} text={input.title ?? input.question ?? \"\"} /> : null}\n"
         },
         "page": {
           "schema": "occipital.template/1",
@@ -1900,7 +1900,7 @@
           "type": "string"
         },
         "reversibility": {
-          "description": "How undoable this is, 0..1. Anchors: rename a local variable \u2248 0.95, delete an uncommitted file \u2248 0.3, force-push \u2248 0.05, charge a card or rotate a credential \u2248 0.0. Score a new action by analogy.",
+          "description": "How undoable this is, 0..1. Anchors: rename a local variable ≈ 0.95, delete an uncommitted file ≈ 0.3, force-push ≈ 0.05, charge a card or rotate a credential ≈ 0.0. Score a new action by analogy.",
           "maximum": 1,
           "minimum": 0,
           "type": "number"
@@ -2159,7 +2159,7 @@
             "digest": "sha256:91c70fc8da7937f8c1acfa4d7b41c0ac4a716fde3a224d14124b65bcaaedc0e1"
           },
           "reads": [],
-          "source": "<ToolHeader icon=\"room\" title={input.action == \"post\" ? (input.urgent == true ? \"Room post \u00b7 urgent\" : \"Room post\") : input.action == \"create\" ? \"Opened a room\" : input.action == \"invite\" ? \"Invited to a room\" : input.action == \"join\" ? \"Joined a room\" : input.action == \"leave\" ? \"Left a room\" : input.action == \"adjourn\" ? \"Closed a room\" : input.action == \"mute\" ? \"Muted a room\" : input.action == \"unmute\" ? \"Unmuted a room\" : \"Listed rooms\"} subtitle={input.action == \"create\" ? input.title : null}>\n<Slot width=\"narrow\" needs={view.record}>\n{view.record.outcome == \"error\" ? <ToolText tone=\"danger\" text=\"Failed\" /> : input.action == \"post\" && view.record.seq != null ? <ToolText tone=\"muted\" text={\"#\" + Text(view.record.seq)} /> : null}\n</Slot>\n</ToolHeader>\n\n{input.action == \"post\" ? <ToolText markdown={true} maxLines={3} text={input.text ?? \"\"} /> : null}\n"
+          "source": "<ToolHeader icon=\"room\" title={input.action == \"post\" ? (input.urgent == true ? \"Room post · urgent\" : \"Room post\") : input.action == \"create\" ? \"Opened a room\" : input.action == \"invite\" ? \"Invited to a room\" : input.action == \"join\" ? \"Joined a room\" : input.action == \"leave\" ? \"Left a room\" : input.action == \"adjourn\" ? \"Closed a room\" : input.action == \"mute\" ? \"Muted a room\" : input.action == \"unmute\" ? \"Unmuted a room\" : \"Listed rooms\"} subtitle={input.action == \"create\" ? input.title : null}>\n<Slot width=\"narrow\" needs={view.record}>\n{view.record.outcome == \"error\" ? <ToolText tone=\"danger\" text=\"Failed\" /> : input.action == \"post\" && view.record.seq != null ? <ToolText tone=\"muted\" text={\"#\" + Text(view.record.seq)} /> : null}\n</Slot>\n</ToolHeader>\n\n{input.action == \"post\" ? <ToolText markdown={true} maxLines={3} text={input.text ?? \"\"} /> : null}\n"
         },
         "page": {
           "schema": "occipital.template/1",
@@ -2789,7 +2789,7 @@
           "type": "string"
         },
         "reversibility": {
-          "description": "How undoable this is, 0..1. Anchors: rename a local variable \u2248 0.95, delete an uncommitted file \u2248 0.3, force-push \u2248 0.05, charge a card or rotate a credential \u2248 0.0. Score a new action by analogy.",
+          "description": "How undoable this is, 0..1. Anchors: rename a local variable ≈ 0.95, delete an uncommitted file ≈ 0.3, force-push ≈ 0.05, charge a card or rotate a credential ≈ 0.0. Score a new action by analogy.",
           "maximum": 1,
           "minimum": 0,
           "type": "number"
@@ -3545,7 +3545,7 @@
           "type": "string"
         },
         "attest": {
-          "description": "The user's exact words to show with this message. For an ask, {\"ask\": \"<ask id>\"} quotes its answer. When the user wrote in the ask's thread instead, add \"entries\": [N, \u2026] with those entries' numbers from ask(action=\"read\"): an ask they never answered has no answer to quote. For their chat message with tag N, {\"user_message\": {\"tag\": N}}. Use it whenever the message relies on what the user said or approved; never paraphrase them as your authority. An entry that can't be verified refuses the whole send.",
+          "description": "The user's exact words to show with this message. For an ask, {\"ask\": \"<ask id>\"} quotes its answer. When the user wrote in the ask's thread instead, add \"entries\": [N, …] with those entries' numbers from ask(action=\"read\"): an ask they never answered has no answer to quote. For their chat message with tag N, {\"user_message\": {\"tag\": N}}. Use it whenever the message relies on what the user said or approved; never paraphrase them as your authority. An entry that can't be verified refuses the whole send.",
           "items": {
             "anyOf": [
               {
@@ -3657,7 +3657,7 @@
           "type": "string"
         },
         "attest": {
-          "description": "The user's exact words to show with this message. For an ask, {\"ask\": \"<ask id>\"} quotes its answer. When the user wrote in the ask's thread instead, add \"entries\": [N, \u2026] with those entries' numbers from ask(action=\"read\"): an ask they never answered has no answer to quote. For their chat message with tag N, {\"user_message\": {\"tag\": N}}. Use it whenever the message relies on what the user said or approved; never paraphrase them as your authority. An entry that can't be verified refuses the whole send.",
+          "description": "The user's exact words to show with this message. For an ask, {\"ask\": \"<ask id>\"} quotes its answer. When the user wrote in the ask's thread instead, add \"entries\": [N, …] with those entries' numbers from ask(action=\"read\"): an ask they never answered has no answer to quote. For their chat message with tag N, {\"user_message\": {\"tag\": N}}. Use it whenever the message relies on what the user said or approved; never paraphrase them as your authority. An entry that can't be verified refuses the whole send.",
           "items": {
             "anyOf": [
               {
@@ -4399,7 +4399,7 @@
           "type": "string"
         },
         "attest": {
-          "description": "The user's exact words to show with this message. For an ask, {\"ask\": \"<ask id>\"} quotes its answer. When the user wrote in the ask's thread instead, add \"entries\": [N, \u2026] with those entries' numbers from ask(action=\"read\"): an ask they never answered has no answer to quote. For their chat message with tag N, {\"user_message\": {\"tag\": N}}. Use it whenever the message relies on what the user said or approved; never paraphrase them as your authority. An entry that can't be verified refuses the whole send.",
+          "description": "The user's exact words to show with this message. For an ask, {\"ask\": \"<ask id>\"} quotes its answer. When the user wrote in the ask's thread instead, add \"entries\": [N, …] with those entries' numbers from ask(action=\"read\"): an ask they never answered has no answer to quote. For their chat message with tag N, {\"user_message\": {\"tag\": N}}. Use it whenever the message relies on what the user said or approved; never paraphrase them as your authority. An entry that can't be verified refuses the whole send.",
           "items": {
             "anyOf": [
               {
@@ -5412,7 +5412,7 @@
           "type": "boolean"
         },
         "attest": {
-          "description": "The user's exact words to show with this message. For an ask, {\"ask\": \"<ask id>\"} quotes its answer. When the user wrote in the ask's thread instead, add \"entries\": [N, \u2026] with those entries' numbers from ask(action=\"read\"): an ask they never answered has no answer to quote. For their chat message with tag N, {\"user_message\": {\"tag\": N}}. Use it whenever the message relies on what the user said or approved; never paraphrase them as your authority. An entry that can't be verified refuses the whole send.",
+          "description": "The user's exact words to show with this message. For an ask, {\"ask\": \"<ask id>\"} quotes its answer. When the user wrote in the ask's thread instead, add \"entries\": [N, …] with those entries' numbers from ask(action=\"read\"): an ask they never answered has no answer to quote. For their chat message with tag N, {\"user_message\": {\"tag\": N}}. Use it whenever the message relies on what the user said or approved; never paraphrase them as your authority. An entry that can't be verified refuses the whole send.",
           "items": {
             "anyOf": [
               {
@@ -6103,14 +6103,14 @@
   },
   {
     "tool": "ask",
-    "schema_digest": "19ce4ca6237b86a6cb7fb9c277ca9c33309e3458126b48f50aba0b994ca435cc",
+    "schema_digest": "8b330659c1bb6e39ce337544ea1a1e409240202c7c5a780f858e3ceb35cf87d7",
     "semantics": 1,
     "input_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
       "properties": {
         "action": {
-          "description": "create (default), list, read, update, dismiss, append, park, unpark, answer or escalate",
+          "description": "create (default), list, read, update, dismiss, append, park, unpark, reopen, answer or escalate",
           "enum": [
             "create",
             "list",
@@ -6121,12 +6121,13 @@
             "answer",
             "escalate",
             "park",
-            "unpark"
+            "unpark",
+            "reopen"
           ],
           "type": "string"
         },
         "after": {
-          "description": "list: copy the cursor from next to get older questions. Keep the same state.",
+          "description": "list: copy the cursor from next to get older questions. Keep the same state, to and query.",
           "minLength": 1,
           "type": "string"
         },
@@ -6218,7 +6219,7 @@
           "type": "boolean"
         },
         "id": {
-          "description": "the ask id, for read, update, dismiss, append, park, unpark, answer and escalate",
+          "description": "the ask id, for read, update, dismiss, append, park, unpark, reopen, answer and escalate",
           "type": "string"
         },
         "keep_others": {
@@ -6236,7 +6237,7 @@
           "type": "boolean"
         },
         "note": {
-          "description": "for the user, in plain text: with escalate what they should know from you; with park why it waits, in at most 200 characters",
+          "description": "for the user, in plain text: with escalate what they should know from you; with park what the question waits for; with reopen why it's back (park and reopen: at most 200 characters)",
           "maxLength": 600,
           "minLength": 1,
           "type": "string"
@@ -6254,7 +6255,7 @@
           "type": "array"
         },
         "query": {
-          "description": "read: words to find in the clarification thread",
+          "description": "read: words to find in the clarification thread. list: words that the question or the form title contains",
           "type": "string"
         },
         "question": {
@@ -6368,16 +6369,25 @@
           "type": "string"
         },
         "state": {
-          "description": "list: open (default), answered or all",
+          "description": "list: open (default), answered, dismissed (closed without an answer) or all",
           "enum": [
             "open",
             "answered",
+            "dismissed",
             "all"
           ],
           "type": "string"
         },
         "text": {
           "description": "append: your answer to the clarification",
+          "type": "string"
+        },
+        "to": {
+          "description": "list: user shows only your questions to the user; me shows only questions that others asked you: your workers', and the open ones of Fonsos that report to you. Leave it out for both.",
+          "enum": [
+            "user",
+            "me"
+          ],
           "type": "string"
         },
         "title": {

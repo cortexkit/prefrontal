@@ -15,7 +15,7 @@ vectors let it compare without a live prefrontal.
 | `tp1-b7730c6c.json` | `tp1:ask:b7730c6ca14ebce88fb13624c3c4f71e327a47aa29838c1ddb4aef7152fd1e1b:1` | semantics 1, head schema with the optional list cursor `after` |
 | `tp1-95fbf787.json` | `tp1:ask:95fbf787b28a290b7244d6b17f37b5c30ba45b401a2f604f57c589417ab2b2eb:1` | semantics 1; optional `attachment` |
 | `tp1-7d8adebd.json` | `tp1:ask:7d8adebdc4c5b8305bb17b2ab3cae9b38b0ba521729139ddc549c7c499fc7c5d:1` | semantics 1; optional `attachment` and `keep_others` |
-| `tp1-19ce4ca6.json` | `tp1:ask:19ce4ca6237b86a6cb7fb9c277ca9c33309e3458126b48f50aba0b994ca435cc:1` | semantics 1; also `park` and `unpark` |
+| `tp1-8b330659.json` | `tp1:ask:8b330659c1bb6e39ce337544ea1a1e409240202c7c5a780f858e3ceb35cf87d7:1` | semantics 1; also `park`, `unpark`, `reopen` and the list filters `to`, `query` and `dismissed` |
 | `tp1-e3ab43b4.json` | `tp1:ask:e3ab43b4e51860203db2688a813d6bbf4d5a8b590b011c16aeb7117ecdaad087:1` | semantics 1, older head schema |
 | `tp2-030bdd05.json` | `tp2:ask:030bdd05068eadd2413204dcfc5498dd5ce6350a4bd6098cb2cda7a20bbbdd39:1` | version 1.0.0 (frozen) |
 | `tp2-59f71404.json` | `tp2:ask:59f71404a7805c902437657336bf911f29c4be7efff0deff9e182bb45788a29d:1` | version 1.4.0 |
@@ -25,7 +25,7 @@ vectors let it compare without a live prefrontal.
 | `tp2-b7730c6c.json` | `tp2:ask:b7730c6ca14ebce88fb13624c3c4f71e327a47aa29838c1ddb4aef7152fd1e1b:1` | version 1.5.1 |
 | `tp2-95fbf787.json` | `tp2:ask:95fbf787b28a290b7244d6b17f37b5c30ba45b401a2f604f57c589417ab2b2eb:1` | version 1.6.0 |
 | `tp2-7d8adebd.json` | `tp2:ask:7d8adebdc4c5b8305bb17b2ab3cae9b38b0ba521729139ddc549c7c499fc7c5d:1` | version 1.7.0 |
-| `tp2-19ce4ca6.json` | `tp2:ask:19ce4ca6237b86a6cb7fb9c277ca9c33309e3458126b48f50aba0b994ca435cc:1` | version 1.8.0 |
+| `tp2-8b330659.json` | `tp2:ask:8b330659c1bb6e39ce337544ea1a1e409240202c7c5a780f858e3ceb35cf87d7:1` | version 1.8.0 |
 
 The file name qualifies the 8-char schema-digest short with the pin family
 because the same digest ships under both `tp1:` and `tp2:` encodings. The

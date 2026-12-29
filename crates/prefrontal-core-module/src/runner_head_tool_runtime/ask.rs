@@ -32,7 +32,7 @@ pub(super) fn validate_reopen_arguments(args: &Value) -> Result<(), ErrorBody> {
         })
     {
         return Err(invalid_argument(
-            "TODO_HEAD_TEXT: Reopen takes an id and an optional note of at most 200 characters.",
+            "Reopen takes only id and an optional note of at most 200 characters that says why the question is back.",
         ));
     }
     Ok(())
@@ -57,7 +57,7 @@ pub(super) async fn reopen(
         )
         .map_err(|error| reword_reopen_error(park_write_error(error)))?;
     Ok(ProgramReply::structured(
-        format!("TODO_HEAD_TEXT: {id} is open again. The user gets no new alert, and silence will not settle it."),
+        format!("{id} · open again, with its thread and files. The user sees your note on it but gets no alert, and silence never settles it. To change its text or files, use update."),
         json!(opened),
     ))
 }
@@ -65,14 +65,14 @@ pub(super) async fn reopen(
 fn reword_reopen_error(error: ErrorBody) -> ErrorBody {
     let message = match error.code.as_str() {
         "ask_not_found" => "You have no question with this id.",
-        "ask_not_user_ask" => "Only a question to the user can be reopened.",
+        "ask_not_user_ask" => "Only a question to the user can be opened again.",
         "ask_not_closed" => "This question is open already.",
-        "ask_not_open" => "You can reopen a closed question only if you dismissed it yourself.",
-        "ask_not_reopenable" => "This question can't be reopened.",
-        "internal_error" => "The question couldn't be reopened. Try again.",
+        "ask_not_open" => "You can open a question again only if you dismissed it yourself. An answered question stays answered: only the user can open it again. For more on the same subject, file a new question that names this one, or send a follow_up round if it was a form.",
+        "ask_not_reopenable" => "This question can't be opened again, because something has already happened on its answer.",
+        "internal_error" => "The question couldn't be opened again. Try again.",
         _ => return error,
     };
-    let mut reply = ErrorBody::new(error.code, format!("TODO_HEAD_TEXT: {message}"));
+    let mut reply = ErrorBody::new(error.code, message);
     if let Some(detail) = error.detail {
         reply = reply.with_detail(detail);
     }
