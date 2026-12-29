@@ -1,4 +1,7 @@
-use super::{git, WorktreeError};
+use super::git_commands::git_raw_with_input_until;
+use super::{git, git_failure, is_full_sha, Refusal, WorktreeError, CORE_GIT_TIMEOUT};
+use std::collections::{BTreeSet, HashSet};
+use std::time::Instant;
 
 /// The top of the checkout that holds this folder. A computer without a usable Git
 /// answers with an error of its own kind, because a caller that needs nothing from
@@ -98,4 +101,56 @@ pub(super) fn resolve_task_base_sha(
              If the commit is in another repository, launch again with root set to that repository's checkout."
         ))
     })
+}
+
+/// Which of `commits` are part of at least one of `tips`. A name that isn't the full id
+/// of a commit in this repository is left out. It takes two Git processes however many
+/// commits there are, so that a caller with hundreds of them answers in time.
+pub fn commits_on_any<'a>(
+    repo_path: &str,
+    commits: impl IntoIterator<Item = &'a str>,
+    tips: &[(String, String)],
+) -> Result<HashSet<String>, Refusal> {
+    let commits: BTreeSet<&str> = commits
+        .into_iter()
+        .filter(|name| is_full_sha(name))
+        .collect();
+    if commits.is_empty() || tips.is_empty() {
+        return Ok(HashSet::new());
+    }
+    let run = |args: &[&str], lines: String| {
+        let deadline = Instant::now() + CORE_GIT_TIMEOUT;
+        let output = git_raw_with_input_until(repo_path, args, lines.as_bytes(), deadline)?;
+        if !output.status.success() {
+            return Err(Refusal::new(
+                "ancestry_check_failed",
+                format!("git {} failed: {}", args[0], git_failure(&output)),
+            ));
+        }
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    };
+    let lines = |prefix: &str, names: &mut dyn Iterator<Item = &str>| {
+        names
+            .map(|name| format!("{prefix}{name}\n"))
+            .collect::<String>()
+    };
+    let known = run(
+        &["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+        lines("", &mut commits.iter().copied()),
+    )?;
+    let mut found: HashSet<String> = known
+        .lines()
+        .filter_map(|line| line.strip_suffix(" commit"))
+        .map(str::to_owned)
+        .collect();
+    if found.is_empty() {
+        return Ok(found);
+    }
+    // Lists the commits themselves and their ancestors, without everything that a tip has.
+    let wanted = lines("", &mut found.iter().map(String::as_str))
+        + &lines("^", &mut tips.iter().map(|(_, tip)| tip.as_str()));
+    for outside in run(&["rev-list", "--stdin"], wanted)?.lines() {
+        found.remove(outside);
+    }
+    Ok(found)
 }

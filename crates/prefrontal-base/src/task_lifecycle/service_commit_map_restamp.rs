@@ -215,29 +215,33 @@ fn apply_commit_map(
     let mut already_current = Rows::default();
     let mut not_in_map = Rows::default();
     let reason_prefix = format!("history rewrite, commit map sha256 {digest}: {notes}");
-    let mut reachable = HashMap::new();
-    let mut is_reachable = |commit: &str| -> Result<bool, ManagerOpError> {
-        if let Some(result) = reachable.get(commit) {
-            return Ok(*result);
-        }
-        let exists =
-            worktree::repository_ref_sha(root, commit).is_ok_and(|resolved| resolved == commit);
-        let result = exists
-            && worktree::is_ancestor_of_any(root, commit, &tips)
-                .map_err(|_| refuse("restamp_ancestry_check_failed"))?;
-        reachable.insert(commit.to_owned(), result);
-        Ok(result)
-    };
     let mut repo_matches = HashMap::new();
+    let candidates: Vec<_> = candidates
+        .into_iter()
+        .filter(|candidate| {
+            *repo_matches
+                .entry(candidate.repo_path.clone())
+                .or_insert_with_key(|path| {
+                    canonical_repository_root(path).as_deref() == Some(Path::new(root))
+                })
+        })
+        .collect();
+    let recorded: Vec<_> = candidates
+        .iter()
+        .filter(|candidate| candidate.owned)
+        .filter_map(|candidate| match &candidate.stamp {
+            CommitMapRestampStamp::Merged(commit) => Some(commit.to_ascii_lowercase()),
+            CommitMapRestampStamp::AlreadyCurrent => None,
+        })
+        .collect();
+    let asked = recorded
+        .iter()
+        .flat_map(|commit| [Some(commit), map.get(commit).and_then(Option::as_ref)])
+        .flatten()
+        .map(String::as_str);
+    let reachable = worktree::commits_on_any(root, asked, &tips)
+        .map_err(|_| refuse("restamp_ancestry_check_failed"))?;
     for candidate in candidates {
-        if !*repo_matches
-            .entry(candidate.repo_path)
-            .or_insert_with_key(|path| {
-                canonical_repository_root(path).as_deref() == Some(Path::new(root))
-            })
-        {
-            continue;
-        }
         if !candidate.owned {
             skipped_not_owned.push(candidate.id);
             continue;
@@ -249,10 +253,10 @@ fn apply_commit_map(
         let current = current.to_ascii_lowercase();
         // A reachable rewrite takes precedence even if an old branch still holds the old commit.
         let (new_ref, reason, bucket) = match map.get(&current) {
-            Some(Some(new)) if new != &current && is_reachable(new)? => {
+            Some(Some(new)) if new != &current && reachable.contains(new) => {
                 (Some(new.clone()), "", &mut restamped)
             }
-            _ if is_reachable(&current)? => {
+            _ if reachable.contains(&current) => {
                 already_current.push(candidate.id);
                 continue;
             }

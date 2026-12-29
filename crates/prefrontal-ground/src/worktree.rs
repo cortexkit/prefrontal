@@ -67,8 +67,8 @@ use delivery_tree::*;
 use git_output_cap::*;
 use repository_ref::resolve_task_base_sha;
 pub use repository_ref::{
-    checkout_top, repository_has_no_commit, repository_head_sha, repository_ref_sha,
-    repository_ref_sha_at_root, repository_root,
+    checkout_top, commits_on_any, repository_has_no_commit, repository_head_sha,
+    repository_ref_sha, repository_ref_sha_at_root, repository_root,
 };
 use settlement_ref::{resolve_merged_ref, MergedRefRead};
 
