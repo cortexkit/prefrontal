@@ -2779,6 +2779,7 @@ async fn consult_deferred_refused_include_fails_by_name() {
         .contains("/etc/hosts"));
     let view = runtime
         .athena_get_consult_op(json!({ "consultId": id }))
+        .await
         .unwrap();
     assert!(view.to_string().contains("/etc/hosts"));
 }

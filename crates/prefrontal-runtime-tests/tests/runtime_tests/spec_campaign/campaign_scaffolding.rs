@@ -42,6 +42,29 @@ use std::sync::Arc;
 #[path = "consult_run_watch_tests.rs"]
 mod consult_run_watch_tests;
 
+pub(super) fn project_report_folder(rt: &ManagerRuntime) -> PathBuf {
+    rt.core_ctx
+        .project_root
+        .join(".cortexkit/prefrontal/task-outputs")
+}
+
+fn set_report_project(rt: &ManagerRuntime, owner: &str) {
+    use prefrontal_base::task_lifecycle::launch_admission::tests::FixtureRootAuthority;
+
+    rt.core_ctx
+        .projects_consumer
+        .store(Arc::new(FixtureRootAuthority(owner.into(), Some(true))));
+}
+
+fn replace_report_checkout(rt: &ManagerRuntime, id: &str) {
+    let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+    conn.execute(
+        "UPDATE consult SET caller_project_id='original-project',caller_project_id_provisional=0 WHERE consult_id=?1",
+        [id],
+    ).unwrap();
+    set_report_project(rt, "replacement-project");
+}
+
 async fn seed_committed_spec_fire(
     rt: &Arc<ManagerRuntime>,
     id: &str,
@@ -1910,6 +1933,7 @@ fn aggregator_prompt_requires_detail_even_when_producer_has_no_prose() {
 
 #[cfg(test)]
 pub(crate) mod runtime_behavior_tests {
+    use super::{project_report_folder, replace_report_checkout, set_report_project};
     use crate::clock::now_ms;
     use crate::consult::reply_contracts::parse_consult_json;
     use crate::core_config::global_config_path as global_prefrontal_config_path;
@@ -4547,11 +4571,12 @@ pub(crate) mod runtime_behavior_tests {
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&reply.to_string()),
             now + 2
         ));
         let report = std::fs::read_to_string(spec_ruling_application_report_path(
-            &rt.core_ctx.project_root.to_string_lossy(),
+            &project_report_folder(&rt),
             id,
         ))
         .unwrap();
@@ -4613,6 +4638,7 @@ pub(crate) mod runtime_behavior_tests {
             assert!(rt.campaign.harvest_spec_ruling_application(
                 rt.campaign_ports(),
                 &sent,
+                &project_report_folder(&rt),
                 Some(&reply.to_string()),
                 now + 2
             ));
@@ -4706,6 +4732,7 @@ pub(crate) mod runtime_behavior_tests {
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&ruling_pass_reply()),
             now + 2
         ));
@@ -4714,8 +4741,7 @@ pub(crate) mod runtime_behavior_tests {
             "the artifact is ready before the panel is prepared"
         );
 
-        let path =
-            spec_ruling_application_report_path(&rt.core_ctx.project_root.to_string_lossy(), id);
+        let path = spec_ruling_application_report_path(&project_report_folder(&rt), id);
         assert!(path.ends_with(format!(
             ".cortexkit/prefrontal/task-outputs/consult-{id}/ruling-application.md"
         )));
@@ -4769,8 +4795,8 @@ pub(crate) mod runtime_behavior_tests {
         assert!(report.contains(&format!("### constraints\n\n{replacement}")));
         assert!(report.contains(&format!("### design\n\n{RULING_PASS_RULED_DESIGN}")));
         let detail = rt
-            .campaign
-            .consult_runtime_consult_get_query_seam(rt.campaign_ports(), json!({"consultId": id}))
+            .athena_get_consult_op(json!({"consultId": id}))
+            .await
             .unwrap();
         assert_eq!(
             detail["rulingApplication"]["reportPath"],
@@ -4802,12 +4828,17 @@ pub(crate) mod runtime_behavior_tests {
             rt.core_ctx.sqlite_path.clone(),
             rt.core_ctx.project_root.clone(),
         ));
+        restarted
+            .core_ctx
+            .projects_consumer
+            .store(rt.core_ctx.projects_consumer.load());
         drive_ruling_pass_fanout(&restarted, id).await;
         assert_eq!(std::fs::read_to_string(&path).unwrap(), report);
         assert_eq!(round_zero_member_attempts(&restarted, id).len(), 1);
         assert!(!restarted.campaign.harvest_spec_ruling_application(
             restarted.campaign_ports(),
             &sent,
+            &project_report_folder(&restarted),
             Some(&ruling_pass_reply()),
             now + 3
         ));
@@ -4831,8 +4862,7 @@ pub(crate) mod runtime_behavior_tests {
             &replacement_ruling("R1", "constraints", "Replacement constraints."),
         );
         drive_ruling_pass_fanout(&rt, id).await;
-        let path =
-            spec_ruling_application_report_path(&rt.core_ctx.project_root.to_string_lossy(), id);
+        let path = spec_ruling_application_report_path(&project_report_folder(&rt), id);
         let report = std::fs::read_to_string(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
@@ -4915,6 +4945,7 @@ pub(crate) mod runtime_behavior_tests {
             assert!(rt.campaign.harvest_spec_ruling_application(
                 rt.campaign_ports(),
                 &sent,
+                &project_report_folder(&rt),
                 Some(&ruling_pass_reply()),
                 now + 2
             ));
@@ -4998,6 +5029,7 @@ pub(crate) mod runtime_behavior_tests {
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&reply),
             now + 2
         ));
@@ -5023,7 +5055,7 @@ pub(crate) mod runtime_behavior_tests {
         .unwrap();
         assert_eq!(stored.sections["design"], RULING_PASS_RULED_DESIGN);
         let report = std::fs::read_to_string(spec_ruling_application_report_path(
-            &rt.core_ctx.project_root.to_string_lossy(),
+            &project_report_folder(&rt),
             id,
         ))
         .unwrap();
@@ -5062,6 +5094,7 @@ pub(crate) mod runtime_behavior_tests {
             assert!(rt.campaign.harvest_spec_ruling_application(
                 rt.campaign_ports(),
                 &sent,
+                &project_report_folder(&rt),
                 Some(&reply),
                 now + 2
             ));
@@ -5129,6 +5162,7 @@ pub(crate) mod runtime_behavior_tests {
             assert!(rt.campaign.harvest_spec_ruling_application(
                 rt.campaign_ports(),
                 &first,
+                &project_report_folder(&rt),
                 Some(&rejected),
                 now + 2
             ));
@@ -5210,6 +5244,7 @@ pub(crate) mod runtime_behavior_tests {
             assert!(rt.campaign.harvest_spec_ruling_application(
                 rt.campaign_ports(),
                 &second,
+                &project_report_folder(&rt),
                 Some(&ruling_pass_reply()),
                 now + 4
             ));
@@ -5254,6 +5289,7 @@ pub(crate) mod runtime_behavior_tests {
             assert!(rt.campaign.harvest_spec_ruling_application(
                 rt.campaign_ports(),
                 &sent,
+                &project_report_folder(&rt),
                 Some("not json"),
                 now + attempt_n * 2 + 1
             ));
@@ -5345,6 +5381,7 @@ pub(crate) mod runtime_behavior_tests {
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&reply),
             now + 2
         ));
@@ -5440,6 +5477,7 @@ pub(crate) mod runtime_behavior_tests {
             assert!(rt.campaign.harvest_spec_ruling_application(
                 rt.campaign_ports(),
                 &sent,
+                &project_report_folder(&rt),
                 Some(&reply),
                 now + 2
             ));
@@ -5539,6 +5577,7 @@ pub(crate) mod runtime_behavior_tests {
                 assert!(rt.campaign.harvest_spec_ruling_application(
                     rt.campaign_ports(),
                     &sent,
+                    &project_report_folder(&rt),
                     Some(text),
                     now + n * 2 + 1
                 ));
@@ -5579,6 +5618,7 @@ pub(crate) mod runtime_behavior_tests {
             assert!(rt.campaign.harvest_spec_ruling_application(
                 rt.campaign_ports(),
                 &sent,
+                &project_report_folder(&rt),
                 Some(&ruling_pass_reply()),
                 now + 7
             ));
@@ -5639,6 +5679,7 @@ pub(crate) mod runtime_behavior_tests {
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&ruling_pass_reply_revising(&["design", "open_questions"])),
             now + 2
         ));
@@ -5677,8 +5718,7 @@ pub(crate) mod runtime_behavior_tests {
         }
         assert!(!report.contains("It already states the required outcome"));
         assert!(report.len() <= crate::spec::slice_reports::REPORT_LIMIT);
-        let application_path =
-            spec_ruling_application_report_path(&rt.core_ctx.project_root.to_string_lossy(), id);
+        let application_path = spec_ruling_application_report_path(&project_report_folder(&rt), id);
         let application = std::fs::read_to_string(&application_path).unwrap();
         assert!(application.contains("Status: not applied; campaign parked."));
         assert!(application.contains("Candidate bodies below are NOT APPLIED."));
@@ -5692,8 +5732,8 @@ pub(crate) mod runtime_behavior_tests {
         );
         assert!(application.contains("| design | rewritten by ruling |"));
         let detail = rt
-            .campaign
-            .consult_runtime_consult_get_query_seam(rt.campaign_ports(), json!({"consultId": id}))
+            .athena_get_consult_op(json!({"consultId": id}))
+            .await
             .unwrap();
         let rendered = crate::athena_render::render_view(
             &json!({"operation": "detail", "reply": detail, "nowMs": now_ms()}),
@@ -5747,6 +5787,7 @@ pub(crate) mod runtime_behavior_tests {
             .park_spec_ruling_application(
                 rt.campaign_ports(),
                 &snapshot,
+                &project_report_folder(&rt),
                 "ruling_fold_guard: reference_marker guard rejected section `design`",
             )
             .unwrap();
@@ -5808,6 +5849,7 @@ pub(crate) mod runtime_behavior_tests {
             assert!(rt.campaign.harvest_spec_ruling_application(
                 rt.campaign_ports(),
                 &sent,
+                &project_report_folder(&rt),
                 Some(&reply),
                 now + 2
             ));
@@ -5852,13 +5894,18 @@ pub(crate) mod runtime_behavior_tests {
             )
             .unwrap();
 
-        // The replacement runtime shares only the store with its predecessor.
+        // The replacement runtime restores the same project registry, not the
+        // in-memory state of the pass.
         let restarted = Arc::new(ManagerRuntime::new_for_tests(
             Arc::clone(&rt.store),
             rt.core_ctx.connection_file.clone(),
             rt.core_ctx.sqlite_path.clone(),
             rt.core_ctx.project_root.clone(),
         ));
+        restarted
+            .core_ctx
+            .projects_consumer
+            .store(rt.core_ctx.projects_consumer.load());
         drive_ruling_pass_fanout(&restarted, id).await;
         assert_eq!(
             ruling_pass_attempts(&restarted, id).len(),
@@ -5869,6 +5916,7 @@ pub(crate) mod runtime_behavior_tests {
         assert!(restarted.campaign.harvest_spec_ruling_application(
             restarted.campaign_ports(),
             &sent,
+            &project_report_folder(&restarted),
             Some(&ruling_pass_reply()),
             now + 2
         ));
@@ -5883,6 +5931,7 @@ pub(crate) mod runtime_behavior_tests {
         assert!(!restarted.campaign.harvest_spec_ruling_application(
             restarted.campaign_ports(),
             &sent,
+            &project_report_folder(&restarted),
             Some(&ruling_pass_reply()),
             now + 3
         ));
@@ -6043,6 +6092,7 @@ pub(crate) mod runtime_behavior_tests {
             assert!(rt.campaign.harvest_spec_ruling_application(
                 rt.campaign_ports(),
                 &sent,
+                &project_report_folder(&rt),
                 Some(&ruling_pass_reply()),
                 now + 2
             ));
@@ -6078,7 +6128,7 @@ pub(crate) mod runtime_behavior_tests {
         assert_eq!(record.outcome, "applied");
         assert_eq!(record.applied_sections, vec!["design".to_string()]);
         let report = std::fs::read_to_string(spec_ruling_application_report_path(
-            &rt.core_ctx.project_root.to_string_lossy(),
+            &project_report_folder(&rt),
             id,
         ))
         .unwrap();
@@ -6129,6 +6179,7 @@ pub(crate) mod runtime_behavior_tests {
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&ruling_pass_reply()),
             now + 2
         ));
@@ -6240,6 +6291,7 @@ pub(crate) mod runtime_behavior_tests {
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&ruling_pass_reply()),
             now + 11
         ));
@@ -7324,6 +7376,7 @@ pub(crate) mod runtime_behavior_tests {
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &first,
+            &project_report_folder(&rt),
             Some("{\"revised_sections\": 17}"),
             now + 2
         ));
@@ -7355,6 +7408,7 @@ pub(crate) mod runtime_behavior_tests {
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&ruling_pass_reply()),
             now + 4
         ));
@@ -7392,6 +7446,7 @@ pub(crate) mod runtime_behavior_tests {
             assert!(rt.campaign.harvest_spec_ruling_application(
                 rt.campaign_ports(),
                 &sent,
+                &project_report_folder(&rt),
                 Some("not json"),
                 now + n * 2 + 1
             ));
@@ -7642,6 +7697,7 @@ pub(crate) mod runtime_behavior_tests {
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &pass,
+            &project_report_folder(&rt),
             Some(&reply),
             now + 2
         ));
@@ -7703,7 +7759,7 @@ pub(crate) mod runtime_behavior_tests {
             "later drives must not re-ask for resolved R4"
         );
         let report = std::fs::read_to_string(spec_ruling_application_report_path(
-            &rt.core_ctx.project_root.to_string_lossy(),
+            &project_report_folder(&rt),
             id,
         ))
         .unwrap();
@@ -7800,6 +7856,7 @@ pub(crate) mod runtime_behavior_tests {
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &pass,
+            &project_report_folder(&rt),
             Some(&reply),
             now + 2
         ));
@@ -7968,6 +8025,7 @@ pub(crate) mod runtime_behavior_tests {
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &first,
+            &project_report_folder(&rt),
             Some(&refusal),
             now + 2
         ));
@@ -8074,6 +8132,7 @@ pub(crate) mod runtime_behavior_tests {
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&ruling_pass_reply_revising(&[
                 "design",
                 "rationale",
@@ -8138,6 +8197,7 @@ pub(crate) mod runtime_behavior_tests {
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&ruling_pass_reply_revising(&["design", "interfaces"])),
             now + 2
         ));
@@ -8364,6 +8424,7 @@ pub(crate) mod runtime_behavior_tests {
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&reply.to_string()),
             now_ms()
         ));
@@ -8878,6 +8939,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&reply.to_string()),
             now_ms()
         ));
@@ -8926,6 +8988,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&reply.to_string()),
             now_ms()
         ));
@@ -9063,6 +9126,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&reply.to_string()),
             now_ms()
         ));
@@ -9072,7 +9136,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         let stored = stored_spec_document(&rt.store.get_campaign(id).unwrap().unwrap()).unwrap();
         assert_eq!(stored.sections["design"], "Run `ship stable`.");
         let report = std::fs::read_to_string(spec_ruling_application_report_path(
-            &rt.core_ctx.project_root.to_string_lossy(),
+            &project_report_folder(&rt),
             id,
         ))
         .unwrap();
@@ -9221,6 +9285,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&reply.to_string()),
             now_ms()
         ));
@@ -9701,6 +9766,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&ruling_pass_reply()),
             now + 2
         ));
@@ -9746,8 +9812,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         assert!(ask.question.contains("R26"), "{}", ask.question);
         // The pass dropped text from `design` and touched nothing else, so the
         // ask offers the candidate and says the rest is unchanged.
-        let candidate_path =
-            spec_ruling_application_report_path(&rt.core_ctx.project_root.to_string_lossy(), id);
+        let candidate_path = spec_ruling_application_report_path(&project_report_folder(&rt), id);
         assert!(ask.question.contains(&format!(
             "The candidate removes text on purpose? Accept it as written: {}. Every other section is unchanged from the pass.",
             candidate_path.display()
@@ -9781,6 +9846,25 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
     /// body is given. Returns the seeded document and the candidate the pass
     /// wrote.
     async fn park_on_shrink_guard(
+        rt: &ManagerRuntime,
+        id: &str,
+        interfaces: Option<&str>,
+    ) -> (SpecDocument, SpecDocument) {
+        let pair = prepare_shrink_guard_candidate(rt, id, interfaces).await;
+        drive_ruling_pass_fanout(rt, id).await;
+        assert!(rt.store.spec_resume_reminder_source_is_parked(id).unwrap());
+        let record = rt.store.get_spec_ruling_application(id).unwrap().unwrap();
+        assert!(
+            record
+                .reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("shrink guard:")),
+            "{record:?}"
+        );
+        pair
+    }
+
+    async fn prepare_shrink_guard_candidate(
         rt: &ManagerRuntime,
         id: &str,
         interfaces: Option<&str>,
@@ -9831,20 +9915,71 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(rt),
             Some(&reply.to_string()),
             now + 2
         ));
-        drive_ruling_pass_fanout(rt, id).await;
-        assert!(rt.store.spec_resume_reminder_source_is_parked(id).unwrap());
-        let record = rt.store.get_spec_ruling_application(id).unwrap().unwrap();
-        assert!(
-            record
-                .reason
-                .as_deref()
-                .is_some_and(|reason| reason.contains("shrink guard:")),
-            "{record:?}"
-        );
         (seeded, candidate)
+    }
+
+    #[tokio::test]
+    async fn a_ruling_park_uses_private_reports_and_accepts_the_candidate_there() {
+        use prefrontal_campaign::consult::runtime::default_task_output_directory;
+
+        let rt = runtime();
+        let id = "ct_replacement_checkout_ruling";
+        let (_, candidate) = prepare_shrink_guard_candidate(&rt, id, None).await;
+        replace_report_checkout(&rt, id);
+        let detail = rt
+            .athena_get_consult_op(json!({"consultId": id}))
+            .await
+            .unwrap();
+        assert_eq!(detail["rulingApplication"]["status"], "pending");
+        assert!(detail["rulingApplication"].get("reportPath").is_none());
+
+        drive_ruling_pass_fanout(&rt, id).await;
+        let private = default_task_output_directory();
+        let report = private.join(format!("consult-{id}-ruling-application.md"));
+        let round = private.join(format!("consult-{id}-owner-loop-round-0.md"));
+        let project_folder = project_report_folder(&rt).join(format!("consult-{id}"));
+        assert!(!project_folder.exists());
+        let ask_id = spec_ruling_application_park_ask_id(id);
+        let ask = AskStore::get(rt.store.as_ref(), &ask_id).unwrap().unwrap();
+        for path in [&report, &round] {
+            assert!(
+                ask.question.contains(path.to_str().unwrap()),
+                "{}",
+                ask.question
+            );
+            assert!(std::fs::read_to_string(path)
+                .unwrap()
+                .contains("campaign parked"));
+        }
+        let detail = rt
+            .athena_get_consult_op(json!({"consultId": id}))
+            .await
+            .unwrap();
+        assert_eq!(
+            detail["rulingApplication"]["reportPath"],
+            json!(report.to_string_lossy())
+        );
+
+        // Even when the original folder is approved again, the proof and status
+        // update belong to the private report the owner actually read.
+        set_report_project(&rt, "original-project");
+        AskStore::persist_answer(
+            rt.store.as_ref(),
+            &ask_id,
+            "Accept the candidate as written.",
+            now_ms(),
+        )
+        .unwrap();
+        drive_ruling_pass_fanout(&rt, id).await;
+        assert_eq!(stored_document(&rt, id), candidate);
+        assert!(std::fs::read_to_string(&report)
+            .unwrap()
+            .contains("Status: applied."));
+        assert!(!project_folder.exists());
     }
 
     fn stored_document(rt: &ManagerRuntime, id: &str) -> SpecDocument {
@@ -9907,7 +10042,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
             .is_some());
         assert!(!rt.store.spec_resume_reminder_source_is_parked(id).unwrap());
         let report = std::fs::read_to_string(spec_ruling_application_report_path(
-            &rt.core_ctx.project_root.to_string_lossy(),
+            &project_report_folder(&rt),
             id,
         ))
         .unwrap();
@@ -9993,8 +10128,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         id: &str,
         seeded: &SpecDocument,
     ) -> (PathBuf, String) {
-        let report_path =
-            spec_ruling_application_report_path(&rt.core_ctx.project_root.to_string_lossy(), id);
+        let report_path = spec_ruling_application_report_path(&project_report_folder(&rt), id);
         let report = std::fs::read_to_string(&report_path).unwrap();
         let old = &seeded.sections["design"];
         let row = |after: &str| {
@@ -10216,8 +10350,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         let rt = runtime();
         let id = "ct_shrink_accept_report_missing";
         let (seeded, _) = park_on_shrink_guard(&rt, id, None).await;
-        let report_path =
-            spec_ruling_application_report_path(&rt.core_ctx.project_root.to_string_lossy(), id);
+        let report_path = spec_ruling_application_report_path(&project_report_folder(&rt), id);
         std::fs::remove_file(&report_path).unwrap();
         let ask_id = spec_ruling_application_park_ask_id(id);
         let first = format!(
@@ -10283,8 +10416,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
             park_on_shrink_guard(&rt, id, Some(RULING_PASS_RULED_INTERFACES)).await;
         let ask_id = spec_ruling_application_park_ask_id(id);
         let ask = AskStore::get(rt.store.as_ref(), &ask_id).unwrap().unwrap();
-        let candidate_path =
-            spec_ruling_application_report_path(&rt.core_ctx.project_root.to_string_lossy(), id);
+        let candidate_path = spec_ruling_application_report_path(&project_report_folder(&rt), id);
         assert!(ask.question.contains(&format!(
             "The candidate removes text on purpose? Accept it as written: {}. It also changes 1 other sections; read it before accepting.",
             candidate_path.display()
@@ -10334,6 +10466,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&ruling_pass_reply()),
             now + 2
         ));
@@ -10452,7 +10585,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
             "applied"
         );
         let report = std::fs::read_to_string(spec_ruling_application_report_path(
-            &rt.core_ctx.project_root.to_string_lossy(),
+            &project_report_folder(&rt),
             id,
         ))
         .unwrap();
@@ -10555,11 +10688,13 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
             .unwrap();
             let campaign = rt.store.get_campaign(id).unwrap().unwrap();
             let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
-            let path = rt
-                .campaign
+            let path =
+                project_report_folder(&rt).join(format!("consult-{id}/owner-loop-round-0.md"));
+            rt.campaign
                 .write_owner_loop_round_report(
                     rt.campaign_ports(),
                     &snapshot,
+                    &path,
                     0,
                     None,
                     &[],
@@ -10608,6 +10743,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&ruling_pass_reply()),
             now + 2
         ));
@@ -10635,7 +10771,8 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         );
         assert!(ask.question.contains(&section_bytes), "{}", ask.question);
         let report_path = crate::manager_runtime::CampaignService::owner_loop_round_report_path(
-            &rt.store.get_consult_snapshot(id).unwrap().unwrap().consult,
+            &project_report_folder(&rt),
+            id,
             0,
         );
         let report = std::fs::read_to_string(report_path).unwrap();
@@ -10754,6 +10891,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&ruling_pass_reply()),
             now + 2
         ));
@@ -10855,6 +10993,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         let harvested = rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&reply.to_string()),
             now + 2,
         );
@@ -10866,13 +11005,16 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         let ask = AskStore::get(rt.store.as_ref(), &spec_ruling_application_park_ask_id(id))
             .unwrap()
             .unwrap();
-        let consult = rt.store.get_consult_snapshot(id).unwrap().unwrap().consult;
         let owner_report = std::fs::read_to_string(
-            crate::manager_runtime::CampaignService::owner_loop_round_report_path(&consult, 0),
+            crate::manager_runtime::CampaignService::owner_loop_round_report_path(
+                &project_report_folder(&rt),
+                id,
+                0,
+            ),
         )
         .unwrap();
         let application_report = std::fs::read_to_string(spec_ruling_application_report_path(
-            &consult.caller_directory,
+            &project_report_folder(&rt),
             id,
         ))
         .unwrap();
@@ -10951,6 +11093,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&ruling_pass_reply()),
             now + 2
         ));
@@ -11000,6 +11143,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&ruling_pass_reply_revising(&["interfaces"])),
             now + 2
         ));
@@ -11123,6 +11267,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&ruling_pass_reply()),
             now + 2
         ));
@@ -11423,6 +11568,7 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&reply),
             now + 2
         ));
@@ -23382,11 +23528,13 @@ Read the following references.
         let campaign = rt.store.get_campaign(campaign_id).unwrap().unwrap();
         let document = serde_json::from_str::<SpecDocument>(&campaign.spec_document_json).unwrap();
         let snapshot = rt.store.get_consult_snapshot(campaign_id).unwrap().unwrap();
-        let report_path = rt
-            .campaign
+        let report_path =
+            project_report_folder(&rt).join(format!("consult-{campaign_id}/owner-loop-round-0.md"));
+        rt.campaign
             .write_owner_loop_round_report(
                 rt.campaign_ports(),
                 &snapshot,
+                &report_path,
                 0,
                 None,
                 &[],
@@ -26516,6 +26664,7 @@ Read the following references.
         assert!(runtime.campaign.harvest_spec_slice_plan_reask(
             runtime.campaign_ports(),
             &attempt,
+            &project_report_folder(&runtime),
             Some(&reply),
             now_ms()
         ));
@@ -26562,6 +26711,7 @@ Read the following references.
             assert!(runtime.campaign.harvest_spec_slice_plan_reask(
                 runtime.campaign_ports(),
                 &attempt,
+                &project_report_folder(&runtime),
                 Some(&reply),
                 now + 2
             ));
@@ -26666,6 +26816,7 @@ Read the following references.
         assert!(runtime.campaign.harvest_spec_slice_plan_reask(
             runtime.campaign_ports(),
             &attempt,
+            &project_report_folder(&runtime),
             Some(&reply),
             now_ms()
         ));
@@ -26801,6 +26952,7 @@ Read the following references.
         )
         .unwrap();
         drop(conn);
+        replace_report_checkout(&runtime, campaign_id);
         for _ in 0..2 {
             let snapshot = runtime
                 .store
@@ -26819,6 +26971,19 @@ Read the following references.
             "exactly one machine re-ask, never two"
         );
         let ask = rejection_ask(&runtime).expect("the second rejection parks for the owner");
+        let report = prefrontal_campaign::consult::runtime::default_task_output_directory()
+            .join(format!("consult-{campaign_id}-owner-loop-round-6.md"));
+        assert!(
+            ask.question.contains(report.to_str().unwrap()),
+            "{}",
+            ask.question
+        );
+        assert!(std::fs::read_to_string(&report)
+            .unwrap()
+            .contains("## Slice-plan rejection"));
+        assert!(!project_report_folder(&runtime)
+            .join(format!("consult-{campaign_id}"))
+            .exists());
         assert!(
             ask.question.contains("fence overlap: src/shared.rs"),
             "first rejection shown: {}",
@@ -27105,6 +27270,7 @@ Read the following references.
             .park_spec_slice_plan_rejected_after_reask(
                 runtime.campaign_ports(),
                 &snapshot,
+                &project_report_folder(&runtime),
                 &rejection,
                 Some("re-asked plan rejected"),
             )
@@ -28625,6 +28791,16 @@ Read the following references.
     }
 
     fn seed_fold_budget_park(rt: &ManagerRuntime, spec_id: &str, findings: Value, now: i64) {
+        let (attempt, reply) = prepare_fold_budget_park(rt, spec_id, findings, now);
+        harvest_fold_budget_park(rt, &attempt, &reply, now + 1);
+    }
+
+    fn prepare_fold_budget_park(
+        rt: &ManagerRuntime,
+        spec_id: &str,
+        findings: Value,
+        now: i64,
+    ) -> (LlmAttemptRecord, String) {
         let seeded = seed_spec_aggregator_merge(rt, spec_id, now);
         let connection = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
         connection
@@ -28721,13 +28897,22 @@ Read the following references.
             "summary": "Consolidation left the fold over budget.",
         })
         .to_string();
+        (attempt, reply)
+    }
+
+    fn harvest_fold_budget_park(
+        rt: &ManagerRuntime,
+        attempt: &LlmAttemptRecord,
+        reply: &str,
+        now: i64,
+    ) {
         assert!(
             rt.campaign.harvest_spec_aggregator(
                 rt.campaign_ports(),
-                &attempt,
-                Some(&reply),
+                attempt,
+                Some(reply),
                 None,
-                now + 1
+                now
             ),
             "budget park failed: {:?}",
             rt.store
@@ -28738,11 +28923,38 @@ Read the following references.
         );
         assert_eq!(
             rt.store
-                .get_campaign(spec_id)
+                .get_campaign(&attempt.consult_id)
                 .unwrap()
                 .unwrap()
                 .holding_reason,
             Some(SpecHoldingReason::EscalationParked)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_fold_budget_park_keeps_the_round_report_out_of_a_replacement_checkout() {
+        let rt = runtime();
+        let id = "ct_replacement_checkout_round";
+        let now = now_ms();
+        let (attempt, reply) = prepare_fold_budget_park(&rt, id, json!([]), now);
+        replace_report_checkout(&rt, id);
+        harvest_fold_budget_park(&rt, &attempt, &reply, now + 1);
+
+        let report = prefrontal_campaign::consult::runtime::default_task_output_directory()
+            .join(format!("consult-{id}-owner-loop-round-0.md"));
+        assert!(std::fs::read_to_string(&report)
+            .unwrap()
+            .contains("## Fold budget park"));
+        assert!(!project_report_folder(&rt)
+            .join(format!("consult-{id}"))
+            .exists());
+        let ask = AskStore::get(rt.store.as_ref(), &format!("owner-loop-{id}-r0"))
+            .unwrap()
+            .unwrap();
+        assert!(
+            ask.question.contains(report.to_str().unwrap()),
+            "{}",
+            ask.question
         );
     }
 
@@ -29371,7 +29583,8 @@ Read the following references.
         );
         let report = std::fs::read_to_string(
             crate::manager_runtime::CampaignService::owner_loop_round_report_path(
-                &snapshot.consult,
+                &project_report_folder(&rt),
+                spec_id,
                 0,
             ),
         )
@@ -31374,6 +31587,7 @@ Read the following references.
         assert!(rt.campaign.harvest_spec_slice_plan_reask(
             rt.campaign_ports(),
             &attempt,
+            &project_report_folder(&rt),
             Some(&json!({"slice_plan": owner_candidate_plan()}).to_string()),
             now_ms()
         ));
@@ -31595,7 +31809,8 @@ Read the following references.
         let snapshot = rt.store.get_consult_snapshot(id).unwrap().unwrap();
         let mint_only_ask = spec_owner_loop_ask_id(&snapshot, 0);
         let report_path = crate::manager_runtime::CampaignService::owner_loop_round_report_path(
-            &snapshot.consult,
+            &project_report_folder(&rt),
+            id,
             0,
         );
         let original_report = std::fs::read_to_string(&report_path).unwrap();
@@ -44465,7 +44680,10 @@ Read the following references.
         );
         assert!(prefrontal_process::paths_equal(
             Path::new(receipt["rulingApplicationReportPath"].as_str().unwrap()),
-            &spec_ruling_application_report_path(&f.home, &refire_id),
+            &spec_ruling_application_report_path(
+                &Path::new(&f.home).join(".cortexkit/prefrontal/task-outputs"),
+                &refire_id
+            ),
         ));
         let line = receipt["evidenceInForce"].as_str().unwrap_or_default();
         assert!(line.starts_with(&format!(

@@ -686,7 +686,13 @@ impl CampaignService {
                 MintOnlyRulingPass::Holding => return Ok(false),
                 MintOnlyRulingPass::Proceed => {}
                 MintOnlyRulingPass::Failed(reason) => {
-                    self.park_spec_ruling_application(ports.as_ref(), snapshot, &reason)?;
+                    let folder = self.report_folder(ports.as_ref(), &snapshot.consult).await;
+                    self.park_spec_ruling_application(
+                        ports.as_ref(),
+                        snapshot,
+                        &folder.path,
+                        &reason,
+                    )?;
                     return self
                         .end_spec_ruling_park_with_no_way_forward(
                             ports.as_ref(),

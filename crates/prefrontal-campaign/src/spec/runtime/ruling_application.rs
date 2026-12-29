@@ -50,14 +50,20 @@ impl CampaignService {
             .get_spec_ruling_application(campaign_id)
             .map_err(|error| ManagerOpError::store(error.to_string()))?;
         if let Some(record) = recorded {
+            let folder = self.report_folder(ports.as_ref(), &snapshot.consult).await;
             if record.outcome != "applied" || record.reason.is_some() {
-                if self.accept_parked_spec_ruling_candidate(ports.as_ref(), snapshot)? {
+                if self.accept_parked_spec_ruling_candidate(
+                    ports.as_ref(),
+                    snapshot,
+                    &folder.path,
+                )? {
                     // Hold this drive tick; the next one reads the applied outcome.
                     return Ok(true);
                 }
                 self.park_spec_ruling_application(
                     ports.as_ref(),
                     snapshot,
+                    &folder.path,
                     record
                         .reason
                         .as_deref()
@@ -72,7 +78,8 @@ impl CampaignService {
                 return Ok(true);
             }
             finalize_spec_ruling_application_report(
-                &snapshot.consult,
+                &existing_spec_ruling_application_report_path(&folder.path, campaign_id),
+                campaign_id,
                 spec_ruling_application_has_readers(snapshot),
             )?;
             return Ok(false);
@@ -90,6 +97,7 @@ impl CampaignService {
             .copied()
             .filter(|attempt| attempt.subject_key == SPEC_RULING_APPLICATION_SUBJECT)
             .collect::<Vec<_>>();
+        let folder = self.report_folder(ports.as_ref(), &snapshot.consult).await;
         if pass.len() != round_zero.len() {
             // Panel members already hold the unapplied draft (a campaign that
             // entered round 0 before this pass existed); rewriting the document
@@ -103,11 +111,18 @@ impl CampaignService {
             self.park_spec_ruling_application(
                 ports.as_ref(),
                 snapshot,
+                &folder.path,
                 "preflight guard: the round 0 panel started before the ruling application pass ran",
             )?;
             return Ok(true);
         }
-        if self.apply_spec_explicit_replacements(ports.as_ref(), snapshot, &campaign, &document)? {
+        if self.apply_spec_explicit_replacements(
+            ports.as_ref(),
+            snapshot,
+            &folder.path,
+            &campaign,
+            &document,
+        )? {
             return Ok(true);
         }
         let Some(current) = pass
@@ -148,7 +163,7 @@ impl CampaignService {
                 Ok(true)
             }
             LlmAttemptState::Failed | LlmAttemptState::Dead => {
-                let reason = if spec_ruling_application_credit_failure(current) {
+                let (reason, folder) = if spec_ruling_application_credit_failure(current) {
                     match self
                         .recover_spec_ruling_credit(ports.as_ref(), snapshot, &pass, current)
                         .await?
@@ -164,10 +179,13 @@ impl CampaignService {
                             .await?;
                             return Ok(true);
                         }
-                        RulingCreditRecovery::Park(reason) => reason,
+                        RulingCreditRecovery::Park(reason) => (
+                            reason,
+                            self.report_folder(ports.as_ref(), &snapshot.consult).await,
+                        ),
                     }
                 } else {
-                    spec_ruling_application_failure_reason(&pass)
+                    (spec_ruling_application_failure_reason(&pass), folder)
                 };
                 self.record_spec_ruling_application_fallback_for(
                     ports.as_ref(),
@@ -175,7 +193,7 @@ impl CampaignService {
                     current,
                     &reason,
                 )?;
-                self.park_spec_ruling_application(ports.as_ref(), snapshot, &reason)?;
+                self.park_spec_ruling_application(ports.as_ref(), snapshot, &folder.path, &reason)?;
                 Ok(true)
             }
             LlmAttemptState::Canceled => {
@@ -188,6 +206,7 @@ impl CampaignService {
                 self.park_spec_ruling_application(
                     ports.as_ref(),
                     snapshot,
+                    &folder.path,
                     "ruling application attempt was canceled",
                 )?;
                 Ok(true)
@@ -204,6 +223,7 @@ impl CampaignService {
                 self.park_spec_ruling_application(
                     ports.as_ref(),
                     snapshot,
+                    &folder.path,
                     "ruling application replied without a stored outcome",
                 )?;
                 Ok(true)
@@ -398,13 +418,48 @@ impl CampaignService {
         view["countsAsRound"] = json!(false);
         view["attempts"] = json!(attempts);
         if view["status"] != "not_applicable" {
-            view["reportPath"] = json!(spec_ruling_application_report_path(
-                &snapshot.consult.caller_directory,
-                &campaign.campaign_id
-            )
-            .to_string_lossy());
+            let path = spec_ruling_application_report_path(
+                &default_task_output_directory(),
+                &campaign.campaign_id,
+            );
+            if path.is_file() {
+                view["reportPath"] = json!(path.to_string_lossy());
+            }
         }
         Ok(view)
+    }
+
+    pub async fn complete_spec_ruling_application_report_link(
+        &self,
+        ports: &dyn CampaignPorts,
+        detail: &mut Value,
+    ) -> Result<(), ManagerOpError> {
+        let Some(view) = detail.get("rulingApplication") else {
+            return Ok(());
+        };
+        if matches!(
+            view["status"].as_str(),
+            Some("not_applicable" | "unreadable")
+        ) || view.get("reportPath").is_some()
+        {
+            return Ok(());
+        }
+        let Some(id) = detail["consultId"].as_str() else {
+            return Ok(());
+        };
+        let Some(consult) = ports
+            .store()
+            .get_consult(id)
+            .map_err(ManagerOpError::store)?
+        else {
+            return Ok(());
+        };
+        let folder = self.report_folder(ports, &consult).await;
+        let path = existing_spec_ruling_application_report_path(&folder.path, id);
+        if folder.path != default_task_output_directory() || path.is_file() {
+            detail["rulingApplication"]["reportPath"] = json!(path.to_string_lossy());
+        }
+        Ok(())
     }
 
     /// Persist both sides before committing the fold: after settlement the old
@@ -413,6 +468,7 @@ impl CampaignService {
     pub fn stage_spec_ruling_application_report(
         &self,
         ports: &dyn CampaignPorts,
+        report_path: &Path,
         campaign: &CampaignRecord,
         before: &SpecDocument,
         candidate: &SpecDocument,
@@ -428,12 +484,7 @@ impl CampaignService {
             // already-applied fold (or a later round's revisions).
             return Ok(());
         }
-        let consult = ports
-            .store()
-            .get_consult(&campaign.campaign_id)
-            .map_err(ManagerOpError::store)?
-            .ok_or_else(|| ManagerOpError::corrupt("spec consult is missing"))?;
-        write_spec_ruling_application_report(&consult, campaign, before, candidate, None, ledger)
+        write_spec_ruling_application_report(report_path, campaign, before, candidate, None, ledger)
     }
 
     pub fn record_spec_ruling_application_fallback_for(
@@ -478,6 +529,7 @@ impl CampaignService {
         &self,
         ports: &dyn CampaignPorts,
         snapshot: &ConsultSnapshot,
+        report_folder: &Path,
         campaign: &CampaignRecord,
         document: &SpecDocument,
     ) -> Result<bool, ManagerOpError> {
@@ -490,7 +542,7 @@ impl CampaignService {
                     None,
                     &reason,
                 )?;
-                self.park_spec_ruling_application(ports, snapshot, &reason)?;
+                self.park_spec_ruling_application(ports, snapshot, report_folder, &reason)?;
                 return Ok(true);
             }
         };
@@ -505,7 +557,7 @@ impl CampaignService {
                 None,
                 &reason,
             )?;
-            self.park_spec_ruling_application(ports, snapshot, &reason)?;
+            self.park_spec_ruling_application(ports, snapshot, report_folder, &reason)?;
             return Ok(true);
         }
         if !plan.ordinary.is_empty() {
@@ -520,7 +572,7 @@ impl CampaignService {
                 None,
                 &reason,
             )?;
-            self.park_spec_ruling_application(ports, snapshot, &reason)?;
+            self.park_spec_ruling_application(ports, snapshot, report_folder, &reason)?;
             return Ok(true);
         }
         if let Some(reason) = spec_ruling_budget_failure(document, &candidate) {
@@ -530,7 +582,7 @@ impl CampaignService {
                 None,
                 &reason,
             )?;
-            self.park_spec_ruling_application(ports, snapshot, &reason)?;
+            self.park_spec_ruling_application(ports, snapshot, report_folder, &reason)?;
             return Ok(true);
         }
         let hashes =
@@ -543,7 +595,7 @@ impl CampaignService {
                         None,
                         &reason,
                     )?;
-                    self.park_spec_ruling_application(ports, snapshot, &reason)?;
+                    self.park_spec_ruling_application(ports, snapshot, report_folder, &reason)?;
                     return Ok(true);
                 }
             };
@@ -551,7 +603,15 @@ impl CampaignService {
             json!({"ruling_dispositions": plan.dispositions, "unchanged_section_hashes": hashes});
         // Stage the artifact from the exact candidate that will be stored, after
         // source bytes are restored and every guard has passed.
-        self.stage_spec_ruling_application_report(ports, campaign, document, &candidate, &ledger)?;
+        let report_path = spec_ruling_application_report_path(report_folder, &campaign.campaign_id);
+        self.stage_spec_ruling_application_report(
+            ports,
+            &report_path,
+            campaign,
+            document,
+            &candidate,
+            &ledger,
+        )?;
         let outcome = ports
             .store()
             .settle_spec_mechanical_ruling_application_with_ledger(
@@ -573,9 +633,9 @@ impl CampaignService {
                 None,
                 reason,
             )?;
-            self.park_spec_ruling_application(ports, snapshot, reason)?;
+            self.park_spec_ruling_application(ports, snapshot, report_folder, reason)?;
         } else {
-            finalize_spec_ruling_application_report(&snapshot.consult, false)?;
+            finalize_spec_ruling_application_report(&report_path, &campaign.campaign_id, false)?;
         }
         // Hold this drive tick; the next one reads the committed outcome.
         Ok(true)
@@ -782,24 +842,27 @@ impl CampaignService {
         &self,
         ports: &dyn CampaignPorts,
         snapshot: &ConsultSnapshot,
+        report_folder: &Path,
         reason: &str,
     ) -> Result<(), ManagerOpError> {
-        self.park_spec_ruling_application_inner(ports, snapshot, reason, false)
+        self.park_spec_ruling_application_inner(ports, snapshot, report_folder, reason, false)
     }
 
     pub(super) fn park_spec_ruling_application_credit(
         &self,
         ports: &dyn CampaignPorts,
         snapshot: &ConsultSnapshot,
+        report_folder: &Path,
         reason: &str,
     ) -> Result<(), ManagerOpError> {
-        self.park_spec_ruling_application_inner(ports, snapshot, reason, true)
+        self.park_spec_ruling_application_inner(ports, snapshot, report_folder, reason, true)
     }
 
     fn park_spec_ruling_application_inner(
         &self,
         ports: &dyn CampaignPorts,
         snapshot: &ConsultSnapshot,
+        report_folder: &Path,
         reason: &str,
         admission_credit: bool,
     ) -> Result<(), ManagerOpError> {
@@ -819,20 +882,19 @@ impl CampaignService {
         let document: SpecDocument = serde_json::from_str(&campaign.spec_document_json)
             .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
         let candidate = self.spec_ruling_application_park_candidate(ports, snapshot, &document)?;
+        let candidate_path = spec_ruling_application_report_path(report_folder, id);
         write_spec_ruling_application_report(
-            &snapshot.consult,
+            &candidate_path,
             &campaign,
             &document,
             &candidate,
             Some(reason),
             &json!({}),
         )?;
-        let report_path = Self::owner_loop_round_report_path(&snapshot.consult, 0);
+        let report_path = Self::owner_loop_round_report_path(report_folder, id, 0);
         // Only the shrink guard refuses text the owner may have ruled out on
         // purpose, so only its park offers the candidate itself. The guard still
         // refuses first; the owner decides after reading what would be removed.
-        let candidate_path =
-            spec_ruling_application_report_path(&snapshot.consult.caller_directory, id);
         let accept =
             (spec_ruling_park_is_shrink_guard(reason) && candidate != document).then(|| {
                 let rulings = spec_ruling_plan(&document)
@@ -1005,6 +1067,7 @@ impl CampaignService {
         &self,
         ports: &dyn CampaignPorts,
         snapshot: &ConsultSnapshot,
+        report_folder: &Path,
     ) -> Result<bool, ManagerOpError> {
         let id = &snapshot.consult.consult_id;
         let ask_id = spec_ruling_application_park_ask_id(id);
@@ -1041,8 +1104,7 @@ impl CampaignService {
         };
         // The owner accepted the bodies the report showed. Store them only if the
         // report still lists exactly these bodies (each section's length and hash).
-        let report_path =
-            spec_ruling_application_report_path(&snapshot.consult.caller_directory, id);
+        let report_path = existing_spec_ruling_application_report_path(report_folder, id);
         let report = match std::fs::read_to_string(&report_path) {
             Ok(report) => report,
             Err(error) => {
@@ -1093,7 +1155,7 @@ impl CampaignService {
         let document_json = serde_json::to_string(&candidate)
             .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
         write_spec_ruling_application_report(
-            &snapshot.consult,
+            &report_path,
             &campaign,
             &document,
             &candidate,
@@ -1114,7 +1176,7 @@ impl CampaignService {
             .map_err(|error| ManagerOpError::store(error.to_string()))?;
         match outcome {
             SpecRulingApplicationSettle::Applied => {
-                finalize_spec_ruling_application_report(&snapshot.consult, false)?;
+                finalize_spec_ruling_application_report(&report_path, id, false)?;
                 Ok(true)
             }
             SpecRulingApplicationSettle::AlreadyRecorded => Ok(false),
@@ -1185,12 +1247,18 @@ impl CampaignService {
             .get_spec_ruling_application(campaign_id)
             .map_err(|error| ManagerOpError::store(error.to_string()))?
         {
+            let folder = self.report_folder(ports.as_ref(), &snapshot.consult).await;
             if record.outcome == "applied" && record.reason.is_none() {
                 finalize_spec_ruling_application_report(
-                    &snapshot.consult,
+                    &existing_spec_ruling_application_report_path(&folder.path, campaign_id),
+                    campaign_id,
                     spec_ruling_application_has_readers(snapshot),
                 )?;
-            } else if self.accept_parked_spec_ruling_candidate(ports.as_ref(), snapshot)? {
+            } else if self.accept_parked_spec_ruling_candidate(
+                ports.as_ref(),
+                snapshot,
+                &folder.path,
+            )? {
                 return Ok(MintOnlyRulingPass::Holding);
             }
             return Ok(if record.outcome == "applied" && record.reason.is_none() {
@@ -1228,7 +1296,14 @@ impl CampaignService {
             )?;
             return Ok(MintOnlyRulingPass::Failed(reason.to_string()));
         }
-        if self.apply_spec_explicit_replacements(ports.as_ref(), snapshot, &campaign, &document)? {
+        let folder = self.report_folder(ports.as_ref(), &snapshot.consult).await;
+        if self.apply_spec_explicit_replacements(
+            ports.as_ref(),
+            snapshot,
+            &folder.path,
+            &campaign,
+            &document,
+        )? {
             return Ok(MintOnlyRulingPass::Holding);
         }
         let pass = snapshot
@@ -1485,21 +1560,25 @@ pub fn spec_ruling_candidate_other_changes(
 pub const SPEC_RULING_APPLICATION_PENDING_STATUS: &str =
     "Status: not applied; awaiting durable application outcome. This is not a review round.\n\n";
 
-pub fn spec_ruling_application_report_path(caller_directory: &str, id: &str) -> PathBuf {
-    consult_output_directory(caller_directory, id)
-        .join(format!("consult-{id}"))
-        .join("ruling-application.md")
+const SPEC_RULING_APPLICATION_REPORT: &str = "ruling-application.md";
+
+pub fn spec_ruling_application_report_path(folder: &Path, id: &str) -> PathBuf {
+    spec_report_path(folder, id, SPEC_RULING_APPLICATION_REPORT)
+}
+
+pub(super) fn existing_spec_ruling_application_report_path(folder: &Path, id: &str) -> PathBuf {
+    spec_report_path_for_read(folder, id, SPEC_RULING_APPLICATION_REPORT)
 }
 
 pub fn write_spec_ruling_application_report(
-    consult: &ConsultRecord,
+    path: &Path,
     campaign: &CampaignRecord,
     before: &SpecDocument,
     after: &SpecDocument,
     refusal: Option<&str>,
     ledger: &Value,
 ) -> Result<(), ManagerOpError> {
-    let path = spec_ruling_application_report_path(&consult.caller_directory, &consult.consult_id);
+    let id = &campaign.campaign_id;
     let status = refusal.map(|reason| format!(
         "Status: not applied; campaign parked. This is not a review round.\n\nRefusal reason: {reason}\n\nCandidate bodies below are NOT APPLIED. The stored fold is intact.\n\n"
     )).unwrap_or_else(|| SPEC_RULING_APPLICATION_PENDING_STATUS.to_string());
@@ -1510,8 +1589,8 @@ pub fn write_spec_ruling_application_report(
             .collect::<Vec<_>>();
     let rulings = ruling_ids.join(", ");
     let mut report = format!(
-        "# Spec ruling application: {}\n\n{status}Consult id: {}\n\nSource campaign: {}\n\nRuling ids: {rulings}\n\n## Section bodies before and after\n\nHashes and byte lengths cover the exact stored UTF-8 body bytes, without headings, trimming, or Markdown rendering. On a park, after means candidate, not stored. An absent body is marked absent, not hashed as empty.\n\n{}",
-        consult.consult_id, consult.consult_id, campaign.refired_from.as_deref().unwrap_or("none"),
+        "# Spec ruling application: {id}\n\n{status}Consult id: {id}\n\nSource campaign: {}\n\nRuling ids: {rulings}\n\n## Section bodies before and after\n\nHashes and byte lengths cover the exact stored UTF-8 body bytes, without headings, trimming, or Markdown rendering. On a park, after means candidate, not stored. An absent body is marked absent, not hashed as empty.\n\n{}",
+        campaign.refired_from.as_deref().unwrap_or("none"),
         spec_ruling_application_section_table(before, after),
     );
     if let Some(dispositions) = ledger["ruling_dispositions"].as_object() {
@@ -1551,7 +1630,7 @@ pub fn write_spec_ruling_application_report(
         render_spec_document_report(after)
     ));
     std::fs::create_dir_all(path.parent().expect("report has a parent"))
-        .and_then(|_| atomic_write(&path, report.as_bytes()))
+        .and_then(|_| atomic_write(path, report.as_bytes()))
         .map_err(|error| {
             ManagerOpError::executor(format!(
                 "write ruling application report {}: {error}",
@@ -1618,11 +1697,11 @@ pub fn spec_ruling_application_has_readers(snapshot: &ConsultSnapshot) -> bool {
 /// artifact intact. Repeating this step only changes the status, never the fold
 /// that later review rounds may already have rewritten.
 pub fn finalize_spec_ruling_application_report(
-    consult: &ConsultRecord,
+    path: &Path,
+    id: &str,
     already_read: bool,
 ) -> Result<(), ManagerOpError> {
-    let path = spec_ruling_application_report_path(&consult.caller_directory, &consult.consult_id);
-    let report = match std::fs::read_to_string(&path) {
+    let report = match std::fs::read_to_string(path) {
         Ok(report) => report,
         // Historical applications predate the artifact and cannot recover their
         // exact before bodies from a campaign that has already run review rounds.
@@ -1634,7 +1713,7 @@ pub fn finalize_spec_ruling_application_report(
             )))
         }
     };
-    let heading = format!("# Spec ruling application: {}\n\n", consult.consult_id);
+    let heading = format!("# Spec ruling application: {id}\n\n");
     let body = report.strip_prefix(&heading).ok_or_else(|| {
         ManagerOpError::corrupt(format!(
             "invalid ruling application report header: {}",
@@ -1643,7 +1722,7 @@ pub fn finalize_spec_ruling_application_report(
     })?;
     if let Some(body) = body.strip_prefix(SPEC_RULING_APPLICATION_PENDING_STATUS) {
         let applied = format!("{heading}Status: applied. This is not a review round.\n\n{body}");
-        atomic_write(&path, applied.as_bytes()).map_err(|error| {
+        atomic_write(path, applied.as_bytes()).map_err(|error| {
             ManagerOpError::executor(format!(
                 "finalize ruling application report {}: {error}",
                 path.display()
