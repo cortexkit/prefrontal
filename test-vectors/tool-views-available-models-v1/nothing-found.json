@@ -1,9 +1,24 @@
 {
-  "arguments": {"query": "no such model"},
-  "routing_result": {"catalog_version": "17", "consumer": "prefrontal.mason", "models": []},
+  "arguments": {
+    "query": "no such model"
+  },
   "reply": {
-    "content": [{"type": "text", "text": "No models match \"no such model\"."}],
+    "content": [
+      {
+        "text": "No model for \"no such model\". Try fewer words, such as only the model's family.",
+        "type": "text"
+      }
+    ],
     "isError": false,
-    "structuredContent": {"catalog_version": "17", "consumer": "prefrontal.mason", "models": []}
+    "structuredContent": {
+      "catalog_version": "17",
+      "consumer": "prefrontal.mason",
+      "models": []
+    }
+  },
+  "routing_result": {
+    "catalog_version": "17",
+    "consumer": "prefrontal.mason",
+    "models": []
   }
 }

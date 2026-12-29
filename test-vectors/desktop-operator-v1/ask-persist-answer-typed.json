@@ -20,7 +20,9 @@
         "question": "Which cluster should it use?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopen_blocked": "asker_gone",
         "requestID": "ask-desk-typed",
+        "revision": 1,
         "silencePolicy": {
           "effectiveAutonomy": 0.0,
           "mode": "block"

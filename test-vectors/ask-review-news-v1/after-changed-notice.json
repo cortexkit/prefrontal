@@ -11,10 +11,19 @@
           "artifactId": "<revised-artifact>",
           "attachedAtMs": "<revised-at>",
           "byteCount": 39,
+          "earlier": [
+            {
+              "artifactId": "<original-artifact>",
+              "attachedAtMs": 1,
+              "byteCount": 18,
+              "sha256": "4f687e59446aa48688e767deacfaea00d027d50052b4d024f210bc2b0d479c39"
+            }
+          ],
           "kind": "file",
           "mime": "text/markdown",
           "sealed": true,
           "sha256": "7d4baf6db30641ae3e82cbd8f4f7d32ad0778cc151fd7ef5feaa6abca0819ac4",
+          "sourcePath": "/Users/example/Work/design-notes.md",
           "title": "Design notes.md"
         }
       ],
@@ -79,10 +88,19 @@
             "artifactId": "<revised-artifact>",
             "attachedAtMs": "<revised-at>",
             "byteCount": 39,
+            "earlier": [
+              {
+                "artifactId": "<original-artifact>",
+                "attachedAtMs": 1,
+                "byteCount": 18,
+                "sha256": "4f687e59446aa48688e767deacfaea00d027d50052b4d024f210bc2b0d479c39"
+              }
+            ],
             "kind": "file",
             "mime": "text/markdown",
             "sealed": true,
             "sha256": "7d4baf6db30641ae3e82cbd8f4f7d32ad0778cc151fd7ef5feaa6abca0819ac4",
+            "sourcePath": "/Users/example/Work/design-notes.md",
             "title": "Design notes.md"
           }
         ],

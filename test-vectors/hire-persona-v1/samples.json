@@ -177,7 +177,9 @@
           "question": "Hire a new Fonso named catalog-hire?",
           "recipientKind": "user",
           "renudgeAttempts": 0,
+          "reopen_blocked": "hire",
           "requestID": "ask-catalog-hire-sample",
+          "revision": 1,
           "revisionDeliver": {
             "deliver": "phone",
             "revision": 1
@@ -759,7 +761,9 @@
         "question": "Hire a new Fonso named titled-config?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopen_blocked": "hire",
         "requestID": "ask-titled-configuration-sample",
+        "revision": 1,
         "revisionDeliver": {
           "deliver": "phone",
           "revision": 1
@@ -859,7 +863,9 @@
         "question": "Hire a new Fonso named titled-config?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopen_blocked": "hire",
         "requestID": "ask-titled-configuration-sample",
+        "revision": 1,
         "revisionDeliver": {
           "deliver": "phone",
           "revision": 1
@@ -1286,7 +1292,9 @@
         "question": "Hire a new Fonso named titled-config?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopen_blocked": "hire",
         "requestID": "ask-titled-configuration-sample",
+        "revision": 1,
         "revisionDeliver": {
           "deliver": "phone",
           "revision": 1
@@ -1380,7 +1388,9 @@
         "question": "Hire a new Fonso named titled-config?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopen_blocked": "hire",
         "requestID": "ask-titled-configuration-sample",
+        "revision": 1,
         "revisionDeliver": {
           "deliver": "phone",
           "revision": 1

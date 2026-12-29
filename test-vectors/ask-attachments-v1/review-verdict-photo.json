@@ -60,6 +60,7 @@
         "question": "Is the reviewed file ready to approve?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopen_blocked": "review",
         "requestID": "<review-ask>",
         "review": "rv_photo_vector",
         "reviews": [
@@ -70,6 +71,7 @@
             "openNotes": 1
           }
         ],
+        "revision": 1,
         "silencePolicy": {
           "effectiveAutonomy": 0.0,
           "mode": "block"
