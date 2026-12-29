@@ -1024,6 +1024,54 @@ async fn ask_list_paginates_tied_answers_with_direct_parity() {
 }
 
 #[tokio::test]
+async fn ask_list_takes_a_limit_and_reads_a_workers_question_that_it_shows() {
+    let f = Fixture::new(&["ask"]).await;
+    for index in 0..2 {
+        seed_ask_list_answer(&f, &f.head.session, index, "Approve?");
+    }
+    f.state
+        .store
+        .record(
+            &serde_json::from_value(json!({
+                "requestID": "ask_tool_worker", "recipientKind": "parent_session",
+                "askerSessionID": "bg_worker", "parentSessionID": f.head.session,
+                "question": "Which folder?", "askedAt": 3,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    f.state
+        .store
+        .persist_answer_by("ask_tool_worker", "The second one", 4, None)
+        .unwrap();
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let route = f.bind(&mut module, RUNNER, 958).await;
+
+    let mut args = ask_list_args();
+    args["limit"] = json!(2);
+    let (_, first) = call(&mut module, route, "ask", args.clone()).await;
+    let text = reply_text(&first);
+    assert!(text.contains("ask_tool_worker"), "{text}");
+    assert_eq!(text.matches("  ask").count(), 2, "{text}");
+    let next = first["structuredContent"]["next"].clone();
+    assert_eq!(next["limit"], 2);
+    let (_, last) = call(&mut module, route, "ask", next).await;
+    assert_eq!(reply_text(&last).matches("  ask").count(), 1);
+    assert!(last["structuredContent"]["next"].is_null());
+    for (action, limit) in [("list", json!(26)), ("read", json!(2))] {
+        let args = json!({"action": action, "id": "ask_tool_worker", "limit": limit});
+        let (_, refused) = call(&mut module, route, "ask", args).await;
+        assert_eq!(refused["isError"], true, "{refused}");
+    }
+
+    let args = json!({"action": "read", "id": "ask_tool_worker"});
+    let (_, read) = call(&mut module, route, "ask", args).await;
+    let text = reply_text(&read);
+    assert!(text.contains("The second one"), "{text}");
+    module.shutdown().await;
+}
+
+#[tokio::test]
 async fn ask_list_program_wire_budget_moves_next_to_the_first_unseen_row() {
     let f = Fixture::new(&["ask"]).await;
     let prose = "🦀\u{0001}\"\n".repeat(64);
