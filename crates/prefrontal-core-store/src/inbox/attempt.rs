@@ -346,6 +346,19 @@ pub(super) fn unsent(
         // after a receipt proves that the call did not land.
         return super::read::retire_read(tx, item, now);
     }
+    if item.family == super::adopt_c::PEER_MESSAGE {
+        if let Some(attempt) = &item.attempt_id {
+            let seen = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM inbox_attempt_member
+                 WHERE attempt_id=?1 AND item_id=?2 AND peer_read_at_ms IS NOT NULL)",
+                params![attempt, item.item_id],
+                |r| r.get::<_, bool>(0),
+            )?;
+            if seen {
+                return retire_quietly(tx, item, "read_in_peer_inbox", now);
+            }
+        }
+    }
     // A legacy unit can be imported after a native inbox edition on restart.
     // That native edition is newer even when its insert sequence is smaller.
     let replaced: bool = tx.query_row(
@@ -1327,36 +1340,39 @@ impl AlfonsoCoreStore {
     }
 
     pub fn inbox_mark_sending(&self, id: &str, now: i64) -> Result<bool, CoreStoreError> {
-        self.inbox_mark_sending_with_account_check(id, now, None)
+        self.inbox_start_sending(id, now, None)
+            .map(|sent| sent.is_some())
     }
 
-    pub fn inbox_mark_sending_with_account_check(
+    /// Return the committed attempt to the dispatcher without a second store
+    /// operation that could fail after the attempt leaves `ready`.
+    pub fn inbox_start_sending(
         &self,
         id: &str,
         now: i64,
         checked: Option<&super::account_gate::AccountCheckSnapshot>,
-    ) -> Result<bool, CoreStoreError> {
+    ) -> Result<Option<InboxAttempt>, CoreStoreError> {
         self.with_inbox_writer("mark_sending", |c| {
             let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
-            let Some(attempt) = get_attempt(&tx, id)? else {
-                return Ok(false);
+            let Some(mut attempt) = get_attempt(&tx, id)? else {
+                return Ok(None);
             };
             if attempt.body_cleared || attempt.phase != AttemptPhase::Ready {
-                return Ok(false);
+                return Ok(None);
             }
             if let InboxTarget::Head(agent) = &attempt.target {
                 if crate::fonso_admission::wait(&tx, agent)?.is_some() {
-                    return Ok(false);
+                    return Ok(None);
                 }
             } else if crate::replaced_computer::active(&tx)? {
-                return Ok(false);
+                return Ok(None);
             }
-            if !super::head_catalog::can_dispatch(&tx, &attempt, true, now)?
+            if !super::head_catalog::can_dispatch(&tx, &attempt, true, now, &self.head_availability)?
                 || !super::worker_catalog::can_dispatch(&tx, &attempt, true, now)?
             {
                 abandon(&tx, id, now)?;
                 tx.commit()?;
-                return Ok(false);
+                return Ok(None);
             }
             if let InboxTarget::Head(agent) = &attempt.target {
                 if let Some(checked) = checked {
@@ -1367,48 +1383,48 @@ impl AlfonsoCoreStore {
                     if !still_applies {
                         abandon(&tx, id, now)?;
                         tx.commit()?;
-                        return Ok(false);
+                        return Ok(None);
                     }
                 }
                 if crate::runner_head::switch_harness::switch_holds_inbox(&tx, agent)? {
                     abandon(&tx, id, now)?;
                     tx.commit()?;
-                    return Ok(false);
+                    return Ok(None);
                 }
             }
             if !account_members_ready(&tx, &attempt)? {
                 abandon(&tx, id, now)?;
                 tx.commit()?;
-                return Ok(false);
+                return Ok(None);
             }
             if matches!(attempt.target, InboxTarget::Head(_))
                 && claim::target_terminal(&tx, &attempt.target)?
             {
-                return Ok(false);
+                return Ok(None);
             }
             if !awaited_work_members_ready(&tx, &attempt)? {
                 abandon(&tx, id, now)?;
                 tx.commit()?;
-                return Ok(false);
+                return Ok(None);
             }
             // A task can finish (or start another run) after the text was frozen.
             // Retire stale notices and return the other members to be rendered again.
             if retire_obsolete_ready_notices(&tx, id, now)? {
                 abandon(&tx, id, now)?;
                 tx.commit()?;
-                return Ok(false);
+                return Ok(None);
             }
             if attempt.adapter == super::RUNNER_HEAD_ADAPTER
                 && super::runner_head_queue::queued_members_current(&tx, id)? == Some(false)
             {
                 abandon(&tx, id, now)?;
                 tx.commit()?;
-                return Ok(false);
+                return Ok(None);
             }
             if !super::adopt_f::reserve_attempt(&tx, id, now)? {
                 abandon(&tx, id, now)?;
                 tx.commit()?;
-                return Ok(false);
+                return Ok(None);
             }
             // Sequence sends in the same writer transaction as the phase change.
             // A prepared attempt can become sendable after a later claim has sent.
@@ -1428,7 +1444,7 @@ impl AlfonsoCoreStore {
             WHERE attempt_id=?1 AND phase='ready'",
                 params![id, now, anchor_seq],
             )? != 0;
-            if !changed || !super::head_status::on_sending(&tx, id, now)? {
+            if !changed || !super::head_status::on_sending(&tx, &attempt, now)? {
                 // Undo the reservations above, then abandon at once: left
                 // `ready`, the items would wait for the 60-second sweep to
                 // abandon the same attempt.
@@ -1436,10 +1452,13 @@ impl AlfonsoCoreStore {
                 let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
                 abandon(&tx, id, now)?;
                 tx.commit()?;
-                return Ok(false);
+                return Ok(None);
             }
             tx.commit()?;
-            Ok(true)
+            attempt.phase = AttemptPhase::Sending;
+            attempt.sending_at_ms = Some(now);
+            attempt.last_report_ms = Some(now);
+            Ok(Some(attempt))
         })
     }
 

@@ -271,6 +271,116 @@ async fn authority_delivery_takes_its_sender_from_the_route() {
     );
 }
 
+#[tokio::test]
+async fn authority_delivery_returns_to_the_scoped_sender_not_a_namesake() {
+    use prefrontal_core_store::agent_registry::{AgentRole, CreateAgentRow};
+
+    let (handler, head) = bind_identity_tests::session_state_fixture("opencode", true).await;
+    let state = handler.state().unwrap();
+    let sender = head
+        .scope
+        .as_ref()
+        .unwrap()
+        .attributes
+        .agent_id
+        .as_ref()
+        .unwrap();
+    let sender_row = state.store.get_agent_row(sender).unwrap().unwrap();
+    let mut residence = sender_row.residence.unwrap();
+    residence.address_json =
+        json!({"version":1,"server":"srv","session":"ses_namesake"}).to_string();
+    let namesake = state
+        .store
+        .create_agent_row(&CreateAgentRow {
+            name: sender_row.name.clone(),
+            tag: "namesake".into(),
+            role: AgentRole::Head,
+            project_id: Some("pj-namesake".into()),
+            workspace_id: None,
+            persona_ref: None,
+            residence,
+            created_at_ms: 1,
+        })
+        .unwrap()
+        .agent_id;
+
+    for (id, kind, content) in [
+        ("scoped-notice", "notice", "private scoped notice"),
+        ("scoped-peer", "peer_message", "private scoped peer"),
+    ] {
+        let request = json!({"agent_id":namesake, "delivery_id":id, "urgency":"high",
+            "body":{"kind":kind,"content":content}});
+        let send = || {
+            dispatch_agent_registry_for_route(
+                &state.manager,
+                &state.store,
+                "agent.deliver",
+                request.clone(),
+                Some(&head),
+            )
+        };
+        assert_eq!(send().await.unwrap(), send().await.unwrap());
+        let delivery = state
+            .store
+            .get_agent_delivery(&namesake, id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(delivery.sender_agent_id.as_deref(), Some(sender.as_str()));
+    }
+    let anon = "unproven-legacy-sender";
+    state
+        .store
+        .queue_agent_delivery(
+            &namesake,
+            Some(anon),
+            &"a".repeat(64),
+            json!({"kind":"notice","from_agent":sender_row.name,"content":"private legacy notice"})
+                .to_string()
+                .as_bytes(),
+            "normal",
+            None,
+            None,
+            None,
+            false,
+        )
+        .unwrap();
+    let expiry = state
+        .store
+        .get_agent_delivery(&namesake, anon)
+        .unwrap()
+        .unwrap()
+        .expires_at_ms
+        .unwrap();
+    let returned = state.store.expire_agent_deliveries(expiry + 1000).unwrap();
+    assert_eq!(returned.len(), 2);
+    for id in returned {
+        assert!(state
+            .store
+            .get_agent_delivery(&namesake, &id)
+            .unwrap()
+            .is_none());
+        let delivery = state
+            .store
+            .get_agent_delivery(sender, &id)
+            .unwrap()
+            .unwrap();
+        let body = String::from_utf8(delivery.canonical_body_bytes).unwrap();
+        assert!(body.contains("private scoped"), "{body}");
+    }
+    assert!(state
+        .store
+        .get_agent_delivery(&namesake, anon)
+        .unwrap()
+        .unwrap()
+        .bounced_at_ms
+        .is_some());
+    assert!(state
+        .store
+        .expire_agent_deliveries(expiry + 1000)
+        .unwrap()
+        .is_empty());
+}
+
 fn record_work(state: &CoreState, head: &RouteContext) -> (String, &'static str) {
     let task = "bg_authority";
     let directory = head.route_origin_path.to_str().unwrap().to_owned();

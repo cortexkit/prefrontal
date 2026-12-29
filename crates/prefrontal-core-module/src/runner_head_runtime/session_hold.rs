@@ -224,7 +224,7 @@ fn text(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
-fn matches_wanted(evidence: &Evidence, on: bool) -> bool {
+pub(super) fn matches_wanted(evidence: &Evidence, on: bool) -> bool {
     evidence.confirmed.is_some_and(|(confirmed, rev)| {
         confirmed == on && evidence.sent_rev.is_none_or(|sent| sent <= rev)
     })

@@ -156,7 +156,7 @@ impl AlfonsoCoreStore {
             {
                 return Ok(false);
             }
-            super::members_sendable(c, id, now)
+            super::members_sendable(c, id, now, Some(&self.head_availability))
         })
     }
 
