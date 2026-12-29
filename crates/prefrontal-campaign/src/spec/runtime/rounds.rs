@@ -336,6 +336,14 @@ impl CampaignService {
                 ),
             };
         };
+        if self
+            .recover_single_consult_spend(ports.as_ref(), &snapshot.consult, current, || {
+                self.spec_evidence_regather_route_input(snapshot)
+            })
+            .await?
+        {
+            return Ok(true);
+        }
         match current.state {
             LlmAttemptState::Prepared
             | LlmAttemptState::Sent
@@ -385,7 +393,7 @@ impl CampaignService {
             serde_json::from_str(raw).map_err(|error| ManagerOpError::corrupt(error.to_string()))
         };
         Ok(RouteSelectInput {
-            cost: None,
+            cost: crate::consult::runtime::spend_recovery::cost(&snapshot.consult, now_ms()),
             project_root: Some(snapshot.consult.caller_directory.clone()),
             tier_consumer: None,
             service_tier: None,
@@ -439,7 +447,7 @@ impl CampaignService {
         };
         #[cfg(not(any(test, feature = "test-support")))]
         let scripted_route = None;
-        let (route_key, prompt_params, capacity_key, decision_id, decision_surface) =
+        let (route_key, mut prompt_params, capacity_key, decision_id, decision_surface) =
             if let Some(route) = scripted_route {
                 route
             } else {
@@ -458,6 +466,20 @@ impl CampaignService {
                     selection.decision_surface,
                 )
             };
+        let restricted = crate::consult::runtime::spend_recovery::cost(
+            &snapshot.consult,
+            ports.recovery_clock().now_ms(),
+        )
+        .is_some();
+        if restricted {
+            prompt_params[crate::consult::runtime::spend_recovery::RESTRICTED_SEAT] = json!(true);
+        } else if self
+            .consult_spend_option(prompt_params["pin_outcome"].is_string(), &prompt_params)
+            .await
+            .is_some()
+        {
+            prompt_params[crate::consult::runtime::spend_recovery::REFUSE_SPEND] = json!(true);
+        }
         let root = self
             .evidence_read_root(ports.as_ref(), &snapshot.consult)
             .await?;
@@ -669,6 +691,28 @@ impl CampaignService {
             snapshot.panel_round.as_ref().unwrap(),
         );
         let mut preparation = SeatPreparation::new(snapshot, &panel_rounds);
+        let leaves = members
+            .iter()
+            .enumerate()
+            .map(|(slot, member)| {
+                member.as_ref()?;
+                if owner_dropped.contains(&slot) {
+                    return None;
+                }
+                let attempts = attempts
+                    .iter()
+                    .copied()
+                    .filter(|attempt| member_slot(&attempt.subject_key) == Some(slot))
+                    .collect::<Vec<_>>();
+                leaf_slot_attempt(&attempts)
+            })
+            .collect::<Vec<_>>();
+        if self
+            .recover_panel_spend(ports.clone(), &mut preparation, &members, &leaves)
+            .await?
+        {
+            return Ok(false);
+        }
         for (slot, member) in members.iter().enumerate() {
             let Some(member) = member.as_ref() else {
                 continue;
@@ -793,7 +837,7 @@ impl CampaignService {
                             slot,
                             current,
                             pause_exceeds_deadline,
-                            preparation.panel_record(member, &members),
+                            preparation.panel_record_for_attempt(current, member, &members),
                             &consumed_routes,
                             &seated_families,
                         )

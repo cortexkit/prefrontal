@@ -148,6 +148,7 @@ impl LlmRunnerConsumer {
                 let reply: LlmRunnerSendReply = self.decode_live_reply(method, &bytes).await?;
                 self.resolve_send_evidence(root, session, send_id, &reply.response)
                     .await;
+                self.record_spend_refusal_receipt(session, send_id, &reply)?;
                 if reply.delivered.is_some() {
                     self.clear_owned_send_receipt(session, send_id);
                 }

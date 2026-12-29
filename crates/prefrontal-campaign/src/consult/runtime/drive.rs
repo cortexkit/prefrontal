@@ -1524,6 +1524,25 @@ impl CampaignService {
         let mut waiting = false;
 
         let mut preparation = SeatPreparation::new(snapshot, &panel_rounds);
+        let leaves = members
+            .iter()
+            .enumerate()
+            .map(|(slot, member)| {
+                member.as_ref()?;
+                let attempts = attempts
+                    .iter()
+                    .copied()
+                    .filter(|attempt| member_slot(&attempt.subject_key) == Some(slot))
+                    .collect::<Vec<_>>();
+                leaf_slot_attempt(&attempts)
+            })
+            .collect::<Vec<_>>();
+        if self
+            .recover_panel_spend(ports.clone(), &mut preparation, &members, &leaves)
+            .await?
+        {
+            return Ok(false);
+        }
         for (slot, member) in members.iter().enumerate() {
             let Some(member) = member.as_ref() else {
                 canonical.push(None);
@@ -1684,7 +1703,7 @@ impl CampaignService {
                             slot,
                             current,
                             pause_exceeds_deadline,
-                            preparation.panel_record(member, &members),
+                            preparation.panel_record_for_attempt(current, member, &members),
                             &consumed_routes,
                             &seated_families,
                         )
@@ -2008,6 +2027,22 @@ impl CampaignService {
                             }
                             Some(LlmAttemptState::Failed | LlmAttemptState::Dead) => {
                                 let attempt = existing.expect("matched terminal attempt");
+                                if self
+                                    .recover_single_consult_spend(
+                                        ports.as_ref(),
+                                        &snapshot.consult,
+                                        attempt,
+                                        || {
+                                            crate::gather_evidence::runtime::gather_route_input(
+                                                &snapshot.consult,
+                                                None,
+                                            )
+                                        },
+                                    )
+                                    .await?
+                                {
+                                    return Ok(false);
+                                }
                                 if attempt.attempt_n < 3
                                     && self
                                         .create_rerouted_sidekick_successor(
@@ -2351,7 +2386,8 @@ impl CampaignService {
         let output_ceiling_recovery = output_ceiling_execution_events(&snapshot.attempts);
         // A model that was only asked again after a short gap didn't die then.
         let asked_again = |attempt: &LlmAttemptRecord| {
-            review_reseat::ask_again_at(snapshot.attempts.iter(), attempt).is_some()
+            super::spend_recovery::was_refused(attempt)
+                || review_reseat::ask_again_at(snapshot.attempts.iter(), attempt).is_some()
         };
         let mut deaths = attempts
             .iter()
@@ -2564,6 +2600,24 @@ impl CampaignService {
             None => (1, None),
             Some(attempt) => match attempt.state {
                 LlmAttemptState::Failed | LlmAttemptState::Dead => {
+                    if self
+                        .recover_single_consult_spend(
+                            ports.as_ref(),
+                            &snapshot.consult,
+                            attempt,
+                            || {
+                                super::chair_credit::synthesizer_route_input(
+                                    &snapshot.consult,
+                                    CompletionKind::FinalText,
+                                    None,
+                                    &[],
+                                )
+                            },
+                        )
+                        .await?
+                    {
+                        return Ok(false);
+                    }
                     match self
                         .reselect_chair_after_account_refusal(
                             ports.as_ref(),
@@ -2649,8 +2703,19 @@ impl CampaignService {
             },
         };
         let pinned = admitted.as_ref();
-        let (route_key, prompt_params) =
+        let (route_key, mut prompt_params) =
             synthesizer_pinned_route(pinned, &aggregator.route_key, &aggregator.prompt_params);
+        if super::spend_recovery::cost(&snapshot.consult, ports.recovery_clock().now_ms()).is_none()
+            && self
+                .consult_spend_option(
+                    seating::synthesizer_pinned_by_person(&snapshot.consult, Some(round_zero)),
+                    &prompt_params,
+                )
+                .await
+                .is_some()
+        {
+            prompt_params[super::spend_recovery::REFUSE_SPEND] = json!(true);
+        }
         // An admitted pin is a routing decision of its own; the attempt
         // carries it so the attempt's outcome is reported against it.
         let registry_context = match admitted.as_ref() {

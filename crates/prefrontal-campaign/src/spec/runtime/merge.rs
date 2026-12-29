@@ -629,6 +629,12 @@ impl CampaignService {
                 .await?;
             return Ok(false);
         };
+        if self
+            .recover_chair_spend(ports.as_ref(), snapshot, attempt, CompletionKind::FinalText)
+            .await?
+        {
+            return Ok(false);
+        }
         match attempt.state {
             LlmAttemptState::Prepared | LlmAttemptState::Sent | LlmAttemptState::Canceling => {
                 Ok(false)
@@ -727,6 +733,17 @@ impl CampaignService {
                 .await?;
             return Ok(false);
         };
+        if self
+            .recover_chair_spend(
+                ports.as_ref(),
+                snapshot,
+                attempt,
+                CompletionKind::SubmitTool,
+            )
+            .await?
+        {
+            return Ok(false);
+        }
         match attempt.state {
             LlmAttemptState::Prepared | LlmAttemptState::Sent | LlmAttemptState::Canceling => {
                 Ok(false)
@@ -1334,11 +1351,19 @@ impl CampaignService {
                 .await?
             }
         };
-        let (route_key, prompt_params) = synthesizer_pinned_route(
+        let (route_key, mut prompt_params) = synthesizer_pinned_route(
             admitted.as_ref(),
             &aggregator.route_key,
             &aggregator.prompt_params,
         );
+        let round_zero = self.consult_round_zero(ports.as_ref(), &snapshot.consult.consult_id)?;
+        self.mark_chair_spend_option(
+            ports.as_ref(),
+            &snapshot.consult,
+            round_zero.as_ref(),
+            &mut prompt_params,
+        )
+        .await;
         if known_sections.is_empty() {
             return Err(ManagerOpError::corrupt(
                 "spec merge section authorization cannot be empty",

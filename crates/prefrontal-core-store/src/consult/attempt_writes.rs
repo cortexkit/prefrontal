@@ -3,7 +3,7 @@ use super::{
     ConsultPhase, ConsultStoreError, ConsultStoreResult,
 };
 use prefrontal_core::consult::evidence::payload_digest;
-use prefrontal_core::consult::LlmAttemptRecord;
+use prefrontal_core::consult::{ConsultRecord, LlmAttemptRecord};
 use rusqlite::Transaction;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
@@ -297,6 +297,57 @@ impl AlfonsoCoreStore {
             )?;
             tx.commit()?;
             Ok(true)
+        })
+        .map_err(err)
+    }
+
+    /// Save a spending-limit recovery before preparing any successor sends.
+    /// Compare the frozen config so another write cannot replace a saved decision.
+    pub fn record_consult_spend_recovery(
+        &self,
+        expected: &ConsultRecord,
+        recovery: Option<&serde_json::Value>,
+    ) -> ConsultStoreResult<bool> {
+        let recovery = recovery.map(serde_json::Value::to_string);
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE consult SET effective_config_json=CASE
+                    WHEN ?4 IS NULL THEN json_remove(effective_config_json,'$.spendRecovery')
+                    ELSE json_set(COALESCE(effective_config_json,'{}'),'$.spendRecovery',json(?4))
+                  END
+                  WHERE consult_id=?1 AND phase_epoch=?2 AND effective_config_json IS ?3
+                    AND phase NOT IN ('done','failed','superseded')",
+                params![
+                    expected.consult_id,
+                    expected.phase_epoch,
+                    expected.effective_config_json,
+                    recovery,
+                ],
+            )
+        })
+        .map(|changed| changed == 1)
+        .map_err(err)
+    }
+
+    /// Name the models that took over, not the refused models or unused spares.
+    pub fn consult_spend_switches(&self, consult: &str) -> ConsultStoreResult<Vec<Value>> {
+        self.with_read(|conn| {
+            let mut query = conn.prepare_cached(
+                "SELECT a.phase,a.round,a.subject_key,json_extract(a.registry_context_json,'$.routeKey'),
+                    json_extract(c.effective_config_json,'$.spendRecovery.restriction.limit_id'),a.state
+                 FROM llm_attempt a JOIN consult c USING(consult_id)
+                 WHERE a.consult_id=?1 AND a.state IN ('sent','replied')
+                   AND json_valid(c.effective_config_json) AND json_valid(a.registry_context_json)
+                   AND json_extract(a.registry_context_json,'$.restrictedSpendSeat')=1
+                   AND json_extract(a.registry_context_json,'$.routeKey') IS NOT NULL
+                 ORDER BY a.round,a.phase,a.subject_key,a.attempt_n",
+            )?;
+            let rows = query.query_map([consult], |row| {
+                Ok(json!({"phase":row.get::<_, String>(0)?, "round":row.get::<_, i64>(1)?,
+                    "subject":row.get::<_, String>(2)?, "model":row.get::<_, String>(3)?,
+                    "limitID":row.get::<_, Option<String>>(4)?, "state":row.get::<_, String>(5)?}))
+            })?;
+            rows.collect()
         })
         .map_err(err)
     }

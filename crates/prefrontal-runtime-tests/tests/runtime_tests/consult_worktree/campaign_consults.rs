@@ -12837,6 +12837,80 @@ pub mod runtime_behavior_tests {
         replacements
     }
 
+    #[tokio::test]
+    async fn review_spend_batch_with_no_confirmed_model_retries_every_original_seat() {
+        let id = "ct-spend-seat-batch";
+        let recorder = Arc::new(FakeRouteCooldownRecorder::default());
+        *recorder.panel_select_result.lock().unwrap() = Some(Ok(selected_panel(3, None)));
+        let runtime = runtime_with_cooldown_recorder(recorder.clone());
+        let snapshot = seed_panel_snapshot(&runtime, id, "EVALUATE", 3);
+        assert!(runtime
+            .campaign
+            .select_and_enter_fanout(runtime.owned_campaign_ports(), &snapshot)
+            .await
+            .unwrap());
+        let snapshot = runtime.store.get_consult_snapshot(id).unwrap().unwrap();
+        assert!(!runtime
+            .campaign
+            .drive_consult_fanout(runtime.owned_campaign_ports(), &snapshot)
+            .await
+            .unwrap());
+        let originals = live_slot_routes(&runtime, id);
+        assert!(originals.len() > 1);
+        let snapshot = runtime.store.get_consult_snapshot(id).unwrap().unwrap();
+        for attempt in policy_width_live_fanout(&snapshot) {
+            let payload = runtime
+                .store
+                .get_llm_attempt_payload(&attempt.attempt_id)
+                .unwrap()
+                .unwrap();
+            let payload: Value = serde_json::from_str(&payload).unwrap();
+            // This routing fixture has no spend declaration, so the first sends stay unchanged.
+            assert!(payload.get("on_spend_limit").is_none());
+        }
+        let vector = cortexkit_role_llm_runner::vectors::file("other-key-at-limit.json").unwrap();
+        let vector: Value = serde_json::from_str(vector).unwrap();
+        let refusal = json!({"code":"spend_limit_reached", "consultSpendLimit": {
+            "detail":vector["refusal"]["detail"], "delivered":false,
+        }});
+        recorder.panel_select_calls.lock().unwrap().clear();
+        // Seed the durable refusal rows, as a restart sees them after receipt handling.
+        kill_spare_slots(
+            &runtime,
+            id,
+            &originals.keys().copied().collect::<Vec<_>>(),
+            &refusal.to_string(),
+        )
+        .await;
+        let calls = recorder.panel_select_calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(
+            serde_json::to_value(calls[0].cost).unwrap(),
+            "nothing_extra"
+        );
+        for route in originals.values() {
+            assert!(
+                calls[0].exclude_route_keys.contains(route),
+                "missing exclusion {route}"
+            );
+        }
+        drop(calls);
+        assert_eq!(live_slot_routes(&runtime, id), originals);
+        let snapshot = runtime.store.get_consult_snapshot(id).unwrap().unwrap();
+        for attempt in policy_width_live_fanout(&snapshot) {
+            assert_eq!(attempt.attempt_n, 2);
+            let body = runtime
+                .store
+                .get_llm_attempt_payload(&attempt.attempt_id)
+                .unwrap()
+                .unwrap();
+            assert!(serde_json::from_str::<Value>(&body)
+                .unwrap()
+                .get("on_spend_limit")
+                .is_none());
+        }
+    }
+
     /// The stored spares as (phase, route), in stored order.
     fn stored_spares(runtime: &ManagerRuntime, id: &str) -> Vec<(String, String)> {
         serde_json::from_str::<Vec<Value>>(&policy_width_round_zero(runtime, id).runner_up_json)
