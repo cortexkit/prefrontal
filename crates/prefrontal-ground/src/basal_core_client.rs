@@ -2125,6 +2125,18 @@ impl FlowHealthRow {
     }
 }
 
+fn live_instances_of(
+    live: crate::flow_templates::LiveReply,
+    agent: &str,
+    flows: &[String],
+) -> Vec<String> {
+    live.instances
+        .into_iter()
+        .filter(|copy| copy.agent_id == agent && flows.contains(&copy.flow_id))
+        .map(|copy| copy.flow_id)
+        .collect()
+}
+
 fn can_replay_after_route_loss(method: &str) -> bool {
     // The two instance mutations deduplicate by generation, registration by
     // package bytes, and supersede by the old and new package pair.
@@ -2448,6 +2460,17 @@ impl BasalCoreClient {
             .collect())
     }
 
+    /// Which of `flows` are running copies of a template or package that belong to `agent`.
+    /// The board knows such a copy from its own record, but that arrives with an event: an
+    /// agent can name a timer that it started a moment ago before the record is here.
+    pub async fn own_live_instances(
+        &self,
+        agent: &str,
+        flows: &[String],
+    ) -> Result<Vec<String>, BasalCoreError> {
+        Ok(live_instances_of(self.instance_live().await?, agent, flows))
+    }
+
     pub async fn templates(&self) -> Result<TemplateChoices, BasalCoreError> {
         self.call("flow.templates", &serde_json::json!({})).await
     }
@@ -2712,6 +2735,21 @@ mod catalog_template_vector_tests;
 mod own_flow_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_running_copy_counts_for_the_agent_that_started_it() {
+        let live = |flow: &str, agent: &str| {
+            json!({"flow_id":flow, "template":"timer", "version":1, "agent_id":agent,
+                "expires_at":2, "seq":1, "params":{}})
+        };
+        let reply: crate::flow_templates::LiveReply = serde_json::from_value(json!({
+            "instances":[live("timer-1", "agent-a"), live("timer-2", "agent-b"), live("timer-3", "agent-a")]
+        }))
+        .unwrap();
+        assert_eq!(reply.instances.len(), 3);
+        let asked = ["timer-1", "timer-2", "gone"].map(str::to_owned);
+        assert_eq!(live_instances_of(reply, "agent-a", &asked), ["timer-1"]);
+    }
 
     /// An ended copy of a package still reads as enabled in `flow.health`, but without the
     /// kind of approval that a script of the agent's own has.
