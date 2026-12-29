@@ -677,6 +677,7 @@ impl AlfonsoCoreStore {
                 if pins.persona_versions.get(id) != Some(version)
                     || pins.locked.get(id) != initial.persona_incarnation.as_ref()
                     || pins.detach_personas.contains(id)
+                    || pins.dependency_personas.contains(id)
                 {
                     return Ok(Err(AgentConfigurationError::Refused(
                         "hire_persona_changed",

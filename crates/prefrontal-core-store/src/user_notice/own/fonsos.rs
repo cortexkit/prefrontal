@@ -40,6 +40,29 @@ impl OwnNotice for FonsoWaitsForAnswer {
     }
 }
 
+/// The persona of a Fonso isn't installed here any more, for example because its computer
+/// joined others that don't have it.
+pub struct FonsoPersonaMissing {
+    pub fonso: Thing,
+}
+
+impl OwnNotice for FonsoPersonaMissing {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.fonso.name();
+        content(
+            "attention",
+            Line::new(
+                format!("{name}’s persona isn’t installed on this computer any more."),
+                p::fonso_persona_missing(&self.fonso),
+            ),
+            Some(Line::new(
+                format!("{name} goes on with the instructions and tools that it has. To change something about it, install the persona again from the Catalog, or choose another one on {name}’s page."),
+                p::fonso_persona_missing_more(&self.fonso),
+            )),
+        )
+    }
+}
+
 /// A retired Fonso's files in its private folder on this computer.
 pub struct FonsoFilesKept {
     pub fonso: Thing,

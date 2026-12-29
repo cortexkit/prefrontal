@@ -1425,7 +1425,10 @@ async fn reconcile_selections(
         selections
             .persona_versions
             .insert(head.name.clone(), head.version.clone());
-        if !head.root || blocked(head) {
+        if !head.root {
+            selections.dependency_personas.insert(head.name.clone());
+        }
+        if blocked(head) {
             selections.detach_personas.insert(head.name.clone());
         } else if chain_blocked {
             let mut next = head;

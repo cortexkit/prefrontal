@@ -131,6 +131,16 @@ fonso_chat_refuses_messages_more = { $waiting ->
        *[other] All { $waiting } waiting messages are kept. They’re
     } tried again when the program that runs the chat restarts, or when you change { $fonso }’s setup.
 
+# The package with a Fonso's persona (its instructions and settings) isn't installed on its computer any more, for example because the computer joined others that don't have it. The Fonso goes on working.
+fonso_persona_missing = { $computer ->
+        [here] { $fonso }’s persona isn’t installed on this computer any more.
+        [unnamed] { $fonso }’s persona isn’t installed on its computer any more.
+       *[other] { $fonso }’s persona isn’t installed on { $computer } any more.
+    }
+
+# The text below the title of `fonso_persona_missing`. A Fonso's page is its page in Alfonso.
+fonso_persona_missing_more = { $fonso } goes on with the instructions and tools that it has. To change something about it, install the persona again from the Catalog, or choose another one on { $fonso }’s page.
+
 # A Fonso was retired. The files that it made for itself are still on the computer where it worked.
 fonso_files_kept = { $computer ->
         [here] { $fonso }’s own files are still on this computer.

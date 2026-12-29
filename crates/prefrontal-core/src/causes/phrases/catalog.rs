@@ -146,6 +146,18 @@ phrases! {
             Spec::new("waiting", ValueType::Count) => Some(Value::count(waiting))
         ];
 
+    fonso_persona_missing(fonso: &Thing) => "title",
+        "The package with a Fonso's persona (its instructions and settings) isn't installed on its computer any more, for example because the computer joined others that don't have it. The Fonso goes on working.",
+        [
+            Spec::thing("fonso", "fonso") => Some(fonso.value())
+        ];
+
+    fonso_persona_missing_more(fonso: &Thing) => "sentence",
+        "The text below the title of `fonso_persona_missing`. A Fonso's page is its page in Alfonso.",
+        [
+            Spec::thing("fonso", "fonso") => Some(fonso.value())
+        ];
+
     fonso_files_kept(fonso: &Thing) => "title",
         "A Fonso was retired. The files that it made for itself are still on the computer where it worked.",
         [

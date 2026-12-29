@@ -9,6 +9,7 @@ use crate::{agent_move, catalog_use, AlfonsoCoreStore, CoreStoreError};
 #[cfg(test)]
 mod tests;
 
+mod persona_missing;
 mod persona_selection;
 mod swe_head_rollout;
 use crate::catalog_flow::rewrite_legacy_flows;
@@ -29,13 +30,17 @@ pub struct Selections {
     pub generation: u64,
     pub locked: BTreeMap<String, String>,
     pub persona_versions: BTreeMap<String, String>,
-    /// Names whose pins at the locked incarnation are not eligible as head personas.
+    /// Personas that the catalog blocked, or that build on a blocked one. A Fonso may not go
+    /// on with their text.
     pub detach_personas: BTreeSet<String>,
+    /// Personas that are here only because another package needs them.
+    pub dependency_personas: BTreeSet<String>,
 }
-prefrontal_core::held_bytes!(entries(locked, persona_versions, detach_personas) Selections {
+prefrontal_core::held_bytes!(entries(locked, persona_versions, detach_personas, dependency_personas) Selections {
     locked,
     persona_versions,
     detach_personas,
+    dependency_personas,
 });
 
 #[derive(Debug, PartialEq, Eq)]
@@ -215,21 +220,34 @@ fn stale(current: Option<&String>, recorded: Option<&str>) -> bool {
     current.is_none_or(|current| recorded.is_some_and(|recorded| recorded != current))
 }
 
+/// What a pass does with a Fonso's persona that the lock doesn't hold as recorded.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LostPersona {
+    /// The Fonso keeps it. Each install has a number of its own, and a computer that joins
+    /// another one's hub takes over that one's numbers, or doesn't find the package there. So
+    /// neither says that the person gave the persona up.
+    Keep,
+    /// A hire whose persona changed before its first message ends with a refusal.
+    Detach,
+    /// The same, although the lock still holds the persona as recorded: its version changed.
+    DetachAlways,
+}
+
 pub(crate) fn reconcile(
     c: &Connection,
     selections: &Selections,
     agent: &str,
     now: i64,
 ) -> rusqlite::Result<()> {
-    reconcile_with_detach(c, selections, agent, now, false)
+    reconcile_persona_and_skills(c, selections, agent, now, LostPersona::Keep)
 }
 
-fn reconcile_with_detach(
+fn reconcile_persona_and_skills(
     c: &Connection,
     selections: &Selections,
     agent: &str,
     now: i64,
-    force_persona_detach: bool,
+    lost: LostPersona,
 ) -> rusqlite::Result<()> {
     if hire_in_progress(c, agent)? {
         return Ok(());
@@ -253,8 +271,11 @@ fn reconcile_with_detach(
                 && !selections
                     .detach_personas
                     .contains(SWE_HEAD_CATALOG_PERSONA)
+                && !selections
+                    .dependency_personas
+                    .contains(SWE_HEAD_CATALOG_PERSONA)
         });
-        let current = if persona == SWE_HEAD_CATALOG_PERSONA {
+        let current = if persona == SWE_HEAD_CATALOG_PERSONA && lost != LostPersona::Keep {
             // A restore can receive the lock before the generation it names.
             // An unmaterialized default is not an uninstall of that persona.
             if !selections.detach_personas.contains(&persona) && crate::restored::has_marker(c)? {
@@ -263,10 +284,14 @@ fn reconcile_with_detach(
                 default_incarnation
             }
         } else {
-            selections.locked.get(&persona)
+            selections
+                .locked
+                .get(&persona)
+                .filter(|_| !selections.dependency_personas.contains(&persona))
         };
-        let detach = force_persona_detach
-            || stale(current, incarnation.as_deref())
+        let moved = stale(current, incarnation.as_deref());
+        let detach = lost == LostPersona::DetachAlways
+            || (lost == LostPersona::Detach && moved)
             || selections.detach_personas.contains(&persona);
         if detach
             && (persona != SWE_HEAD_CATALOG_PERSONA || incarnation.as_ref() != default_incarnation)
@@ -279,14 +304,25 @@ fn reconcile_with_detach(
             crate::catalog_flow::reconcile(c, agent, &[], false)?;
             detached = true;
             plan_changed = true;
-        } else if incarnation.is_none() && current.is_some() {
+        } else if incarnation.as_ref() != current {
+            if incarnation.is_some() {
+                clear(c, agent, &persona, incarnation.as_deref())?;
+                detached = true;
+                plan_changed |= current.is_some();
+            }
             c.execute(
                 "UPDATE agent_configuration SET persona_incarnation=?2 WHERE agent_id=?1",
                 params![agent, current],
             )?;
         }
+        if detach || current.is_some() {
+            persona_missing::close(c, agent, now)?;
+        } else if incarnation.is_some() {
+            persona_missing::tell(c, agent, now)?;
+        }
     } else {
         rewrite_legacy_flows(c, agent, &[])?;
+        persona_missing::close(c, agent, now)?;
     }
     let skills = {
         let mut stmt = c.prepare("SELECT item_id,incarnation FROM agent_configuration_item WHERE agent_id=?1 AND kind='skill' ORDER BY item_id")?;
@@ -297,9 +333,10 @@ fn reconcile_with_detach(
     };
     for (skill, incarnation) in skills.into_iter().filter(|(id, _)| catalog_name(id)) {
         let current = selections.locked.get(&skill);
-        if stale(current, incarnation.as_deref()) {
+        if incarnation.is_some() && incarnation.as_ref() != current {
+            // The saved choice stays, also while the skill isn't installed here.
             clear(c, agent, &skill, incarnation.as_deref())?;
-            c.execute("DELETE FROM agent_configuration_item WHERE agent_id=?1 AND kind='skill' AND item_id=?2", params![agent, skill])?;
+            c.execute("UPDATE agent_configuration_item SET incarnation=?3 WHERE agent_id=?1 AND kind='skill' AND item_id=?2", params![agent, skill, current])?;
             detached = true;
             plan_changed |= c.query_row(
                 "SELECT EXISTS(SELECT 1 FROM runner_head_binding b,
@@ -309,7 +346,7 @@ fn reconcile_with_detach(
                 params![agent, skill],
                 |r| r.get::<_, bool>(0),
             )?;
-        } else if incarnation.is_none() {
+        } else if incarnation.is_none() && current.is_some() {
             c.execute("UPDATE agent_configuration_item SET incarnation=?3 WHERE agent_id=?1 AND kind='skill' AND item_id=?2", params![agent, skill, current])?;
         }
     }
@@ -356,7 +393,12 @@ pub(crate) fn release_hire_fence(
         .persona_versions
         .get(&package)
         .is_some_and(|pin| pin != &version);
-    reconcile_with_detach(c, selections, agent, now, moved)?;
+    let lost = if moved {
+        LostPersona::DetachAlways
+    } else {
+        LostPersona::Detach
+    };
+    reconcile_persona_and_skills(c, selections, agent, now, lost)?;
     let kept: bool = c.query_row(
         "SELECT EXISTS(SELECT 1 FROM agent_configuration WHERE agent_id=?1 AND persona_id=?2)",
         params![agent, package],

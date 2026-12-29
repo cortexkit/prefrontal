@@ -109,6 +109,7 @@ impl AlfonsoCoreStore {
                 &tx, agent, change.persona, change.incarnation, change.now, ConfigurationActor::Person,
             )?;
             reset_persona_choices(&tx, agent)?;
+            super::persona_missing::close(&tx, agent, change.now)?;
             crate::catalog_flow::reconcile(&tx, agent, change.incoming_flows, false)?;
             // Creating an agent_runtime row can queue a board generation bump.
             tx.commit_input()?;

@@ -91,18 +91,15 @@ fn passes_over_all_fonsos_leave_those_that_live_elsewhere_alone() {
         .unwrap();
     assert_eq!((flows(&here), flows(&elsewhere)), (1, 0));
 
-    // The persona is gone from the catalog, so the choice falls back.
+    // The persona isn't installed any more: only the Fonso here gives its use back.
     store
         .reconcile_catalog_selections(Selections::default(), 3)
         .unwrap();
-    let persona = |agent: &str| {
-        store
-            .agent_configuration(agent)
-            .unwrap()
-            .unwrap()
-            .persona_id
-    };
-    assert_eq!(persona(&here), SWE_HEAD_CATALOG_PERSONA);
+    let row = store.agent_configuration(&here).unwrap().unwrap();
+    assert_eq!(
+        (row.persona_id.as_str(), row.persona_incarnation),
+        ("@example/persona", None)
+    );
 
     assert_eq!(
         store.agent_configuration(&elsewhere).unwrap().unwrap(),
@@ -857,7 +854,7 @@ fn persona_switch_rewrites_outgoing_legacy_rows_once_and_keeps_canonical_choices
 }
 
 #[test]
-fn catalog_reconcile_skips_frozen_and_fenced_choices_then_clears_an_off_skill() {
+fn catalog_reconcile_skips_frozen_and_fenced_choices_then_gives_their_uses_back() {
     let scratch = crate::ScratchDir::new("catalog-reconcile-fences");
     let store = crate::open_migrated_for_tests(&crate::dev_descriptor(
         "catalog-reconcile",
@@ -904,19 +901,13 @@ fn catalog_reconcile_skips_frozen_and_fenced_choices_then_clears_an_off_skill() 
     store
         .reconcile_catalog_selections(Selections::default(), 3)
         .unwrap();
-    assert!(store
-        .agent_configuration("frozen")
-        .unwrap()
-        .unwrap()
-        .items
-        .is_empty());
+    let frozen = store.agent_configuration("frozen").unwrap().unwrap();
+    assert_eq!(frozen.items.len(), 1);
+    assert_eq!(frozen.items[0].incarnation, None);
+    let fenced = store.agent_configuration("fenced").unwrap().unwrap();
     assert_eq!(
-        store
-            .agent_configuration("fenced")
-            .unwrap()
-            .unwrap()
-            .persona_id,
-        SWE_HEAD_CATALOG_PERSONA
+        (fenced.persona_id.as_str(), fenced.persona_incarnation),
+        ("@example/persona", None)
     );
     let clears = store.catalog_detach_clears().unwrap();
     assert_eq!(
@@ -967,4 +958,92 @@ fn a_fonso_that_lives_on_another_computer_is_left_alone() {
     let mut found = marked();
     found.sort();
     assert_eq!(found, both);
+}
+
+/// Joining another computer's hub replaces the install numbers of all packages, and a package
+/// that those computers don't have is gone from the lock. The person's choices outlive both.
+#[test]
+fn a_fonso_keeps_its_persona_and_skills_when_its_computer_joins_others() {
+    let scratch = crate::ScratchDir::new("catalog-join");
+    let store = persona_store(&scratch);
+    let [agent, _] = seed_heads(&store);
+    store
+        .with_conn(|c| {
+            c.execute_batch(&format!(
+                "INSERT INTO agent_configuration (agent_id,persona_id,revision,updated_at_ms,updated_by,persona_incarnation)
+                   VALUES ('{agent}','@example/persona',1,1,'person','here')
+                   ON CONFLICT(agent_id) DO UPDATE SET persona_id=excluded.persona_id,revision=1,
+                     persona_incarnation='here',updated_by='person',autonomy_only=0;
+                 INSERT INTO agent_configuration_item (agent_id,kind,item_id,checked,incarnation)
+                   VALUES ('{agent}','skill','@example/skill',1,'here'),
+                          ('{agent}','capability','example.shell',0,NULL);"
+            ))
+        })
+        .unwrap();
+    let notice = || {
+        store
+            .get_user_notice_by_key(
+                "system",
+                "system",
+                &format!("fonso-persona-missing:{agent}"),
+            )
+            .unwrap()
+    };
+    let packages = [
+        "@example/persona",
+        "@example/skill",
+        SWE_HEAD_CATALOG_PERSONA,
+    ];
+    let lock = |number: Option<&str>, generation| Selections {
+        generation,
+        locked: packages
+            .into_iter()
+            .filter(|package| number.is_some() || *package == SWE_HEAD_CATALOG_PERSONA)
+            .map(|package| (package.into(), number.unwrap_or("default").into()))
+            .collect(),
+        persona_versions: [(SWE_HEAD_CATALOG_PERSONA.into(), "1.2.0".into())].into(),
+        ..Selections::default()
+    };
+    let mut now = 10;
+    // Joined: other numbers. Then others that don't have the packages, and back again.
+    for number in [Some("joined"), None, None, Some("joined")] {
+        now += 1;
+        store
+            .reconcile_catalog_selections(lock(number, now), now as i64)
+            .unwrap();
+        let row = store.agent_configuration(&agent).unwrap().unwrap();
+        assert_eq!(row.persona_id, "@example/persona");
+        assert_eq!(row.persona_incarnation.as_deref(), number);
+        assert_eq!(row.items.len(), 2, "{number:?}");
+        assert_eq!(
+            notice().is_some_and(|notice| notice.resolved_at.is_none()),
+            number.is_none()
+        );
+    }
+    // Only the numbers that were left behind are given back.
+    let clears = store.catalog_detach_clears().unwrap();
+    assert_eq!(
+        clears
+            .iter()
+            .map(|clear| (clear.package.as_str(), clear.incarnation.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("@example/persona", "here"),
+            ("@example/skill", "here"),
+            ("@example/persona", "joined"),
+            ("@example/skill", "joined"),
+        ]
+    );
+    // A blocked persona is another matter: its text may not be used any more.
+    let mut blocked = lock(Some("joined"), 20);
+    blocked.detach_personas.insert("@example/persona".into());
+    store.reconcile_catalog_selections(blocked, 20).unwrap();
+    assert_eq!(
+        store
+            .agent_configuration(&agent)
+            .unwrap()
+            .unwrap()
+            .persona_id,
+        SWE_HEAD_CATALOG_PERSONA
+    );
 }

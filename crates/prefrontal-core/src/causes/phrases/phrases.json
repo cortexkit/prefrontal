@@ -358,6 +358,30 @@
       ]
     },
     {
+      "code": "fonso_persona_missing",
+      "as": "title",
+      "about": "The package with a Fonso's persona (its instructions and settings) isn't installed on its computer any more, for example because the computer joined others that don't have it. The Fonso goes on working.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
+      "code": "fonso_persona_missing_more",
+      "as": "sentence",
+      "about": "The text below the title of `fonso_persona_missing`. A Fonso's page is its page in Alfonso.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
       "code": "fonso_files_kept",
       "as": "title",
       "about": "A Fonso was retired. The files that it made for itself are still on the computer where it worked.",

@@ -51,6 +51,7 @@ system_notice_prefixes! {
     SetBack => ("records-set-back", "CortexKit's records set back"),
     LeftFiles => ("left-files", "files that a moved or retired Fonso left behind"),
     ChatMissing => ("chat-missing", "chats that a backup didn't have"),
+    PersonaMissing => ("fonso-persona-missing", "Fonsos whose persona isn't installed any more"),
     AdmissionWait => ("fonso-admission-wait", "Fonsos that can't take messages after a restore or a new computer"),
 }
 

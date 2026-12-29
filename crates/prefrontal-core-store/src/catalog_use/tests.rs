@@ -309,6 +309,7 @@ fn detach_before_freeze_drains_and_detach_after_freeze_waits_for_reconcile() {
     accept(&store, &clear);
     assert!(drain(&store, &user));
 
+    let persona = pkg("@example/other-persona", "old");
     let incoming = head(&store, "detach-after-freeze");
     save_persona(&store, &incoming, &persona);
     apply_read(&store, std::slice::from_ref(&persona));
@@ -347,13 +348,10 @@ fn detach_before_freeze_drains_and_detach_after_freeze_waits_for_reconcile() {
             None
         )
         .unwrap());
+    let row = store.agent_configuration(&incoming).unwrap().unwrap();
     assert_eq!(
-        store
-            .agent_configuration(&incoming)
-            .unwrap()
-            .unwrap()
-            .persona_id,
-        crate::catalog_reconcile::SWE_HEAD_CATALOG_PERSONA
+        (row.persona_id, row.persona_incarnation),
+        (persona.package.clone(), None)
     );
     assert!(
         store.catalog_detach_clears().unwrap().is_empty(),
@@ -541,22 +539,26 @@ fn move_in_before_first_read_sends_one_reconciled_full_sync() {
     assert!(store.next_catalog_use(6).unwrap().is_none());
 
     apply_read(&store, std::slice::from_ref(&installed));
+    let row = store.agent_configuration(&user).unwrap().unwrap();
     assert_eq!(
-        store
-            .agent_configuration(&user)
-            .unwrap()
-            .unwrap()
-            .persona_id,
-        crate::catalog_reconcile::SWE_HEAD_CATALOG_PERSONA
+        (row.persona_id, row.persona_incarnation),
+        (
+            installed.package.clone(),
+            Some(installed.incarnation.clone())
+        )
     );
     assert!(store.catalog_detach_clears().unwrap().is_empty());
-    let input = [(&*user, Uses::default())];
+    let uses = Uses {
+        persona: Some(installed.clone()),
+        ..Uses::default()
+    };
+    let input = [(&*user, uses.clone())];
     plan(&store, &input);
     let sync = take(&store, 7);
     assert_eq!(
         sync.operation,
         Operation::Sync {
-            users: BTreeMap::from([(user.clone(), Uses::default())]),
+            users: BTreeMap::from([(user.clone(), uses)]),
             seen: vec![installed]
         }
     );
