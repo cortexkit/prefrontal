@@ -13,7 +13,7 @@
 
 mod departed;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -259,15 +259,11 @@ impl ManagerRuntime {
             .iter()
             .map(|candidate| candidate.ask.request_id.clone())
             .collect();
-        let recently_off_phone: HashSet<String> = match self.store.presence_deliveries("ask", &ids)
-        {
+        let off_phone: HashMap<String, i64> = match self.store.presence_deliveries("ask", &ids) {
             Ok(rows) => rows
                 .into_iter()
-                .filter(|row| {
-                    row.deliver != "phone"
-                        && now.saturating_sub(row.decided_at_ms) < OFF_PHONE_RECHECK_MS
-                })
-                .map(|row| row.id)
+                .filter(|row| row.deliver != "phone")
+                .map(|row| (row.id, row.decided_at_ms))
                 .collect(),
             Err(error) => {
                 eprintln!("[push] missing first-send read failed: {error}");
@@ -275,7 +271,8 @@ impl ManagerRuntime {
             }
         };
         for candidate in missing {
-            if recently_off_phone.contains(&candidate.ask.request_id) {
+            let kept_off_phone = off_phone.get(&candidate.ask.request_id);
+            if kept_off_phone.is_some_and(|at| now.saturating_sub(*at) < OFF_PHONE_RECHECK_MS) {
                 continue;
             }
             if !crate::push_sender::ask_delivery_eligible(&candidate.ask)
@@ -296,10 +293,13 @@ impl ManagerRuntime {
             static LOGGED: std::sync::OnceLock<
                 std::sync::Mutex<crate::push_sender::BoundedSet<String>>,
             > = std::sync::OnceLock::new();
-            if prefrontal_core::held_memory::once("push.recovery_log", &LOGGED)
-                .lock()
-                .expect("push recovery log poisoned")
-                .insert(key.clone())
+            // A question that the computer announced isn't lost: it only gets its next
+            // look at where the person is.
+            if kept_off_phone.is_none()
+                && prefrontal_core::held_memory::once("push.recovery_log", &LOGGED)
+                    .lock()
+                    .expect("push recovery log poisoned")
+                    .insert(key.clone())
             {
                 eprintln!("[push] recovering lost first delivery {key}");
             }
