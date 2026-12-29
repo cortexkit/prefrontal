@@ -206,6 +206,7 @@ fn an_enabled_runner_head_catalog_serves_the_full_head_tool_set_and_other_preset
         names(&answer),
         [
             "work",
+            "available_models",
             "board",
             "ask",
             "notify",
