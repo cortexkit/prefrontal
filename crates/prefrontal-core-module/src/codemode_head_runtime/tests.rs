@@ -802,6 +802,49 @@ fn result_text(reply: &Value) -> &str {
 }
 
 #[tokio::test]
+async fn available_models_program_gets_routing_rows_and_pins() {
+    use prefrontal_core_module::routing_cooldown::s09_tests::{bytes, describe, recorder};
+    const VECTORS: [&str; 4] = [
+        include_str!("../../../../test-vectors/tool-views-available-models-v1/matches.json"),
+        include_str!("../../../../test-vectors/tool-views-available-models-v1/nothing-found.json"),
+        include_str!(
+            "../../../../test-vectors/tool-views-available-models-v1/routing-without-group.json"
+        ),
+        include_str!("../../../../test-vectors/tool-views-available-models-v1/second-page.json"),
+    ];
+    for vector in VECTORS {
+        let vector: Value = serde_json::from_str(vector).unwrap();
+        let mut description = describe();
+        if vector.get("routing_result").is_some() {
+            description["result"]["capabilities"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("pinnable_models"));
+            description["result"]["ops"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("route.pinnable_models"));
+        }
+        let mut routing = vec![bytes(description)];
+        if let Some(result) = vector.get("routing_result") {
+            routing.push(bytes(json!({"result":result})));
+        }
+        let (reader, _) = recorder(routing, vec![]);
+        let fixture = Fixture::with_manager(|manager| {
+            manager.use_route_cooldown_recorder_for_test(Arc::new(reader));
+        })
+        .await;
+        let mut module =
+            ModuleHarness::start(|_| fixture.handler.clone(), std::iter::empty()).await;
+        let route = fixture.bind(&mut module).await;
+        let args = vector["arguments"].clone();
+        let reply = call(&mut module, route, "available_models", args.clone()).await;
+        assert_eq!(reply, vector["reply"], "available_models({args})");
+        module.shutdown().await;
+    }
+}
+
+#[tokio::test]
 async fn program_tools_ignore_the_removed_tool_settings() {
     // `disabled_tools` used to remove a tool from programs; the setting is
     // gone, and a stale value in an applied view removes nothing.

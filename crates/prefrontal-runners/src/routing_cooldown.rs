@@ -38,6 +38,8 @@ const ROUTE_SELECT_OP: &str = "route.select";
 const ROUTE_SELECT_PANEL_OP: &str = "route.select_panel";
 #[path = "consumer_models.rs"]
 mod consumer_models;
+#[path = "pinnable_models.rs"]
+pub mod pinnable_models;
 mod readable_cause;
 pub use readable_cause::readable_select_error;
 mod context;
@@ -1594,6 +1596,15 @@ pub trait RouteCooldownRecorder: Send + Sync {
         Box::pin(async { Err("route.model_facts is unavailable".to_string()) })
     }
 
+    fn pinnable_models<'a>(
+        &'a self,
+        _project_root: &'a Path,
+        _query: Option<&'a str>,
+        _cursor: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<pinnable_models::PinnableModelsPage, String>> {
+        Box::pin(async { Err(pinnable_models::unavailable()) })
+    }
+
     /// Routing's `routing.available_models_text` rendering of `params`.
     fn available_models_text<'a>(
         &'a self,
@@ -2226,16 +2237,23 @@ impl LazyRoutingCooldownRecorder {
 
     async fn selection_request(&self, input: &RouteSelectInput) -> Result<SelectRequest, String> {
         let mut request = v1_select_request(input, true)?;
+        request
+            .settings
+            .as_mut()
+            .expect("settings is always present")
+            .project_id = self
+            .selection_project(input.project_root.as_deref().map(Path::new))
+            .await;
+        Ok(request)
+    }
+
+    async fn selection_project(&self, directory: Option<&Path>) -> Option<String> {
+        let directory = directory.or(self.project_root.as_deref());
         let projects = self
             .projects
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
-        let directory = input
-            .project_root
-            .as_deref()
-            .map(Path::new)
-            .or(self.project_root.as_deref());
         if let Some(projects) = projects {
             crate::persona::workspace_prompt::refresh_index_until(&projects, || {
                 directory.is_none_or(|directory| {
@@ -2244,22 +2262,11 @@ impl LazyRoutingCooldownRecorder {
             })
             .await;
         }
-        if let Some((id, _)) = directory.and_then(crate::persona::workspace_prompt::routing_project)
-        {
-            request
-                .settings
-                .as_mut()
-                .expect("settings is always present")
-                .project_id = Some(id);
-        }
-        if let Some(project) = &self.spending_project {
-            request
-                .settings
-                .as_mut()
-                .expect("settings is always present")
-                .project_id = project.clone();
-        }
-        Ok(request)
+        self.spending_project.clone().unwrap_or_else(|| {
+            directory
+                .and_then(crate::persona::workspace_prompt::routing_project)
+                .map(|(id, _)| id)
+        })
     }
 
     async fn cancel_selection(&self, decision_id: &str) -> Result<(), String> {
@@ -2305,15 +2312,19 @@ impl LazyRoutingCooldownRecorder {
         })
     }
 
-    async fn spending_recorder(&self, input: &RouteSelectInput) -> Result<Self, String> {
+    async fn spending_recorder(
+        &self,
+        project_root: Option<&Path>,
+        task_id: Option<&str>,
+    ) -> Result<Self, String> {
         let mut recorder = self.clone();
-        if let Some(root) = &input.project_root {
+        if let Some(root) = project_root {
             recorder.project_root = Some(root.into());
         }
         if recorder.bound_scope.is_none() && recorder.dialer.requires_scope() {
             let owner =
                 crate::scope_owner::current_scope_owner().ok_or("routing has no scope owner")?;
-            if let Some(task) = &input.task_id {
+            if let Some(task) = task_id {
                 recorder.bound_scope = owner.routing_task_scope(task).await?;
                 if let Some((workdir, project)) = owner.routing_task_location(task).await? {
                     recorder.project_root = Some(workdir);
@@ -2593,7 +2604,10 @@ impl RouteCooldownRecorder for LazyRoutingCooldownRecorder {
         Box::pin(async move {
             v1_select_request(&input, true)?;
             let recorder = self
-                .spending_recorder(&input)
+                .spending_recorder(
+                    input.project_root.as_deref().map(Path::new),
+                    input.task_id.as_deref(),
+                )
                 .await
                 .map_err(|message| spending_scope_refusal(&message))?;
             let request = recorder.selection_request(&input).await?;
@@ -2609,7 +2623,10 @@ impl RouteCooldownRecorder for LazyRoutingCooldownRecorder {
         Box::pin(async move {
             v1_select_request(&input, true)?;
             let recorder = self
-                .spending_recorder(&input)
+                .spending_recorder(
+                    input.project_root.as_deref().map(Path::new),
+                    input.task_id.as_deref(),
+                )
                 .await
                 .map_err(|message| spending_scope_refusal(&message))?;
             let request = recorder
@@ -2941,6 +2958,15 @@ impl RouteCooldownRecorder for LazyRoutingCooldownRecorder {
             let snapshot = self.catalog_snapshot().await;
             consumer_models::render(&params, &models, snapshot.as_deref())
         })
+    }
+
+    fn pinnable_models<'a>(
+        &'a self,
+        project_root: &'a Path,
+        query: Option<&'a str>,
+        cursor: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<pinnable_models::PinnableModelsPage, String>> {
+        Box::pin(self.read_pinnable_models(project_root, query, cursor))
     }
 }
 

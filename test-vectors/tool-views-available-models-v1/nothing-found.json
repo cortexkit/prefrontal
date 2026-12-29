@@ -1,0 +1,9 @@
+{
+  "arguments": {"query": "no such model"},
+  "routing_result": {"catalog_version": "17", "consumer": "prefrontal.mason", "models": []},
+  "reply": {
+    "content": [{"type": "text", "text": "No models match \"no such model\"."}],
+    "isError": false,
+    "structuredContent": {"catalog_version": "17", "consumer": "prefrontal.mason", "models": []}
+  }
+}

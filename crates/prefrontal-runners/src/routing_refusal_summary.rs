@@ -63,10 +63,18 @@ fn project_providers_sentence(refusal: &Refusal) -> Option<&'static str> {
     let unusable = array(refusal.detail.get("causes"))
         .iter()
         .any(|cause| cause["code"] == "project_provider_rule_unusable");
-    Some(if unusable {
-        "This project's list of allowed model providers can't be used as it is written, so no model can be chosen for its work."
+    project_provider_cause_sentence(if unusable {
+        "project_provider_rule_unusable"
     } else {
-        "This project's settings don't allow the model providers that could do this work."
+        "project_provider_not_allowed"
+    })
+}
+
+pub(super) fn project_provider_cause_sentence(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "project_provider_rule_unusable" => "This project's list of allowed model providers can't be used as it is written, so no model can be chosen for its work.",
+        "project_provider_not_allowed" => "This project's settings don't allow the model providers that could do this work.",
+        _ => return None,
     })
 }
 

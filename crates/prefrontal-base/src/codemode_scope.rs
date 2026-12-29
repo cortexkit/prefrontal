@@ -219,6 +219,11 @@ fn catalog_with_head_plan_and_plugins(
                     .as_str()
                     .filter(|name| !name.is_empty())
                     .ok_or_else(|| unavailable("invalid_catalog_tool"))?;
+                let grant_tool = if prefrontal_core::is_self(id) {
+                    crate::fetch_plan::head_tool_groups::grant_tool(name)
+                } else {
+                    name
+                };
                 let live_plugin = direct_plan.is_some()
                     && id == PLEXUS_HEAD_PROVIDER
                     && live_plugin_tools.contains(name);
@@ -254,7 +259,7 @@ fn catalog_with_head_plan_and_plugins(
                 {
                     crate::codemode_head::projected_route(
                         name,
-                        direct_core_tools.contains(name),
+                        direct_core_tools.contains(grant_tool),
                         routes,
                     )
                 } else {
@@ -287,11 +292,11 @@ fn catalog_with_head_plan_and_plugins(
                             // without belonging to a selected provider capability.
                             let native = prefrontal_core::is_self(id)
                                 && crate::codemode_head::handles(name)
-                                && direct_core_tools.contains(name);
+                                && direct_core_tools.contains(grant_tool);
                             (!selection.runner_providers_only
                                 || selection.providers.contains_key(id))
                                 && !native
-                                && !selection.contains_tool(id, name)
+                                && !selection.contains_tool(id, grant_tool)
                                 && !default_tools.contains(name)
                         }))
                 {
