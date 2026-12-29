@@ -245,7 +245,7 @@ impl RunnerHeadSubscription {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::manager_runtime::ManagerRuntime;
     use crate::runner_head_runtime::{RunnerHeadDescribeCache, ScopedRunnerHeadObservationPort};
@@ -272,7 +272,7 @@ mod tests {
         }
     }
 
-    fn fixture() -> (
+    pub(in crate::runner_head_runtime) fn fixture() -> (
         ScratchDir,
         Arc<AlfonsoCoreStore>,
         Arc<ManagerRuntime>,

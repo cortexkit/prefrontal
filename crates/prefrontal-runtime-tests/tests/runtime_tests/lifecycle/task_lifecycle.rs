@@ -61527,15 +61527,29 @@ async fn broca_run_cancelled_by_another_caller_fails_with_brocas_account_of_it()
     );
 }
 
+/// The worker had its one note about a blocked reply since its work last started, so the next
+/// refusal ends it.
+pub(crate) fn had_its_safety_note(rt: &ManagerRuntime, task_id: &str) {
+    let task = rt.store.get_task(task_id).unwrap().unwrap();
+    assert!(rt.work.persist_progress_key(
+        task_id,
+        crate::task_lifecycle::safety_note::SAFETY_NOTE_KEY,
+        Some(json!({"startedAt": task.started_at, "blockedRun": "an-earlier-run"})),
+        now_ms(),
+    ));
+}
+
 /// Broca can finish a run cleanly while its last step ends with finish reason
-/// content_filter (Anthropic stop_reason "refusal") and only a thinking block. The task fails at once with the refusal as its last error; no
-/// nudge or resume re-asks the model that refused.
+/// content_filter (Anthropic stop_reason "refusal") and only a thinking block. After its one
+/// note, the task fails at once with the refusal as its last error; no nudge or resume re-asks
+/// the model that refused.
 #[tokio::test]
 async fn broca_provider_refusal_fails_the_mason_with_the_reason_and_no_retry() {
     let rt = runtime();
     register_parent_heads(&rt);
     let (task_id, session_id) = ("bg_broca_refused", "ses_broca_refused");
     seed_noticed_broca_task(&rt, task_id, session_id);
+    had_its_safety_note(&rt, task_id);
     script_broca_status(
         &rt,
         json!({ "state": "completed", "final_step_finish_reason": "content_filter" }),
@@ -61580,6 +61594,7 @@ async fn broca_provider_refusal_fails_the_mason_with_the_reason_and_no_retry() {
 
 fn seed_policy_refusal_item(rt: &ManagerRuntime) -> String {
     seed_noticed_broca_task(rt, "bg_policy_refused", "ses_policy_refused");
+    had_its_safety_note(rt, "bg_policy_refused");
     rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap().execute("UPDATE manager_task SET parent_directory=?1 WHERE background_task_id='bg_policy_refused'", rusqlite::params![rt.core_ctx.project_root.to_string_lossy()]).unwrap();
     let item = rt
         .store
