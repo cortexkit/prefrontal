@@ -1160,6 +1160,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("artifact", 5),
             ("ask", 54),
             ("ask", 55),
+            ("ask_frozen_countdown", 1),
             (NAMESPACE, VERSION),
             ("bus_reader_position", 1),
             ("bus_reader_position", 2),

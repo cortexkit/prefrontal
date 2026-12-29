@@ -1,6 +1,6 @@
 use std::sync::atomic::Ordering;
 
-use rusqlite::{params, Connection, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, TransactionBehavior};
 
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
@@ -80,7 +80,10 @@ impl AlfonsoCoreStore {
             return Ok(Vec::new());
         }
         self.with_conn(|c| {
-            let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
+            let tx = crate::board_generations::transaction_with_behavior(
+                c,
+                TransactionBehavior::Immediate,
+            )?;
             let mut lifted = Vec::new();
             if !reachable() {
                 return Ok(lifted);

@@ -57,8 +57,8 @@ pub(super) fn resting_since(conn: &Connection, request_id: &str) -> rusqlite::Re
 
 /// Let the countdown that rested since the person asked back go on at `at`, with the time that
 /// was left then and at least [`MIN_COUNTDOWN_AFTER_REST_MS`]. Call it before the reply is
-/// stored: afterwards nothing says that the countdown rested. A question kept for later has no
-/// deadline here, and its countdown goes on standing still.
+/// stored: afterwards nothing says that the countdown rested. A question kept for later gets
+/// the same minimum without starting its countdown.
 pub(super) fn resume_after_reply(
     conn: &Connection,
     request_id: &str,
@@ -69,11 +69,20 @@ pub(super) fn resume_after_reply(
         return Ok(());
     };
     let mut policy = StoredPolicy::read(conn, request_id)?;
-    let Some(deadline) = policy.take_deadline() else {
-        return Ok(());
-    };
-    let left = (clock.left)(since, deadline).max(MIN_COUNTDOWN_AFTER_REST_MS);
-    policy.set_deadline((clock.end)(at, left));
+    if let Some(deadline) = policy.take_deadline() {
+        let left = (clock.left)(since, deadline).max(MIN_COUNTDOWN_AFTER_REST_MS);
+        policy.set_deadline((clock.end)(at, left));
+    } else {
+        let mut kept = policy.kept();
+        let Some((from, deadline)) = kept.countdown else {
+            return Ok(());
+        };
+        if (clock.left)(from, deadline) >= MIN_COUNTDOWN_AFTER_REST_MS {
+            return Ok(());
+        }
+        kept.countdown = Some((from, (clock.end)(from, MIN_COUNTDOWN_AFTER_REST_MS)));
+        policy.set_kept(kept)?;
+    }
     policy.write(conn, request_id)
 }
 

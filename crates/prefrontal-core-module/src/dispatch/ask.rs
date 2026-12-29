@@ -1010,22 +1010,6 @@ pub(crate) fn with_fixed_clock(mut ask: Value) -> Value {
     ask
 }
 
-fn ask_wire_values_with_hire_titles(
-    store: &SharedStore,
-    requests: Vec<AskRequest>,
-    include_hire_change_titles: bool,
-) -> Result<Value, OpError> {
-    store
-        .ask_wire_projections_with_hire_titles(&requests, include_hire_change_titles)
-        .map_err(|error| store_err(error.to_string()))
-        .map(|mut asks| {
-            let now = now_ms();
-            asks.iter_mut()
-                .for_each(|ask| stamp_countdown_clock(ask, now));
-            Value::Array(asks)
-        })
-}
-
 pub(crate) const HIRE_CHANGE_TITLES_FEATURE: &str = "hire-change-titles";
 
 /// Apps that render change titles name them in `clientFeatures`; older iPhones
@@ -2545,28 +2529,29 @@ pub(crate) fn list_pending_for_user(
 ) -> Result<Value, OpError> {
     let scope = app_ask_scope(&params)?;
     let include_hire_change_titles = hire_change_titles_requested(&params);
-    let Some(wire_cursor) = params.get("cursor") else {
-        let asks = store
-            .list_app_asks_latest(scope)
-            .map_err(|error| store_err(error.to_string()))?;
-        return ask_wire_values_with_hire_titles(store, asks, include_hire_change_titles);
-    };
+    let wire_cursor = params.get("cursor");
+    let newest = wire_cursor.is_none();
     let cursor = match wire_cursor {
-            Value::Null => None,
-            Value::String(text) if text.is_empty() => None,
-            Value::Object(fields) if fields.is_empty() => None,
-            value => Some(
+            None | Some(Value::Null) => None,
+            Some(Value::String(text)) if text.is_empty() => None,
+            Some(Value::Object(fields)) if fields.is_empty() => None,
+            Some(value) => Some(
                 serde_json::from_value::<prefrontal_core_store::AppAskCursor>(
                     value.clone(),
                 )
                 .map_err(|_| invalid("cursor must be the `more` object from the previous page, or null for the first page"))?,
             ),
         };
-    let (asks, more) = store
-        .list_app_asks_page(scope, cursor.as_ref())
+    let (mut asks, more) = store
+        .list_app_ask_projections(scope, cursor.as_ref(), newest, include_hire_change_titles)
         .map_err(|error| store_err(error.to_string()))?;
-    let mut page =
-        json!({"asks": ask_wire_values_with_hire_titles(store, asks, include_hire_change_titles)?});
+    let now = now_ms();
+    asks.iter_mut()
+        .for_each(|ask| stamp_countdown_clock(ask, now));
+    if newest {
+        return Ok(Value::Array(asks));
+    }
+    let mut page = json!({"asks": asks});
     if let Some(more) = more {
         page["more"] = to_value(more)?;
     }

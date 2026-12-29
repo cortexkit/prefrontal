@@ -1,9 +1,15 @@
 use prefrontal_core::ask::{store::AskStoreError, types::AskRequest};
 use rusqlite::params;
+use serde_json::Value;
 
 use crate::AlfonsoCoreStore;
 
 use super::{collect_asks, err, row_to_ask};
+
+#[cfg(test)]
+thread_local! {
+    static AFTER_WINDOW: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
 
 pub const APP_ASK_PAGE_SIZE: usize = 200;
 
@@ -92,30 +98,15 @@ impl AlfonsoCoreStore {
         .map_err(err)
     }
 
-    pub fn list_app_asks_page(
-        &self,
-        scope: AppAskScope<'_>,
-        after: Option<&AppAskCursor>,
-    ) -> Result<(Vec<AskRequest>, Option<AppAskCursor>), AskStoreError> {
-        self.list_app_asks_window(scope, after, false)
-    }
-
-    /// The legacy array and its watch show the newest asks in chronological order.
-    pub fn list_app_asks_latest(
-        &self,
-        scope: AppAskScope<'_>,
-    ) -> Result<Vec<AskRequest>, AskStoreError> {
-        let (mut asks, _) = self.list_app_asks_window(scope, None, true)?;
-        asks.reverse();
-        Ok(asks)
-    }
-
-    fn list_app_asks_window(
+    /// Read the window and its projected fields in one snapshot. The legacy array
+    /// shows the newest asks in chronological order; cursor pages start at the oldest.
+    pub fn list_app_ask_projections(
         &self,
         scope: AppAskScope<'_>,
         after: Option<&AppAskCursor>,
         newest: bool,
-    ) -> Result<(Vec<AskRequest>, Option<AppAskCursor>), AskStoreError> {
+        include_hire_change_titles: bool,
+    ) -> Result<(Vec<Value>, Option<AppAskCursor>), AskStoreError> {
         let (predicate, session, is_head, state) = scope.query_filter();
         self.with_read(|conn| {
             let mut stmt = conn.prepare(&window_sql(predicate, after.is_some(), newest))?;
@@ -141,7 +132,15 @@ impl AlfonsoCoreStore {
             } else {
                 None
             };
-            Ok((asks, more))
+            if newest {
+                asks.reverse();
+            }
+            #[cfg(test)]
+            if let Some(after_window) = AFTER_WINDOW.with(|hook| hook.take()) {
+                after_window();
+            }
+            let rows = super::ask_wire_projections_in(conn, &asks, include_hire_change_titles)?;
+            Ok((rows, more))
         })
         .map_err(err)
     }
@@ -151,6 +150,59 @@ impl AlfonsoCoreStore {
 mod tests {
     use super::*;
     use crate::app_read_pages_tests::{cold_read, migrated_store, print_plan};
+
+    #[test]
+    fn pending_app_lists_read_a_keep_mark_and_its_deadline_in_one_snapshot() {
+        use crate::ask::{CountdownClock, KeepForLaterChange};
+        use std::sync::Arc;
+
+        let store = Arc::new(migrated_store());
+        for (id, newest) in [("latest", true), ("page", false)] {
+            store
+                .with_conn(|conn| {
+                    conn.execute(
+                "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,question,
+                 asked_at,silence_policy_json) VALUES(?1,'user',?1,'Ship?',1,
+                 '{\"mode\":\"veto_window\",\"waitUntil\":600000,\"effectiveAutonomy\":0.5}')",
+                [id],
+            )
+                })
+                .unwrap();
+            let writer = Arc::clone(&store);
+            AFTER_WINDOW.with(|hook| {
+                hook.replace(Some(Box::new(move || {
+                    writer
+                        .set_ask_keep_for_later_at(
+                            id,
+                            KeepForLaterChange::Keep(None),
+                            2,
+                            &CountdownClock::PLAIN,
+                        )
+                        .unwrap();
+                })))
+            });
+            let read = || {
+                store
+                    .list_app_ask_projections(
+                        AppAskScope::PendingUser {
+                            asker_session: Some(id),
+                        },
+                        None,
+                        newest,
+                        false,
+                    )
+                    .unwrap()
+                    .0
+                    .remove(0)
+            };
+            let before = read();
+            assert_eq!(before["silencePolicy"]["waitUntil"], 600_000, "{before}");
+            assert!(before.get("kept_for_later").is_none(), "{before}");
+            let after = read();
+            assert_eq!(after["kept_for_later"]["at_ms"], 2, "{after}");
+            assert!(after["silencePolicy"].get("waitUntil").is_none(), "{after}");
+        }
+    }
 
     #[test]
     fn pending_app_asks_seek_the_open_keys_before_reading_wide_bodies() {
@@ -191,20 +243,32 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(ids(old), ids(new));
+        let projected_ids = |rows: Vec<Value>| {
+            rows.into_iter()
+                .map(|row| row["requestID"].as_str().unwrap().to_owned())
+                .collect::<Vec<_>>()
+        };
         assert_eq!(
-            ids(store.list_app_asks_latest(scope()).unwrap()),
+            projected_ids(
+                store
+                    .list_app_ask_projections(scope(), None, true, false)
+                    .unwrap()
+                    .0
+            ),
             ["first", "tie-1", "tie-2"]
         );
         let (page, more) = store
-            .list_app_asks_page(
+            .list_app_ask_projections(
                 scope(),
                 Some(&AppAskCursor {
                     asked_at: 1,
                     request_id: "tie-1".into(),
                 }),
+                false,
+                false,
             )
             .unwrap();
-        assert_eq!(ids(page), ["tie-2"]);
+        assert_eq!(projected_ids(page), ["tie-2"]);
         assert!(more.is_none());
         assert!(
             new_pages * 2 < old_pages,
