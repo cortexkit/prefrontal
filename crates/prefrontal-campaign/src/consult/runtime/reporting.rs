@@ -1886,9 +1886,9 @@ pub fn render_consult_markdown(result: &Value) -> (String, Option<Value>) {
     }
     for seat in header["spendSwitches"].as_array().into_iter().flatten() {
         if let Some(model) = seat["model"].as_str() {
-            let limit = seat["limitID"].as_str().unwrap_or("-");
-            // Name the actual model and the spending limit that led to the switch.
-            out.push_str(&format!("TODO_HEAD_TEXT: {model} ({limit})\n\n"));
+            out.push_str(&format!(
+                "Spending limit reached: {model} took over, at no extra cost.\n\n"
+            ));
         }
     }
     if let Some(sentinels) = result["sentinels"].as_array().filter(|s| !s.is_empty()) {
