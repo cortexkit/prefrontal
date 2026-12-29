@@ -292,7 +292,11 @@ fn store_entry_keeps_its_published_id() {
 fn files_the_store_names_are_backed_up_after_it() {
     let catalog: Value = serde_json::from_slice(CATALOG_BYTES).unwrap();
     for entry in catalog["entries"].as_array().unwrap() {
-        if entry["class"] == "portable" && entry["mechanism"] == "filetree" {
+        // A Fonso's own folder holds files that the store doesn't name.
+        if entry["class"] == "portable"
+            && entry["mechanism"] == "filetree"
+            && entry["filled_by_people"] != true
+        {
             assert_eq!(entry["capture"], "after_databases", "{}", entry["entry_id"]);
         }
     }
