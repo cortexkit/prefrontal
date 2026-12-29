@@ -150,6 +150,27 @@ async fn ask_review_news_vectors_record_list_and_get() {
     assert_eq!(changed["get"]["reply"]["reviews"][0]["artifact"], artifact);
     v.name(&(at + 1).to_string(), "\"<revised-at>\"");
 
+    let told_at = v
+        .state
+        .store
+        .next_ask_review_news()
+        .unwrap()
+        .unwrap()
+        .due_ms;
+    v.state
+        .manager
+        .drive_ask_review_news_for_test(told_at)
+        .await
+        .unwrap();
+    let changed_notice = served(&v).await;
+    assert_eq!(
+        changed_notice["get"]["reply"]["reviewNotice"],
+        json!({
+            "seq":2,"atMs":told_at,"deliver":"desktop","replied":false,"changed":true
+        })
+    );
+    v.name(&told_at.to_string(), "\"<second-notice-at>\"");
+
     let root = std::env::var_os("ASK_REVIEW_NEWS_VECTOR_OUTPUT")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -161,6 +182,7 @@ async fn ask_review_news_vectors_record_list_and_get() {
     }
     let mut sums = String::new();
     for (name, sample) in [
+        ("after-changed-notice.json", changed_notice),
         ("after-notice.json", notice),
         ("after-replies.json", replies),
         ("before-review.json", before),

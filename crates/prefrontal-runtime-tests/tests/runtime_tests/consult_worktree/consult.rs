@@ -4747,7 +4747,7 @@ async fn four_partition_gather_selects_one_capacity_probe_and_four_real_panels()
     assert_eq!(
         calls.len(),
         5,
-        "one estimate plus four retained real panels, not nine estimates plus four panels"
+        "one estimate plus four retained real panels, not nine estimates plus four panels: {calls:#?}"
     );
     assert_eq!(calls.iter().filter(|call| call.task_id == id).count(), 1);
     for child in &children {
