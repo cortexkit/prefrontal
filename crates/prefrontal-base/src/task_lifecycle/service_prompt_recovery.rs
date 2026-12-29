@@ -1,3 +1,4 @@
+use super::run_failure::RunFailure;
 #[cfg(any(test, feature = "test-support"))]
 use crate::clock::now_ms;
 use crate::heap_future::heap_future;
@@ -62,6 +63,7 @@ use prefrontal_core::effects::types::RecordIntentInput;
 use prefrontal_core::effects::EffectStore;
 use prefrontal_core::effects::ReconcileBackoff;
 use prefrontal_core::manager::is_substrate_owner;
+use prefrontal_core::manager::runner_causes::RunnerCauses;
 use prefrontal_core::manager::session_status::CanonicalStatus;
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
 use prefrontal_core::manager::task_state::TaskTransitionEvent;
@@ -410,15 +412,24 @@ impl WorkService {
             }
             // The coordinator is already durable, so a crash after this terminal
             // transition still finds the exact continue-from source and receipts.
+            let run_failure = broca_quota_record(&task).and_then(|quota| {
+                let state = parse_llm_runner_run_state(&task);
+                let run = quota["run"].as_str()?;
+                if state.status_run_id() != Some(run) {
+                    return None;
+                }
+                let causes = RunnerCauses::from_value(&quota["runnerCauses"])?;
+                Some(RunFailure::new(&task, causes))
+            });
             if !self
-                .finalize_terminal_with_notify(
+                .finalize_runner_failure(
                     ports.as_ref(),
                     &task,
                     TaskTransitionEvent::SessionError,
                     "quota_model_move",
                     None,
-                    false,
                     true,
+                    run_failure.as_ref(),
                 )
                 .await
                 .unwrap_or(false)
@@ -548,21 +559,42 @@ impl WorkService {
         quota: &crate::llm_runner_consumer::BrocaQuotaExhaustion,
         now: i64,
     ) -> bool {
-        // Box the recovery future: nested stream and status recovery polls must not
-        // overflow the executor thread's stack.
-        Box::pin(async move {
-            self.handle_broca_quota_exhaustion_inner(ports, task, session_id, quota, now)
-                .await
-        })
-        .await
+        self.handle_run_quota_exhaustion(ports, task, session_id, quota, None, now)
+            .await
     }
 
-    pub async fn handle_broca_quota_exhaustion_inner(
+    pub(super) async fn handle_run_quota_exhaustion(
         &self,
         ports: &dyn WorkPorts,
         task: &ManagerTaskRecord,
         session_id: &str,
         quota: &crate::llm_runner_consumer::BrocaQuotaExhaustion,
+        run_failure: Option<RunFailure>,
+        now: i64,
+    ) -> bool {
+        // Box the recovery future: nested stream and status recovery polls must not
+        // overflow the executor thread's stack.
+        Box::pin(async move {
+            self.handle_broca_quota_exhaustion_inner(
+                ports,
+                task,
+                session_id,
+                quota,
+                run_failure,
+                now,
+            )
+            .await
+        })
+        .await
+    }
+
+    async fn handle_broca_quota_exhaustion_inner(
+        &self,
+        ports: &dyn WorkPorts,
+        task: &ManagerTaskRecord,
+        session_id: &str,
+        quota: &crate::llm_runner_consumer::BrocaQuotaExhaustion,
+        run_failure: Option<RunFailure>,
         now: i64,
     ) -> bool {
         if task.task_state.as_deref() != Some("running") {
@@ -806,16 +838,34 @@ impl WorkService {
                 .await
             };
             wait.deadline = deadline;
-            self.persist_progress_key(&task.background_task_id, BROCA_QUOTA_EXHAUSTED_KEY, Some(json!({"run":run,"accountRef":quota.account_ref,"credentialId":quota.provider_outcome().and_then(|provider| provider.credential_id).or_else(|| quota.credential_id.clone()),"resetsAtMs":quota.resets_at_ms,"accountScoped":quota.account_scoped,"sameAccountRepeat":same_account_repeat,"routingWait":wait})), now);
+            let mut record = json!({"run":run,"accountRef":quota.account_ref,"credentialId":quota.provider_outcome().and_then(|provider| provider.credential_id).or_else(|| quota.credential_id.clone()),"resetsAtMs":quota.resets_at_ms,"accountScoped":quota.account_scoped,"sameAccountRepeat":same_account_repeat,"routingWait":wait});
+            // The account hold can end in a model move after a restart. Keep the
+            // failed run's causes with the hold until it is settled or replaced.
+            if let Some(failure) = run_failure.as_ref() {
+                record["runnerCauses"] = failure.causes.to_value();
+            } else if let Some(causes) = previous_record
+                .as_ref()
+                .filter(|_| same_run)
+                .and_then(|record| RunnerCauses::from_value(&record["runnerCauses"]))
+            {
+                record["runnerCauses"] = causes.to_value();
+            }
+            self.persist_progress_key(
+                &task.background_task_id,
+                BROCA_QUOTA_EXHAUSTED_KEY,
+                Some(record),
+                now,
+            );
             if now >= deadline || wait.retry_at > deadline {
                 let error: Value =
                     serde_json::from_str(&wait.expired_json()).expect("routing error JSON");
-                self.terminalize_session(
+                self.terminalize_session_failure(
                     ports,
                     session_id,
                     TaskTransitionEvent::SessionError,
                     crate::worker_liveness::PROVIDER_QUOTA_EXHAUSTED,
                     error["message"].as_str().map(str::to_owned),
+                    run_failure,
                 )
                 .await;
                 return true;
@@ -847,7 +897,7 @@ impl WorkService {
             }
             if named_account.is_some() {
                 let Some(effect_id) = continuation_id else {
-                    self.terminalize_session(
+                    self.terminalize_session_failure(
                         ports,
                         session_id,
                         TaskTransitionEvent::SessionError,
@@ -856,6 +906,7 @@ impl WorkService {
                             "account_limit_exhausted: no failed run identity for a fresh admission"
                                 .into(),
                         ),
+                        run_failure,
                     )
                     .await;
                     return true;
@@ -962,7 +1013,7 @@ impl WorkService {
                         .map(|send| send.send_id.as_str())
                 })
             else {
-                self.terminalize_session(
+                self.terminalize_session_failure(
                     ports,
                     session_id,
                     TaskTransitionEvent::SessionError,
@@ -971,6 +1022,7 @@ impl WorkService {
                         "account_limit_exhausted: no recorded send for a continuation; {}",
                         wait.message()
                     )),
+                    run_failure,
                 )
                 .await;
                 return true;
@@ -1059,7 +1111,9 @@ impl WorkService {
                 .as_deref()
                 .and_then(|account| PinnedQuotaStop::for_run(task, account))
             {
-                let _ = self.finish_pinned_quota_stop(ports, task, stop, now).await;
+                let _ = self
+                    .finish_pinned_quota_stop(ports, task, stop, run_failure, now)
+                    .await;
                 return true;
             }
         }
@@ -1099,7 +1153,7 @@ impl WorkService {
             Some(record),
             now,
         );
-        self.terminalize_session(
+        self.terminalize_session_failure(
             ports,
             session_id,
             TaskTransitionEvent::SessionError,
@@ -1114,6 +1168,7 @@ impl WorkService {
             } else {
                 broca_quota_last_error(&run_label, route.as_deref(), quota, now)
             }),
+            run_failure,
         )
         .await;
         true
@@ -1307,6 +1362,7 @@ impl WorkService {
                 error,
                 class,
                 response_deadline: false,
+                run_failure: None,
             };
         };
         if !runs_on_llm_runner(&task) || task.task_state.as_deref() != Some("running") {
@@ -1317,6 +1373,7 @@ impl WorkService {
                 error,
                 class,
                 response_deadline: false,
+                run_failure: None,
             };
         }
         let error_text = error.clone().unwrap_or_default();
@@ -1534,7 +1591,14 @@ impl WorkService {
             .map(|quota| quota.with_auth_selection(auth_selection.as_deref()));
         if let Some(quota) = quota {
             if self
-                .handle_broca_quota_exhaustion(ports, &task, session_id, &quota, now)
+                .handle_run_quota_exhaustion(
+                    ports,
+                    &task,
+                    session_id,
+                    &quota,
+                    RunFailure::from_error(&task, run_error.as_ref()),
+                    now,
+                )
                 .await
             {
                 let terminal = self
@@ -1550,6 +1614,7 @@ impl WorkService {
                 error,
                 class: None,
                 response_deadline: false,
+                run_failure: RunFailure::from_error(&task, run_error.as_ref()),
             };
         }
         let class = if run_failed
@@ -1593,6 +1658,9 @@ impl WorkService {
             && run_error
                 .as_ref()
                 .is_some_and(crate::llm_runner_consumer::is_response_deadline);
+        let run_failure = run_failed
+            .then(|| RunFailure::from_error(&task, run_error.as_ref()))
+            .flatten();
         if run_failed {
             if let Some(described) = run_error
                 .as_ref()
@@ -1609,6 +1677,7 @@ impl WorkService {
                     )),
                     class,
                     response_deadline,
+                    run_failure,
                 };
             }
         }
@@ -1616,6 +1685,7 @@ impl WorkService {
             error,
             class,
             response_deadline,
+            run_failure,
         }
     }
 
@@ -1718,7 +1788,7 @@ impl WorkService {
             .unwrap_or_else(|| "final step finish reason content_filter".into());
         let run_state = parse_llm_runner_run_state(task);
         let run = run_state.status_run_id().unwrap_or("(run id not recorded)");
-        self.terminalize_session(
+        self.terminalize_session_failure(
             ports,
             session_id,
             TaskTransitionEvent::SessionError,
@@ -1729,6 +1799,7 @@ impl WorkService {
                 refusal.provider_code,
                 crate::llm_runner_consumer::provider_refusal_reason(&refusal.provider)
             )),
+            RunFailure::from_error(task, error),
         )
         .await
     }

@@ -53,7 +53,8 @@ const DETAILS_TASK_RUN_SQL: &str = "WITH task AS MATERIALIZED (
         CASE WHEN t.finalized_at IS NULL THEN t.progress_json
             WHEN COALESCE(t.task_state,t.status_snapshot) IN ('error','interrupt')
                 AND json_valid(t.progress_json)
-            THEN json_object('providerPolicyRefusal', t.progress_json -> '$.providerPolicyRefusal')
+            THEN json_object('providerPolicyRefusal', t.progress_json -> '$.providerPolicyRefusal',
+                             'runnerCauses', t.progress_json -> '$.runnerCauses')
             END AS progress_json,
         CASE WHEN t.finalized_at IS NULL AND json_valid(t.substrate_run_json)
             AND json_type(t.substrate_run_json)='object' THEN jsonb(t.substrate_run_json) END AS run,
@@ -147,7 +148,7 @@ impl AlfonsoCoreStore {
     /// Only the lifecycle and run fields used by Details, without restoring
     /// finalized task payloads. Finalized tasks show pause totals but no turn state.
     /// `last_error` is filled only for a task that failed, and a finalized one
-    /// that failed keeps the record of a provider's policy refusal as its progress.
+    /// that failed keeps only the provider policy refusal and the runner's causes.
     pub fn details_task_run_summary(
         &self,
         task_id: &str,

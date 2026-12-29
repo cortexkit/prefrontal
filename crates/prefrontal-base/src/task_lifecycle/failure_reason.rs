@@ -4,6 +4,7 @@
 use cortexkit_role_routing::errors::{Refusal, RefusalCode};
 use prefrontal_core::causes::{task, Cause, Causes};
 use prefrontal_core::manager::provider_policy::{ProviderPolicyRefusal, PROVIDER_POLICY_REFUSAL};
+use prefrontal_core::manager::runner_causes::RunnerCauses;
 use prefrontal_ground::cause_answer;
 use prefrontal_ground::routing_target::ROUTING_MODULE_ID;
 
@@ -144,10 +145,16 @@ pub fn app_failure_state(
     let code = terminal_reason.unwrap_or_default();
     let own = cause_answer::for_answer([failure_cause(code, last_error, progress_json)]);
     let causes = own.map(|own| {
-        // Routing knows more about why no model was chosen than our own cause says.
-        let routings = no_model_refusal(code, last_error)
-            .and_then(|refusal| Causes::from_object(&refusal.detail.into()));
-        Causes::pass_on(own.first().clone(), routings.as_ref(), ROUTING_MODULE_ID)
+        let first = own.first().clone();
+        if is_no_model_reason(code) {
+            let routings = no_model_refusal(code, last_error)
+                .and_then(|refusal| Causes::from_object(&refusal.detail.into()));
+            Causes::pass_on(first, routings.as_ref(), ROUTING_MODULE_ID)
+        } else if let Some(runner) = RunnerCauses::from_progress(progress_json) {
+            Causes::pass_on(first, Some(&runner.causes), &runner.module)
+        } else {
+            own
+        }
     });
     (
         app_failure(terminal_reason, last_error, progress_json),
@@ -156,12 +163,16 @@ pub fn app_failure_state(
 }
 
 fn no_model_refusal(code: &str, last_error: Option<&str>) -> Option<Refusal> {
+    is_no_model_reason(code)
+        .then(|| last_error.and_then(v1_select_refusal))
+        .flatten()
+}
+
+fn is_no_model_reason(code: &str) -> bool {
     matches!(
         code,
         ROUTING_LAUNCH_REFUSED | "account_selection_final" | "no_route"
     )
-    .then(|| last_error.and_then(v1_select_refusal))
-    .flatten()
 }
 
 fn failure_cause(code: &str, last_error: Option<&str>, progress_json: Option<&str>) -> Cause {
