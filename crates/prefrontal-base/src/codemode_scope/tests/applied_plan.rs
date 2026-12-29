@@ -945,6 +945,7 @@ async fn default_head_program_catalog_is_independent_of_runner() {
         let native_tools = [
             "ask",
             "athena",
+            "available_models",
             "board",
             "hire",
             "inbox",
@@ -1220,7 +1221,8 @@ async fn strict_head_selection_keeps_admitted_native_codemode_tools() {
             }),
         )));
         let answer = f.open_on(&catalog, f.request()).await.unwrap();
-        let expected = ["ask", "board"]
+        // The model list comes with the right to launch work.
+        let expected = ["ask", "available_models", "board"]
             .into_iter()
             .chain(explicit.then_some("knowhow"))
             .chain(["peer_inbox"])

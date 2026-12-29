@@ -263,5 +263,7 @@ fn pending_ask_journal_pages_for_one_edit_and_receipt() {
     assert_eq!(keyed.baseline_digests(), reference.baseline_digests());
     eprintln!("pending ask edit {edit_before:?} -> {edit_after:?}; receipt {receipt_before:?} -> {receipt_after:?}");
     assert!(edit_after.pages < 20 && edit_before.pages > edit_after.pages);
-    assert!(receipt_after.pages < 20);
+    // A receipt names its ask only by content, so it reads the short list of open
+    // parent asks, each with its reviews.
+    assert!(receipt_after.pages < 25);
 }
