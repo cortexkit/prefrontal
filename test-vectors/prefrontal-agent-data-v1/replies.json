@@ -6,12 +6,16 @@
       "result": {
         "archive": true,
         "external": false,
+        "features": [
+          "prepare_receiver_reads"
+        ],
         "formats": {
           "reads": [
             "prefrontal-agent/1",
             "prefrontal-agent/2",
             "prefrontal-agent/3",
-            "prefrontal-agent/4"
+            "prefrontal-agent/4",
+            "prefrontal-agent/5"
           ],
           "writes": {
             "agent": "prefrontal-agent/4"

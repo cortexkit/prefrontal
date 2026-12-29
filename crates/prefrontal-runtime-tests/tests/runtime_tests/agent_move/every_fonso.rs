@@ -17,6 +17,8 @@ use prefrontal_core::rooms::types::RoomIdentity;
 use prefrontal_core_store::agent_identity_replica::{Placement, PlacementSnapshot};
 use prefrontal_core_store::agent_move::MoveHome;
 
+mod private_files;
+
 const WORKSPACE: &str = "workspace-moving";
 const HIRED: &str = "role='hiree',supervisor_agent_id='other'";
 

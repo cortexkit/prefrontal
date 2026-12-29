@@ -76,10 +76,16 @@ pub const AFTER: &[(&str, &[Migration])] = &[
     ),
     (
         "agent_move",
-        &[Migration {
-            version: 16,
-            statements: include_str!("../migrations/894_agent_move_source_scope.sql"),
-        }],
+        &[
+            Migration {
+                version: 16,
+                statements: include_str!("../migrations/894_agent_move_source_scope.sql"),
+            },
+            Migration {
+                version: 17,
+                statements: include_str!("../migrations/959_agent_move_private_files.sql"),
+            },
+        ],
     ),
     (
         "agent_configuration",

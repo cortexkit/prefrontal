@@ -21,7 +21,9 @@ use prefrontal_core_store::{
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::{door, invalid_state, session_ref, stream, unavailable, value, MoveDoor, REF_KIND};
+use super::{
+    door, invalid_state, private_files, session_ref, stream, unavailable, value, MoveDoor, REF_KIND,
+};
 
 #[async_trait::async_trait]
 pub trait MoveReceiver: Send + Sync {
@@ -248,7 +250,10 @@ impl ReceiverOp<'_> {
             None => (self.cut, source_cut.as_deref()),
         };
         let stream::Decoded {
-            header, content, ..
+            header,
+            content,
+            private_blobs,
+            ..
         } = stream::decode(&bytes, self.agent, expected_cut, other_cut)?;
         let incoming = MoveImport {
             cut: self.cut,
@@ -295,6 +300,18 @@ impl ReceiverOp<'_> {
             plan,
             resume_head: false,
         };
+        if let Err(error) = private_files::incoming::stage(
+            self.store,
+            self.cut,
+            self.agent,
+            Path::new(&root),
+            content.private_files(),
+            &private_blobs,
+        ) {
+            let _ = std::fs::remove_file(path);
+            private_files::cancel(self.store, self.cut, self.agent);
+            return Err(unavailable(error));
+        }
         let result = self
             .store
             .stage_move_import(
@@ -311,6 +328,7 @@ impl ReceiverOp<'_> {
             .and_then(|result| result.map_err(|err| refused(self.agent, err)));
         if let Err(err) = result {
             let _ = std::fs::remove_file(path);
+            private_files::cancel(self.store, self.cut, self.agent);
             return Err(err);
         }
         if !stage.plan.missing_tool_providers.is_empty() {
@@ -345,6 +363,8 @@ impl ReceiverOp<'_> {
         if stage.step == IncomingStep::Staged {
             self.install(&stage)?;
         }
+        private_files::incoming::activate(self.store, self.cut, self.agent, self.now)
+            .map_err(unavailable)?;
         let move_ = AdoptingMove {
             store: self.store,
             receiver: self.receiver,
@@ -358,6 +378,7 @@ impl ReceiverOp<'_> {
             self.receiver.refreshed_after_restore(&binding).await;
         }
         clean(self.store, self.artifact_root);
+        private_files::reconcile_one(self.store, self.cut, self.agent, self.now);
         Ok(reply)
     }
 
