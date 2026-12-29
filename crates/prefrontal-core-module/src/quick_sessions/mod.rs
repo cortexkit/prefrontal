@@ -453,11 +453,13 @@ impl Service {
             return Err(refusal("folder_not_approved"));
         }
         own_folder::create(&self.store, &row)?;
-        let send = match self
+        let saved = self
             .store
             .saved_quick_session_first_send(&row.id)
-            .map_err(store_error)?
-        {
+            .map_err(store_error)?;
+        // An earlier attempt may have reached the runner without telling us.
+        let repeated = saved.is_some();
+        let send = match saved {
             Some(bytes) => serde_json::from_str::<Value>(&bytes)
                 .map_err(|_| refusal("session_store_unavailable"))?,
             None => {
@@ -496,6 +498,11 @@ impl Service {
         }
         match result {
             Ok(_) => self.finish_open(&key, &row, plan_id, port),
+            // This attempt was refused, perhaps before it reached the runner. That
+            // says nothing about an earlier one, so `settle_open` asks the runner.
+            Err(FirstSendError::Refused(_) | FirstSendError::BackupUnsupported) if repeated => {
+                Err(refusal(OPEN_UNCONFIRMED))
+            }
             // A refusal is final; a lost reply instead keeps the exact request
             // for the next open to replay with the same runner send id.
             // Without one, `settle_open` asks the runner about that id.
@@ -582,7 +589,7 @@ impl Service {
     }
 
     fn abandon_open(&self, key: &str, row: &StoredSession, error: ErrorBody) -> Reply {
-        own_folder::remove(&self.store, row)?;
+        own_folder::remove_empty(&self.store, row)?;
         let reply = Err(error);
         self.forget_open(key, row, Some(&encoded_reply(&reply)))?;
         reply
