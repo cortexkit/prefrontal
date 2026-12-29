@@ -27455,9 +27455,23 @@ Read the following references.
     }
 
     #[tokio::test]
-    async fn ckios_shape_without_read_only_is_still_refused_at_mint() {
+    async fn new_crates_mint_although_their_library_is_not_marked_read_only() {
         let rt = runtime();
         let (plan, document) = ckios_read_only_shape(&rt, None);
+        let (minted, work_count, question) =
+            drive_read_only_mint(&rt, "ct_new_crates_mint", &plan, &document).await;
+        assert_eq!(question, None);
+        assert!(minted, "the plan mints");
+        assert!(work_count >= 2, "both slices are minted, got {work_count}");
+    }
+
+    #[tokio::test]
+    async fn existing_code_fenced_beside_the_cited_library_is_refused_at_mint() {
+        let rt = runtime();
+        let (mut plan, document) = ckios_read_only_shape(&rt, None);
+        seed_fenced_file(&rt.core_ctx.project_root, "crates/other/src/lib.rs");
+        plan["slices"][0]["file_fence"] = json!(["Cargo.toml"]);
+        plan["slices"][1]["file_fence"] = json!(["crates/other/src/lib.rs"]);
         let (minted, work_count, question) =
             drive_read_only_mint(&rt, "ct_read_only_ckios_refused", &plan, &document).await;
         assert!(!minted);
@@ -27473,6 +27487,10 @@ Read the following references.
         );
         assert!(
             question.contains("read-only context set aside=[]"),
+            "{question}"
+        );
+        assert!(
+            question.contains("`read_only: [dir/, path/file.rs]`"),
             "{question}"
         );
     }
