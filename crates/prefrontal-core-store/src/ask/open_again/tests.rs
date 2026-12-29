@@ -73,8 +73,8 @@ fn open_again_clears_the_current_answer_but_keeps_history_after_the_next_close()
         [id], |r| r.get::<_, bool>(0),
     )).unwrap();
     assert!(fields_cleared);
-    let previous =
-        json!({"outcome":"answered","answer":"first answer","at_ms":2000,"note":"wrong button"});
+    let previous = json!({"outcome":"answered","answer":"first answer","at_ms":2000,"note":"wrong button",
+        "reopened_by":"person","reopened_at_ms":3000});
     assert_eq!(row(&store, id)["previous"], previous);
     store.persist_answer(id, "second answer", 4000).unwrap();
     let closed = row(&store, id);

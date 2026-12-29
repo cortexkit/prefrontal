@@ -21,6 +21,64 @@ pub(super) fn validate_park_arguments(args: &Value) -> Result<(), ErrorBody> {
     Ok(())
 }
 
+pub(super) fn validate_reopen_arguments(args: &Value) -> Result<(), ErrorBody> {
+    if trimmed(&args["id"]).is_none()
+        || args
+            .get("note")
+            .is_some_and(|note| note_text(note).is_none())
+        || args.as_object().is_none_or(|args| {
+            args.keys()
+                .any(|key| !matches!(key.as_str(), "action" | "id" | "note"))
+        })
+    {
+        return Err(invalid_argument(
+            "TODO_HEAD_TEXT: Reopen takes an id and an optional note of at most 200 characters.",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) async fn reopen(
+    state: &CoreState,
+    route: &RouteContext,
+    id: &str,
+    args: &Value,
+    now: i64,
+) -> Result<ProgramReply, ErrorBody> {
+    let agent = crate::ask_route_identity::ask_owner_on_route("ask.list", Some(route), state).await;
+    let opened = state
+        .store
+        .reopen_ask_by_asker(
+            id,
+            &route.session,
+            agent.as_deref(),
+            note_text(&args["note"]),
+            now,
+        )
+        .map_err(|error| reword_reopen_error(park_write_error(error)))?;
+    Ok(ProgramReply::structured(
+        format!("TODO_HEAD_TEXT: {id} is open again. The user gets no new alert, and silence will not settle it."),
+        json!(opened),
+    ))
+}
+
+fn reword_reopen_error(error: ErrorBody) -> ErrorBody {
+    let message = match error.code.as_str() {
+        "ask_not_found" => "You have no question with this id.",
+        "ask_not_user_ask" => "Only a question to the user can be reopened.",
+        "ask_not_closed" => "This question is open already.",
+        "ask_not_open" => "You can reopen a closed question only if you dismissed it yourself.",
+        "ask_not_reopenable" => "This question can't be reopened.",
+        "internal_error" => "The question couldn't be reopened. Try again.",
+        _ => return error,
+    };
+    let mut reply = ErrorBody::new(error.code, format!("TODO_HEAD_TEXT: {message}"));
+    if let Some(detail) = error.detail {
+        reply = reply.with_detail(detail);
+    }
+    reply
+}
+
 pub(super) async fn park(
     state: &CoreState,
     route: &RouteContext,
@@ -46,25 +104,7 @@ pub(super) async fn park(
             clock,
         )
     });
-    let mark = result.map_err(|error| {
-        if let Some(refusal) = error.refusal() {
-            let reply = ErrorBody::new(refusal.code, refusal.message.clone());
-            if let Some(detail) = &refusal.detail {
-                reply.with_detail(detail.clone())
-            } else {
-                reply
-            }
-        } else if let Some(moving) = crate::op_error::ManagerOpError::agent_move(&error.to_string())
-        {
-            ErrorBody::new(moving.code, moving.message)
-        } else {
-            tracing::warn!(%error, "asker park write failed");
-            ErrorBody::new(
-                "internal_error",
-                "The question couldn't be changed. Try again.",
-            )
-        }
-    })?;
+    let mark = result.map_err(park_write_error)?;
     let text = if parked {
         format!("{id} · parked. It stays open under the user's parked questions with your note, and nothing settles it. Bring it back with unpark when what it waits for has happened.")
     } else {
@@ -74,4 +114,23 @@ pub(super) async fn park(
         text,
         json!({"id": id, "kept_for_later": mark}),
     ))
+}
+
+fn park_write_error(error: prefrontal_core_store::AskWriteError) -> ErrorBody {
+    if let Some(refusal) = error.refusal() {
+        let reply = ErrorBody::new(refusal.code, refusal.message.clone());
+        if let Some(detail) = &refusal.detail {
+            reply.with_detail(detail.clone())
+        } else {
+            reply
+        }
+    } else if let Some(moving) = crate::op_error::ManagerOpError::agent_move(&error.to_string()) {
+        ErrorBody::new(moving.code, moving.message)
+    } else {
+        tracing::warn!(%error, "asker state change failed");
+        ErrorBody::new(
+            "internal_error",
+            "The question couldn't be changed. Try again.",
+        )
+    }
 }

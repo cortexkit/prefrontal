@@ -505,6 +505,7 @@ pub(super) async fn op_with_attestation(
             workspace_roster: roster.as_ref(),
             verified,
             ask,
+            asker_dismiss_tool: op == Op::AskResolveUserAsk,
             manager: Some(&state.manager),
             ..StoreContext::default()
         },

@@ -23,6 +23,30 @@ pub(super) fn block_policy(policy: Option<AskSilencePolicy>) -> AskSilencePolicy
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum ReopenedBy {
+    Person,
+    Asker,
+}
+
+impl ReopenedBy {
+    fn from_asker(by_asker: bool) -> Self {
+        if by_asker {
+            Self::Asker
+        } else {
+            Self::Person
+        }
+    }
+
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::Person => "person",
+            Self::Asker => "asker",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreviousOutcome {
     outcome: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -32,6 +56,8 @@ pub struct PreviousOutcome {
     at_ms: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     note: Option<String>,
+    reopened_by: ReopenedBy,
+    reopened_at_ms: i64,
 }
 
 impl PreviousOutcome {
@@ -133,6 +159,31 @@ pub(crate) fn reopen_blocks_in(
 }
 
 impl AlfonsoCoreStore {
+    pub fn reopen_ask_by_asker(
+        &self,
+        id: &str,
+        session: &str,
+        agent: Option<&str>,
+        note: Option<&str>,
+        at: i64,
+    ) -> Result<ReopenedAsk, AskWriteError> {
+        self.with_ask_conn(|conn| {
+            let tx = crate::board_generations::transaction(conn)?;
+            let owns_session = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM ask_requests WHERE request_id=?1 AND asker_session_id=?2)",
+                params![id, session],
+                |row| row.get::<_, bool>(0),
+            )?;
+            if !owns_session && !head_owns_user_ask_in(&tx, id, agent)? {
+                return Err(refuse(AskRefusal::not_found(id)));
+            }
+            crate::agent_move::ask_write(&tx, id)?;
+            let (reopened, _) = reopen_in(&tx, id, None, note, at, true)?;
+            tx.commit()?;
+            Ok(reopened)
+        })
+    }
+
     pub fn reopen_user_ask(
         &self,
         id: &str,
@@ -221,7 +272,7 @@ pub(super) fn reopen_in(
         _ => return Err(rusqlite::Error::QueryReturnedNoRows),
     };
 
-    reopen_row(conn, existing, extras, head, note, at).map(|row| (row, target))
+    reopen_row(conn, existing, extras, head, note, at, by_asker).map(|row| (row, target))
 }
 
 fn reopen_row(
@@ -231,6 +282,7 @@ fn reopen_row(
     head: Option<String>,
     note: Option<&str>,
     at: i64,
+    by_asker: bool,
 ) -> rusqlite::Result<ReopenedAsk> {
     let id = ask.request_id;
     let mut form = forms::get_form_conn(conn, &id)?;
@@ -254,6 +306,8 @@ fn reopen_row(
         answers: last_round.and_then(|round| round.answers.clone()),
         at_ms,
         note: note.map(str::to_owned),
+        reopened_by: ReopenedBy::from_asker(by_asker),
+        reopened_at_ms: at,
     };
     let mut revisions = extras.revisions;
     revisions.push(AskRevision {
@@ -309,8 +363,10 @@ fn reopen_row(
         previous.answer.clone()
     };
     conn.execute(
-        "INSERT INTO ask_previous_outcome(request_id,outcome,answer,at_ms,note,revision) VALUES (?1,?2,?3,?4,?5,?6)",
-        params![id, previous.outcome, stored_answer, previous.at_ms, previous.note, revision],
+        "INSERT INTO ask_previous_outcome(request_id,outcome,answer,at_ms,note,revision,reopened_by,reopened_at_ms)
+          VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
+        params![id, previous.outcome, stored_answer, previous.at_ms, previous.note, revision,
+                previous.reopened_by.as_str(), previous.reopened_at_ms],
     )?;
     Ok(ReopenedAsk {
         id,
@@ -329,7 +385,8 @@ pub(super) fn add_to_projections_in(
 ) -> rusqlite::Result<()> {
     let mut previous = conn
         .prepare_cached(
-            "SELECT p.request_id,p.outcome,p.answer,p.at_ms,p.note,a.form_round IS NOT NULL
+            "SELECT p.request_id,p.outcome,p.answer,p.at_ms,p.note,a.form_round IS NOT NULL,
+                    p.reopened_by='asker',p.reopened_at_ms
          FROM ask_previous_outcome p JOIN ask_requests a USING(request_id)
          WHERE p.request_id IN (SELECT value FROM json_each(?1))",
         )?
@@ -356,6 +413,8 @@ pub(super) fn add_to_projections_in(
                     answers,
                     at_ms: row.get(3)?,
                     note: row.get(4)?,
+                    reopened_by: ReopenedBy::from_asker(row.get(6)?),
+                    reopened_at_ms: row.get(7)?,
                 },
             ))
         })?

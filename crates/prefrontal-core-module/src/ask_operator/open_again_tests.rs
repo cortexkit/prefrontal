@@ -17,6 +17,7 @@ const ANSWERED: &str = "ask-open-again-answered";
 const PARK: &str = "ask-open-again-park";
 const PERSON: &str = "ask-open-again-person";
 const ASKER: &str = "ask-open-again-asker";
+const SELF_REOPENED: &str = "ask-open-again-by-fonso";
 const DEFAULT: &str = "ask-open-again-default";
 const FORM: &str = "ask-open-again-form";
 const GONE: &str = "ask-open-again-gone";
@@ -192,6 +193,46 @@ async fn ask_open_again_vectors_match_real_handler() {
         }
         files.insert(name, sample);
     }
+    store.record(&filing(SELF_REOPENED, session)).unwrap();
+    store
+        .resolve_user_ask_by(SELF_REOPENED, session, false, None, AT)
+        .unwrap();
+    store
+        .reopen_ask_by_asker(
+            SELF_REOPENED,
+            session,
+            Some(&agent),
+            Some("We can ship now."),
+            AT + 1,
+        )
+        .unwrap();
+    let mut list = exchange(
+        &mut module,
+        app,
+        &label,
+        "ask.list_pending_for_user",
+        json!({}),
+    )
+    .await;
+    let rows = list["reply"]["result"].as_array().unwrap();
+    let row = rows
+        .iter()
+        .find(|row| row["requestID"] == SELF_REOPENED)
+        .unwrap();
+    list["reply"]["result"] = json!([row]);
+    files.insert("list-reopened-by-asker.json", list);
+    files.insert(
+        "get-reopened-by-asker.json",
+        exchange(
+            &mut module,
+            app,
+            &label,
+            "ask.get",
+            json!({"requestID":SELF_REOPENED}),
+        )
+        .await,
+    );
+
     let result = |name| &files[name]["reply"]["result"];
     let error = |name| &files[name]["reply"];
     assert_eq!(result("get-closed.json")["reopenable"], true);
@@ -202,9 +243,11 @@ async fn ask_open_again_vectors_match_real_handler() {
         .any(|ask| ask["askId"] == ANSWERED && ask["revision"] == 1 && ask["reopenable"] == true));
     let reopened = result("get-reopened.json");
     assert_eq!(reopened["revision"], 2);
+    assert!(reopened["previous"]["reopened_at_ms"].as_i64().unwrap() > AT);
     assert_eq!(
         reopened["previous"],
-        json!({"outcome":"answered","answer":"Settings","at_ms": AT,"note":"I tapped the wrong option."})
+        json!({"outcome":"answered","answer":"Settings","at_ms": AT,"note":"I tapped the wrong option.",
+               "reopened_by":"person","reopened_at_ms":reopened["updatedAtMs"]})
     );
     for field in [
         "answeredAt",
@@ -228,12 +271,14 @@ async fn ask_open_again_vectors_match_real_handler() {
     ] {
         assert_eq!(
             result(name)["previous"],
-            json!({"outcome":"dismissed","at_ms":AT})
+            json!({"outcome":"dismissed","at_ms":AT,"reopened_by":"person",
+                   "reopened_at_ms":result(name)["previous"]["reopened_at_ms"]})
         );
     }
     assert_eq!(
         result("reopen-silence.json")["previous"],
-        json!({"outcome":"default","answer":"Keep the existing name","at_ms":AT})
+        json!({"outcome":"default","answer":"Keep the existing name","at_ms":AT,"reopened_by":"person",
+               "reopened_at_ms":result("reopen-silence.json")["previous"]["reopened_at_ms"]})
     );
     assert_eq!(
         result("park-closed.json")["kept_for_later"]["note"],
@@ -247,6 +292,17 @@ async fn ask_open_again_vectors_match_real_handler() {
     );
     assert!(form["rounds"][1].get("answers").is_none());
     assert_eq!(form["previous"]["answers"], form["rounds"][0]["answers"]);
+    let own = result("get-reopened-by-asker.json");
+    assert_eq!(own["revision"], 2);
+    assert_eq!(
+        own["previous"],
+        json!({"outcome":"dismissed","at_ms":AT,"note":"We can ship now.",
+        "reopened_by":"asker","reopened_at_ms":AT+1})
+    );
+    assert_eq!(
+        result("list-reopened-by-asker.json")[0]["previous"],
+        own["previous"]
+    );
     for (name, code) in [
         ("park-refused-legacy.json", "ask_not_open"),
         ("park-refused-stale.json", "ask_revised"),
@@ -278,7 +334,7 @@ fn record_samples(samples: BTreeMap<&str, Value>, session: &str, agent: &str) {
             Value::Object(fields) => {
                 for (key, value) in fields {
                     match key.as_str() {
-                        "at_ms" | "updatedAtMs" | "supersededAtMs"
+                        "at_ms" | "updatedAtMs" | "supersededAtMs" | "reopened_at_ms"
                             if value.as_i64().is_some_and(|at| at > AT) =>
                         {
                             *value = json!("<served-at>");

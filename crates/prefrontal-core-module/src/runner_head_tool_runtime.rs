@@ -509,6 +509,11 @@ fn validate_ask_arguments(args: &Value) -> Result<(), ErrorBody> {
     if args.get("limit").is_some() && args["action"] != "list" {
         return Err(invalid_argument("limit works only with ask list."));
     }
+    if args.get("to").is_some() && args["action"] != "list" {
+        return Err(invalid_argument(
+            "TODO_HEAD_TEXT: to works only with ask list.",
+        ));
+    }
     if args.get("offset").is_some() && args["action"] != "read" && args["action"] != "list" {
         return Err(invalid_argument("offset works only with ask read or list."));
     }
@@ -535,6 +540,7 @@ fn validate_ask_arguments(args: &Value) -> Result<(), ErrorBody> {
             "id is required to answer or escalate an ask routed to you.",
         )),
         "park" | "unpark" => ask::validate_park_arguments(args),
+        "reopen" => ask::validate_reopen_arguments(args),
         "create" | "read" | "append" | "dismiss" | "update" | "list" | "answer" | "escalate" => {
             Ok(())
         }
@@ -796,7 +802,7 @@ async fn list_asks(
     program: bool,
 ) -> Result<ProgramReply, ErrorBody> {
     use prefrontal_base::tool_result_pages as pages;
-    use prefrontal_core_store::{AskListKey, AskListScope};
+    use prefrontal_core_store::{AskListFilter, AskListKey, AskListScope, AskListTo};
 
     let offset = pages::offset(args).map_err(|error| ErrorBody::new("invalid_request", error))?;
     let after = args
@@ -820,6 +826,15 @@ async fn list_asks(
         })
         .transpose()?;
     let list_state = args["state"].as_str().unwrap_or("open");
+    let filter = AskListFilter {
+        to: match args["to"].as_str() {
+            None => None,
+            Some("user") => Some(AskListTo::User),
+            Some("me") => Some(AskListTo::Me),
+            Some(_) => return Err(invalid_argument("TODO_HEAD_TEXT: to takes user or me.")),
+        },
+        query: args["query"].as_str(),
+    };
     let limit = match args.get("limit") {
         None => None,
         Some(value) => Some(
@@ -836,8 +851,10 @@ async fn list_asks(
         Some(agent) => AskListScope::HeadUser { session, agent },
         None => AskListScope::User { session },
     };
-    let mut page = dispatch::list_head_asks(&state.store, scope, list_state, after.as_ref())
-        .map_err(|error| ErrorBody::new(error.code, error.message))?;
+    let mut page = state
+        .store
+        .list_filtered_ask_summary_page(scope, list_state, after.as_ref(), filter)
+        .map_err(|error| ErrorBody::new("store_error", error.to_string()))?;
     if let Some(limit) = limit.filter(|limit| *limit < page.rows.len()) {
         page.rows.truncate(limit);
         page.has_more = true;
@@ -858,7 +875,7 @@ async fn list_asks(
     }
     let total = state
         .store
-        .count_ask_list(scope, list_state)
+        .count_filtered_ask_list(scope, list_state, filter)
         .map_err(|error| ErrorBody::new("store_error", error.to_string()))?;
 
     if offset != 0 {
@@ -890,6 +907,11 @@ async fn list_asks(
             let mut next = json!({"action": "list", "state": list_state, "after": after});
             if let Some(limit) = limit {
                 next["limit"] = json!(limit);
+            }
+            for key in ["to", "query"] {
+                if let Some(value) = args.get(key) {
+                    next[key] = value.clone();
+                }
             }
             next
         });
@@ -1179,6 +1201,12 @@ async fn ask_inner(
         }
         "list" => list_asks(state, route, args, now, program).await,
         "park" | "unpark" => ask::park(state, route, args, now).await,
+        "reopen" => {
+            let id = id.ok_or_else(|| {
+                invalid_argument("TODO_HEAD_TEXT: Id is required to reopen a question.")
+            })?;
+            ask::reopen(state, route, id, args, now).await
+        }
         "read" => {
             let id = id.ok_or_else(|| invalid_argument("id is required to read a question."))?;
             let request = ask_op(
@@ -1268,6 +1296,7 @@ async fn ask_inner(
                     json!("resolved"),
                     result["request"]["recipientKind"] == "supervisor",
                 ),
+                Err(error) if error.code == "ask_kept_by_user" => return Err(error),
                 Err(error) if !program && error.detail.is_some() => (json!(error.code), false),
                 Err(error) if error.code == "not_user_ask" => {
                     return Err(ErrorBody::new("not_found", "ask not found"));

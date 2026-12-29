@@ -12,6 +12,49 @@ pub enum AskListScope<'a> {
     HeadUser { session: &'a str, agent: &'a str },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AskListTo {
+    User,
+    Me,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct AskListFilter<'a> {
+    pub to: Option<AskListTo>,
+    pub query: Option<&'a str>,
+}
+
+impl AskListFilter<'_> {
+    fn words(self) -> rusqlite::Result<Option<String>> {
+        let words = self
+            .query
+            .unwrap_or_default()
+            .split_whitespace()
+            .map(str::to_lowercase)
+            .collect::<Vec<_>>();
+        if words.is_empty() {
+            return Ok(None);
+        }
+        serde_json::to_string(&words).map(Some).map_err(json_err)
+    }
+}
+
+pub(crate) fn register_search_function(conn: &Connection) -> rusqlite::Result<()> {
+    use rusqlite::functions::FunctionFlags;
+    // SQLite's lower() only handles ASCII; question text can use any script.
+    conn.create_scalar_function(
+        "ask_list_lower",
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |ctx| {
+            Ok(ctx
+                .get::<Option<String>>(0)?
+                .unwrap_or_default()
+                .to_lowercase())
+        },
+    )
+}
+
 pub struct AskListKey {
     pub asked_at: i64,
     pub request_id: String,
@@ -49,6 +92,9 @@ fn state_filter(state: &str) -> &'static str {
     match state {
         "open" => "answered_at IS NULL AND canceled_at IS NULL AND auto_proceeded_at IS NULL",
         "answered" => "(answered_at IS NOT NULL OR auto_proceeded_at IS NOT NULL)",
+        "dismissed" => {
+            "answered_at IS NULL AND auto_proceeded_at IS NULL AND canceled_at IS NOT NULL"
+        }
         "all" => "1",
         _ => "0",
     }
@@ -68,7 +114,8 @@ pub(crate) fn earlier_sessions_queries() -> Vec<String> {
     [STORED_AGENT, NO_AGENT]
         .into_iter()
         .flat_map(|attribution| {
-            ["open", "answered", "all"].map(|state| earlier_sessions_sql(attribution, state))
+            ["open", "answered", "dismissed", "all"]
+                .map(|state| earlier_sessions_sql(attribution, state))
         })
         .collect()
 }
@@ -116,11 +163,17 @@ fn earlier_sessions(
     })
 }
 
+#[cfg(test)]
 pub(crate) fn selection(scope: AskListScope<'_>, state: &str) -> String {
-    selection_with_boundary(scope, state, "")
+    selection_with_boundary(scope, state, None, "")
 }
 
-fn selection_with_boundary(scope: AskListScope<'_>, state: &str, boundary: &str) -> String {
+fn selection_with_boundary(
+    scope: AskListScope<'_>,
+    state: &str,
+    to: Option<AskListTo>,
+    boundary: &str,
+) -> String {
     let branch = |index: &str, audience: &str| {
         branch("request_id, asked_at", index, audience, state, boundary)
     };
@@ -137,43 +190,53 @@ fn selection_with_boundary(scope: AskListScope<'_>, state: &str, boundary: &str)
             sql
         }
         AskListScope::User { .. } | AskListScope::HeadUser { .. } => {
-            let mut sql = format!(
-                "{} UNION ALL {}",
-                branch(
+            let mut branches = Vec::new();
+            if to != Some(AskListTo::Me) {
+                branches.push(branch(
                     "ask_requests_list_asker_idx",
-                    "asker_session_id = ?1 AND recipient_kind IN ('user','supervisor')"
-                ),
-                branch(
+                    if to == Some(AskListTo::User) {
+                        "asker_session_id = ?1 AND recipient_kind = 'user'"
+                    } else {
+                        "asker_session_id = ?1 AND recipient_kind IN ('user','supervisor')"
+                    },
+                ));
+            }
+            if to != Some(AskListTo::User) {
+                branches.push(branch(
                     "ask_requests_list_parent_idx",
-                    "parent_session_id = ?1 AND recipient_kind = 'parent_session'"
-                )
-            );
+                    "parent_session_id = ?1 AND recipient_kind = 'parent_session'",
+                ));
+            }
             if matches!(scope, AskListScope::HeadUser { .. }) {
-                for (attribution, sessions) in [(STORED_AGENT, "?3"), (NO_AGENT, "?4")] {
-                    sql.push_str(" UNION ALL ");
-                    sql.push_str(&branch(
-                        "ask_requests_list_head_user_idx",
-                        &format!(
-                            "recipient_kind = 'user' AND task_id IS NULL AND {attribution}
-                             AND asker_session_id IN (SELECT value FROM json_each({sessions}))
-                             AND {}",
-                            super::ownership::NOT_PARKED_SQL
-                        ),
-                    ));
+                if to != Some(AskListTo::Me) {
+                    for (attribution, sessions) in [(STORED_AGENT, "?3"), (NO_AGENT, "?4")] {
+                        branches.push(branch(
+                            "ask_requests_list_head_user_idx",
+                            &format!(
+                                "recipient_kind = 'user' AND task_id IS NULL AND {attribution}
+                                 AND asker_session_id IN (SELECT value FROM json_each({sessions}))
+                                 AND {}",
+                                super::ownership::NOT_PARKED_SQL
+                            ),
+                        ));
+                    }
                 }
-                // A question of a Fonso that reports to this head waits for the head's
-                // answer. Few are open at once, so this branch may sort; answered ones
-                // belong to their filer's list only.
-                if state == "open" {
-                    sql.push_str(" UNION ALL ");
-                    sql.push_str(&branch(
+                if to == Some(AskListTo::Me) {
+                    branches.push(branch(
+                        "ask_requests_list_supervisor_idx",
+                        "supervisor_agent_id = ?2 AND supervisor_agent_id IS NOT NULL
+                         AND asker_session_id != ?1",
+                    ));
+                } else if to.is_none() && state == "open" {
+                    // The unfiltered list still shows routed questions only while open.
+                    branches.push(branch(
                         "ask_open_supervisor_idx",
                         "supervisor_agent_id = ?2 AND recipient_kind = 'supervisor'
                          AND asker_session_id != ?1",
                     ));
                 }
             }
-            sql
+            branches.join(" UNION ALL ")
         }
     }
 }
@@ -190,9 +253,14 @@ fn bindings<'a>(
     scope: AskListScope<'a>,
     earlier: &'a EarlierSessions,
     after: Option<&'a AskListKey>,
+    to: Option<AskListTo>,
+    words: Option<&'a str>,
 ) -> impl rusqlite::Params + 'a {
     use rusqlite::types::{ToSqlOutput, ValueRef};
     let head = match scope {
+        AskListScope::HeadUser { agent, .. } if to == Some(AskListTo::Me) => {
+            [Some(agent), None, None]
+        }
         AskListScope::HeadUser { agent, .. } => [
             agent,
             earlier.stored_agent.as_str(),
@@ -211,6 +279,7 @@ fn bindings<'a>(
             no_agent,
             after.map(|key| ValueRef::Integer(key.asked_at)),
             after.map(|key| ValueRef::Text(key.request_id.as_bytes())),
+            words.map(|words| ValueRef::Text(words.as_bytes())),
         ]
         .into_iter()
         .flatten()
@@ -218,33 +287,84 @@ fn bindings<'a>(
     )
 }
 
-fn list_sql(scope: AskListScope<'_>, state: &str, after: bool) -> String {
-    let boundary = match (after, scope) {
-        (false, _) => "",
-        (true, AskListScope::HeadUser { .. }) => " AND (asked_at, request_id) < (?5, ?6)",
-        (true, _) => " AND (asked_at, request_id) < (?2, ?3)",
+fn filtered_selection(
+    scope: AskListScope<'_>,
+    state: &str,
+    to: Option<AskListTo>,
+    after: bool,
+    search: bool,
+) -> String {
+    let mut next = match scope {
+        AskListScope::HeadUser { .. } if to == Some(AskListTo::Me) => 3,
+        AskListScope::HeadUser { .. } => 5,
+        _ => 2,
     };
+    let mut suffix = String::new();
+    if after {
+        suffix = format!(" AND (asked_at, request_id) < (?{next}, ?{})", next + 1);
+        next += 2;
+    }
+    if search {
+        suffix.push_str(&format!(
+            " AND NOT EXISTS (SELECT 1 FROM json_each(?{next}) word
+                WHERE instr(ask_list_lower(question), word.value) = 0
+                  AND instr(ask_list_lower(form_title), word.value) = 0)"
+        ));
+    }
+    selection_with_boundary(scope, state, to, &suffix)
+}
+
+fn list_sql(
+    scope: AskListScope<'_>,
+    state: &str,
+    to: Option<AskListTo>,
+    after: bool,
+    search: bool,
+) -> String {
     format!(
         "{} ORDER BY asked_at DESC, request_id DESC LIMIT {}",
-        selection_with_boundary(scope, state, boundary),
+        filtered_selection(scope, state, to, after, search),
         ASK_LIST_LIMIT + 1,
     )
 }
 
-pub(super) fn listed_asks_in(
+#[cfg(test)]
+fn listed_asks_in(
     conn: &Connection,
     scope: AskListScope<'_>,
     state: &str,
     after: Option<&AskListKey>,
 ) -> rusqlite::Result<(Vec<AskRequest>, bool)> {
-    // Select only keys from covering indexes before reading the bounded set of
-    // full records. The count query never reads question or answer payloads.
-    let earlier = earlier_sessions(conn, scope, state)?;
-    let mut statement = conn.prepare(&list_sql(scope, state, after.is_some()))?;
+    listed_asks_filtered_in(conn, scope, state, after, AskListFilter::default())
+}
+
+fn listed_asks_filtered_in(
+    conn: &Connection,
+    scope: AskListScope<'_>,
+    state: &str,
+    after: Option<&AskListKey>,
+    filter: AskListFilter<'_>,
+) -> rusqlite::Result<(Vec<AskRequest>, bool)> {
+    // Seek within the caller's indexed ranges. Only a text filter needs to
+    // read question payloads before we know which rows belong on the page.
+    let earlier = if filter.to == Some(AskListTo::Me) {
+        EarlierSessions::default()
+    } else {
+        earlier_sessions(conn, scope, state)?
+    };
+    let words = filter.words()?;
+    let mut statement = conn.prepare(&list_sql(
+        scope,
+        state,
+        filter.to,
+        after.is_some(),
+        words.is_some(),
+    ))?;
     let ids = statement
-        .query_map(bindings(scope, &earlier, after), |row| {
-            row.get::<_, String>(0)
-        })?
+        .query_map(
+            bindings(scope, &earlier, after, filter.to, words.as_deref()),
+            |row| row.get::<_, String>(0),
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let asks = ids
         .iter()
@@ -361,8 +481,18 @@ impl AlfonsoCoreStore {
         state: &str,
         after: Option<&AskListKey>,
     ) -> Result<AskListPage, AskStoreError> {
+        self.list_filtered_ask_summary_page(scope, state, after, AskListFilter::default())
+    }
+
+    pub fn list_filtered_ask_summary_page(
+        &self,
+        scope: AskListScope<'_>,
+        state: &str,
+        after: Option<&AskListKey>,
+        filter: AskListFilter<'_>,
+    ) -> Result<AskListPage, AskStoreError> {
         self.with_read(|conn| {
-            let (asks, has_more) = listed_asks_in(conn, scope, state, after)?;
+            let (asks, has_more) = listed_asks_filtered_in(conn, scope, state, after, filter)?;
             let rows = ask_wire_projections_in(conn, &asks, false)?
                 .into_iter()
                 .zip(asks)
@@ -427,11 +557,28 @@ impl AlfonsoCoreStore {
         scope: AskListScope<'_>,
         state: &str,
     ) -> Result<usize, AskStoreError> {
+        self.count_filtered_ask_list(scope, state, AskListFilter::default())
+    }
+
+    pub fn count_filtered_ask_list(
+        &self,
+        scope: AskListScope<'_>,
+        state: &str,
+        filter: AskListFilter<'_>,
+    ) -> Result<usize, AskStoreError> {
         self.with_read(|conn| {
-            let earlier = earlier_sessions(conn, scope, state)?;
+            let earlier = if filter.to == Some(AskListTo::Me) {
+                EarlierSessions::default()
+            } else {
+                earlier_sessions(conn, scope, state)?
+            };
+            let words = filter.words()?;
             conn.query_row(
-                &format!("SELECT count(*) FROM ({})", selection(scope, state)),
-                bindings(scope, &earlier, None),
+                &format!(
+                    "SELECT count(*) FROM ({})",
+                    filtered_selection(scope, state, filter.to, false, words.is_some())
+                ),
+                bindings(scope, &earlier, None, filter.to, words.as_deref()),
                 |row| crate::sql_int::get(row, 0),
             )
         })
@@ -753,11 +900,11 @@ mod tests {
                 ] {
                     for state in ["open", "answered", "all"] {
                         for after in [None, Some(&after)] {
-                            let sql = list_sql(scope, state, after.is_some());
+                            let sql = list_sql(scope, state, None, after.is_some(), false);
                             let plan = conn
                                 .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
                                 .query_map(
-                                    bindings(scope, &EarlierSessions::default(), after),
+                                    bindings(scope, &EarlierSessions::default(), after, None, None),
                                     |row| row.get::<_, String>(3),
                                 )?
                                 .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -824,6 +971,93 @@ mod tests {
             .unwrap();
     }
 
+    #[test]
+    fn ask_list_filtered_queries_seek_caller_ranges_for_rows_and_totals() {
+        let store = fresh_store("ask-list-filter-plans");
+        let after = AskListKey {
+            asked_at: 25,
+            request_id: "probe".into(),
+        };
+        store
+            .with_conn(|conn| {
+                let scope = AskListScope::HeadUser {
+                    session: "session-a",
+                    agent: "head",
+                };
+                for state in ["open", "answered", "all", "dismissed"] {
+                    for to in [None, Some(AskListTo::User), Some(AskListTo::Me)] {
+                        for words in [None, Some("[\"release\",\"name\"]")] {
+                            for (count, after) in
+                                [(true, None), (false, None), (false, Some(&after))]
+                            {
+                                let sql = if count {
+                                    format!(
+                                        "SELECT count(*) FROM ({})",
+                                        filtered_selection(
+                                            scope,
+                                            state,
+                                            to,
+                                            false,
+                                            words.is_some()
+                                        )
+                                    )
+                                } else {
+                                    list_sql(scope, state, to, after.is_some(), words.is_some())
+                                };
+                                let plan = conn
+                                    .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                                    .query_map(
+                                        bindings(
+                                            scope,
+                                            &EarlierSessions::default(),
+                                            after,
+                                            to,
+                                            words,
+                                        ),
+                                        |row| row.get::<_, String>(3),
+                                    )?
+                                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                                assert!(
+                                    !plan
+                                        .iter()
+                                        .any(|step| step.starts_with("SCAN ask_requests")),
+                                    "{sql}: {plan:?}"
+                                );
+                                for (index, present) in [
+                                    (
+                                        "ask_requests_list_asker_idx (asker_session_id=?",
+                                        to != Some(AskListTo::Me),
+                                    ),
+                                    (
+                                        "ask_requests_list_head_user_idx (asker_agent_id=?",
+                                        to != Some(AskListTo::Me),
+                                    ),
+                                    (
+                                        "ask_requests_list_parent_idx (parent_session_id=?",
+                                        to != Some(AskListTo::User),
+                                    ),
+                                    (
+                                        "ask_requests_list_supervisor_idx (supervisor_agent_id=?",
+                                        to == Some(AskListTo::Me),
+                                    ),
+                                ] {
+                                    assert_eq!(
+                                        plan.iter()
+                                            .any(|step| step.starts_with("SEARCH ask_requests")
+                                                && step.contains(index)),
+                                        present,
+                                        "{sql}: {plan:?}"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            })
+            .unwrap();
+    }
+
     /// A head's asks from its earlier sessions are kept forever, so a list may do
     /// only a little work for each of them. Finding out whether a session was the
     /// head's own takes several lookups and must happen once per session.
@@ -873,7 +1107,7 @@ mod tests {
                     let earlier = earlier_sessions(conn, scope, "all")?;
                     let count: i64 = conn.query_row(
                         &format!("SELECT count(*) FROM ({})", selection(scope, "all")),
-                        bindings(scope, &earlier, None),
+                        bindings(scope, &earlier, None, None, None),
                         |row| row.get(0),
                     )?;
                     conn.progress_handler(0, None::<fn() -> bool>)?;

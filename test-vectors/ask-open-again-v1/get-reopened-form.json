@@ -18,7 +18,9 @@
           }
         },
         "at_ms": 20000,
-        "outcome": "answered"
+        "outcome": "answered",
+        "reopened_at_ms": "<served-at>",
+        "reopened_by": "person"
       },
       "purpose": "general",
       "question": "Naming plan",
