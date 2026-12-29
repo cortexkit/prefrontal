@@ -7,6 +7,7 @@ use crate::routing_cooldown::RouteCooldownUpdate;
 use crate::task_lifecycle::work_ports::WorkPorts;
 use crate::task_lifecycle::work_prompt_items::task_project_root;
 use crate::task_lifecycle::work_service::WorkService;
+use crate::task_lifecycle::work_service_prompt_recovery::waits_at_spend_limit;
 use crate::work_run_state::parse_llm_runner_run_state;
 use crate::work_run_state::runs_on_llm_runner;
 use prefrontal_core::failure_detail::render_failure_detail;
@@ -542,7 +543,12 @@ impl WorkService {
         if spend_limit_resumed {
             self.remember_spend_limit_pause(&task, false, event.run_id.as_deref(), None, now);
         }
-        if current && event.step_started && !replayed_step {
+        // Almost no worker waits at a limit, so only one that does is read again.
+        if current
+            && event.step_started
+            && !replayed_step
+            && waits_at_spend_limit(task.routing_json.as_deref())
+        {
             if let Some(run) = event.run_id.as_deref() {
                 if let Ok(Some(fresh)) = self.ctx.store.get_task(&task.background_task_id) {
                     self.clear_resumed_spend_restriction(&fresh, run, now);

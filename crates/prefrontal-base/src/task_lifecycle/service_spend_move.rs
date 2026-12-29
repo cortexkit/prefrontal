@@ -23,6 +23,13 @@ use prefrontal_core::manager::{ManagerTaskStore, BROCA_SUBSTRATE_OWNER};
 use prefrontal_core::work_graph::WorkGraphStore;
 use serde_json::{json, Value};
 
+/// Whether the stored routing names a send or launch that waits at a limit on the first model.
+pub(crate) fn waits_at_spend_limit(routing: Option<&str>) -> bool {
+    routing.is_some_and(|routing| {
+        routing.contains("\"spendWaitingSend\"") || routing.contains("\"spendWaitingLaunch\"")
+    })
+}
+
 impl WorkService {
     pub(super) fn remember_pending_spend_restriction(
         &self,
@@ -453,6 +460,9 @@ impl WorkService {
         run: &str,
         now: i64,
     ) {
+        if !waits_at_spend_limit(task.routing_json.as_deref()) {
+            return;
+        }
         let state = parse_llm_runner_run_state(task);
         if state.status_run_id() != Some(run) {
             return;
