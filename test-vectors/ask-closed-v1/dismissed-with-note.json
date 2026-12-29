@@ -15,9 +15,11 @@
       "question": "Should I retry the build?",
       "recipientKind": "user",
       "renudgeAttempts": 0,
+      "reopenable": true,
       "requestID": "ask-dismissed",
       "resolution": "dismissed",
       "resolutionAtMs": 2000,
+      "revision": 1,
       "silencePolicy": {
         "effectiveAutonomy": 0.0,
         "mode": "block"

@@ -18,6 +18,7 @@ use crate::{AlfonsoCoreStore, CoreStoreError};
 pub const GROUP_B_FAMILIES: &[&str] = &[
     "ask_auto_resolved",
     "ask_kept_for_later",
+    crate::ASK_OPENED_AGAIN_FAMILY,
     "ask_wake",
     "parent_question_reminder",
     "user_answer",
@@ -344,6 +345,8 @@ fn prepare_notice(
             parent_principal.as_deref().unwrap_or("legacy-parent"),
             source,
         )
+    } else if family == crate::ASK_OPENED_AGAIN_FAMILY {
+        InboxContext::core(family, Attention::Wake).with_source(source, true)
     } else {
         InboxContext::core(family, Attention::Wake).with_source(source, false)
     };

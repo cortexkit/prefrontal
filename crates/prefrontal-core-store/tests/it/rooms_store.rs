@@ -9612,6 +9612,34 @@ fn board_wait_on_an_ask_stays_pending_across_an_in_place_update() {
 }
 
 #[test]
+fn board_wait_on_a_reopened_ask_becomes_pending_again() {
+    let (_dir, _db, store) = fresh_store("board-ask-open-again");
+    let owner = seed_board_owner(&store, "lane-ask-open-again");
+    let id = "ask_waited_on";
+    store
+        .record(&board_ask_input(&owner.session_id, id, 1_000))
+        .unwrap();
+    lane_update(
+        &store,
+        &owner,
+        serde_json::json!({"title":"release","status":"waiting","items":[
+            {"text":"ship","state":"blocked","wait":{"ref":"ask:ask_waited_on"}}
+        ]}),
+        2_000,
+    )
+    .unwrap();
+    let wait = |at| only_lane(&store, &owner, at).items[0].wait.clone().unwrap();
+    store
+        .resolve_user_ask(id, &owner.session_id, None, 3_000)
+        .unwrap();
+    assert_eq!(wait(4_000).ref_state, BoardLaneRefState::Terminal);
+    store.reopen_user_ask(id, 1, None, 5_000).unwrap();
+    let reopened_wait = wait(6_000);
+    assert_eq!(reopened_wait.r#ref.as_deref(), Some("ask:ask_waited_on"));
+    assert_eq!(reopened_wait.ref_state, BoardLaneRefState::Pending);
+}
+
+#[test]
 fn board_v3_status_main_refuses_retired_waits_and_over_cap_text() {
     let (_dir, _db, store) = fresh_store("board-v3-status-cutover");
     let owner = seed_board_owner(&store, "lane-status");

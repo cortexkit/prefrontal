@@ -17,6 +17,7 @@
         "question": "Deploy the release despite the failing smoke test?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopenable": true,
         "requestID": "ask-revised",
         "resolution": "dismissed",
         "resolutionAtMs": 2000,

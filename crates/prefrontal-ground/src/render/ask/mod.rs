@@ -259,10 +259,12 @@ fn render_list(asks: &[Value], now_ms: i64, state: &str) -> Result<String, Rende
                 .and_then(Value::as_object)
             {
                 if let Some(kept_at) = mark.get("at_ms").and_then(Value::as_i64) {
-                    kept.push_str(&format!(
-                        " · the user kept it for later {}",
-                        format_age(kept_at, now_ms)
-                    ));
+                    let age = format_age(kept_at, now_ms);
+                    if mark.get("by").and_then(Value::as_str) == Some("asker") {
+                        kept.push_str(&format!(" · you parked it {age}"));
+                    } else {
+                        kept.push_str(&format!(" · the user kept it for later {age}"));
+                    }
                     if let Some(note) = mark.get("note").and_then(Value::as_str) {
                         kept.push_str(&format!(" (\"{note}\")"));
                     }
@@ -329,6 +331,9 @@ fn render_read(ask: &Map<String, Value>, input: &Value, now_ms: i64) -> Result<V
                 .map(|at_ms| (mark, at_ms))
         });
     let state_line = match kept {
+        Some((mark, at_ms)) if mark.get("by").and_then(Value::as_str) == Some("asker") => {
+            format!("{id} · open, parked by you {}", format_age(at_ms, now_ms))
+        }
         Some((_, at_ms)) => format!(
             "{id} · open, kept for later by the user {}",
             format_age(at_ms, now_ms)
@@ -338,7 +343,11 @@ fn render_read(ask: &Map<String, Value>, input: &Value, now_ms: i64) -> Result<V
     let mut lines = vec![state_line];
     if let Some((mark, _)) = kept {
         if let Some(note) = mark.get("note").and_then(Value::as_str) {
-            lines.push(format!("Their note: {note}"));
+            if mark.get("by").and_then(Value::as_str) == Some("asker") {
+                lines.push(format!("Your note: {note}"));
+            } else {
+                lines.push(format!("Their note: {note}"));
+            }
         }
     }
     lines.push(format!("Question: {}", map_string(ask, "question")?));

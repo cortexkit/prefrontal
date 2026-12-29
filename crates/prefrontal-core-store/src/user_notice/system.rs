@@ -430,8 +430,9 @@ fn head_pending() -> String {
         "a.recipient_kind='user' AND a.head_agent_id IS NOT NULL
     AND a.answered_at IS NULL AND a.canceled_at IS NULL AND a.auto_proceeded_at IS NULL
     AND NOT EXISTS(SELECT 1 FROM ask_kept_for_later k WHERE k.request_id=a.request_id)
-    AND NOT {}",
-        crate::ask::WORKER_ASK_SQL
+     AND NOT {} AND NOT {}",
+        crate::ask::WORKER_ASK_SQL,
+        crate::ask::open_again::REOPENED_SQL
     )
 }
 

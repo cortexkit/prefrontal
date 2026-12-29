@@ -272,6 +272,9 @@ async fn keeping_a_moving_heads_question_says_that_it_moves() {
     let moving = exchange(&mut module, route, &label, KEEP_FOR_LATER, keep.clone()).await;
     assert_eq!(moving["reply"]["code"], "agent_move_frozen", "{moving}");
     assert_eq!(moving["reply"]["message"], FROZEN_REFUSAL);
+    let reopen = json!({"id": ASK, "revision": 1});
+    let moving = exchange(&mut module, route, &label, REOPEN, reopen.clone()).await;
+    assert_eq!(moving["reply"]["code"], "agent_move_frozen", "{moving}");
 
     sql(&format!(
         "DELETE FROM agent_move_freeze;
@@ -285,5 +288,7 @@ async fn keeping_a_moving_heads_question_says_that_it_moves() {
         moved["reply"]["message"],
         released_refusal("other-computer")
     );
+    let moved = exchange(&mut module, route, &label, REOPEN, reopen).await;
+    assert_eq!(moved["reply"]["code"], "agent_move_released", "{moved}");
     module.shutdown().await;
 }

@@ -1532,7 +1532,7 @@ thread_local! {
 /// are the `PENDING_ASK_TOKEN_INPUTS` (plus `hire_decisions`); any column of
 /// them the served record reads is in the token.
 const ASK_TOKEN_SELECT: &str = "SELECT a.request_id, a.*,
-            (SELECT quote(k.at_ms) || quote(k.note) FROM ask_kept_for_later k
+            (SELECT quote(k.at_ms) || quote(k.note) || quote(k.by) FROM ask_kept_for_later k
               WHERE k.request_id = a.request_id) AS kept,
             (SELECT group_concat(quote(x.artifact_id) || quote(x.ordinal) || quote(x.is_current)
                   || quote(x.current_ordinal) || quote(x.added_revision), ',' ORDER BY x.ordinal)

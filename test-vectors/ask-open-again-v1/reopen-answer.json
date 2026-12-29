@@ -1,0 +1,29 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "id": "ask-open-again-answered",
+      "previous": {
+        "answer": "Settings",
+        "at_ms": 20000,
+        "note": "I tapped the wrong option.",
+        "outcome": "answered"
+      },
+      "revision": 2
+    }
+  },
+  "request": {
+    "method": "ask.reopen",
+    "params": {
+      "id": "ask-open-again-answered",
+      "note": "I tapped the wrong option.",
+      "revision": 1
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

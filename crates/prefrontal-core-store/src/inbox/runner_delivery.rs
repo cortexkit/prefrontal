@@ -128,6 +128,7 @@ pub fn group(family: &str, source: &Value, attention: Attention) -> Option<Group
         | crate::store_set_back::INBOX_FAMILY
         | "ask_auto_resolved"
         | crate::ASK_KEPT_FOR_LATER_FAMILY
+        | crate::ASK_OPENED_AGAIN_FAMILY
         | "stale_user_ask"
         | "parent_answer_to_worker"
         | "runner_head_refresh"

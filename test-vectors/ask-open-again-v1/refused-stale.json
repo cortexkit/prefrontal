@@ -1,0 +1,30 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "ask_revised",
+    "detail": {
+      "causes": [
+        {
+          "code": "question_changed",
+          "group": "input",
+          "started": "no"
+        }
+      ],
+      "revision": 2
+    },
+    "message": "TODO_HEAD_TEXT: Say the question changed and the person should read the latest revision."
+  },
+  "request": {
+    "method": "ask.reopen",
+    "params": {
+      "id": "ask-open-again-answered",
+      "revision": 1
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

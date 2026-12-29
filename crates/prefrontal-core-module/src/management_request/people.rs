@@ -76,6 +76,16 @@ pub(super) async fn keep_for_later(request: Request<'_>) -> HandlerOutcome {
     ask_operator::keep_for_later(&state, route_context.as_ref(), envelope.params)
 }
 
+pub(super) async fn reopen_ask(request: Request<'_>) -> HandlerOutcome {
+    let Request {
+        state,
+        route_context,
+        envelope,
+        ..
+    } = request;
+    ask_operator::reopen(&state, route_context.as_ref(), envelope.params)
+}
+
 pub(super) async fn push_auth(request: Request<'_>) -> HandlerOutcome {
     let Request {
         state,

@@ -24,7 +24,8 @@ SELECT a.request_id,a.question,
   CASE WHEN a.answered_at IS NOT NULL THEN 'answered'
        WHEN a.canceled_at IS NOT NULL THEN 'dismissed' ELSE 'expired' END,
   CASE WHEN a.answered_at IS NOT NULL THEN a.answer END,p.closed_at,
-  CASE WHEN json_valid(d.action_json) THEN json_extract(d.action_json,'$.words.question') END
+  CASE WHEN json_valid(d.action_json) THEN json_extract(d.action_json,'$.words.question') END,
+  a.revision
 FROM page p JOIN ask_requests a ON a.request_id=p.request_id
 LEFT JOIN hire_decisions d ON d.ask_id=a.request_id AND a.purpose='hire_decision'
 ORDER BY p.closed_at DESC,p.request_id DESC

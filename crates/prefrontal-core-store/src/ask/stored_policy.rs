@@ -155,3 +155,12 @@ pub(super) fn asked_again(
     })?;
     next.json()
 }
+
+pub(super) fn reopened(
+    policy: AskSilencePolicy,
+    thread_entries: usize,
+) -> rusqlite::Result<SqlValue> {
+    let mut next = StoredPolicy::of(&Some(policy))?;
+    next.set_earlier_entries(thread_entries);
+    next.json()
+}
