@@ -311,7 +311,7 @@ fn batched_hex_briefs_preserve_verdicts_and_note_order() {
     let mut refs = vec![blob.as_str(), FINGERPRINT];
     refs.extend(PINS);
     refs.sort_unstable();
-    let checks: Vec<_> = refs.iter().map(|word| format!("commit {word}: tried 1 repositories [git cat-file -e <ref>^{{commit}} in worker, registered project roots, workspace siblings and brief/dependency URL repositories: $CHECKOUT]; committed-tree fingerprint search")).collect();
+    let checks: Vec<_> = refs.iter().map(|word| format!("commit {word}: tried 1 repositories [git cat-file -e <ref>^{{commit}} in worker, registered project roots, workspace siblings and brief/dependency URL repositories]; committed-tree fingerprint search")).collect();
     assert_eq!(
         verdict(
             root,

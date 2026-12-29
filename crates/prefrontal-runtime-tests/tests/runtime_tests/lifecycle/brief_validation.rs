@@ -804,7 +804,9 @@ fn dispatch_format_version_tag_literals_do_not_hold_or_warn() {
     let root = repo();
     let brief = r"Keep the file format tag `ck-recovery-export/v1\n` in exports.
 Keep the file format tag `ck-recovery-wrap/v1\n` in wrapped records.
-Read the protocol tag `ck-recovery-wrap/v1.2`.";
+Read the protocol tag `ck-recovery-wrap/v1.2`.
+Use the format tag `formats/recovery/v1`.
+Hash the domain tag `example/outgoing-send/session-ref/v1` or `example/outgoing-send/agent-id/v1`.";
     let notes = validate_dispatch(&root, "HEAD", brief, &[]).unwrap();
     assert!(notes.is_empty(), "{notes:?}");
     std::fs::remove_dir_all(root).unwrap();
@@ -835,10 +837,6 @@ fn dispatch_format_version_tag_exemption_does_not_hide_missing_refs() {
         ),
         ("Run `git show recovery/v1`.", "recovery/v1"),
         ("Read `worker@recovery/v1:STRUCTURE.md`.", "recovery/v1"),
-        (
-            "Use the format tag `formats/recovery/v1`.",
-            "formats/recovery/v1",
-        ),
         ("Use the format tag `recovery/v1.2.3`.", "recovery/v1.2.3"),
         ("Use the format tag `recovery/v1beta`.", "recovery/v1beta"),
     ] {
