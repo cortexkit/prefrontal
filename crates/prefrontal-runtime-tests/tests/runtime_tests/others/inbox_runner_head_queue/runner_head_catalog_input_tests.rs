@@ -207,11 +207,9 @@ async fn a_failed_dispatch_read_and_deferral_return_the_definitely_unsent_item()
     assert_eq!(f.item(&item).state, ItemState::Pending);
     assert!(runner.statuses_read.lock().unwrap().is_empty());
     clock.store(START + 30_001, Ordering::Relaxed);
-    runner
-        .sends_answer
-        .lock()
-        .unwrap()
-        .push_back(Ok(json!({"state":"active","delivered":{"as":"turn"}})));
+    runner.sends_answer.lock().unwrap().push_back(Ok(
+        json!({"state":"active","delivered":{"as":"turn","ref":"run-16"}}),
+    ));
     let sending = f.freeze_unreturned(&[item.clone()]);
     assert_ne!(sending.send_id, attempt.send_id);
     adapter.deliver(sending).await;

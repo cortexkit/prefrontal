@@ -528,6 +528,25 @@ impl Fixture {
             .unwrap()
     }
 
+    fn awaited_result(&self, now: i64) -> String {
+        let item = self.notice_at("awaited-review", now);
+        self.conn.execute(
+            "UPDATE inbox_item SET family='awaited_work_result',
+               source_json=json_object('module','test','work_key','review','progress_seq',NULL),
+               notice_json=json_set(notice_json,'$.data.notice_record',json_object('writer','test','id','result'))
+             WHERE item_id=?1", [&item],
+        ).unwrap();
+        self.conn
+            .execute(
+                "INSERT INTO awaited_work (module_id, work_key, owner_kind, owner_id, label, state,
+               instance, opened_at_ms, ended_at_ms, notice_inbox_id)
+             VALUES ('test','review','head','head','Review','done','test',1,?1,?2)",
+                rusqlite::params![now, item],
+            )
+            .unwrap();
+        item
+    }
+
     fn stall(&self) -> String {
         self.stall_since(1)
     }
@@ -1115,21 +1134,7 @@ async fn busy_opencode2_head_admits_tool_results_behind_an_open_plain_queue_wake
 
     let quiet = f.notice_at("later-plain-queue", 21);
     assert!(f.send_due(&scheduler, 22).await.is_none());
-    let awaited = f.notice_at("awaited-review", 23);
-    f.conn.execute(
-        "UPDATE inbox_item SET family='awaited_work_result',
-           source_json=json_object('module','test','work_key','review','progress_seq',NULL),
-           notice_json=json_set(notice_json,'$.data.notice_record',json_object('writer','test','id','result'))
-         WHERE item_id=?1", [&awaited],
-    ).unwrap();
-    f.conn
-        .execute(
-            "INSERT INTO awaited_work (module_id, work_key, owner_kind, owner_id, label, state,
-          instance, opened_at_ms, ended_at_ms, notice_inbox_id)
-         VALUES ('test','review','head','head','Review','done','test',1,23,?1)",
-            [&awaited],
-        )
-        .unwrap();
+    let awaited = f.awaited_result(23);
     let result = f.send_due(&scheduler, 24).await.unwrap();
     assert_eq!(f.item(&awaited).attempt_id, Some(result.attempt_id));
     assert_eq!(f.item(&quiet).state, ItemState::Pending);
@@ -1805,13 +1810,17 @@ async fn an_idle_head_hears_at_once_what_it_waits_for() {
     ] {
         let f = Fixture::new(true);
         f.activity(false, 2);
-        let item = f.notice("sample");
-        f.conn
-            .execute(
-                "UPDATE inbox_item SET family=?2 WHERE item_id=?1",
-                [item.as_str(), family],
-            )
-            .unwrap();
+        if family == "awaited_work_result" {
+            f.awaited_result(2);
+        } else {
+            let item = f.notice("sample");
+            f.conn
+                .execute(
+                    "UPDATE inbox_item SET family=?2 WHERE item_id=?1",
+                    [item.as_str(), family],
+                )
+                .unwrap();
+        }
         assert_eq!(
             f.scheduler().run_pass(1_000).unwrap().sent,
             sent,
