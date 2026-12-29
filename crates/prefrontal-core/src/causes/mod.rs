@@ -269,6 +269,7 @@ pub const LIST: StaticCauseList = StaticCauseList::new(
         task::TASK_FILES_NOT_COPIED,
         task::TASK_FOLDER_FAILED,
         health::TASK_FOLDER_UNSAVED,
+        task::TASK_GOES_ON_WITHOUT_EXTRA_COST,
         task::TASK_NEVER_ANSWERED,
         task::TASK_NEVER_STARTED,
         task::TASK_NEXT_MESSAGE_LOST,

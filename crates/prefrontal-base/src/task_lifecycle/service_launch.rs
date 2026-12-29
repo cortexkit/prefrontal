@@ -2470,12 +2470,6 @@ impl WorkService {
         params["routing"]["selectionDecisionID"] = json!(selected.decision_id);
         params["routing"]["selectionDecisionSurface"] = json!(selected.decision_surface);
         if spend_move {
-            let limit = params["routing"]["spendRestriction"]["limit_id"].clone();
-            // Name the limit and the model continuing at no extra cost.
-            params["routing"]["spendMoveNotice"] = json!(format!(
-                "TODO_HEAD_TEXT: {limit}, {}",
-                selected.selected.route_key
-            ));
             params["routing"]
                 .as_object_mut()
                 .unwrap()
