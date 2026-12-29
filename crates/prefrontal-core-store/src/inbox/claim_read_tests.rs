@@ -189,6 +189,11 @@ fn a_store_put_back_sends_the_same_bundle_under_the_same_id() {
     let path = dir.join("store.db");
     let restored = dir.join("restored").join("store.db");
     std::fs::create_dir(restored.parent().unwrap()).unwrap();
+    let [on_its_way, taken_back] = ["on-its-way", "taken-back"].map(|name| {
+        let folder = dir.join(name);
+        std::fs::create_dir(&folder).unwrap();
+        folder.join("store.db")
+    });
     let store = fixture_in(dir);
     for key in ["first", "second"] {
         post(&store, &head(), "claim-test", key);
@@ -233,6 +238,25 @@ fn a_store_put_back_sends_the_same_bundle_under_the_same_id() {
     assert_eq!(claim(&older, 20).send_id, sent.send_id);
 
     // Taken back and sent again on purpose: the runner must not answer for the first send.
+    // A store put back to before or after that arrives at the same new ID.
+    let copy = |to: &std::path::Path| {
+        rusqlite::Connection::open(&path)
+            .unwrap()
+            .execute("VACUUM INTO ?1", [to.to_string_lossy()])
+            .unwrap();
+    };
+    copy(&on_its_way);
     assert!(store.inbox_abandon(&sent.attempt_id, 30).unwrap());
-    assert_ne!(claim(&store, 1_000_000).send_id, sent.send_id);
+    copy(&taken_back);
+    let again = claim(&store, 1_000_000);
+    assert_ne!(again.send_id, sent.send_id);
+    for (path, open) in [(&on_its_way, true), (&taken_back, false)] {
+        let store = crate::AlfonsoCoreStore::open(&crate::dev_descriptor(
+            "inbox-claim-reads",
+            path.to_string_lossy(),
+        ))
+        .unwrap();
+        assert_eq!(store.inbox_abandon(&sent.attempt_id, 40).unwrap(), open);
+        assert_eq!(claim(&store, 2_000_000).send_id, again.send_id);
+    }
 }
