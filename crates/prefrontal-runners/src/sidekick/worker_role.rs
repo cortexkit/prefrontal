@@ -5,7 +5,7 @@ use prefrontal_core::work_graph::WorkGraphStore;
 use tokio::time::{timeout_at, Instant};
 
 use super::task_role_pin::{check_call_worker_role, CallPinGuard};
-use crate::catalog_consumer::{install_roles_unread, LOAD_BUDGET};
+use crate::catalog_consumer::install_roles_unread;
 use crate::persona::role::contract::workers::{worker_contract, WorkerContract};
 use crate::persona::role::launch::{CatalogRoleLaunch, WorkerRoleSource};
 use crate::persona::wire::WireError;
@@ -65,6 +65,7 @@ pub async fn admit(
     _store: &Arc<prefrontal_core_store::AlfonsoCoreStore>,
     agent: Option<&str>,
     guard: &CallPinGuard,
+    budget: std::time::Duration,
 ) -> Result<(), WireError> {
     let contract = reader_contract();
     // Isolated runtime tests that do not exercise catalog reads have no consumer.
@@ -78,7 +79,7 @@ pub async fn admit(
         });
     }
 
-    let deadline = Instant::now() + LOAD_BUDGET;
+    let deadline = Instant::now() + budget;
     let catalog = timeout_at(deadline, persona.wait_for_catalog_consumer())
         .await
         .map_err(|_| install_roles_unread())?;
