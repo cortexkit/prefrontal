@@ -245,7 +245,8 @@ async fn search_recovers_when_an_embedding_alias_changes_dimensions() {
     assert!(has_hits_without_fallback(&warm), "{warm}");
 
     let mut last = String::new();
-    for _ in 0..4 {
+    // The new vectors are saved on another thread, which the paused clock doesn't wait for.
+    for _ in 0..100 {
         let mut search = std::pin::pin!(remote.search(&resolver, &fixture));
         let result = loop {
             tokio::select! {
@@ -264,6 +265,7 @@ async fn search_recovers_when_an_embedding_alias_changes_dimensions() {
         while let Ok(request) = requests.try_recv() {
             request.embed(&[1.0, 0.0, 0.0]);
         }
+        std::thread::sleep(Duration::from_millis(20));
         advance(Duration::from_secs(61)).await;
     }
     panic!("search did not resume semantic ranking with the new vector size: {last}");

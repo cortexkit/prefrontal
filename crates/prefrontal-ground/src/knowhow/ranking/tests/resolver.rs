@@ -30,6 +30,11 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let scratch = ScratchDir::new("knowhow-ranking");
+        // The skills of the person who runs the tests must not join the ranking.
+        std::env::set_var(
+            prefrontal_test_support::NATIVE_USER_HOME_ENV,
+            scratch.path().join("home"),
+        );
         let descriptor = prefrontal_core_store::dev_descriptor(
             "knowhow-ranking-test",
             scratch.path().join("store.db").to_string_lossy(),
