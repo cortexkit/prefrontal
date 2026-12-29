@@ -689,12 +689,21 @@ fn partition_child_and_assessment_replays_are_deterministic_and_fail_closed() {
     let PartitionPlanningDecision::Promoted { plan } = &decision else {
         unreachable!()
     };
+    // Older plans omit background files. Their digest is still the one the
+    // stored partition fences and seeded child envelopes refer to.
+    assert!(!decision.canonical_json().contains("background_files"));
+    assert_eq!(
+        plan.plan_digest,
+        "193a3a21d62961dd2b06e309b4b719ee47468318223fd8169c407fc4fc796d2a"
+    );
     store
         .record_partition_planning_decision("ct-parent", &decision, 2)
         .unwrap();
     store
         .promote_to_partition_parent("ct-parent", 0, 3)
         .unwrap();
+    drop(store);
+    let store = db.open();
     let partition = &plan.partitions[0];
     let child_input = CreatePartitionChildInput {
         parent_consult_id: "ct-parent".into(),

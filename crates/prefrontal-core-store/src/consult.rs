@@ -20,6 +20,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::Path;
 
 use crate::consult_usage::materialize_terminal_usage;
 use crate::{AlfonsoCoreStore, ProjectIdentitySnapshot};
@@ -764,6 +765,37 @@ fn planning_decision_conn(
         },
     )
     .optional()
+}
+
+fn partition_child_prompt(parent: &ConsultRecord, paths: &HashSet<String>) -> String {
+    let Ok(mut envelope) = serde_json::from_str::<Value>(&parent.prompt_json) else {
+        return parent.prompt_json.clone();
+    };
+    let Some(mentions) = envelope.get_mut("namedPaths").and_then(Value::as_array_mut) else {
+        return parent.prompt_json.clone();
+    };
+    let root = parent.repository_root();
+    let count = mentions.len();
+    mentions.retain(|mention| {
+        // The reviewable modes can direct the gatherer to a file or place its
+        // text into the package. Other modes only report what intake found.
+        !matches!(
+            mention["mode"].as_str(),
+            Some("whole" | "symbols" | "pointer" | "deferred")
+        ) || mention["path"].as_str().is_some_and(|path| {
+            paths.contains(path)
+                || Path::new(path)
+                    .strip_prefix(&root)
+                    .ok()
+                    .and_then(Path::to_str)
+                    .is_some_and(|relative| paths.contains(relative))
+        })
+    });
+    if mentions.len() == count {
+        parent.prompt_json.clone()
+    } else {
+        envelope.to_string()
+    }
 }
 
 fn partition_child_conn(
@@ -4705,6 +4737,35 @@ impl ConsultStore for AlfonsoCoreStore {
                     "deterministic partition child id is already occupied",
                 ));
             }
+            let background = match planning_decision_conn(&tx, &input.parent_consult_id)? {
+                Some(record) => match record.decision {
+                    PartitionPlanningDecision::Promoted { plan } => plan.background_files,
+                    PartitionPlanningDecision::Monolithic { .. } => None,
+                },
+                None => None,
+            };
+            let (prompt_json, includes_json, paths_json) = if let Some(mut paths) = background {
+                let fence: Vec<String> = serde_json::from_str(&partition.0).map_err(invariant)?;
+                paths.extend(fence);
+                paths.sort();
+                paths.dedup();
+                let paths_json = serde_json::to_string(&paths).map_err(invariant)?;
+                let paths = paths.into_iter().collect::<HashSet<_>>();
+                let mut includes: Vec<Value> =
+                    serde_json::from_str(&parent.evidence_includes_json).map_err(invariant)?;
+                includes.retain(|include| {
+                    include["skipReason"].as_str().is_some()
+                        || include["sha256"].as_str().is_none_or(str::is_empty)
+                        || include["path"].as_str().is_some_and(|path| paths.contains(path))
+                });
+                (
+                    partition_child_prompt(&parent, &paths),
+                    Some(serde_json::to_string(&includes).map_err(invariant)?),
+                    Some(paths_json),
+                )
+            } else {
+                (parent.prompt_json.clone(), None, None)
+            };
             let project = tx.query_row("SELECT caller_project_id FROM consult WHERE consult_id=?1",
                 [&input.parent_consult_id], |row| row.get::<_, Option<String>>(0))?;
             crate::folder_change::admit_folder(&tx, project.as_deref(), &parent.caller_directory)?;
@@ -4720,7 +4781,7 @@ impl ConsultStore for AlfonsoCoreStore {
                       caller_project_id_provisional_since)
                      SELECT ?1,'verdict','partition_child',?2,?3,?4,'internal_partition',NULL,
                                ?5,?6,panel_context,?7,?8,?9,?10,?11,?12,?13,?14,?15,
-                               evidence_head_sha,evidence_ref,evidence_includes_json,'gather',0,-1,?16,?16,
+                                evidence_head_sha,evidence_ref,COALESCE(?17,evidence_includes_json),'gather',0,-1,?16,?16,
                                caller_origin_dir,caller_project_id,caller_project_id_provisional,
                               caller_project_id_provisional_since
                      FROM consult WHERE consult_id = ?2",
@@ -4730,7 +4791,7 @@ impl ConsultStore for AlfonsoCoreStore {
                         input.partition_id,
                         input.generation,
                         directory_key(&parent.caller_directory),
-                        parent.prompt_json,
+                        prompt_json,
                         partition.0,
                         parent.roster_json,
                         parent.selection_mode,
@@ -4741,18 +4802,22 @@ impl ConsultStore for AlfonsoCoreStore {
                         parent.caller_provider_id,
                         parent.caller_harness,
                         now,
+                        includes_json,
                     ],
                 )?;
             // Child packages and follow-up reads use the child's own evidence.
             // Copy frozen includes in this transaction so recovery cannot observe
-            // an inherited manifest without its bytes; gathered units stay fenced
-            // to the parent's scope rather than leaking into every partition.
+            // a child manifest without its bytes. Gathered units are not inherited.
             tx.execute(
                 "INSERT INTO consult_evidence
                  (consult_id,unit_id,unit_seq,kind,unit_json,superseded_by,producer_key,source_fingerprint,created_at)
                  SELECT ?1,unit_id,unit_seq,kind,unit_json,superseded_by,producer_key,source_fingerprint,created_at
-                 FROM consult_evidence WHERE consult_id=?2 AND kind='include' ORDER BY unit_seq",
-                params![child_id, input.parent_consult_id],
+                 FROM consult_evidence WHERE consult_id=?2 AND (
+                   (?3 IS NULL AND kind='include') OR
+                   (kind IN ('include','image_include') AND
+                    json_extract(unit_json,'$.path') IN (SELECT value FROM json_each(?3)))
+                 ) ORDER BY unit_seq",
+                params![child_id, input.parent_consult_id, paths_json],
             )?;
             tx.execute(
                 "UPDATE consult SET next_unit_seq=(
