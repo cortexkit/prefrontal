@@ -16,7 +16,7 @@ pub(crate) const ENDED_HELD_ASK_SQL: &str =
     "SELECT h.state,(SELECT COALESCE(task_state,status_snapshot) FROM manager_task WHERE background_task_id=a.task_id),
         a.answered_at IS NULL AND a.auto_proceeded_at IS NULL AND COALESCE(a.resolution,'')!='execution_superseded',
         a.canceled_at IS NOT NULL OR COALESCE(a.asked_at<(SELECT started_at FROM manager_task WHERE background_task_id=a.task_id),0),
-        a.question
+        a.request_id,a.question
      FROM ask_requests a LEFT JOIN held_worker_ask h ON h.request_id=a.request_id
      WHERE a.task_id=?1
      ORDER BY a.asked_at DESC,a.rowid DESC LIMIT 1";
@@ -260,11 +260,11 @@ impl AlfonsoCoreStore {
         Ok(self.latest_ended_held_worker_question(task_id)?.is_some())
     }
 
-    /// Return the question only if the task's newest ask was held and ended unanswered.
+    /// Return the request ID and text only if the task's newest ask was held and ended unanswered.
     pub fn latest_ended_held_worker_question(
         &self,
         task_id: &str,
-    ) -> Result<Option<String>, CoreStoreError> {
+    ) -> Result<Option<(String, String)>, CoreStoreError> {
         self.with_read(|conn| {
             let latest = conn
                 .query_row(ENDED_HELD_ASK_SQL, [task_id], |r| {
@@ -274,11 +274,12 @@ impl AlfonsoCoreStore {
                         r.get::<_, bool>(2)?,
                         r.get::<_, bool>(3)?,
                         r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
                     ))
                 })
                 .optional()?;
             Ok(latest.and_then(
-                |(state, task_state, unresolved, canceled_or_restarted, question)| {
+                |(state, task_state, unresolved, canceled_or_restarted, request_id, question)| {
                     (unresolved
                         && state.is_some()
                         && (state.as_deref() == Some("withdrawn")
@@ -287,7 +288,7 @@ impl AlfonsoCoreStore {
                                 .as_deref()
                                 .and_then(prefrontal_core::manager::task_state::parse_state_token)
                                 .is_some_and(|state| state.is_terminal())))
-                    .then_some(question)
+                    .then_some((request_id, question))
                 },
             ))
         })

@@ -688,8 +688,7 @@ fn task_routing_decisions_extract_project_and_decisions_and_skip_unusable_record
                 decision_id: Some("dec_a".into()),
                 selection_decision_id: Some("dec_b".into()),
             },
-            // A non-string project id is treated as absent, as core's own
-            // routing-record parser (`restore_task_project`) treats it.
+            // A non-string project id is treated as absent.
             prefrontal_core_store::TaskRoutingDecisions {
                 task_id: "bg_no_project".into(),
                 project_id: None,
@@ -698,6 +697,13 @@ fn task_routing_decisions_extract_project_and_decisions_and_skip_unusable_record
             },
         ]
     );
+    assert_eq!(
+        store.task_routing_project("bg_full").unwrap().as_deref(),
+        Some("pj-one")
+    );
+    for id in ["bg_no_project", "bg_invalid", "bg_none", "bg_missing"] {
+        assert_eq!(store.task_routing_project(id).unwrap(), None, "{id}");
+    }
 }
 
 #[test]

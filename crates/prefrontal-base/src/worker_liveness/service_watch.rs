@@ -1159,7 +1159,12 @@ impl WorkService {
             return RunnerWait::catalog(now);
         }
         if let Some(status) = ports
-            .cached_broca_status(&fresh, session_id, now)
+            .cached_broca_status(
+                &fresh,
+                &self.worker_reads.run_state(&fresh),
+                session_id,
+                now,
+            )
             .filter(|_| !self.runner_outage_for_task(task))
         {
             return RunnerWait::from_status(&fresh, &status, now, for_owner_stall);
@@ -1182,7 +1187,6 @@ impl WorkService {
                 RunnerWait::Unread
             };
         };
-        ports.remember_broca_status(&fresh, &status, now);
         RunnerWait::from_status(&fresh, &status, now, for_owner_stall)
     }
 

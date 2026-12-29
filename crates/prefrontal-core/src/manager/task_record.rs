@@ -244,6 +244,9 @@ impl ManagerTaskRecord {
     }
 }
 
+/// Prefix of the last error of a never-started execution replaced by a work retry.
+pub const SUPERSEDED_BY_RETRY: &str = "superseded_by_retry";
+
 /// The launch inputs for `record_task`. Only the fields a launch actually sets;
 /// everything else defaults (recovery_state='live', row_version=1, the nudge/recovery
 /// columns NULL/0). camelCase to match the TS consumer.

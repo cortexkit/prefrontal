@@ -233,7 +233,6 @@ use crate::harness_display::{
 use crate::llm_runner_consumer::BrocaUsage;
 use crate::llm_runner_consumer::LlmRunnerConsumer;
 use crate::llm_runner_consumer::LlmRunnerDisplayEvent;
-use crate::llm_runner_consumer::LlmRunnerLineageRunState;
 #[cfg(test)]
 use crate::llm_runner_consumer::LlmRunnerReadSnapshot;
 use crate::llm_runner_consumer::LlmRunnerRunState;
@@ -1371,42 +1370,6 @@ impl ManagerRuntime {
         )
         .await
         .map_err(crate::web_search_relay::PlexusCallFailure::into_withdrawal_error)
-    }
-
-    /// Reuse a status only while its task, session, start time and run id match,
-    /// and its age is less than `TERMINAL_BACKSTOP_SILENCE_MS`.
-    /// Exact optional-id equality prevents a missing id from matching a known run.
-    pub fn cached_broca_status(
-        &self,
-        task: &ManagerTaskRecord,
-        session_id: &str,
-        now: i64,
-    ) -> Option<LlmRunnerStatusSnapshot> {
-        let state = parse_llm_runner_run_state(task);
-        let mut readings = self
-            .broca_run_status
-            .lock()
-            .expect("Broca status cache poisoned");
-        let observation = readings.get(session_id)?;
-        let run_id = if matches!(
-            observation.snapshot.state,
-            Some(LlmRunnerLineageRunState::Active | LlmRunnerLineageRunState::Paused)
-        ) {
-            state.current_run_id()
-        } else {
-            state.status_run_id()
-        };
-        if observation.task_id == task.background_task_id
-            && task.session_id.as_deref() == Some(session_id)
-            && observation.started_at == task.started_at.unwrap_or(task.time_created)
-            && observation.snapshot.run_id.as_deref() == run_id
-            && now.saturating_sub(observation.observed_at)
-                < crate::llm_runner_consumer::TERMINAL_BACKSTOP_SILENCE_MS
-        {
-            return Some(observation.snapshot.clone());
-        }
-        readings.remove(session_id);
-        None
     }
 
     pub fn remember_broca_step(

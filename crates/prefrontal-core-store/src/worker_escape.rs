@@ -160,6 +160,29 @@ fn inbox_context(request_id: &str) -> InboxContext {
 
 /// Retire the head's question once its request has closed. An item an agent
 /// move is carrying or already handed off stays as it is: the move owns it.
+pub(crate) fn cancel_for_task_conn(
+    conn: &Connection,
+    task_id: &str,
+    resolution: &str,
+    now: i64,
+) -> rusqlite::Result<usize> {
+    let items = conn
+        .prepare(
+            "SELECT inbox_item_id FROM worker_escape_request WHERE task_id=?1 AND state='pending'",
+        )?
+        .query_map([task_id], |row| row.get::<_, Option<String>>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let cancelled = conn.execute(
+        "UPDATE worker_escape_request SET state='cancelled', resolution=?2, resolved_at_ms=?3
+         WHERE task_id=?1 AND state='pending'",
+        params![task_id, resolution, now],
+    )?;
+    for item in items {
+        withdraw_question(conn, item.as_deref(), now)?;
+    }
+    Ok(cancelled)
+}
+
 fn withdraw_question(c: &Connection, item_id: Option<&str>, now: i64) -> rusqlite::Result<()> {
     let Some(item_id) = item_id else {
         return Ok(());
@@ -379,21 +402,7 @@ impl AlfonsoCoreStore {
     ) -> Result<usize, CoreStoreError> {
         self.with_conn(|c| {
             let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
-            let items = tx
-                .prepare(
-                    "SELECT inbox_item_id FROM worker_escape_request
-                      WHERE task_id=?1 AND state='pending'",
-                )?
-                .query_map([task_id], |row| row.get::<_, Option<String>>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            let cancelled = tx.execute(
-                "UPDATE worker_escape_request SET state='cancelled', resolution=?2, resolved_at_ms=?3
-                  WHERE task_id=?1 AND state='pending'",
-                params![task_id, resolution, now],
-            )?;
-            for item in items {
-                withdraw_question(&tx, item.as_deref(), now)?;
-            }
+            let cancelled = cancel_for_task_conn(&tx, task_id, resolution, now)?;
             tx.commit()?;
             Ok(cancelled)
         })

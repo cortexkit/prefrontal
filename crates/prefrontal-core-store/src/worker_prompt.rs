@@ -3,7 +3,6 @@
 
 use rusqlite::params;
 
-use crate::ask::row_to_ask;
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
 pub(crate) const NAMESPACE: &str = "worker_prompt";
@@ -82,8 +81,19 @@ impl AlfonsoCoreStore {
     /// The prompts sent to a worker, oldest first, with what became of them. Drafts
     /// whose send never went on record are left out.
     pub fn worker_prompts(&self, task_id: &str) -> Result<Vec<WorkerPrompt>, CoreStoreError> {
+        let mut prompts = Vec::new();
+        self.visit_worker_prompts(task_id, |prompt, _| prompts.push(prompt))?;
+        Ok(prompts)
+    }
+
+    /// Visit prompt bodies one at a time; the flag identifies the newest prompt.
+    pub fn visit_worker_prompts(
+        &self,
+        task_id: &str,
+        mut visit: impl FnMut(WorkerPrompt, bool),
+    ) -> Result<(), CoreStoreError> {
         self.with_read(|conn| {
-            conn.prepare(
+            let mut statement = conn.prepare(
                 "SELECT p.message_key, p.sent_at_ms, p.body, COALESCE(e.status, t.status),
                    EXISTS (
                      SELECT 1 FROM manager_task_pause_message m
@@ -95,17 +105,22 @@ impl AlfonsoCoreStore {
                  LEFT JOIN effect_intent_tombstone t ON t.effect_id = p.message_key
                  WHERE p.background_task_id = ?1 AND p.sent_at_ms > 0
                  ORDER BY p.sent_at_ms, p.message_key",
-            )?
-            .query_map([task_id], |row| {
-                Ok(WorkerPrompt {
-                    message_key: row.get(0)?,
-                    sent_at_ms: row.get(1)?,
-                    body: row.get(2)?,
-                    send_status: row.get(3)?,
-                    waits_for_resume: row.get(4)?,
-                })
-            })?
-            .collect()
+            )?;
+            let mut rows = statement
+                .query_map([task_id], |row| {
+                    Ok(WorkerPrompt {
+                        message_key: row.get(0)?,
+                        sent_at_ms: row.get(1)?,
+                        body: row.get(2)?,
+                        send_status: row.get(3)?,
+                        waits_for_resume: row.get(4)?,
+                    })
+                })?
+                .peekable();
+            while let Some(prompt) = rows.next() {
+                visit(prompt?, rows.peek().is_none());
+            }
+            Ok(())
         })
     }
 
@@ -113,25 +128,36 @@ impl AlfonsoCoreStore {
     /// for it: its end cancels a question whose answer it hasn't read yet. Permission
     /// decisions held for the asking worker only, so they are left out.
     pub fn worker_answers(&self, task_id: &str) -> Result<Vec<WorkerAnswer>, CoreStoreError> {
+        let mut answers = Vec::new();
+        self.visit_worker_answers(task_id, |answer| answers.push(answer))?;
+        Ok(answers)
+    }
+
+    pub fn visit_worker_answers(
+        &self,
+        task_id: &str,
+        mut visit: impl FnMut(WorkerAnswer),
+    ) -> Result<(), CoreStoreError> {
         self.with_read(|conn| {
-            let asks = conn
-                .prepare(
-                    "SELECT * FROM ask_requests
+            let mut statement = conn.prepare(
+                "SELECT answered_at, question, answer FROM ask_requests
                      WHERE task_id = ?1 AND answered_at IS NOT NULL AND purpose = 'general'
                      ORDER BY answered_at, request_id",
-                )?
-                .query_map([task_id], row_to_ask)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(asks
-                .into_iter()
-                .filter_map(|ask| {
-                    Some(WorkerAnswer {
-                        answered_at_ms: ask.answered_at?,
-                        question: ask.question,
-                        answer: ask.answer.filter(|answer| !answer.trim().is_empty())?,
-                    })
-                })
-                .collect())
+            )?;
+            let mut rows = statement.query([task_id])?;
+            while let Some(row) = rows.next()? {
+                if let Some(answer) = row
+                    .get::<_, Option<String>>(2)?
+                    .filter(|answer| !answer.trim().is_empty())
+                {
+                    visit(WorkerAnswer {
+                        answered_at_ms: row.get(0)?,
+                        question: row.get(1)?,
+                        answer,
+                    });
+                }
+            }
+            Ok(())
         })
     }
 }

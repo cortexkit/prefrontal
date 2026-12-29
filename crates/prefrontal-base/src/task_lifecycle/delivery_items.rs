@@ -116,6 +116,7 @@ pub struct QueuedTask {
     pub project_root: Option<String>,
     pub prompt: bool,
     pub account_retry_at: Option<i64>,
+    pub routing_outage_deadline: Option<i64>,
     /// The entry keeps a message that the runner refused. It is sent again without taking a
     /// place: the worker still holds its own, or is paused.
     pub refused_send: bool,
@@ -169,6 +170,7 @@ impl QueuedTask {
             project_root: None,
             prompt: false,
             account_retry_at: None,
+            routing_outage_deadline: None,
             refused_send: false,
             resume_tries: None,
         }
@@ -179,15 +181,17 @@ impl QueuedTask {
             resolve_model_key(task),
             task.queued_at.unwrap_or(fallback_queued_at),
         );
-        queued.account_retry_at = task
+        if let Some(progress) = task
             .progress_json
             .as_deref()
             .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-            .and_then(|progress| {
-                progress
-                    .pointer("/masonAccountLaunchWait/wait/retry_at")
-                    .and_then(Value::as_i64)
-            });
+        {
+            let wait = &progress["masonAccountLaunchWait"]["wait"];
+            queued.account_retry_at = wait["retry_at"].as_i64();
+            if wait["reason"] == crate::routing_wait::ROUTING_OUTAGE {
+                queued.routing_outage_deadline = wait["deadline"].as_i64();
+            }
+        }
         if let Some(prompt) = slot_prompt(task) {
             queued.queued_at = prompt.queued_at;
             queued.prompt = true;
@@ -219,6 +223,7 @@ impl QueuedTask {
         queued.prompt = false;
         queued.refused_send = false;
         queued.account_retry_at = None;
+        queued.routing_outage_deadline = None;
         queued
     }
 }
@@ -985,7 +990,6 @@ pub struct PromptGuard {
 }
 
 pub struct TerminalTail {
-    pub task_id: String,
     pub session_id: Option<String>,
     pub abort_id: String,
     pub orphan_abort: Option<(String, String)>,

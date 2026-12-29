@@ -68,6 +68,16 @@ pub static RECLAIM_BRANCH_READY_ERROR_IDENTITY_BREAK: Mutex<Option<String>> = Mu
 #[cfg(any(test, feature = "test-support"))]
 pub static RECLAIM_BRANCH_READY_IDENTITY_REFUSALS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
+#[cfg(any(test, feature = "test-support"))]
+type WriteGate = (
+    String,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
+#[cfg(any(test, feature = "test-support"))]
+pub static READINESS_WRITE_GATE: Mutex<Option<WriteGate>> = Mutex::new(None);
+
 impl Checkouts {
     /// Ensure a mason task's worktree is on-disk + hydrated before its worker is prompted.
     /// No-op for a non-worktree task. Three steps on the blocking pool (pure git/fs):
@@ -123,7 +133,7 @@ impl Checkouts {
         &self,
         host: &dyn CheckoutHost,
         task: &ManagerTaskRecord,
-        _guard: &WorktreeOpGuard,
+        guard: &WorktreeOpGuard,
         mode: WorktreeReadinessMode,
     ) -> Option<String> {
         let task_id = task.background_task_id.clone();
@@ -173,7 +183,10 @@ impl Checkouts {
                     return Some(error);
                 }
             }
+            let blocking_guard = guard.clone();
             let updated = tokio::task::spawn_blocking(move || {
+                // Cancellation drops the async waiter, but not a started blocking job.
+                let _guard = blocking_guard;
                 // Re-creation, hydration and the build budget each make sure the
                 // container's sibling links exist; one memo lets them share one scan.
                 let launch = crate::worktree::LaunchMemo::new();
@@ -267,6 +280,24 @@ impl Checkouts {
                     .as_ref()
                     .map(|run| run.frozen_inputs())
                     .unwrap_or_default();
+                #[cfg(any(test, feature = "test-support"))]
+                {
+                    let gate = {
+                        let mut gate = READINESS_WRITE_GATE.lock().unwrap();
+                        if gate
+                            .as_ref()
+                            .is_some_and(|(id, _, _)| id == &task_id_for_blocking)
+                        {
+                            gate.take()
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some((_, reached, resume)) = gate {
+                        let _ = reached.send(());
+                        let _ = resume.blocking_recv();
+                    }
+                }
                 crate::worktree::hydrate_task_context_with_frozen_inputs(
                     &mut wt,
                     hydration_prompt.as_deref(),

@@ -201,6 +201,63 @@ async fn paid_probe_decision_is_persisted_reused_refreshed_and_settled_once() {
 }
 
 #[tokio::test]
+async fn paid_probe_refresh_reports_backlog_through_each_decisions_project() {
+    use std::path::PathBuf;
+    use crate::persona::workspace_prompt::observe_project_directory;
+    use crate::routing_wire::RouteOutcome;
+
+    struct ProjectDialer {
+        probe: Arc<Routing>,
+        worker: Arc<Routing>,
+        worker_root: PathBuf,
+    }
+    impl RoutingDialer for ProjectDialer {
+        fn dial(&self) -> BoxFuture<'_, Result<Arc<dyn RoutingLink>, String>> {
+            let link = self.probe.clone() as Arc<dyn RoutingLink>;
+            Box::pin(async move { Ok(link) })
+        }
+
+        fn dial_project(&self, root: PathBuf) -> BoxFuture<'_, Result<Arc<dyn RoutingLink>, String>> {
+            let routing = if root == self.worker_root { &self.worker } else { &self.probe };
+            let link = routing.clone() as Arc<dyn RoutingLink>;
+            Box::pin(async move { Ok(link) })
+        }
+    }
+
+    let (mut runtime, backend, params, dir, probe) = routing_fixture();
+    let agent = params["agent_id"].as_str().unwrap().to_owned();
+    runtime.runner_head_start_using(params, &backend).await.unwrap();
+    pay(&backend, &agent);
+    let binding = backend.store.runner_head_binding(&agent).unwrap().unwrap();
+    observe_project_directory("project-start", std::path::Path::new(&binding.project_root));
+    let worker_root = dir.join("worker-project");
+    std::fs::create_dir(&worker_root).unwrap();
+    let worker_root = worker_root.canonicalize().unwrap();
+    observe_project_directory("worker-project", &worker_root);
+    let worker = Arc::new(Routing::default());
+    let recorder = Arc::new(LazyRoutingCooldownRecorder::with_dialer(Arc::new(ProjectDialer {
+        probe: probe.clone(), worker: worker.clone(), worker_root,
+    })));
+    recorder.set_report_store(backend.store.clone());
+    runtime.use_route_cooldown_recorder_for_test(recorder);
+
+    let now = crate::clock::now_ms();
+    for (decision, project) in [("probe-old", "project-start"), ("worker-decision", "worker-project")] {
+        backend.store.routing_report_register_decision(decision, Some(project), now).unwrap();
+    }
+    backend.store.replace_scenario_route(&agent, Some(&json!({
+        "decisionID":"probe-old", "project_id":"project-start", "expires_at_ms":0,
+    })), None, now).unwrap();
+    assert!(crate::routing_report::enqueue_outcome(&backend.store, "worker-decision", "worker-run", "bg_worker",
+        RouteOutcome::Completed, None, None, now, false).unwrap());
+
+    runtime.runner_head_send_using(&agent, json!({"send_id":"expired","prompt":"Trial"}),
+        &send_port(&backend, &agent), &captured_describe()).await.unwrap();
+    assert_eq!(probe.bodies("route.report"), vec![json!({"decision_id":"probe-old","outcome":"completed"})]);
+    assert_eq!(worker.bodies("route.report"), vec![json!({"decision_id":"worker-decision","outcome":"completed"})]);
+}
+
+#[tokio::test]
 async fn refused_paid_probe_pin_refuses_an_expired_send_without_fallback() {
     let (runtime, backend, params, dir, routing) = routing_fixture();
     let agent = params["agent_id"].as_str().unwrap().to_owned();

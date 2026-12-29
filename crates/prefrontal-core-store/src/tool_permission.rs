@@ -312,9 +312,12 @@ impl AlfonsoCoreStore {
     /// Include asks whose worker resumed or whose answer was escalated to the
     /// user: neither resolves the permission. Select only permission asks that
     /// arrived as a worker's request for its head to answer (`head_ask` notice).
+    /// Ending the task may already have canceled the local ask. The provider
+    /// still needs a withdrawal for the permission it owns.
     pub fn open_worker_tool_permissions(
         &self,
         task_id: &str,
+        terminal_at: Option<i64>,
     ) -> Result<Vec<String>, CoreStoreError> {
         self.with_conn(|conn| {
             conn.prepare(
@@ -322,11 +325,11 @@ impl AlfonsoCoreStore {
                  JOIN tool_permission_notice n ON n.elicitation_id=a.request_id AND n.purpose='head_ask'
                   WHERE a.task_id=?1 AND a.purpose='tool_permission'
                     AND n.round=(SELECT MAX(round) FROM tool_permission_notice WHERE elicitation_id=a.request_id)
-                   AND a.answered_at IS NULL AND a.canceled_at IS NULL
+                    AND a.answered_at IS NULL AND (a.canceled_at IS NULL OR a.canceled_at=?2)
                    AND NOT EXISTS(SELECT 1 FROM tool_permission_notice closed
                       WHERE closed.elicitation_id=a.request_id AND closed.purpose IN ('settled','withdrawn') AND closed.round=n.round)
                  ORDER BY a.request_id",
-            )?.query_map(params![task_id], |row| row.get(0))?.collect()
+            )?.query_map(params![task_id,terminal_at], |row| row.get(0))?.collect()
         })
     }
 

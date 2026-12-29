@@ -500,11 +500,15 @@ impl ManagerRuntime {
     pub(crate) fn withdraw_terminal_tool_permissions(
         &self,
         task_id: &str,
+        terminal_at: Option<i64>,
     ) -> Option<tokio::task::JoinHandle<()>> {
         let Some(client) = self.consent_client() else {
             return None;
         };
-        let ids = match self.store.open_worker_tool_permissions(task_id) {
+        let ids = match self
+            .store
+            .open_worker_tool_permissions(task_id, terminal_at)
+        {
             Ok(ids) => ids,
             Err(error) => {
                 eprintln!("[tool-permission-withdraw] could not read {task_id}: {error}");
@@ -1347,10 +1351,12 @@ impl ManagerRuntime {
             .await;
         }
         Ok(Some(
-            json!({"ok":true,"message":"The worker that asked has already finished, so core closed its question and passed your answer to no one. Nothing more is needed."}),
+            json!({"ok":true,"message":ENDED_SEAT_PERMISSION_MESSAGE}),
         ))
     }
 }
+
+pub const ENDED_SEAT_PERMISSION_MESSAGE: &str = "The worker that asked has already finished, so core closed its question and passed your answer to no one. Nothing more is needed.";
 
 /// Card kinds only the phone can answer when the notice comes from a Cingulate
 /// too old to say so itself. Such a Cingulate accepts a vault, manifest-binding
