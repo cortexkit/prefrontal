@@ -716,6 +716,7 @@ pub(crate) fn variants(conn: &Connection, file: &Path, sql: &str) -> Vec<String>
             concat!(include_str!("agent_details_owned_candidates.sql"), include_str!("agent_details_work_states.sql"), include_str!("agent_details_running_counts.sql")).into(),
             concat!(include_str!("agent_details_owned_candidates.sql"), include_str!("agent_details_owned_work.sql"), include_str!("agent_details_running_page.sql")).into(),
         ],
+        "routing_launch_wait_candidates.sql" => [crate::agent_details::WAITING_COUNTS_SQL, crate::agent_details::WAITING_PAGE_SQL, crate::user_notice::system::quota_wait::PAID_LAUNCH_WAIT_SQL].map(str::to_owned).to_vec(),
         "agent_details_paused_candidates.sql" => [crate::agent_details::PAUSED_COUNTS_SQL, crate::agent_details::PAUSED_PAGE_SQL].map(str::to_owned).to_vec(),
         "work_list.sql" => crate::work_list::forced_index_plan_sql(sql).to_vec(),
         "work_waiting.sql" => one(format!("WITH review_owner(agent_id) AS (VALUES (?1)), waiting AS ({sql}) SELECT * FROM waiting")),
