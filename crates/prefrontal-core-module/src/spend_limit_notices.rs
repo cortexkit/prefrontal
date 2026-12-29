@@ -46,6 +46,7 @@ struct WatchFrame {
     events_cursor: String,
 }
 
+#[derive(Debug)]
 enum ReadError {
     /// The owner doesn't know our cursor: its store was put back to an older copy.
     UnknownCursor,
@@ -58,14 +59,14 @@ impl<T: Into<String>> From<T> for ReadError {
     }
 }
 
-fn decode_page(bytes: &[u8]) -> Result<EventPage, String> {
+fn decode_page(bytes: &[u8]) -> Result<EventPage, ReadError> {
     #[derive(Deserialize)]
     struct Reply {
         result: EventPage,
     }
     serde_json::from_slice::<Reply>(bytes)
         .map(|reply| reply.result)
-        .map_err(|error| format!("invalid {EVENTS} reply: {error}"))
+        .map_err(|error| format!("invalid {EVENTS} reply: {error}").into())
 }
 
 fn event_params(after: Option<String>) -> Value {

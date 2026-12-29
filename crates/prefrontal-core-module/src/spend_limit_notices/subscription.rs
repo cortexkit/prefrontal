@@ -154,7 +154,7 @@ async fn owner_session(runtime: &ManagerRuntime, owner: &str) -> Result<(), Stri
                 .request(route, request(EVENTS, event_params(after)), options)
                 .await
                 .map_err(|error| read_error(&error, resumes))?;
-            Ok(decode_page(&bytes)?)
+            decode_page(&bytes)
         }
     };
     let mut frame = None;
