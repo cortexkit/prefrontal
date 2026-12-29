@@ -4,13 +4,71 @@ use super::super::ReadRequest;
 use super::*;
 use crate::persona_selection_test_support::{
     automations_persona_pins, catalog_fixture, give_automations_persona, seed_flow_answers,
-    uninstall_missing_flow, ENSURED_FLOW, MANDATORY_FLOW, MISSING_FLOW, PENDING_FLOW, PRIVATE_FLOW,
-    REFUSED_FLOW, TEMPLATE_FLOW, UNCHOSEN_FLOW,
+    uninstall_missing_flow, AUTOMATIONS_PERSONA, ENSURED_FLOW, MANDATORY_FLOW, MISSING_FLOW,
+    PENDING_FLOW, PRIVATE_FLOW, REFUSED_FLOW, TEMPLATE_FLOW, UNCHOSEN_FLOW,
 };
 
 struct Fonso {
     runtime: std::sync::Arc<ManagerRuntime>,
     agent: String,
+}
+
+#[tokio::test]
+async fn the_page_keeps_what_the_chat_runs_with_when_the_persona_package_is_gone() {
+    use prefrontal_core_store::catalog_plan::Signature;
+
+    let runtime = crate::manager_runtime::tests::runtime();
+    let agent = super::super::tests::seed_head(&runtime);
+    let root = runtime.data_dir().unwrap().to_path_buf();
+    let pins = automations_persona_pins(&root);
+    let catalog = catalog_fixture(&runtime, &root);
+    catalog.publish(3, &pins).await;
+    give_automations_persona(&runtime.store, &catalog.consumer, &agent, false);
+    let material_key = catalog
+        .consumer
+        .installed_packages()
+        .persona(AUTOMATIONS_PERSONA)
+        .unwrap()
+        .material_key()
+        .to_owned();
+    let signature = serde_json::to_string(&Signature {
+        persona: AUTOMATIONS_PERSONA.into(),
+        material_key: Some(material_key),
+        pins: Default::default(),
+        plugin_pins: Default::default(),
+    })
+    .unwrap();
+    runtime
+        .store
+        .with_board_write_for_test(|db| {
+            db.execute(
+                "INSERT INTO catalog_plan_applied VALUES (?1,?2)",
+                [&agent, &signature],
+            )
+        })
+        .unwrap();
+    let fonso = Fonso { runtime, agent };
+    let shown = |rows: Vec<Value>| -> Vec<_> {
+        rows.iter()
+            .map(|row| {
+                [
+                    row["package"].clone(),
+                    row["need"].clone(),
+                    row["checked"].clone(),
+                ]
+            })
+            .collect()
+    };
+    let before = shown(fonso.page().await);
+    assert!(!before.is_empty());
+
+    let left: Vec<_> = pins
+        .iter()
+        .filter(|pin| pin["name"] != AUTOMATIONS_PERSONA)
+        .cloned()
+        .collect();
+    catalog.publish(4, &left).await;
+    assert_eq!(shown(fonso.page().await), before);
 }
 
 impl Fonso {

@@ -103,6 +103,35 @@ pub(super) fn configured(
     Ok(catalog(id, installed)?.unwrap_or_else(|| unready(id.into())))
 }
 
+/// The lists of a persona whose package isn't installed any more, read from the revision that
+/// the Fonso's chat still runs on. Without them the page would show its abilities as off.
+pub(super) fn kept_lists(
+    store: &AlfonsoCoreStore,
+    agent: &AgentRow,
+    configured: &Configured,
+) -> Result<Option<PersonaLists>, ErrorBody> {
+    if configured.source != Source::Unready {
+        return Ok(None);
+    }
+    let applied = store
+        .applied_catalog_plan(&agent.agent_id)
+        .map_err(store_refusal)?;
+    if applied.is_none_or(|plan| plan.persona != configured.persona.id) {
+        return Ok(None);
+    }
+    let Some(revision) =
+        prefrontal_base::persona::ledger::applied_head_revision(store, &agent.agent_id)
+            .map_err(|error| store_refusal(error.message))?
+    else {
+        return Ok(None);
+    };
+    let Some(revision) = store.persona_revision(&revision).map_err(store_refusal)? else {
+        return Ok(None);
+    };
+    let payload = serde_json::from_str(&revision.payload_json).map_err(store_refusal)?;
+    from_revision(&payload).map(Some)
+}
+
 fn unready(id: String) -> Configured {
     Configured {
         persona: PersonaId { id, version: None },

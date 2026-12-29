@@ -553,7 +553,12 @@ impl ManagerRuntime {
             .agent_configuration_with_options(&request.agent_id)
             .map_err(store_refusal)?;
         let installed = self.installed_packages();
-        let configured = persona::configured(&self.store, &agent, &installed, stored.as_ref())?;
+        let mut configured = persona::configured(&self.store, &agent, &installed, stored.as_ref())?;
+        let kept = persona::kept_lists(&self.store, &agent, &configured)?;
+        let runs_on_kept = kept.is_some();
+        if let Some(kept) = kept {
+            configured.lists = kept;
+        }
         let lists = &configured.lists;
         use inventory::ToolInventory;
         let saved_configuration = plan::has_saved_configuration(
@@ -621,12 +626,13 @@ impl ManagerRuntime {
                 .flatten()
         });
         let persona_applied = plan.is_some()
-            && skills::applied_persona_matches(
-                &self.store,
-                &agent.agent_id,
-                &configured,
-                &installed,
-            )?;
+            && (runs_on_kept
+                || skills::applied_persona_matches(
+                    &self.store,
+                    &agent.agent_id,
+                    &configured,
+                    &installed,
+                )?);
         let mut reply = inventory.read_without_skills(lists, &choices);
         skills::view::legacy(&mut reply, &resolved);
         reply["skillInventory"] = skills::view::inventory(
