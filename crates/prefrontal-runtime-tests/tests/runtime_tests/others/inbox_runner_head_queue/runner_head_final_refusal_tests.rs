@@ -267,6 +267,60 @@ async fn direct_runner_outcome_cannot_be_separated_from_its_return_stamp() {
 }
 
 #[tokio::test]
+async fn a_live_runner_outcome_retries_its_transaction_without_resending() {
+    use crate::inbox::runner_head::RUNNER_HEAD_ADAPTER;
+    use crate::inbox::scheduler::{NoClaim, TargetKind};
+
+    let (f, sender, _) = setup();
+    let item = f.notice("atomic direct runner outcome");
+    *sender.reply.lock().unwrap() =
+        Ok(json!({"state":"active", "run_id":"run-16", "delivered":{"as":"turn", "ref":"run-16"}}));
+    let attempt = f.freeze_unreturned(&[item.clone()]);
+    f.conn
+        .execute_batch(
+            "CREATE TRIGGER interrupt_receipt BEFORE UPDATE OF phase ON inbox_attempt
+           WHEN NEW.phase='settled'
+           BEGIN SELECT RAISE(ABORT,'interrupted outcome'); END;",
+        )
+        .unwrap();
+    let saved = || f.store.inbox_attempt(&attempt.attempt_id).unwrap().unwrap();
+    f.adapter.deliver(attempt.clone()).await;
+    assert_eq!(saved().send_returned_at_ms, None);
+    let first_retry = f.adapter.next_action_at(10).unwrap().unwrap();
+
+    let target = InboxTarget::Head("head".into());
+    let later = f.notice("another message");
+    let scheduler = f.scheduler().with_adapter(
+        TargetKind::Head,
+        RUNNER_HEAD_ADAPTER,
+        Arc::new(f.adapter.clone()),
+    );
+    assert_eq!(
+        scheduler.claim_target(&target, false, 10).unwrap(),
+        Err(NoClaim::CoalescingUntil(first_retry))
+    );
+    assert_eq!(f.item(&later).state, ItemState::Pending);
+
+    f.adapter.reconcile_queued(first_retry).await.unwrap();
+    assert_eq!(saved().send_returned_at_ms, None);
+    assert_eq!(f.item(&item).state, ItemState::InFlight);
+    let second_retry = f.adapter.next_action_at(first_retry).unwrap().unwrap();
+    assert!(second_retry - first_retry > first_retry - 10);
+
+    f.conn
+        .execute_batch("DROP TRIGGER interrupt_receipt")
+        .unwrap();
+    f.adapter.reconcile_queued(second_retry - 1).await.unwrap();
+    assert_eq!(saved().send_returned_at_ms, None);
+    f.adapter.reconcile_queued(second_retry).await.unwrap();
+    assert_eq!(saved().send_returned_at_ms, Some(10));
+    assert_eq!(saved().phase, AttemptPhase::Settled);
+    assert_eq!(f.item(&item).state, ItemState::Landed);
+    assert_eq!(*sender.sent_to.lock().unwrap(), ["head"]);
+    assert!(sender.status_ids.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn broca_routing_refusal_error_frame_and_recovery_keep_inbox_items_pending() {
     for bytes in ROUTING_REFUSALS {
         for path in ["error frame", "restart", "lost reply", "finished reply"] {

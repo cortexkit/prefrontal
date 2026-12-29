@@ -685,9 +685,11 @@ impl AlfonsoCoreStore {
         offset: i64,
         byte_count: i64,
     ) -> Result<ArtifactRecord, CoreStoreError> {
-        let record = self
-            .artifact(artifact_id)?
-            .ok_or_else(|| invariant("artifact missing"))?;
+        let Some(record) = self.artifact(artifact_id)? else {
+            // A released upload has no artifact row, but the move's write restriction still applies.
+            self.check_artifact_move_write(artifact_id)?;
+            return Err(invariant("artifact missing"));
+        };
         self.record_flushed_artifact_chunk(record, offset, byte_count, 0)
     }
 
