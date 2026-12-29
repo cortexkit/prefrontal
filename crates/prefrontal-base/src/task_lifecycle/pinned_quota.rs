@@ -217,10 +217,11 @@ impl WorkService {
         ports: &'a dyn WorkPorts,
         task: &'a ManagerTaskRecord,
         stop: PinnedQuotaStop,
+        run_failure: Option<super::run_failure::RunFailure>,
         now: i64,
     ) -> BoxFuture<'a, Result<bool, ManagerOpError>> {
         Box::pin(async move {
-            self.finish_pinned_quota_stop_inner(ports, task, stop, now)
+            self.finish_pinned_quota_stop_inner(ports, task, stop, run_failure, now)
                 .await
         })
     }
@@ -230,6 +231,7 @@ impl WorkService {
         ports: &dyn WorkPorts,
         task: &ManagerTaskRecord,
         stop: PinnedQuotaStop,
+        run_failure: Option<super::run_failure::RunFailure>,
         now: i64,
     ) -> Result<bool, ManagerOpError> {
         let reset = stop.reset(self, task, now).await;
@@ -271,7 +273,7 @@ impl WorkService {
         current.row_version = row_version;
         current.progress_json = Some(progress);
         let Some(tail) = self
-            .finalize_terminal_durable_at_row_version(
+            .finalize_terminal_durable_inner(
                 ports,
                 &current,
                 TaskTransitionEvent::SessionError,
@@ -282,6 +284,8 @@ impl WorkService {
                 false,
                 Some(row_version),
                 false,
+                false,
+                run_failure.as_ref(),
             )
             .await?
         else {

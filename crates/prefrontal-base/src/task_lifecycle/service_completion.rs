@@ -714,13 +714,60 @@ impl WorkService {
         expected_row_version: Option<i64>,
         set_extra: impl FnOnce(&mut TaskStateUpdate),
     ) -> Result<TransitionResult, ManagerOpError> {
-        let cur = self
-            .ctx
-            .store
-            .get_task(task_id)
-            .map_err(|e| ManagerOpError::store(e.to_string()))?
-            .ok_or_else(|| ManagerOpError::store(format!("transition: task {task_id} gone")))?;
-        if expected_row_version.is_some_and(|expected| expected != cur.row_version) {
+        self.transition_terminal(
+            ports,
+            task_id,
+            event,
+            intents,
+            completion,
+            require_unbound,
+            preserve_existing_delivery,
+            expected_row_version,
+            None,
+            set_extra,
+        )
+        .await
+    }
+
+    async fn transition_terminal(
+        &self,
+        ports: &dyn WorkPorts,
+        task_id: &str,
+        event: TaskTransitionEvent,
+        intents: &[FinalizationIntentSpec],
+        completion: Option<&prefrontal_core_store::inbox::WorkerCompletionNotice>,
+        require_unbound: bool,
+        preserve_existing_delivery: bool,
+        expected_row_version: Option<i64>,
+        run_failure: Option<&super::run_failure::RunFailure>,
+        set_extra: impl FnOnce(&mut TaskStateUpdate),
+    ) -> Result<TransitionResult, ManagerOpError> {
+        use prefrontal_core_store::task_read::{TaskRead, TaskReadKey};
+
+        let gone = || ManagerOpError::store(format!("transition: task {task_id} gone"));
+        let (cur, run_revision) = if run_failure.is_some() {
+            // A new run can update the observation without bumping the task's row version.
+            let TaskRead::Changed(snapshot) = self
+                .ctx
+                .store
+                .task_read_if_changed(TaskReadKey::Id(task_id), None)
+                .map_err(|e| ManagerOpError::store(e.to_string()))?
+            else {
+                return Err(gone());
+            };
+            (snapshot.task, Some(snapshot.revision))
+        } else {
+            let task = self
+                .ctx
+                .store
+                .get_task(task_id)
+                .map_err(|e| ManagerOpError::store(e.to_string()))?
+                .ok_or_else(gone)?;
+            (task, None)
+        };
+        if expected_row_version.is_some_and(|expected| expected != cur.row_version)
+            || run_failure.is_some_and(|failure| !failure.matches(&cur))
+        {
             return Ok(TransitionResult::Lost);
         }
         let current_token = persisted_state_token(&cur)?;
@@ -766,6 +813,9 @@ impl WorkService {
             // explicit close-out (mark_finalized) latches it, which is what blocks continuation.
         }
         set_extra(&mut upd);
+        if let Some(failure) = run_failure {
+            upd.progress_json = Some(failure.causes.write_progress(cur.progress_json.as_deref()));
+        }
         if repair_completed_outbox {
             upd.terminal_reason = cur.terminal_reason.clone();
             upd.last_error = cur.last_error.clone();
@@ -785,7 +835,7 @@ impl WorkService {
         let (outcome, notice) = self
             .ctx
             .store
-            .terminalize_with_completion(
+            .terminalize_with_completion_at_run_revision(
                 task_id,
                 &upd,
                 expected_row_version.unwrap_or(cur.row_version),
@@ -794,6 +844,7 @@ impl WorkService {
                 require_unbound,
                 forbid_if_result,
                 now,
+                run_revision.as_ref(),
             )
             .map_err(|e| ManagerOpError::store(e.to_string()))?;
         if matches!(outcome, TaskCasOutcome::Applied { .. }) && tokens.is_terminal {
@@ -1463,7 +1514,7 @@ impl WorkService {
             // can turn it into a generic undelivered prompt.
             if let Some(stop) = self.pinned_revival_quota(&task, now) {
                 if self
-                    .finish_pinned_quota_stop(ports, &task, stop, now)
+                    .finish_pinned_quota_stop(ports, &task, stop, None, now)
                     .await
                     .unwrap_or(false)
                 {
@@ -1863,6 +1914,71 @@ impl WorkService {
         cancel_scope: bool,
         operator_cancel: bool,
     ) -> Result<Option<TerminalTail>, ManagerOpError> {
+        self.finalize_terminal_durable_inner(
+            ports,
+            task,
+            event,
+            terminal_reason,
+            last_error,
+            succeeded,
+            suppress_parent_notify,
+            preserve_existing_delivery,
+            expected_row_version,
+            cancel_scope,
+            operator_cancel,
+            None,
+        )
+        .await
+    }
+
+    pub(super) async fn finalize_runner_failure(
+        &self,
+        ports: &dyn WorkPorts,
+        task: &ManagerTaskRecord,
+        event: TaskTransitionEvent,
+        terminal_reason: &str,
+        last_error: Option<String>,
+        suppress_parent_notify: bool,
+        run_failure: Option<&super::run_failure::RunFailure>,
+    ) -> Result<bool, ManagerOpError> {
+        let Some(tail) = self
+            .finalize_terminal_durable_inner(
+                ports,
+                task,
+                event,
+                terminal_reason,
+                last_error,
+                false,
+                suppress_parent_notify,
+                false,
+                None,
+                false,
+                false,
+                run_failure,
+            )
+            .await?
+        else {
+            return Ok(false);
+        };
+        self.run_terminal_tail(ports, tail).await;
+        Ok(true)
+    }
+
+    pub(super) async fn finalize_terminal_durable_inner(
+        &self,
+        ports: &dyn WorkPorts,
+        task: &ManagerTaskRecord,
+        event: TaskTransitionEvent,
+        terminal_reason: &str,
+        last_error: Option<String>,
+        succeeded: bool,
+        suppress_parent_notify: bool,
+        preserve_existing_delivery: bool,
+        expected_row_version: Option<i64>,
+        cancel_scope: bool,
+        operator_cancel: bool,
+        run_failure: Option<&super::run_failure::RunFailure>,
+    ) -> Result<Option<TerminalTail>, ManagerOpError> {
         let task_id = task.background_task_id.clone();
         if self.worker_is_paused(&task_id)
             && !matches!(
@@ -2135,7 +2251,7 @@ impl WorkService {
         let require_unbound = session_id.is_none();
         let reason = terminal_reason.to_string();
         match self
-            .transition_with_intents(
+            .transition_terminal(
                 ports,
                 &task_id,
                 event,
@@ -2144,6 +2260,7 @@ impl WorkService {
                 require_unbound,
                 preserve_existing_delivery,
                 expected_row_version,
+                run_failure,
                 move |u| {
                     u.terminal_reason = Some(reason);
                     u.last_error = last_error;

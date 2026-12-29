@@ -24,6 +24,7 @@ pub(crate) mod mason_role;
 mod pinned_quota;
 mod recovery;
 pub mod retry_queue;
+mod run_failure;
 mod run_overlay;
 pub mod runner_calls;
 mod runner_control_overlays;
