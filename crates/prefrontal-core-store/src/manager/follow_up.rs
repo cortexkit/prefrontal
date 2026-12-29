@@ -23,7 +23,10 @@ pub(crate) fn follow_up_cas_tx(
             memory_evicted_at = NULL,
             started_at = ?3,
             progress_json = CASE WHEN json_valid(progress_json)
-                THEN json_remove(progress_json, '$.slot_prompt', '$.follow_up_failure') ELSE progress_json END,
+                THEN json_remove(progress_json, '$.slot_prompt', '$.follow_up_failure', '$.runnerCauses',
+                    '$.sessionErrorAutoResume.pendingRunnerFailure', '$.brocaProviderRetry.pending.runner_causes',
+                    '$.brocaQuotaExhausted.runnerCauses')
+                ELSE progress_json END,
             row_version = row_version + 1,
             time_updated = ?3
          WHERE background_task_id = ?1 AND row_version = ?2

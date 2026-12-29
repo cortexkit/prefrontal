@@ -132,12 +132,13 @@ impl WorkService {
                 return true;
             }
         };
-        self.terminalize_session(
+        self.terminalize_session_failure(
             ports,
             session,
             TaskTransitionEvent::SessionError,
             "session_error",
             Some(stopped),
+            super::run_failure::RunFailure::from_error(task, Some(error)),
         )
         .await;
         true

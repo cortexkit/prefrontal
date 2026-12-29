@@ -3068,7 +3068,10 @@ impl ManagerTaskStore for AlfonsoCoreStore {
         self.with_board_input(|c| {
             let changed = c.execute(
                 "UPDATE manager_task
-                 SET last_error=NULL,row_version=row_version+1,time_updated=?4
+                 SET last_error=NULL,
+                     progress_json=CASE WHEN json_valid(progress_json)
+                         THEN json_remove(progress_json,'$.runnerCauses') ELSE progress_json END,
+                     row_version=row_version+1,time_updated=?4
                  WHERE background_task_id=?1 AND last_error=?2 AND row_version=?3
                    AND task_state='running'",
                 params![
@@ -3169,6 +3172,9 @@ impl ManagerTaskStore for AlfonsoCoreStore {
                 "UPDATE manager_task SET
                     model_json = ?2,
                     routing_json = ?3,
+                    progress_json = CASE WHEN json_valid(progress_json)
+                        THEN json_remove(progress_json, '$.runnerCauses', '$.sessionErrorAutoResume.pendingRunnerFailure')
+                        ELSE progress_json END,
                     row_version = row_version + 1,
                     time_updated = ?4
                  WHERE background_task_id = ?1
@@ -3631,22 +3637,28 @@ impl ManagerTaskStore for AlfonsoCoreStore {
         self.with_conn(|c| {
             let tx = crate::board_generations::transaction(c)?;
             let previous = task_record_tx(&tx, background_task_id)?
-                .map(|task| crate::task_run_heartbeat::hydrate(&tx, task)).transpose()?
+                .map(|task| crate::task_run_heartbeat::hydrate(&tx, task))
+                .transpose()?
                 .and_then(|task| task.substrate_run_json);
             let mut fresh: serde_json::Value = serde_json::from_str(substrate_run_json)
                 .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
             fresh["session_executions"] = serde_json::to_value(
                 crate::agent_details::task_session_executions(old_session_id, previous.as_deref()),
-            ).expect("task session history serializes");
-            let first_send_confirmed = crate::task_run_observation::first_send_confirmation(Some(&fresh));
+            )
+            .expect("task session history serializes");
+            let first_send_confirmed =
+                crate::task_run_observation::first_send_confirmation(Some(&fresh));
             let (fresh, retries) = crate::mason_report_retry::split(Some(&fresh.to_string()));
-            let (fresh, activity, control) = crate::task_run_heartbeat::split_run_json(fresh.as_deref());
+            let (fresh, activity, control) =
+                crate::task_run_heartbeat::split_run_json(fresh.as_deref());
             let (fresh, observations) = crate::task_run_observation::split(fresh.as_deref());
             let changed = tx.execute(
                 "UPDATE manager_task SET session_id=?4, substrate_run_json=?5,
                     substrate_run_archive_sha256=NULL,substrate_run_scan_json=NULL,
                     first_send_confirmed=?8,
-                    progress_json=CASE WHEN json_valid(?6) THEN json_remove(?6, '$.slot_prompt') ELSE ?6 END,
+                    progress_json=CASE WHEN json_valid(?6)
+                        THEN json_remove(?6, '$.slot_prompt', '$.runnerCauses', '$.sessionErrorAutoResume.pendingRunnerFailure',
+                            '$.brocaProviderRetry.pending.runner_causes', '$.brocaQuotaExhausted.runnerCauses') ELSE ?6 END,
                     started_at=?7, row_version=row_version+1, time_updated=?7
                  WHERE background_task_id=?1 AND row_version=?2 AND session_id=?3
                     AND task_state='running' AND finalized_at IS NULL
@@ -3665,13 +3677,26 @@ impl ManagerTaskStore for AlfonsoCoreStore {
             if changed == 0 {
                 return Ok(TaskCasOutcome::Lost);
             }
-            crate::task_run_observation::remember_structure(&tx, background_task_id,
-                &crate::task_run_observation::structural_digest(fresh.as_deref()))?;
+            crate::task_run_observation::remember_structure(
+                &tx,
+                background_task_id,
+                &crate::task_run_observation::structural_digest(fresh.as_deref()),
+            )?;
             crate::mason_report_retry::clear_accepted_submission(&tx, background_task_id, None)?;
             crate::mason_report_retry::replace(&tx, background_task_id, retries.as_ref(), now)?;
-            crate::task_run_observation::replace(&tx, background_task_id, observations.as_deref(), now)?;
+            crate::task_run_observation::replace(
+                &tx,
+                background_task_id,
+                observations.as_deref(),
+                now,
+            )?;
             crate::task_run_heartbeat::write_activity(&tx, background_task_id, activity, now)?;
-            crate::task_run_heartbeat::write_control_activity(&tx, background_task_id, control, now)?;
+            crate::task_run_heartbeat::write_control_activity(
+                &tx,
+                background_task_id,
+                control,
+                now,
+            )?;
             // The retired session is no longer revivable even though its task is.
             // A bound key keeps its end receipt separate from the live task's receipt.
             let old_binding = if old_session_id.starts_with("alfonso:") {
@@ -3691,7 +3716,12 @@ impl ManagerTaskStore for AlfonsoCoreStore {
                 params![background_task_id, old_session_id, now],
             )?;
             crate::session_scope::refresh_task_scope_tx(&tx, background_task_id, now)?;
-            crate::attribution::record_task(&tx, background_task_id, Some(substrate_run_json), now)?;
+            crate::attribution::record_task(
+                &tx,
+                background_task_id,
+                Some(substrate_run_json),
+                now,
+            )?;
             insert_prompt_intent(&tx, background_task_id, prompt_intent, now)?;
             let row_version = read_row_version(&tx, background_task_id)?;
             tx.commit()?;
@@ -4269,7 +4299,9 @@ impl AlfonsoCoreStore {
                     "UPDATE manager_task SET session_id=?2, substrate_run_json=?3,
                         substrate_run_archive_sha256=NULL,substrate_run_scan_json=NULL,
                         first_send_confirmed=?5,
-                        progress_json=CASE WHEN json_valid(?4) THEN json_remove(?4, '$.slot_prompt') ELSE ?4 END
+                        progress_json=CASE WHEN json_valid(?4)
+                            THEN json_remove(?4, '$.slot_prompt', '$.runnerCauses', '$.sessionErrorAutoResume.pendingRunnerFailure',
+                                '$.brocaProviderRetry.pending.runner_causes', '$.brocaQuotaExhausted.runnerCauses') ELSE ?4 END
                      WHERE background_task_id=?1 AND ?2 != '' AND ?2 != session_id",
                     params![
                         background_task_id,
@@ -4443,9 +4475,40 @@ impl AlfonsoCoreStore {
         forbid_if_result: bool,
         now: i64,
     ) -> Result<(TaskCasOutcome, Option<crate::inbox::CoreNoticeOutcome>), ManagerStoreError> {
+        self.terminalize_with_completion_at_run_revision(
+            background_task_id,
+            update,
+            expected_row_version,
+            intents,
+            completion,
+            require_unbound,
+            forbid_if_result,
+            now,
+            None,
+        )
+    }
+
+    pub fn terminalize_with_completion_at_run_revision(
+        &self,
+        background_task_id: &str,
+        update: &TaskStateUpdate,
+        expected_row_version: i64,
+        intents: &[FinalizationIntentSpec],
+        completion: Option<&crate::inbox::WorkerCompletionNotice>,
+        require_unbound: bool,
+        forbid_if_result: bool,
+        now: i64,
+        run_revision: Option<&crate::task_read::TaskReadRevision>,
+    ) -> Result<(TaskCasOutcome, Option<crate::inbox::CoreNoticeOutcome>), ManagerStoreError> {
         let mut notice_outcome = None;
         self.with_conn(|c| {
             let tx = crate::board_generations::transaction(c)?;
+            if let Some(expected) = run_revision {
+                use crate::task_read::{read_revision, TaskReadKey};
+                if read_revision(&tx, TaskReadKey::Id(background_task_id))?.as_ref() != Some(expected) {
+                    return Ok(TaskCasOutcome::Lost);
+                }
+            }
             // The terminal CAS. Same COALESCE-partial-update + row_version guard as
             // update_task_state, but in a transaction with the intent inserts below. When
             // require_unbound, the CAS ALSO requires the session to be unbound so a racing reconcile

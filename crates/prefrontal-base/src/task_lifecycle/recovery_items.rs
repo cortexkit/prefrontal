@@ -277,6 +277,7 @@ pub struct SessionErrorAutoResumeState {
     pub landed_at: Option<i64>,
     pub handled_error: Option<String>,
     pub handled_at: Option<i64>,
+    pub pending_runner_failure: Option<Value>,
     pub scheduled_class: Option<RetryableSessionErrorClass>,
     /// The scheduled continuation is for a named response deadline, not an ordinary cut.
     pub response_deadline: bool,
@@ -445,6 +446,7 @@ pub enum BrocaSessionErrorOutcome {
         error: Option<String>,
         class: Option<RetryableSessionErrorClass>,
         response_deadline: bool,
+        run_failure: Option<super::run_failure::RunFailure>,
     },
     /// Handled here: rerouted, or failed as resumable (`terminal` says which).
     Handled { terminal: bool },
@@ -876,6 +878,7 @@ pub fn session_error_auto_resume_state(progress_json: Option<&str>) -> SessionEr
                 .and_then(Value::as_str)
                 .map(str::to_string),
             handled_at: class.get("handledAt").and_then(Value::as_i64),
+            pending_runner_failure: class.get("pendingRunnerFailure").cloned(),
             scheduled_class: class
                 .get("scheduledClass")
                 .and_then(Value::as_str)
@@ -904,6 +907,7 @@ pub fn session_error_auto_resume_state(progress_json: Option<&str>) -> SessionEr
             .and_then(Value::as_str)
             .map(str::to_string),
         handled_at: None,
+        pending_runner_failure: None,
         scheduled_class: resume_at.map(|_| RetryableSessionErrorClass::Capacity),
         response_deadline: false,
     }
@@ -952,6 +956,9 @@ pub fn write_session_error_auto_resume_state(
     }
     if let Some(at) = state.handled_at {
         class.insert("handledAt".into(), json!(at));
+    }
+    if let Some(failure) = &state.pending_runner_failure {
+        class.insert("pendingRunnerFailure".into(), failure.clone());
     }
     if let Some(scheduled_class) = state.scheduled_class {
         class.insert("scheduledClass".into(), json!(scheduled_class.as_str()));

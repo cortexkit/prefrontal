@@ -1,0 +1,64 @@
+{
+  "reply": {
+    "result": {
+      "causes": [
+        {
+          "code": "task_run_failed",
+          "group": "other"
+        },
+        {
+          "code": "effort_unavailable",
+          "group": "settings",
+          "module": "thalamus-harness",
+          "started": "unknown",
+          "values": {
+            "effort": "xhigh",
+            "model": {
+              "id": "claude-opus-5-6"
+            },
+            "program": {
+              "id": "opencode2"
+            },
+            "provider": {
+              "id": "anthropic-platform"
+            }
+          }
+        }
+      ],
+      "endedAtMs": 450,
+      "executions": [
+        {
+          "executionId": "bg_f_silent",
+          "harness": "opencode2",
+          "rawSession": "session-bg_f_silent",
+          "runIds": [
+            "run_4eadc185837a6391d6034336"
+          ],
+          "runner": "thalamus-harness",
+          "session": "alfonso:session-bg_f_silent"
+        }
+      ],
+      "failure": "Its model run ended with an error. provider code provider.no-route",
+      "id": "wi_bg_f_silent",
+      "kind": "mason",
+      "model": "anthropic-platform/claude-opus-5-6",
+      "ownerAgentId": "agent_99999999",
+      "pausedTotalMs": 0,
+      "prompt": "Rename the module",
+      "startedAtMs": 400,
+      "status": "error",
+      "title": "Rename the module",
+      "variant": "xhigh"
+    }
+  },
+  "request": {
+    "method": "work.row",
+    "params": {
+      "id": "wi_bg_f_silent"
+    }
+  },
+  "route": {
+    "harness": "ckdesk",
+    "principal": "direct"
+  }
+}
