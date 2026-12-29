@@ -25,6 +25,7 @@ pub fn is_program_tool_tag(tag: &str) -> bool {
 
 pub const TOOLS: &[&str] = &[
     "work",
+    crate::runner_head_tools::AVAILABLE_MODELS,
     "board",
     "room",
     "room_wait",
@@ -75,7 +76,9 @@ pub fn projected_route(
     let Some((projection, tag)) = projection.as_ref().zip(groups::group_for_tool(name)) else {
         return Some(false);
     };
-    if !projection.selected_groups.contains(tag) || projection.unticked_tools.contains(name) {
+    if !projection.selected_groups.contains(tag)
+        || projection.unticked_tools.contains(groups::grant_tool(name))
+    {
         return Some(false);
     }
     match tag {
@@ -175,6 +178,15 @@ fn contracts() -> &'static Vec<Value> {
         contracts.push(json!({
             "name": notify["name"], "description": notify["description"],
             "wireSchema": notify["inputSchema"],
+        }));
+        let schema: Value = serde_json::from_str(include_str!(
+            "../../prefrontal-core-module/schema/available-models.schema.json"
+        ))
+        .expect("available_models schema decodes");
+        contracts.push(json!({
+            "name": crate::runner_head_tools::AVAILABLE_MODELS,
+            "description": "TODO_HEAD_TEXT: say that this searches for models the Fonso can pin for workers, showing efforts and service levels; cursor continues the search.",
+            "wireSchema": schema,
         }));
         contracts
     })
@@ -379,10 +391,14 @@ pub fn resolve_head(
     }
     let catalog: Vec<Value> = serde_json::from_str(&run.catalog_json)
         .map_err(|_| refuse("run catalog is unavailable"))?;
-    if !handles(name)
-        || !catalog
+    let includes = |name| {
+        catalog
             .iter()
             .any(|t| t["module"] == provider && t["tool"] == name)
+    };
+    if !handles(name)
+        || !includes(name)
+        || !includes(crate::fetch_plan::head_tool_groups::grant_tool(name))
     {
         return Err(ErrorBody::new("codemode_tool_not_granted", name));
     }

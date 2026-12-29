@@ -245,9 +245,12 @@ pub(crate) fn capability_text(tag: &str) -> Option<(&'static str, &'static str)>
     })
 }
 
+pub const AVAILABLE_MODELS: &str = "available_models";
+
 /// Core's candidate tools for a runner-hosted head, in catalog order.
 pub const TOOLS: &[&str] = &[
     "work",
+    AVAILABLE_MODELS,
     "board",
     "ask",
     "notify",

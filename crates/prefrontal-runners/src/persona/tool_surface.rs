@@ -35,7 +35,7 @@ pub fn check_call_config(
 /// program grant: the retired `hire_*` tools (hiring goes through `hire`) and
 /// the old project-setup tools.
 fn is_removed_tool(name: &str) -> bool {
-    name.starts_with("hire_") || matches!(name, "init_save" | "available_models")
+    name.starts_with("hire_") || name == "init_save"
 }
 
 /// The tools a runner head may be offered from `available_tools`, in order.

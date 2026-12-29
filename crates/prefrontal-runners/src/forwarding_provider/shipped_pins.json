@@ -51,6 +51,7 @@
     "tp2:athena:de924b90d80a99d667fbd90f69c9cd2e8001f9e129da2bf934251f6f0b09a3e1:1": ["1.0.0"],
     "tp2:athena_view:b518a80deec14620308312058b3e4969269803c195410ef0a41ede64fcc1864e:1": ["1.0.0"],
     "tp2:available_models:c4bdbf5ced451a51df97c411533f0c6e1c78f5896d6e0fa308636faa37090143:1": ["1.0.0"],
+    "tp2:available_models:cfbcf71a76485bc4fd48ad1f1b6ad9f70e77a8d7a3d5a0d44dee1ef6ee6c0fe6:2": ["2.0.0"],
     "tp2:board:7014abd236f8d2f56e0d9e2130effc70d6d898677f6f7da0aca78c0e1d7393e2:1": ["1.1.0"],
     "tp2:board:eaee64b764df1b4591f9f8fd0906e927f6dc9caae62aca428c479a85c9f131dd:1": ["1.0.0"],
     "tp2:board:eb6517089f7bca3f7c7ea4cea4c39e999f3f9a123928e40eb86c0e09bef89367:1": ["1.2.0", "1.2.1"],
