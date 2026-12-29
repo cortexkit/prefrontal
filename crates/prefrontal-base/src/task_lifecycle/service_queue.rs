@@ -429,7 +429,7 @@ impl WorkService {
         if matches!(applied, TaskCasOutcome::Applied { .. }) {
             self.record_worker_transition(&cur, &upd);
             if tokens.is_terminal {
-                let _ = ports.withdraw_terminal_tool_permissions(task_id);
+                let _ = ports.withdraw_terminal_tool_permissions(task_id, None);
                 self.working_set.remove(task_id);
                 ports.schedule_terminal_worktree_cache_purge(task_id);
             } else {
@@ -535,35 +535,48 @@ impl WorkService {
     /// it runs on the fast-tick `promote_queued` pass (decoupled so a slow promote never blocks
     /// the terminal path, and a missed promote self-heals next tick).
     pub fn release_slot(&self, task_id: &str) {
+        let mut slots = self.slot_guards.lock().expect("slot_guards poisoned");
+        self.release_slot_locked(task_id, &mut slots);
+    }
+
+    fn release_slot_locked(
+        &self,
+        task_id: &str,
+        slots: &mut std::collections::HashMap<String, crate::project_worker_slots::ProjectSlot>,
+    ) {
         self.first_send_plans.remove(task_id);
         self.transient_substrate_waits
             .lock()
             .unwrap()
             .remove(task_id);
-        self.slot_guards
-            .lock()
-            .expect("slot_guards poisoned")
-            .remove(task_id);
+        slots.remove(task_id);
         self.launch_started_at
             .lock()
             .expect("launch_started_at poisoned")
             .remove(task_id);
     }
 
-    /// STORE-DRIVEN SLOT RECONCILER (slow cadence): release any in-memory slot guard whose task is
-    /// now DURABLY TERMINAL. `release_slot` is the sole decrement path and runs AFTER the terminal
-    /// CAS across host awaits in finalize_terminal; if that finalize future is dropped/panics in
-    /// the window (or any terminal path forgets the release), the row is terminal but the guard
-    /// leaks: permanently shrinking the project's running budget until a restart. This sweep
-    /// is the durable backstop: it reconciles the only state with no other recovery (in-memory slot
-    /// counts) against the durable ledger, exactly like rehydrate_on_boot does at startup. A guard
-    /// for a still-non-terminal (running/completing) task is preserved; only a confirmed-terminal
-    /// task's guard is freed. A read error skips the pass (fail open; never free a slot on unknown
-    /// state, which could over-subscribe). Returns how many guards it released.
+    pub(super) fn clear_terminal_tracking(
+        &self,
+        ports: &dyn WorkPorts,
+        task_id: &str,
+        session_id: Option<&str>,
+        slots: &mut std::collections::HashMap<String, crate::project_worker_slots::ProjectSlot>,
+    ) {
+        self.working_set.remove(task_id);
+        if let Some(session_id) = session_id {
+            ports.drop_candidacy(session_id);
+        }
+        ports.forget_broca_step(task_id);
+        self.release_slot_locked(task_id, slots);
+        self.queued.lock().expect("queued poisoned").remove(task_id);
+    }
+
+    /// Retire leftover in-memory worker tracking only for confirmed terminal or deleted rows.
+    /// The batch read is just a shortlist: a follow-up may start after it returns.
     pub fn reconcile_terminal_slots(&self, ports: &dyn WorkPorts) -> usize {
         // Snapshot the guarded task ids (do not hold the slot_guards lock across store reads).
-        // A start or prompt in flight owns its slot transition, so its task is not read. Each
-        // lock is held alone, so this sweep adds no lock-order dependency.
+        // A start or prompt in flight owns its slot transition, so skip it in the shortlist.
         let mut guarded: Vec<String> = self
             .slot_guards
             .lock()
@@ -593,23 +606,38 @@ impl WorkService {
             return 0;
         };
         let mut freed = 0;
-        for task_id in guarded {
-            let (terminal, session_id) = match states.get(&task_id) {
-                Some(state) => (state.recovery_state == "terminal", state.session_id.clone()),
-                None => (true, None),
-            };
-            if terminal {
-                self.release_slot(&task_id);
-                self.queued
-                    .lock()
-                    .expect("queued poisoned")
-                    .remove(&task_id);
-                // Also DROP candidacy for a terminal task whose finalize future was dropped
-                // (panic/cancellation) before finalize_terminal's own drop_candidacy ran: else its
-                // session keeps getting gate-evaluated every tick forever. Candidacy is session-keyed.
-                if let Some(sid) = session_id {
-                    ports.drop_candidacy(&sid);
-                }
+        guarded.retain(|id| {
+            states
+                .get(id)
+                .is_none_or(|state| state.recovery_state == "terminal")
+        });
+        if guarded.is_empty() {
+            return 0;
+        }
+        // The narrow recheck and removal must exclude reservations and their in-flight owners.
+        let starts = self
+            .starts_in_flight
+            .lock()
+            .expect("starts_in_flight poisoned");
+        let prompts = self
+            .prompts_in_flight
+            .lock()
+            .expect("prompts_in_flight poisoned");
+        let mut slots = self.slot_guards.lock().expect("slot_guards poisoned");
+        guarded
+            .retain(|id| !starts.contains(id) && !prompts.contains(id) && slots.contains_key(id));
+        let Ok(current) = self.ctx.store.task_slot_states(&guarded) else {
+            return 0;
+        };
+        for id in guarded {
+            let state = current.get(&id);
+            if state.is_none_or(|row| row.recovery_state == "terminal") {
+                self.clear_terminal_tracking(
+                    ports,
+                    &id,
+                    state.and_then(|row| row.session_id.as_deref()),
+                    &mut slots,
+                );
                 freed += 1;
             }
         }
@@ -814,7 +842,7 @@ impl WorkService {
         // and when a send falls due; while the revision is unchanged it leaves a send that
         // is not due queued without reading the task again. The revisions are read before
         // this pass's own task reads, so a write between the two only causes another read.
-        let prompts: Vec<&str> = ordered
+        let prompts: std::collections::HashSet<&str> = ordered
             .iter()
             .filter(|(_, queued)| queued.prompt)
             .map(|(task_id, _)| task_id.as_str())
@@ -822,7 +850,7 @@ impl WorkService {
         let revisions = self
             .ctx
             .store
-            .task_row_revisions(&prompts)
+            .task_row_revisions(&prompts.iter().copied().collect::<Vec<_>>())
             .unwrap_or_default();
         self.refused_send_waits
             .lock()
@@ -922,9 +950,11 @@ impl WorkService {
                 if self.refused_send_still_waits(&task_id, revision, now_ms()) {
                     continue;
                 }
-                match read_task(&task_id) {
-                    Ok(Some(task)) if slot_prompt(&task).is_some() => {
-                        let prompt = slot_prompt(&task).expect("checked slot prompt");
+                if !queued_task.refused_send && !self.place_in_reach(&task_id, &queued_task) {
+                    continue;
+                }
+                match read_task(&task_id).map(|row| row.as_ref().and_then(slot_prompt)) {
+                    Ok(Some(prompt)) => {
                         if !prompt.refused_sends.is_empty() {
                             self.remember_refused_send_wait(&task_id, revision, &prompt);
                             if self.worker_is_paused(&task_id) {
@@ -997,10 +1027,13 @@ impl WorkService {
                     }
                 }
             }
-            if queued_task.account_retry_at.is_some_and(|at| now_ms() < at) {
-                continue;
-            }
             let (slot, route) = if queued_task.account_retry_at.is_some() {
+                let now = now_ms();
+                if queued_task.account_retry_at.is_some_and(|at| now < at)
+                    || !self.held_launch_needs_row(&task_id, &queued_task, now)
+                {
+                    continue;
+                }
                 let Ok(Some(task)) = read_task(&task_id) else {
                     continue;
                 };
@@ -1020,6 +1053,7 @@ impl WorkService {
             };
             let mut admitted = queued_task.clone();
             admitted.account_retry_at = None;
+            admitted.routing_outage_deadline = None;
             if let Some((_, model, _)) = &route {
                 admitted.model_key = model_key_from_json(Some(model));
             }

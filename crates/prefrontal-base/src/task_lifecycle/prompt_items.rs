@@ -260,19 +260,6 @@ pub fn deterministic_create_token(task_id: &str) -> String {
 /// Refusal code of a work-run retry while another execution of the item is live.
 pub const EXECUTION_LIVE: &str = "execution_live";
 
-/// `last_error` prefix of a never-started execution a work-run retry replaced.
-pub const SUPERSEDED_BY_RETRY: &str = "superseded_by_retry";
-
-/// The `resolution` recorded on the open asks of an execution that just ended: the
-/// asks close because their worker is gone, and the resolution says how it went.
-pub fn ask_close_resolution(terminal_reason: &str, last_error: Option<&str>) -> String {
-    if last_error.is_some_and(|error| error.starts_with(SUPERSEDED_BY_RETRY)) {
-        "execution_superseded".to_string()
-    } else {
-        format!("execution_{terminal_reason}")
-    }
-}
-
 /// Never-started executions a work-run retry took out of the launch queue in order
 /// to replace them. While held they are listed as starts in flight, so neither the
 /// promote pass nor the orphaned-pending reconciler starts them. Dropping the claim

@@ -6059,6 +6059,45 @@ async fn materialization_cas_loss_requeues_the_start_attempt() {
 }
 
 #[tokio::test]
+async fn cancelled_readiness_waiter_keeps_the_checkout_until_blocking_work_ends() {
+    let rt = runtime();
+    let task_id = "bg_cancel_ready";
+    record_cancel_test_task(&rt, task_id, "running", Some("ses_cancel_ready"));
+    let task = rt.store.get_task(task_id).unwrap().unwrap();
+    let (reached, entered) = tokio::sync::oneshot::channel();
+    let (release, resume) = tokio::sync::oneshot::channel();
+    *prefrontal_base::checkouts::ready::READINESS_WRITE_GATE
+        .lock()
+        .unwrap() = Some((task_id.into(), reached, resume));
+    let released = crate::worktree_runtime::worktree_op_release_signal_for_test(task_id);
+    let mut readiness = Box::pin(rt.checkouts.ensure_worktree_ready_detail(
+        rt.as_ref(),
+        &task,
+        crate::worktree_runtime::WorktreeReadinessMode::ExistingWorker,
+    ));
+    tokio::select! {
+        result = &mut readiness => panic!("readiness ended before writing context: {result:?}"),
+        result = entered => result.unwrap(),
+    }
+    drop(readiness);
+    assert!(rt
+        .checkouts
+        .slots()
+        .claim(task_id, "next preparation")
+        .is_none());
+    release.send(()).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), released)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(rt
+        .checkouts
+        .slots()
+        .claim(task_id, "next preparation")
+        .is_some());
+}
+
+#[tokio::test]
 async fn every_substrate_worktree_readiness_installs_build_budget() {
     // Readiness runs on a blocking thread. Use a child process so its user
     // settings reach that thread without affecting other runtime tests.

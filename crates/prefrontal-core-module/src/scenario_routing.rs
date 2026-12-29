@@ -243,11 +243,9 @@ impl ManagerRuntime {
         if old.is_none() {
             return Ok(());
         }
-        let context = old.as_ref().map(Value::to_string);
-        let recorder =
-            crate::routing_cooldown::context_recorder(&self.routing_recorder(), context.as_deref());
-        // Delivery retries use the durable worker report outbox, never a new
-        // per-run report. Broca owns the runs and their usage.
+        // The global outbox can contain reports for other projects. Let each row
+        // supply its decision's project rather than using the probe's project.
+        let recorder = self.routing_recorder();
         crate::routing_report::sweep(&self.store, &recorder, crate::clock::now_ms())
             .await
             .map_err(|_| refuse("scenario_store"))

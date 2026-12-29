@@ -1,7 +1,6 @@
 use super::{notice_delay, CHECKOUT_RECLAIMED, IDLE_LIMIT_MS};
 use crate::task_lifecycle::work_ports::WorkCx;
 use crate::task_lifecycle::work_service::WorkService;
-use crate::work_run_state::parse_llm_runner_run_state;
 use crate::worker_liveness::service_items::newest_assistant_message;
 use crate::worktree::task_checkout::parse_worktree;
 use prefrontal_core::manager::{
@@ -90,7 +89,7 @@ async fn settle_running_worker_without_checkout(
     if store.task_has_held_worker_ask(id).unwrap_or(true) {
         return false;
     }
-    if parse_llm_runner_run_state(task).active_run_id.is_some() {
+    if cx.work.worker_reads.run_state(task).active_run_id.is_some() {
         return false;
     }
     let Some(worktree) = parse_worktree(task) else {
@@ -137,7 +136,7 @@ async fn recover_idle_mason(
     let Some(session) = task.session_id.as_deref() else {
         return;
     };
-    if cx.work.worker_is_paused(id) || store.worker_has_open_ask(id, session).unwrap_or(true) {
+    if store.worker_has_open_ask(id, session).unwrap_or(true) {
         clear_idle_wait(cx.work, id, now);
         return;
     }
@@ -157,12 +156,12 @@ async fn recover_idle_mason(
             return;
         }
     };
-    let run = parse_llm_runner_run_state(task);
+    let run = cx.work.worker_reads.run_state(task);
     // A remembered Idle can be for an older run than the one that core
     // knows to be active; only the runner can judge that one.
     let cached = cx
         .ports
-        .cached_broca_status(task, session, now)
+        .cached_broca_status(task, &run, session, now)
         .filter(|status| run.active_run_id.is_none() || status.run_id == run.active_run_id);
     let status = match cached {
         Some(status) => Some(status),
@@ -171,10 +170,7 @@ async fn recover_idle_mason(
             .llm_runner_status_snapshot_for_task_as(cx.ports, task, session, "idle-mason")
             .await
         {
-            Ok(Some((_, status))) => {
-                cx.ports.remember_broca_status(task, &status, now);
-                Some(status)
-            }
+            Ok(Some((_, status))) => Some(status),
             _ => None,
         },
     };
@@ -256,7 +252,7 @@ async fn recover_idle_mason(
     let Ok(Some(fresh)) = store.get_task(id) else {
         return;
     };
-    let fresh_run = parse_llm_runner_run_state(&fresh);
+    let fresh_run = cx.work.worker_reads.run_state(&fresh);
     if fresh.task_state.as_deref() != Some("running")
         || fresh.finalized_at.is_some()
         || cx.work.worker_is_paused(id)
@@ -275,6 +271,11 @@ async fn recover_idle_mason(
         return;
     }
     let mut outcome = StallNoticeOutcome::Failed;
+    let idle_state = |outcome| {
+        json!({"since":since,"idleMinutes":now.saturating_sub(since)/60_000,
+        "held":held_names,"notices":attempts + u64::from(outcome == StallNoticeOutcome::Sent),
+        "nextNoticeAt":if outcome != StallNoticeOutcome::Failed { now.saturating_add(notice_delay(attempts)) } else { next }})
+    };
     if now >= next && store.task_has_stall_owner(id).unwrap_or(false) {
         // Owned executions get notices from their own monitor; no transcript is needed.
         outcome = StallNoticeOutcome::SuppressedOwned;
@@ -344,36 +345,47 @@ async fn recover_idle_mason(
         }
         outcome = cx
             .work
-            .send_worker_stall_notice(
+            .send_worker_stall_observation(
                 cx.ports,
-                task,
+                &fresh,
                 format!("idle-mason:{id}:{since}:{attempts}"),
                 &body,
                 &[],
+                Some(json!({"idle_wait":{"version":fresh.row_version,"next":idle_state(StallNoticeOutcome::Sent)}})),
             )
             .await;
+        // A filed notice already committed its episode. If the read went stale,
+        // the display can be refreshed on the next pass instead of restoring old idle state.
+        if fresh
+            .parent_session_id
+            .as_deref()
+            .is_some_and(|parent| !parent.is_empty())
+        {
+            return;
+        }
     }
     if cx.work.worker_is_paused(id) {
         return;
     }
-    let state = json!({"since":since,"idleMinutes":now.saturating_sub(since)/60_000,
-        "held":held_names,"notices":attempts + u64::from(outcome == StallNoticeOutcome::Sent),
-        "nextNoticeAt":if outcome != StallNoticeOutcome::Failed { now.saturating_add(notice_delay(attempts)) } else { next }});
-    cx.work.edit_running_task_progress(id, now, |progress| {
-        // The display computes elapsed minutes from `since`; a minute
-        // passing does not change the stored episode or notice schedule.
-        if progress.get("idleWait").is_some_and(|current| {
-            ["since", "held", "notices", "nextNoticeAt"]
-                .iter()
-                .all(|key| current[*key] == state[*key])
-        }) {
-            return false;
-        }
-        progress.insert("idleWait".into(), state.clone());
-        true
-    });
+    let state = idle_state(outcome);
+    cx.work
+        .edit_running_task_progress(id, None, now, |progress| {
+            // The display computes elapsed minutes from `since`; a minute
+            // passing does not change the stored episode or notice schedule.
+            if progress.get("idleWait").is_some_and(|current| {
+                ["since", "held", "notices", "nextNoticeAt"]
+                    .iter()
+                    .all(|key| current[*key] == state[*key])
+            }) {
+                return false;
+            }
+            progress.insert("idleWait".into(), state.clone());
+            true
+        });
 }
 
 fn clear_idle_wait(work: &WorkService, id: &str, now: i64) {
-    work.edit_running_task_progress(id, now, |progress| progress.remove("idleWait").is_some());
+    work.edit_running_task_progress(id, Some("idleWait"), now, |progress| {
+        progress.remove("idleWait").is_some()
+    });
 }

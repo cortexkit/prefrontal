@@ -400,7 +400,12 @@ async fn prompt_parked_ask(
             )
             .await?;
         return Ok(Some(Parked::Text(if reply["ok"] == true {
-            format!("Answered permission ask {target}.")
+            let closed = prefrontal_core_module::session_notice::ENDED_SEAT_PERMISSION_MESSAGE;
+            if reply["message"] == closed {
+                closed.to_owned()
+            } else {
+                format!("Answered permission ask {target}.")
+            }
         } else {
             format!(
                 "Error: [{}] {}",
@@ -455,40 +460,32 @@ async fn prompt_parked_ask(
         .unwrap_or("")
         .trim()
         .to_owned();
+    let answers_question =
+        question_id.is_some() || (ask["answerKind"] != "form" && names_option(&ask, &text));
+    let ended = if ask.is_null() && (answers_question || answers.is_some()) {
+        work.state
+            .store
+            .latest_ended_held_worker_question(target)
+            .map_err(|e| refused("store_error", e.to_string()))?
+    } else {
+        None
+    };
     if let Some(id) = question_id {
-        let is_open = ask["requestID"] == id;
-        // A call that ended without an answer leaves its question behind.
-        let ended_question = || -> Result<bool, ErrorBody> {
-            let named = work
-                .state
-                .store
-                .get(id)
-                .map_err(|e| refused("store_error", e.to_string()))?;
-            let ended = work
-                .state
-                .store
-                .latest_ended_held_worker_question(target)
-                .map_err(|e| refused("store_error", e.to_string()))?;
-            Ok(ended.is_some() && named.map(|ask| ask.question) == ended)
-        };
-        if !is_open && (!ask.is_null() || !ended_question()?) {
+        if ask["requestID"] != id
+            && ended
+                .as_ref()
+                .is_none_or(|(request_id, _)| request_id != id)
+        {
             return Ok(Some(Parked::Text(format!(
                 "Error: question {id} is closed, so nothing was sent. To send the worker a message, use its own id: work(action=\"prompt\", id=\"{target}\", prompt=\"<your message>\")."
             ))));
         }
     }
-    let answers_question =
-        question_id.is_some() || (ask["answerKind"] != "form" && names_option(&ask, &text));
     if ask.is_null() {
         if !answers_question && answers.is_none() {
             return Ok(None);
         }
-        if let Some(question) = work
-            .state
-            .store
-            .latest_ended_held_worker_question(target)
-            .map_err(|e| refused("store_error", e.to_string()))?
-        {
+        if let Some((_, question)) = ended {
             let task = work.task(target).await?;
             let parked = prompt_after_ended_ask(work, target, &task, answers.is_some(), question)?;
             if answers.is_none() || matches!(parked, Parked::Text(_)) {

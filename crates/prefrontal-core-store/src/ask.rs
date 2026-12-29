@@ -14,6 +14,20 @@ use prefrontal_core::ask::types::{
 };
 use rusqlite::{params, types::Value as SqlValue, Connection, OptionalExtension, Params, Row};
 
+pub(crate) fn cancel_open_task_asks(
+    conn: &Connection,
+    task_id: &str,
+    now: i64,
+    resolution: &str,
+) -> rusqlite::Result<usize> {
+    conn.execute(
+        "UPDATE ask_requests SET canceled_at = ?1, resolution = ?3,
+             resolution_at = MAX(?1, COALESCE(answered_at, 0), COALESCE(auto_proceeded_at, 0))
+         WHERE task_id = ?2 AND consumed_at IS NULL AND canceled_at IS NULL",
+        params![now, task_id, resolution],
+    )
+}
+
 use crate::{mint_id, now_ms, AlfonsoCoreStore};
 
 mod answer;
@@ -3131,12 +3145,7 @@ impl AlfonsoCoreStore {
             if existing.is_empty() {
                 return Ok(Vec::new());
             }
-            c.execute(
-                "UPDATE ask_requests SET canceled_at = ?1, resolution = ?3,
-                    resolution_at = MAX(?1, COALESCE(answered_at, 0), COALESCE(auto_proceeded_at, 0))
-                 WHERE task_id = ?2 AND consumed_at IS NULL AND canceled_at IS NULL",
-                params![canceled_at, task_id, resolution],
-            )?;
+            cancel_open_task_asks(c, task_id, canceled_at, resolution)?;
             Ok(existing)
         })
         .map_err(err)

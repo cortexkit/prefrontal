@@ -57,7 +57,7 @@ impl WorkService {
             let task_id = task.background_task_id.clone();
             if self.worker_is_paused(&task_id) {
                 if !self.owner_pause_stop_confirmed(&task) {
-                    self.acquire_slot_for_recovery(&task_id);
+                    self.acquire_recovered_task_slot(&task);
                     continue;
                 }
                 self.release_slot(&task_id);
@@ -99,7 +99,7 @@ impl WorkService {
                     // (a bare insert would overwrite it without releasing → a slot under-count). COUNT
                     // only when a slot was ACTUALLY acquired (the call returns false on a pre-existing
                     // guard) so `reattached` is an honest boot-health metric, not an over-count.
-                    if self.acquire_slot_for_recovery(&task_id) {
+                    if self.acquire_recovered_task_slot(&task) {
                         reattached += 1;
                     }
                 }
@@ -121,7 +121,7 @@ impl WorkService {
                 && session_id.is_none()
                 && self.has_recoverable_create_intent(&task_id)?
             {
-                if self.acquire_slot_for_recovery(&task_id) {
+                if self.acquire_recovered_task_slot(&task) {
                     // Rehydrating the same task again should not leak another slot guard.
                     reattached += 1;
                 }
@@ -137,7 +137,7 @@ impl WorkService {
             // + re-acquire the slot; run_settled_create_recovery's bound branch dispatches the
             // deterministic initial-prompt-{task_id} (idempotent) and only THEN drives Running.
             if state == "starting" && session_id.is_some() {
-                if self.acquire_slot_for_recovery(&task_id) {
+                if self.acquire_recovered_task_slot(&task) {
                     reattached += 1;
                 }
                 continue;
@@ -152,7 +152,7 @@ impl WorkService {
                         requeued += 1;
                         continue;
                     }
-                    let acquired = self.acquire_slot_for_recovery(&task_id);
+                    let acquired = self.acquire_recovered_task_slot(&task);
                     // `seed_liveness_probe_population_from` already created the candidacy overlay
                     // directly from this row before state-specific recovery began.
                     if acquired {
@@ -185,7 +185,7 @@ impl WorkService {
                     // acquired (false = a guard already existed, e.g. a rehydrate re-run) so the
                     // `reattached` metric counts real reattachments, not re-scans (the completing
                     // branch does the same).
-                    let acquired = self.acquire_slot_for_recovery(&task_id);
+                    let acquired = self.acquire_recovered_task_slot(&task);
                     // started_at recovery: a row whose started_at was never stamped (a crash
                     // before the running transition) must NOT default to now_ms(): that scopes
                     // the gate's transcript read to post-boot and hides pre-restart output

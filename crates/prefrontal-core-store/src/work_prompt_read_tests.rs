@@ -195,7 +195,7 @@ fn work_prompt_history_and_receipt_reads_never_touch_writer() {
             INSERT INTO held_worker_ask(carrier,call_key,request_id,task_id,owner,scope_ref,scope_epoch,metadata_json,state)
             VALUES ('reserved:broca','tied-call','tied','bg_history','owner','scope',1,'{}','withdrawn');")
     }).unwrap();
-    assert_eq!(store.latest_ended_held_worker_question("bg_history").unwrap().as_deref(), Some("same timestamp, newer row"));
+    assert_eq!(store.latest_ended_held_worker_question("bg_history").unwrap(), Some(("tied".into(), "same timestamp, newer row".into())));
     store.with_read(|conn| {
         let plan = conn.prepare(&format!("EXPLAIN QUERY PLAN {}", crate::held_worker_ask::ENDED_HELD_ASK_SQL))?
             .query_map(["bg_history"], |row| row.get::<_,String>(3))?
