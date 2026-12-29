@@ -582,10 +582,13 @@ class ServiceWorkflow(unittest.TestCase):
 
 
 class ReleaseWorkflow(unittest.TestCase):
-    def test_release_matrix_and_windows_native_guard(self):
+    def test_release_matrix_and_runner_guard(self):
         build = jobs(CI.with_name("release.yml").read_text())["build"]
         self.assertCountEqual(re.findall(r"(?m)^          - target: (\S+)$", build),
-                              ["darwin-arm64", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64"])
+                              ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64"])
+        self.assertIn("- target: darwin-arm64\n            runner: macos-latest\n          - target:", build)
+        self.assertIn("targets: ${{ matrix.target == 'darwin-x64' && matrix.rust_target || '' }}", build)
+        self.assertIn("CARGO_BUILD_JOBS: ${{ startsWith(matrix.target, 'darwin-') && '2' || '4' }}", build)
         native = next(step for step in steps(build) if "name: Require the native runner and Rust toolchain" in step)
         guard = dedent(native.split("run: |\n", 1)[1])
         with tempfile.TemporaryDirectory() as temporary:
@@ -596,25 +599,30 @@ test "$*" = '--print host-tuple' || exit 2
 printf '%s\r\n' "$MOCK_HOST"
 ''', encoding="utf-8")
             rustc.chmod(0o755)
-            for target, runner, arch, triple, other_arch, other_triple in (
-                ("windows-x64", "windows-2025", "X64", "x86_64-pc-windows-msvc", "ARM64", "aarch64-pc-windows-msvc"),
-                ("windows-arm64", "windows-11-arm", "ARM64", "aarch64-pc-windows-msvc", "X64", "x86_64-pc-windows-msvc"),
+            for target, runner, arch, host_triple, triple, other_arch, other_triple in (
+                ("darwin-x64", "macos-latest", "ARM64", "aarch64-apple-darwin", "x86_64-apple-darwin",
+                 "X64", "x86_64-apple-darwin"),
+                ("windows-x64", "windows-2025", "X64", "x86_64-pc-windows-msvc", "x86_64-pc-windows-msvc",
+                 "ARM64", "aarch64-pc-windows-msvc"),
+                ("windows-arm64", "windows-11-arm", "ARM64", "aarch64-pc-windows-msvc", "aarch64-pc-windows-msvc",
+                 "X64", "x86_64-pc-windows-msvc"),
             ):
                 self.assertIn(f"- target: {target}\n            runner: {runner}\n            rust_target: {triple}", build)
+                wrong_toolchain = "aarch64-unknown-linux-gnu" if target == "darwin-x64" else triple.replace("msvc", "gnu")
                 for runner_arch, host, expected_exit in (
-                    (arch, triple, 0), (other_arch, triple, 1), (arch, other_triple, 1),
-                    (arch, triple.replace("msvc", "gnu"), 1),
+                    (arch, host_triple, 0), (other_arch, host_triple, 1), (arch, other_triple, 1),
+                    (other_arch, other_triple, 1), (arch, wrong_toolchain, 1),
                 ):
                     with self.subTest(target=target, runner_arch=runner_arch, host=host):
                         env = dict(os.environ, PATH=os.pathsep.join((temporary, os.defpath)),
-                                   RELEASE_TARGET=target, RUNNER_ARCH=runner_arch, MOCK_HOST=host,
+                                   RELEASE_TARGET=target, RELEASE_RUST_TARGET=triple, RUNNER_ARCH=runner_arch, MOCK_HOST=host,
                                    GITHUB_OUTPUT=str(output))
                         output.write_text("")
                         result = subprocess.run(["bash", "-eo", "pipefail", "-c", guard], env=env,
                                                 capture_output=True, text=True)
                         self.assertEqual(result.returncode, expected_exit, result.stdout + result.stderr)
                         if expected_exit:
-                            self.assertIn("requires a native runner and Rust toolchain", result.stdout)
+                            self.assertIn("unsupported runner and Rust toolchain", result.stdout)
                             self.assertEqual(output.read_text(), "")
                         else:
                             self.assertEqual(output.read_text(), f"target={triple}\n")
@@ -640,22 +648,33 @@ printf '%s\r\n' "$MOCK_HOST"
         # A skipped job also skips the ones behind it, unless their condition asks for its result.
         for name in ("assemble", "publish"):
             self.assertRegex(release[name], r"(?m)^    if: >-\n      !cancelled\(\) && ")
-        check = step_using(release["candidate"], "cortexkit/commons/.github/actions/macos-module-app")
-        self.assertIn("          team-id: 5R5846NBPW\n          notarized: 'true'\n", check)
+        mac_targets = ("darwin-arm64", "darwin-x64")
+        checks = [step for step in steps(release["candidate"]) if "/macos-module-app@" in step]
+        self.assertEqual(len(checks), len(mac_targets))
+        for check, target in zip(checks, mac_targets):
+            self.assertIn(f"archive: target/release-assets/ck-prefrontal-{target}.zip", check)
+            self.assertIn("          team-id: 5R5846NBPW\n          notarized: 'true'\n", check)
+        start = next(step for step in steps(release["candidate"]) if "name: Start the macOS program" in step)
+        self.assertIn("for target in darwin-arm64 darwin-x64; do", start)
+        self.assertIn('assets.py verify-target target/release-assets "$target"', start)
         download = next(step for step in steps(release["candidate"]) if "name: Download the one candidate" in step)
         script = dedent(download.split("run: |\n", 1)[1])
         gh = r'''#!/bin/sh
 case "$1 $2" in
   'run list') printf '%s\n' $RUNS ;;
-  api\ */runs/*) test "$2" = "${2#*/90/}" && echo 5 || echo 0 ;;
+  api\ */runs/90/*) echo 0 ;;
+  api\ */runs/91/*) echo 5 ;;
+  api\ */runs/*)
+    test "$3" = --jq && test "$4" = '[.artifacts[] | select(.expired | not) | select(.name | startswith("build-"))] | length' || exit 2
+    echo 6 ;;
   'run download')
     test "$3 $4 $6" = '11 --name --dir' && mkdir -p "$7" && cd "$7" || exit 2
     file="ck-prefrontal-${5#build-}.zip"; echo "$5" > "$file"; shasum -a 256 "$file" > "$file.sha256" ;;
   *) exit 2 ;;
 esac
 '''
-        # Run 90 only rehearsed a tag, so it holds no built files.
-        for runs, expected_exit in (("90 11", 0), ("90", 1), ("11 12", 1), ("", 1)):
+        # A tag rehearsal built nothing, and a candidate made before Intel support lacks its ZIP.
+        for runs, expected_exit in (("90 91 11", 0), ("90 91", 1), ("11 12", 1), ("", 1)):
             with self.subTest(runs=runs), tempfile.TemporaryDirectory() as temporary:
                 program = Path(temporary) / "gh"
                 program.write_text(gh, encoding="utf-8")
@@ -665,8 +684,24 @@ esac
                 result = subprocess.run(["bash", "-eo", "pipefail", "-c", script], env=env, cwd=temporary,
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, expected_exit, result.stdout + result.stderr)
-                files = list(Path(temporary).glob("target/release-assets/*"))
-                self.assertEqual(len(files), 0 if expected_exit else 10)
+                files = {path.name for path in Path(temporary).glob("target/release-assets/*")}
+                targets = (*mac_targets, "linux-x64", "linux-arm64", "windows-x64", "windows-arm64")
+                expected = {f"ck-prefrontal-{target}.zip{suffix}" for target in targets for suffix in ("", ".sha256")}
+                self.assertEqual(files, set() if expected_exit else expected)
+
+    def test_a_new_candidate_cannot_be_assembled_until_the_intel_program_starts(self):
+        release = jobs(CI.with_name("release.yml").read_text())
+        intel = release["intel-start"]
+        self.assertIn("    if: github.event_name == 'workflow_dispatch' && !inputs.rehearse_tag\n", intel)
+        self.assertIn("    needs: [verify, build]\n", intel)
+        self.assertIn("    runs-on: macos-15-intel\n", intel)
+        self.assertIn("name: build-darwin-x64\n", step_using(intel, "actions/download-artifact"))
+        self.assertIn('assets.py verify-target target/release-assets darwin-x64 "$RELEASE_VERSION" "$RELEASE_REVISION"', intel)
+        assemble = release["assemble"]
+        self.assertIn("    needs: [verify, build, intel-start, candidate]\n", assemble)
+        self.assertIn("needs.build.result == 'success' && needs.intel-start.result == 'success'", assemble)
+        self.assertIn("needs.build.result == 'skipped' && needs.intel-start.result == 'skipped' && needs.candidate.result == 'success'",
+                      assemble)
 
     def test_a_rehearsal_deletes_its_draft_and_publishes_nothing(self):
         publish = jobs(CI.with_name("release.yml").read_text())["publish"]
@@ -770,6 +805,8 @@ esac
         self.assertIn("archive: target/release-assets/ck-prefrontal-${{ matrix.target }}.zip\n", release_steps[check])
         self.assertIn("team-id: ${{ steps.certificate.outputs.identity || '5R5846NBPW' }}\n", release_steps[check])
         self.assertIn("notarized: ${{ steps.app.outputs.notarized }}\n", release_steps[check])
+        self.assertIn('flags+=(--build-dir "$RELEASE_DIR")', release_steps[verify])
+        self.assertIn('"$RELEASE_REVISION" "${flags[@]}"', release_steps[verify])
 
     def test_a_build_works_without_apple_credentials_but_not_with_some_of_them(self):
         release_steps = steps(jobs(CI.with_name("release.yml").read_text())["build"])

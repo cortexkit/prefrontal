@@ -26,8 +26,8 @@ WINDOWS_BINARY = "ck-prefrontal.exe"
 NOTICES = "THIRD-PARTY-NOTICES.md"
 NOTICE_BYTES = b"# Third-party notices\n\nExample license text.\n"
 WINDOWS_TARGETS = ("windows-x64", "windows-arm64")
-MACOS_TARGET = "darwin-arm64"
-TARGETS = (MACOS_TARGET, "linux-x64", "linux-arm64", *WINDOWS_TARGETS)
+MACOS_TARGETS = ("darwin-arm64", "darwin-x64")
+TARGETS = (*MACOS_TARGETS, "linux-x64", "linux-arm64", *WINDOWS_TARGETS)
 APP_PROGRAM = "CortexKit.app/Contents/MacOS/ck-prefrontal"
 APP_NOTICES = "CortexKit.app/Contents/Resources/THIRD-PARTY-NOTICES.md"
 APP_TICKET = "CortexKit.app/Contents/CodeResources"
@@ -40,6 +40,11 @@ Version needs section '.gnu.version_r' contains 1 entry:
   0x0010:   Name: GLIBC_2.28  Flags: none  Version: 3
   0x0020:   Name: GLIBC_2.4  Flags: none  Version: 4
 """
+
+
+def macos_image(target):
+    cpu, subtype = {"darwin-arm64": (0x0100000C, 0), "darwin-x64": (0x01000007, 3)}[target]
+    return struct.pack("<8I", 0xFEEDFACF, cpu, subtype, 2, 0, 0, 0, 0)
 
 
 def windows_image(target, *, direct=(), delay=(), embedded=b""):
@@ -85,8 +90,9 @@ class ReleaseAssets(unittest.TestCase):
     def pack(self, target):
         assets.pack(argparse.Namespace(source=self.source, directory=self.built, target=target))
 
-    def args(self, target):
-        return argparse.Namespace(directory=self.built, target=target, revision=REVISION, version=VERSION)
+    def args(self, target, *, build_dir=None):
+        return argparse.Namespace(directory=self.built, target=target, revision=REVISION, version=VERSION,
+                                  build_dir=build_dir)
 
     def test_pack_and_verify_an_executable_and_notices_at_zip_root(self):
         self.build_fixture()
@@ -130,16 +136,18 @@ else:
             assets.verify_target(self.args("linux-x64"))
         self.assertFalse((self.built / "ck-prefrontal-linux-x64.zip.sha256").exists())
 
-    def write_app(self, changes=None, *, folders=None):
-        """Write a macOS ZIP laid out as by the shared step. Changes map a name to its (mode, bytes), or to None."""
+    def macos_script(self):
         # The program starts only from inside its app, like one whose signature covers the app.
-        program = (self.source / BINARY).read_text(encoding="utf-8").replace("import pathlib, sys\n", """import pathlib, sys
+        return (self.source / BINARY).read_bytes().replace(b"import pathlib, sys\n", b"""import pathlib, sys
 assert (pathlib.Path(__file__).parents[1] / "Info.plist").read_bytes() == b"<plist/>"
 """)
+
+    def write_app(self, changes=None, *, target="darwin-arm64", program=None, folders=None):
+        """Write a macOS ZIP laid out as by the shared step. Changes map a name to its (mode, bytes), or to None."""
         contents = "CortexKit.app/Contents"
         files = {
             f"{contents}/_CodeSignature/CodeResources": (0o644, b"signature"),
-            APP_PROGRAM: (0o755, program.encode()),
+            APP_PROGRAM: (0o755, macos_image(target) if program is None else program),
             f"{contents}/Resources/CortexKit.icns": (0o644, b"icon"),
             APP_NOTICES: (0o644, NOTICE_BYTES),
             f"{contents}/Info.plist": (0o644, b"<plist/>"),
@@ -150,7 +158,7 @@ assert (pathlib.Path(__file__).parents[1] / "Info.plist").read_bytes() == b"<pli
             folders = {f"{parent}/": stat.S_IFDIR | 0o755 for parent in (
                 "CortexKit.app", contents, f"{contents}/_CodeSignature", f"{contents}/MacOS", f"{contents}/Resources")}
         self.built.mkdir(exist_ok=True)
-        path = self.built / f"{BINARY}-{MACOS_TARGET}.zip"
+        path = self.built / f"{BINARY}-{target}.zip"
         with ZipFile(path, "w") as archive:
             entries = [*((name, mode, b"") for name, mode in folders.items()),
                        *((name, *file) for name, file in files.items() if file is not None)]
@@ -161,25 +169,91 @@ assert (pathlib.Path(__file__).parents[1] / "Info.plist").read_bytes() == b"<pli
                 archive.writestr(member, data)
         return path
 
-    def test_verify_starts_the_macos_program_inside_its_app(self):
+    @patch.object(assets, "check_macos_header")
+    @patch.object(assets, "check_macos_links")
+    def test_verify_starts_the_macos_program_inside_its_app(self, _links, _header):
         self.write_program()
-        for name, ticket in (("notarized", {}), ("rehearsal", {APP_TICKET: None})):
-            with self.subTest(name):
-                archive = self.write_app(ticket)
-                assets.verify_target(self.args(MACOS_TARGET))
-                digest = hashlib.sha256(archive.read_bytes()).hexdigest()
-                self.assertEqual(archive.with_suffix(".zip.sha256").read_bytes(),
-                                 f"{digest}  {archive.name}\n".encode())
+        for target in MACOS_TARGETS:
+            for name, ticket in (("notarized", {}), ("rehearsal", {APP_TICKET: None})):
+                with self.subTest(target=target, ticket=name):
+                    archive = self.write_app(ticket, target=target, program=self.macos_script())
+                    assets.verify_target(self.args(target))
+                    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+                    self.assertEqual(archive.with_suffix(".zip.sha256").read_bytes(),
+                                     f"{digest}  {archive.name}\n".encode())
         with self.subTest("folders without entries of their own"):
-            self.write_app(folders={})
-            assets.verify_target(self.args(MACOS_TARGET))
+            self.write_app(folders={}, program=self.macos_script())
+            assets.verify_target(self.args("darwin-arm64"))
 
-    def test_verify_refuses_a_macos_program_with_the_wrong_version(self):
+    @patch.object(assets, "check_macos_header")
+    @patch.object(assets, "check_macos_links")
+    def test_verify_refuses_a_macos_program_with_the_wrong_version(self, _links, _header):
         self.write_program(reported=f"{BINARY} 9.8.7 {REVISION}")
-        self.write_app()
+        self.write_app(program=self.macos_script())
         with self.assertRaisesRegex(ValueError, "unexpected --version"):
-            assets.verify_target(self.args(MACOS_TARGET))
+            assets.verify_target(self.args("darwin-arm64"))
         self.assertEqual(list(self.built.glob("*.sha256")), [])
+
+    def test_verify_refuses_swapped_and_universal_macos_programs(self):
+        arm, intel = map(macos_image, MACOS_TARGETS)
+        fat = struct.pack(">12I", 0xCAFEBABE, 2, 0x0100000C, 0, 48, len(arm), 0,
+                          0x01000007, 3, 48 + len(arm), len(intel), 0) + arm + intel
+        for target, program, error in (
+            ("darwin-arm64", intel, "Mach-O CPU type 0x01000007 does not match darwin-arm64"),
+            ("darwin-x64", arm, "Mach-O CPU type 0x0100000c does not match darwin-x64"),
+            ("darwin-x64", fat, "expected a thin 64-bit Mach-O executable"),
+        ):
+            with self.subTest(target=target, error=error):
+                self.write_app(target=target, program=program)
+                with self.assertRaisesRegex(ValueError, error):
+                    assets.verify_target(self.args(target))
+        self.assertEqual(list(self.built.glob("*.sha256")), [])
+
+    def test_verify_refuses_macos_dependencies_outside_system_folders(self):
+        def otool_output(argv, *, text):
+            self.assertEqual(argv[:2], ["otool", "-L"])
+            self.assertTrue(text)
+            return f"{argv[2]}:\n\t{library} (compatibility version 1.0.0, current version 1.0.0)\n"
+
+        with patch.object(assets, "check_binary") as start, patch.object(subprocess, "check_output", otool_output):
+            for target in MACOS_TARGETS:
+                self.write_app(target=target)
+                for library in ("@rpath/libexample.dylib", "/opt/homebrew/lib/libexample.dylib",
+                                "/usr/lib/../../opt/lib/libexample.dylib"):
+                    with self.subTest(target=target, library=library):
+                        with self.assertRaisesRegex(ValueError, f"non-system library: {re.escape(library)}"):
+                            assets.verify_target(self.args(target))
+                start.assert_not_called()
+            for target, library in zip(MACOS_TARGETS, ("/usr/lib/libSystem.B.dylib",
+                                                       "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation")):
+                assets.verify_target(self.args(target))
+            self.assertEqual(start.call_count, 2)
+
+    @patch.object(assets, "check_binary")
+    @patch.object(assets, "check_macos_links")
+    def test_verify_checks_the_macos_helper_from_the_build_against_the_zip(self, links, start):
+        target = "darwin-x64"
+        main = macos_image(target) + b"program contents"
+        helper = self.source / "build/prefrontal-ground/0123456789abcdef/out/prefrontal-build-slot"
+        args = self.args(target, build_dir=self.source)
+        self.write_app(target=target, program=main)
+        with self.assertRaisesRegex(ValueError, "expected exactly one embedded prefrontal-build-slot build output"):
+            assets.verify_target(args)
+        helper.parent.mkdir(parents=True)
+        arm_helper = macos_image("darwin-arm64") + b"helper contents"
+        helper.write_bytes(arm_helper)
+        self.write_app(target=target, program=main + arm_helper)
+        with self.assertRaisesRegex(ValueError, r"prefrontal-build-slot: Mach-O CPU type .* does not match darwin-x64"):
+            assets.verify_target(args)
+        intel_helper = macos_image(target) + b"helper contents"
+        helper.write_bytes(intel_helper)
+        with self.assertRaisesRegex(ValueError, "does not contain the bytes of .*prefrontal-build-slot"):
+            assets.verify_target(args)
+        start.assert_not_called()
+        self.write_app(target=target, program=main + intel_helper)
+        assets.verify_target(args)
+        links.assert_called_with(helper)
+        start.assert_called_once()
 
     def test_check_binary_refuses_a_program_built_with_test_support(self):
         self.write_program()
@@ -202,7 +276,6 @@ assert (pathlib.Path(__file__).parents[1] / "Info.plist").read_bytes() == b"<pli
                 self.assertIn(gate, [line.strip() for line in lines[at - 10:at]])
 
     def test_verify_refuses_a_macos_zip_that_is_not_exactly_the_app(self):
-        self.write_program()
         contents = "CortexKit.app/Contents"
         layout, regular = "expected only CortexKit.app with the files", "must be a nonempty regular file"
         notices, executable = "must be a regular non-executable file", "must be a regular executable"
@@ -225,19 +298,19 @@ assert (pathlib.Path(__file__).parents[1] / "Info.plist").read_bytes() == b"<pli
             with self.subTest(name):
                 self.write_app(changes, folders=folders)
                 with self.assertRaisesRegex(ValueError, error):
-                    assets.verify_target(self.args(MACOS_TARGET))
+                    assets.verify_target(self.args("darwin-arm64"))
         with self.subTest("program outside an app"):
-            self.write_member(MACOS_TARGET, BINARY, system=3, attributes=(stat.S_IFREG | 0o755) << 16)
+            self.write_member("darwin-arm64", BINARY, system=3, attributes=(stat.S_IFREG | 0o755) << 16)
             with self.assertRaisesRegex(ValueError, layout):
-                assets.verify_target(self.args(MACOS_TARGET))
+                assets.verify_target(self.args("darwin-arm64"))
         self.assertEqual(list(self.built.glob("*.sha256")), [])
 
     def test_only_the_shared_step_packs_for_macos(self):
-        self.write_program()
-        result = subprocess.run([sys.executable, str(assets.ROOT / "scripts/release/assets.py"), "pack",
-                                 str(self.source), str(self.built), MACOS_TARGET], capture_output=True, text=True)
-        self.assertEqual(result.returncode, 2, result.stderr)
-        self.assertIn("invalid choice: 'darwin-arm64'", result.stderr)
+        for target in MACOS_TARGETS:
+            result = subprocess.run([sys.executable, str(assets.ROOT / "scripts/release/assets.py"), "pack",
+                                     str(self.source), str(self.built), target], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn(f"invalid choice: '{target}'", result.stderr)
         self.assertFalse(self.built.exists())
 
     def test_checksum_follows_verifying_the_archived_binary(self):
@@ -575,6 +648,54 @@ fi''',
                 self.assertNotIn("checked packaged executable name", result.stdout)
         self.assertFalse((self.root / "scripts/release/__pycache__").exists())
 
+    def test_release_build_keeps_checks_for_intel_cross_build(self):
+        for name in ("release-build.sh", "check-release-binaries.sh", "release/windows-build.sh", "release/release_paths.py"):
+            path = self.root / "scripts" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(assets.ROOT / "scripts" / name, path)
+        tools = {
+            "uname": "echo Darwin",
+            "git": r'''case "$*" in
+  'rev-parse HEAD') echo "$RELEASE_REVISION" ;;
+  'status --porcelain --untracked-files=all') ;;
+  *) exit 2 ;;
+esac''',
+            "rustc": r'''case "$*" in
+  '--print host-tuple') echo aarch64-apple-darwin ;;
+  '--print sysroot') echo "$MOCK_SYSROOT" ;;
+  *) exit 2 ;;
+esac''',
+            "cargo": r'''test "$*" = 'build --release --locked --target x86_64-apple-darwin -p prefrontal-core-module --bin ck-prefrontal --config target/release-paths.toml' &&
+  grep -Fx '[target.x86_64-apple-darwin]' target/release-paths.toml &&
+  grep -F "remap-path-prefix=$MOCK_SYSROOT=/rust" target/release-paths.toml &&
+  test "$CK_BUILD_GIT_SHA:$CK_BUILD_GIT_DIRTY:$CARGO_TARGET_DIR" = "$RELEASE_REVISION:false:target"
+''',
+            "python3": r'''case "$1" in
+  scripts/release/release_paths.py) exec "$PYTHON_FOR_TEST" "$@" ;;
+  scripts/release/assets.py)
+    test "$*" = "scripts/release/assets.py check-binary $EXPECTED_BINARY $RELEASE_VERSION $RELEASE_REVISION" &&
+      echo 'checked Intel program startup' ;;
+  *) exit 2 ;;
+esac''',
+            "nm": 'test "$*" = "-a $EXPECTED_BINARY"',
+        }
+        for name, script in tools.items():
+            self.write_fixture(f"bin/{name}", f"#!/bin/sh\n{script}\n")
+            (self.root / "bin" / name).chmod(0o755)
+        target = "x86_64-apple-darwin"
+        binary = f"target/{target}/release/{BINARY}"
+        self.write_fixture(binary, "program with no embedded build paths")
+        env = dict(os.environ, PATH=os.pathsep.join((str(self.root / "bin"), os.defpath)),
+                   RELEASE_REVISION=REVISION, RELEASE_VERSION=VERSION, PYTHON_FOR_TEST=sys.executable,
+                   MOCK_SYSROOT=str(self.root / "toolchain"), CARGO_HOME=str(self.root / "cargo-home"), EXPECTED_BINARY=binary)
+        for key in ("CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS"):
+            env.pop(key, None)
+        result = subprocess.run(["bash", str(self.root / "scripts/release-build.sh"), target],
+                                capture_output=True, text=True, env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("checked Intel program startup", result.stdout)
+        self.assertIn(f"debug map: 0 entries in {binary}", result.stdout)
+
     def test_windows_build_preserves_the_active_cargo_flag_source(self):
         cargo = self.root / "cargo"
         cargo.write_text('''#!/bin/sh
@@ -646,14 +767,14 @@ Version needs section '.gnu.version_r' contains 1 entry:
     def make_inventory(self):
         self.build_fixture()
         for target in TARGETS:
-            if target == MACOS_TARGET:
-                self.write_app()
+            if target in MACOS_TARGETS:
+                self.write_app(target=target)
             elif target != "linux-x64":
                 if target in WINDOWS_TARGETS:
                     self.write_windows_build(target, windows_image(target))
                 self.pack(target)
             archive = self.built / f"{BINARY}-{target}.zip"
-            if target != MACOS_TARGET:
+            if target not in MACOS_TARGETS:
                 with ZipFile(archive) as zipped:
                     self.assertEqual(zipped.namelist(), [WINDOWS_BINARY if target in WINDOWS_TARGETS else BINARY, NOTICES])
             digest = hashlib.sha256(archive.read_bytes()).hexdigest()
@@ -688,6 +809,7 @@ Version needs section '.gnu.version_r' contains 1 entry:
                                             dry_run=dry_run), root=self.root)
 
     def test_release_manifest_derives_floor_and_store_formats_from_source(self):
+        self.assertEqual(assets.TARGETS, TARGETS)
         self.make_inventory()
         self.metadata_sources()
         release = self.root / "release"
@@ -757,10 +879,10 @@ Version needs section '.gnu.version_r' contains 1 entry:
         with self.assertRaisesRegex(ValueError, "archive.db: invalid store format 0"):
             self.assemble(self.root / "release")
 
-    def test_assembly_requires_linux_and_windows_pairs_and_refuses_unexpected_assets(self):
+    def test_assembly_requires_platform_pairs_and_refuses_unexpected_assets(self):
         self.make_inventory()
         self.metadata_sources()
-        for target in ("linux-arm64", *WINDOWS_TARGETS):
+        for target in (*MACOS_TARGETS, "linux-arm64", *WINDOWS_TARGETS):
             with self.subTest(target=target):
                 for suffix in (".zip", ".zip.sha256"):
                     (self.built / f"ck-prefrontal-{target}{suffix}").rename(
@@ -783,7 +905,7 @@ Version needs section '.gnu.version_r' contains 1 entry:
     def test_assembly_rejects_a_checksummed_macos_zip_without_the_app(self):
         self.make_inventory()
         self.metadata_sources()
-        archive = self.write_member(MACOS_TARGET, BINARY, system=3, attributes=(stat.S_IFREG | 0o755) << 16)
+        archive = self.write_member("darwin-x64", BINARY, system=3, attributes=(stat.S_IFREG | 0o755) << 16)
         archive.with_suffix(".zip.sha256").write_bytes(assets.checksum(archive))
         with self.assertRaisesRegex(ValueError, "expected only CortexKit.app with the files"):
             self.assemble(self.root / "release")

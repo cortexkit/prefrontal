@@ -122,6 +122,9 @@ jobs:
         include:
           - target: darwin-arm64
             runner: macos-latest
+          - target: darwin-x64
+            runner: macos-latest
+            rust_target: x86_64-apple-darwin
           - target: linux-x64
             runner: ubuntu-latest
             rust_target: x86_64-unknown-linux-gnu
@@ -141,7 +144,7 @@ jobs:
     env:
       # The Mac runner has 7 GB of memory, and three of our large crates together
       # need 11: with a compiler per processor it swaps for half an hour.
-      CARGO_BUILD_JOBS: ${{ matrix.target == 'darwin-arm64' && '2' || '4' }}
+      CARGO_BUILD_JOBS: ${{ startsWith(matrix.target, 'darwin-') && '2' || '4' }}
       RELEASE_TARGET: ${{ matrix.target }}
       RELEASE_REVISION: ${{ needs.verify.outputs.revision }}
       RELEASE_VERSION: ${{ needs.verify.outputs.version }}
@@ -165,6 +168,7 @@ jobs:
         with:
           toolchain: ${{ needs.verify.outputs.rust-toolchain }}
           components: rustfmt, clippy
+          targets: ${{ matrix.target == 'darwin-x64' && matrix.rust_target || '' }}
 
       - name: Require the native runner and Rust toolchain
         id: native
@@ -172,12 +176,12 @@ jobs:
           host=$(rustc --print host-tuple)
           host=${host%$'\r'}
           case "$RELEASE_TARGET:$RUNNER_ARCH:$host" in
-            darwin-arm64:ARM64:aarch64-apple-darwin) ;;
+            darwin-arm64:ARM64:aarch64-apple-darwin|darwin-x64:ARM64:aarch64-apple-darwin) ;;
             linux-x64:X64:x86_64-unknown-linux-gnu|linux-arm64:ARM64:aarch64-unknown-linux-gnu) ;;
             windows-x64:X64:x86_64-pc-windows-msvc|windows-arm64:ARM64:aarch64-pc-windows-msvc) ;;
-            *) echo "::error::$RELEASE_TARGET requires a native runner and Rust toolchain; found $RUNNER_ARCH / $host"; exit 1 ;;
+            *) echo "::error::unsupported runner and Rust toolchain for $RELEASE_TARGET: $RUNNER_ARCH / $host"; exit 1 ;;
           esac
-          printf 'target=%s\n' "$host" >> "$GITHUB_OUTPUT"
+          printf 'target=%s\n' "${RELEASE_RUST_TARGET:-$host}" >> "$GITHUB_OUTPUT"
 
       - name: Install Zig and cargo-zigbuild
         if: runner.os == 'Linux'
@@ -288,7 +292,7 @@ jobs:
       - name: Make the macOS app
         id: app
         if: runner.os == 'macOS'
-        uses: cortexkit/commons/.github/actions/macos-module-app@43dd56f680310f2eef22b11b272d2497ef17caf0
+        uses: cortexkit/commons/.github/actions/macos-module-app@7496e7d39c2d47b0b9532eefeb94333fb994ec15
         with:
           module-id: prefrontal
           program: ${{ env.RELEASE_DIR }}/ck-prefrontal
@@ -323,7 +327,7 @@ jobs:
       # what its credentials allowed.
       - name: Check the finished macOS ZIP
         if: runner.os == 'macOS'
-        uses: cortexkit/commons/.github/actions/macos-module-app@43dd56f680310f2eef22b11b272d2497ef17caf0
+        uses: cortexkit/commons/.github/actions/macos-module-app@7496e7d39c2d47b0b9532eefeb94333fb994ec15
         with:
           mode: check
           module-id: prefrontal
@@ -340,7 +344,11 @@ jobs:
 
       - name: Verify the packaged binary and cause list, then checksum the final ZIP
         run: |
-          "$RELEASE_PYTHON" scripts/release/assets.py verify-target target/release-assets "$RELEASE_TARGET" "$RELEASE_VERSION" "$RELEASE_REVISION"
+          flags=()
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            flags+=(--build-dir "$RELEASE_DIR")
+          fi
+          "$RELEASE_PYTHON" scripts/release/assets.py verify-target target/release-assets "$RELEASE_TARGET" "$RELEASE_VERSION" "$RELEASE_REVISION" "${flags[@]}"
 
       - name: Check third-party notices in the release ZIP
         uses: cortexkit/commons/.github/actions/third-party-notices@2821cae466d14a7bd470215ab79b33406ec1bfd3
@@ -360,6 +368,30 @@ jobs:
           overwrite: true
           if-no-files-found: error
           compression-level: 0
+
+  intel-start:
+    name: Start the packaged program on an Intel Mac
+    if: github.event_name == 'workflow_dispatch' && !inputs.rehearse_tag
+    needs: [verify, build]
+    runs-on: macos-15-intel
+    timeout-minutes: 10
+    env:
+      RELEASE_REVISION: ${{ needs.verify.outputs.revision }}
+      RELEASE_VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.revision }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-darwin-x64
+          path: target/release-assets
+
+      - name: Check the archive and run the program natively
+        run: |
+          python3 scripts/release/assets.py verify-target target/release-assets darwin-x64 "$RELEASE_VERSION" "$RELEASE_REVISION"
 
   candidate:
     name: Take the files of this commit's candidate
@@ -392,7 +424,7 @@ jobs:
               --status success --limit 100 --json databaseId --jq '.[].databaseId'); do
             built=$(gh api "repos/$GH_REPO/actions/runs/$run/artifacts?per_page=100" \
               --jq '[.artifacts[] | select(.expired | not) | select(.name | startswith("build-"))] | length')
-            if [[ "$built" == 5 ]]; then
+            if [[ "$built" == 6 ]]; then
               candidates+=("$run")
             fi
           done
@@ -401,13 +433,13 @@ jobs:
             exit 1
           fi
           echo "Publishing the files of run ${candidates[0]}"
-          for target in darwin-arm64 linux-x64 linux-arm64 windows-x64 windows-arm64; do
+          for target in darwin-arm64 darwin-x64 linux-x64 linux-arm64 windows-x64 windows-arm64; do
             gh run download "${candidates[0]}" --name "build-$target" --dir target/release-assets
           done
           (cd target/release-assets && shasum -a 256 -c ./*.sha256)
 
       - name: Require our signature and Apple's ticket
-        uses: cortexkit/commons/.github/actions/macos-module-app@43dd56f680310f2eef22b11b272d2497ef17caf0
+        uses: cortexkit/commons/.github/actions/macos-module-app@7496e7d39c2d47b0b9532eefeb94333fb994ec15
         with:
           mode: check
           module-id: prefrontal
@@ -416,9 +448,21 @@ jobs:
           team-id: 5R5846NBPW
           notarized: 'true'
 
+      - name: Require our signature and Apple's ticket for the Intel app
+        uses: cortexkit/commons/.github/actions/macos-module-app@7496e7d39c2d47b0b9532eefeb94333fb994ec15
+        with:
+          mode: check
+          module-id: prefrontal
+          archive: target/release-assets/ck-prefrontal-darwin-x64.zip
+          version: ${{ needs.verify.outputs.version }}
+          team-id: 5R5846NBPW
+          notarized: 'true'
+
       - name: Start the macOS program and compare its version and commit
         run: |
-          python3 scripts/release/assets.py verify-target target/release-assets darwin-arm64 "$RELEASE_VERSION" "$RELEASE_REVISION"
+          for target in darwin-arm64 darwin-x64; do
+            python3 scripts/release/assets.py verify-target target/release-assets "$target" "$RELEASE_VERSION" "$RELEASE_REVISION"
+          done
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -430,11 +474,12 @@ jobs:
 
   assemble:
     name: Verify all assets and generate the release manifest
-    needs: [verify, build, candidate]
-    # One of the two is always skipped, and that would skip this job, too.
+    needs: [verify, build, intel-start, candidate]
+    # A tag uses a finished candidate instead of building and testing it again.
     if: >-
       !cancelled() && needs.verify.result == 'success' &&
-      (needs.build.result == 'success' || needs.candidate.result == 'success')
+      ((needs.build.result == 'success' && needs.intel-start.result == 'success') ||
+       (needs.build.result == 'skipped' && needs.intel-start.result == 'skipped' && needs.candidate.result == 'success'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

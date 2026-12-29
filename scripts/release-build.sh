@@ -29,6 +29,10 @@ case "${1:-}:$host" in
     build=(cargo build --release --locked -p prefrontal-core-module --bin ck-prefrontal)
     release_dir=target/release
     ;;
+  x86_64-apple-darwin:aarch64-apple-darwin)
+    build=(cargo build --release --locked --target "$1" -p prefrontal-core-module --bin ck-prefrontal)
+    release_dir="target/$1/release"
+    ;;
   x86_64-unknown-linux-gnu:x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu:aarch64-unknown-linux-gnu)
     # Cap the glibc requirement so the release runs on older Linux distributions.
     build=(cargo zigbuild --release --locked --target "$1.2.28" -p prefrontal-core-module --bin ck-prefrontal)
@@ -44,7 +48,7 @@ case "${1:-}:$host" in
     binary=ck-prefrontal.exe
     python=python
     ;;
-  *) die "unsupported native release target '${1:-}' on '$host'" ;;
+  *) die "unsupported release target '${1:-}' on '$host'" ;;
 esac
 
 version=${RELEASE_VERSION:-}
@@ -63,7 +67,7 @@ if [[ ${CARGO_ENCODED_RUSTFLAGS+x} || ${RUSTFLAGS+x} ]]; then
   export CARGO_ENCODED_RUSTFLAGS
 else
   mkdir -p target
-  release_paths config "$host" > target/release-paths.toml
+  release_paths config "${1:-$host}" > target/release-paths.toml
   build+=(--config target/release-paths.toml)
 fi
 if [[ -n $windows_target ]]; then

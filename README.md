@@ -98,9 +98,9 @@ the oldest core release prefrontal supports. Raise it when prefrontal starts rel
 newer core; the release check refuses a value that isn't `MAJOR.MINOR.PATCH`, and one that
 no public core reaches yet.
 
-The [release workflow](.github/workflows/release.yml) packages macOS arm64, Linux
+The [release workflow](.github/workflows/release.yml) packages macOS arm64 and x64, Linux
 x64 and arm64, and Windows x64 and arm64. A manual run makes a candidate: it
-builds and verifies all five archives without publishing. A tag run builds
+builds and verifies all six archives without publishing. A tag run builds
 nothing. It publishes the files of the candidate that was made from its commit, so
 people get exactly what was tested. The macOS archive holds `CortexKit.app` with
 the program inside, because macOS names an app, and not a plain program, in its

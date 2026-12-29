@@ -30,10 +30,11 @@ PAGE_SOURCE = Path("docs/module/prefrontal.md")
 CAUSES = "causes-prefrontal.json"
 CAUSES_SOURCE = Path("test-vectors/causes-prefrontal-v1/causes.json")
 WINDOWS_TARGETS = tuple(windows_pe.MACHINES)
-MACOS_TARGET = "darwin-arm64"
+MACOS_TARGETS = ("darwin-arm64", "darwin-x64")
+MACOS_CPUS = {"darwin-arm64": 0x0100000C, "darwin-x64": 0x01000007}
 # The shared macos-module-app step makes the macOS ZIP. This script packs the others.
 PACK_TARGETS = ("linux-x64", "linux-arm64", *WINDOWS_TARGETS)
-TARGETS = (MACOS_TARGET, *PACK_TARGETS)
+TARGETS = (*MACOS_TARGETS, *PACK_TARGETS)
 # That step puts the program into an app, because macOS names an app, and not a
 # plain program, in its permission windows.
 APP = "CortexKit.app"
@@ -97,7 +98,7 @@ def checksum(archive):
 
 def archive_member(archive, target):
     """Check the layout of a release ZIP and return its program."""
-    if target == MACOS_TARGET:
+    if target in MACOS_TARGETS:
         name, notices_name = APP_PROGRAM, APP_NOTICES
         members = app_members(archive)
     else:
@@ -116,6 +117,9 @@ def archive_member(archive, target):
             raise ValueError(f"{archive.filename}: {name} must be a regular file")
     elif not stat.S_ISREG(mode) or not mode & stat.S_IXUSR:
         raise ValueError(f"{archive.filename}: {name} must be a regular executable")
+    if target in MACOS_TARGETS:
+        with archive.open(member) as program:
+            check_macos_header(program.read(32), target, f"{archive.filename}:{name}")
     return member
 
 
@@ -181,6 +185,40 @@ def check_glibc(args):
         raise ValueError(f"glibc requirement exceeds GLIBC_{floor}: {', '.join(incompatible)}")
 
 
+def check_macos_header(header, target, label):
+    # Both targets use the little-endian 64-bit header for a single-architecture executable.
+    if len(header) != 32 or header[:4] != b"\xcf\xfa\xed\xfe" or int.from_bytes(header[12:16], "little") != 2:
+        raise ValueError(f"{label}: expected a thin 64-bit Mach-O executable")
+    cpu = int.from_bytes(header[4:8], "little")
+    if cpu != MACOS_CPUS[target]:
+        raise ValueError(f"{label}: Mach-O CPU type {cpu:#010x} does not match {target} ({MACOS_CPUS[target]:#010x})")
+
+
+def check_macos_links(executable):
+    listing = subprocess.check_output(["otool", "-L", str(executable)], text=True).splitlines()
+    if not listing or listing[0] != f"{executable}:":
+        raise ValueError(f"{executable}: unexpected otool output")
+    for line in listing[1:]:
+        library, separator, _ = line.strip().rpartition(" (compatibility version ")
+        if not separator:
+            raise ValueError(f"{executable}: unexpected otool dependency: {line!r}")
+        if not library.startswith(("/usr/lib/", "/System/Library/")) or ".." in PurePosixPath(library).parts:
+            raise ValueError(f"{executable}: links a non-system library: {library}")
+
+
+def check_macos_helper(executable, target, build_dir):
+    # Matching the whole helper avoids mistaking other Mach-O headers in the program's data for it.
+    helpers = list(build_dir.glob("build/prefrontal-ground/*/out/prefrontal-build-slot"))
+    if len(helpers) != 1 or not helpers[0].is_file():
+        raise ValueError(f"{build_dir}: expected exactly one embedded prefrontal-build-slot build output")
+    helper = helpers[0]
+    contents = helper.read_bytes()
+    check_macos_header(contents[:32], target, helper)
+    if contents not in executable.read_bytes():
+        raise ValueError(f"{executable}: does not contain the bytes of {helper}")
+    check_macos_links(helper)
+
+
 def check_windows(args):
     main = args.source / binary_name(args.target)
     # prefrontal-ground embeds the helper. prefrontal-base and prefrontal-core-module
@@ -235,7 +273,7 @@ def verify_target(args):
     with tempfile.TemporaryDirectory(dir=folder) as scratch, ZipFile(path) as archive:
         member = archive_member(archive, args.target)
         # The signature covers the whole app and is broken on the program alone, which macOS can then kill.
-        members = app_members(archive).values() if args.target == MACOS_TARGET else [member]
+        members = app_members(archive).values() if args.target in MACOS_TARGETS else [member]
         for entry in members:
             unpacked = Path(scratch) / entry.filename
             unpacked.parent.mkdir(parents=True, exist_ok=True)
@@ -246,6 +284,10 @@ def verify_target(args):
             windows_pe.check(executable.read_bytes(), args.target, f"{path}:{member.filename}")
         else:
             executable.chmod(0o755)
+        if args.target in MACOS_TARGETS:
+            check_macos_links(executable)
+            if args.build_dir is not None:
+                check_macos_helper(executable, args.target, args.build_dir)
         check_binary(executable, args.version, args.revision, label=path)
     path.with_suffix(".zip.sha256").write_bytes(checksum(path))
 
@@ -375,6 +417,7 @@ def main():
     verification.add_argument("target", choices=TARGETS)
     verification.add_argument("version")
     verification.add_argument("revision")
+    verification.add_argument("--build-dir", type=Path, help="also verify the macOS helper embedded from this build")
     assembly = commands.add_parser("assemble")
     assembly.add_argument("directory", type=Path)
     assembly.add_argument("output", type=Path)
