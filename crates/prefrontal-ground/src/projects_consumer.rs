@@ -552,6 +552,8 @@ pub struct RootRemote {
 #[serde(rename_all = "camelCase")]
 pub struct ProjectRootRecord {
     pub root: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub replaced_roots: Vec<String>,
     #[serde(default)]
     pub remotes: Vec<RootRemote>,
     pub identity: Option<RootIdentity>,
@@ -770,6 +772,7 @@ impl TryFrom<cortexkit_project_identity::RootRecord> for ProjectRootRecord {
             .map_err(|_| UnavailableCause::Decode)?;
         Ok(Self {
             root: record.root,
+            replaced_roots: Vec::new(),
             remotes: record
                 .remotes
                 .into_iter()
@@ -978,11 +981,12 @@ pub fn decode_enumerate_envelope(
 struct EnumerateWire {
     census: EnumerateReply,
     rootless: Vec<bool>,
+    replacements: Vec<std::collections::BTreeMap<String, Vec<String>>>,
 }
 
 impl<'de> Deserialize<'de> for EnumerateWire {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = Value::deserialize(deserializer)?;
+        let mut value = Value::deserialize(deserializer)?;
         // The pinned SDK predates `rootless`; read just that field before the
         // typed decoder discards it. Missing or non-true values grant no exception.
         let rootless = value["projects"]
@@ -991,8 +995,51 @@ impl<'de> Deserialize<'de> for EnumerateWire {
             .flatten()
             .map(|project| project["rootless"].as_bool() == Some(true))
             .collect();
+        // The SDK drops newer root-record fields. Preserve exact replacement
+        // spellings and reject malformed history rather than inferring a move.
+        let replacements = value["projects"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|project| {
+                project["rootRecords"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|record| {
+                        Some((record["root"].as_str()?, record.get("replacedRoots")?))
+                    })
+                    .map(|(root, replaced)| {
+                        serde_json::from_value(replaced.clone())
+                            .map(|paths| (root.to_owned(), paths))
+                    })
+                    .collect::<Result<_, _>>()
+            })
+            .collect::<Result<_, _>>()
+            .map_err(serde::de::Error::custom)?;
+        for project in value
+            .get_mut("projects")
+            .and_then(Value::as_array_mut)
+            .into_iter()
+            .flatten()
+        {
+            for record in project
+                .get_mut("rootRecords")
+                .and_then(Value::as_array_mut)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(record) = record.as_object_mut() {
+                    record.remove("replacedRoots");
+                }
+            }
+        }
         let census = serde_json::from_value(value).map_err(serde::de::Error::custom)?;
-        Ok(Self { census, rootless })
+        Ok(Self {
+            census,
+            rootless,
+            replacements,
+        })
     }
 }
 
@@ -1002,6 +1049,7 @@ fn classify_enumerate(
     let EnumerateWire {
         census: reply,
         rootless,
+        replacements,
     } = match outcome {
         Outcome::Success(success) => success.result,
         Outcome::Refusal(refusal) => return Err(module_error_cause(&String::from(refusal.code))),
@@ -1022,7 +1070,8 @@ fn classify_enumerate(
             .projects
             .into_iter()
             .zip(rootless)
-            .map(|(project, rootless)| {
+            .zip(replacements)
+            .map(|((project, rootless), mut replacements)| {
                 Ok(EnumeratedProject {
                     rootless,
                     project_id: project.project_id,
@@ -1034,7 +1083,12 @@ fn classify_enumerate(
                         .map(|records| {
                             records
                                 .into_iter()
-                                .map(ProjectRootRecord::try_from)
+                                .map(|record| {
+                                    let mut record = ProjectRootRecord::try_from(record)?;
+                                    record.replaced_roots =
+                                        replacements.remove(&record.root).unwrap_or_default();
+                                    Ok::<_, UnavailableCause>(record)
+                                })
                                 .collect::<Result<_, _>>()
                         })
                         .transpose()?,
@@ -1298,6 +1352,7 @@ pub struct SharedProjectsConsumer {
     current: Arc<ArcSwap<Arc<dyn ProjectsConsumer>>>,
     stamps: Arc<StampCache>,
     placement_last_success_ms: Arc<AtomicI64>,
+    launch_store: Arc<std::sync::OnceLock<Arc<prefrontal_core_store::AlfonsoCoreStore>>>,
     pub placement_changed: Arc<tokio::sync::Notify>,
 }
 
@@ -1317,8 +1372,17 @@ impl SharedProjectsConsumer {
             current: Arc::new(ArcSwap::from_pointee(consumer)),
             stamps: Arc::new(StampCache::new(capacity)),
             placement_last_success_ms: Arc::new(AtomicI64::new(0)),
+            launch_store: Arc::new(std::sync::OnceLock::new()),
             placement_changed: Arc::new(tokio::sync::Notify::new()),
         }
+    }
+
+    pub fn set_launch_store(&self, store: Arc<prefrontal_core_store::AlfonsoCoreStore>) {
+        let _ = self.launch_store.set(store);
+    }
+
+    pub(crate) fn launch_store(&self) -> Option<&prefrontal_core_store::AlfonsoCoreStore> {
+        self.launch_store.get().map(Arc::as_ref)
     }
 
     pub fn placement_last_success_ms(&self) -> Option<i64> {

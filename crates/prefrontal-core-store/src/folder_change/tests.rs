@@ -154,6 +154,223 @@ fn hold_follow_moves_only_the_held_chat_paths_and_keeps_scope_references() {
 }
 
 #[test]
+fn hold_confirmation_and_refusal_survive_reopen() {
+    let (scratch, store) = fixture();
+    store
+        .with_board_write_for_test(|conn| quick(conn, "quick", "project", "/a/b"))
+        .unwrap();
+    let change = hold(&store, "project", "/a/b", "hold", 20);
+    drop(store);
+
+    let store = open(&scratch);
+    let prepared = store
+        .folder_change_for_request("project", "/a/b", "hold")
+        .unwrap()
+        .unwrap();
+    assert_eq!(prepared.confirmed_at_ms, None);
+    assert_eq!(prepared.held_until_ms, 60_020);
+    let refusal = json!({"ready": false, "blocked": [{"id": "quick"}]});
+    let refused = store
+        .refuse_project_folder(change.id, 30, &refusal)
+        .unwrap();
+    drop(store);
+
+    let store = open(&scratch);
+    let replay = hold(&store, "project", "/a/b", "hold", 31);
+    assert_eq!(replay, refused);
+    assert_eq!(replay.refusal, Some(refusal));
+    assert!(store.folder_change_chats(change.id).unwrap().is_empty());
+    assert!(store.confirm_project_folder(change.id, 32).is_err());
+
+    let next = hold(&store, "project", "/a/b", "new-key", 33);
+    let confirmed = store.confirm_project_folder(next.id, 90).unwrap();
+    assert_eq!(confirmed.confirmed_at_ms, Some(90));
+    assert_eq!(confirmed.held_until_ms, 60_090);
+    assert_eq!(
+        store.confirm_project_folder(next.id, 100).unwrap(),
+        confirmed
+    );
+}
+
+#[test]
+fn folder_hold_and_worker_reservation_are_fenced_in_both_orders() {
+    let (_scratch, store) = fixture();
+    use prefrontal_core::manager::{store::ManagerTaskStore, RecordTaskInput};
+    let worker = RecordTaskInput {
+        background_task_id: "bg_orchard".into(),
+        parent_directory: Some("/a/b/tools".into()),
+        task_state: Some("pending".into()),
+        status_snapshot: "pending".into(),
+        ..Default::default()
+    };
+    let change = hold(&store, "project", "/a/b", "hold", 20);
+    assert!(matches!(
+        crate::StoreFailure::decode(&store.record_task(&worker, 21).unwrap_err().to_string()),
+        crate::StoreFailure::Refusal("project_folder_changing")
+    ));
+    store.release_project_folder(change.id, 22).unwrap();
+    store.record_task(&worker, 23).unwrap();
+    assert_eq!(
+        store
+            .hold_project_folder("project", "/a/b", "new", 24)
+            .unwrap(),
+        HoldProjectFolder::WorkRunning { count: 1 }
+    );
+}
+
+#[test]
+fn folder_hold_prevents_both_chat_moves() {
+    let (_scratch, store) = fixture();
+    store.with_board_write_for_test(head).unwrap();
+    let change = hold(&store, "project", "/a/b", "hold", 20);
+    let refused = Some(crate::StoreRefusal::ProjectFolderChanging);
+    assert_eq!(
+        store
+            .begin_agent_move("head", "cut", &json!({}), &json!({}), 21)
+            .unwrap_err()
+            .refusal(),
+        refused
+    );
+    assert_eq!(
+        store
+            .start_app_runner_head_switch("switch", "head", None, "broca", &json!({}), 22)
+            .unwrap_err()
+            .refusal(),
+        refused
+    );
+    store.release_project_folder(change.id, 23).unwrap();
+    assert_eq!(
+        store
+            .start_app_runner_head_switch("switch", "head", None, "broca", &json!({}), 24)
+            .unwrap(),
+        crate::runner_head::switch_harness::StartSwitch::NoSource
+    );
+}
+
+#[test]
+fn folder_hold_refuses_an_open_harness_switch() {
+    let (_scratch, store) = fixture();
+    store.with_board_write_for_test(|conn| {
+        head(conn)?;
+        conn.execute("INSERT INTO runner_head_harness_switch(switch_id,agent_id,source_binding_json,source_epoch,target_harness,target_model_json,started_at_ms)
+            VALUES('switch','head','{}',1,'broca','{}',1)", [])?;
+        Ok(())
+    }).unwrap();
+    let HoldProjectFolder::ChatsMoving { chats } = store
+        .hold_project_folder("project", "/a/b", "hold", 20)
+        .unwrap()
+    else {
+        panic!("a switch was not reported");
+    };
+    assert_eq!(chats[0].id, "head");
+    assert!(store.pending_folder_changes().unwrap().is_empty());
+}
+
+#[test]
+fn folder_hold_refuses_an_agent_move_freeze() {
+    let (_scratch, store) = fixture();
+    store
+        .with_board_write_for_test(|conn| {
+            head(conn)?;
+            conn.execute(
+                "INSERT INTO agent_move_cut(cut_id,agent_id,refs_json,step,last_request_at_ms)
+            VALUES('cut','head','{}','prepared',1)",
+                [],
+            )?;
+            conn.execute(
+                "INSERT INTO agent_move_freeze(agent_id,cut_id,inbox_cutoff,entorhinal_epoch)
+            VALUES('head','cut',0,1)",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let HoldProjectFolder::ChatsMoving { chats } = store
+        .hold_project_folder("project", "/a/b", "hold", 20)
+        .unwrap()
+    else {
+        panic!("a source freeze was not reported");
+    };
+    assert_eq!(chats[0].id, "head");
+    assert!(store.pending_folder_changes().unwrap().is_empty());
+}
+
+#[test]
+fn folder_launch_reservations_census() {
+    // The durable writers for each launch class either use the common check
+    // directly or create a non-executable row whose later writer checks it.
+    for (source, writer, reservation, fence) in [
+        (
+            include_str!("../manager/task_record_sql.rs"),
+            "fn insert_task_row(",
+            "INSERT INTO manager_task (",
+            "admit_new_work(connection, input",
+        ),
+        (
+            include_str!("../manager.rs"),
+            "fn record_task_with_parent_identity(",
+            "INSERT INTO manager_task (",
+            "task_record_sql::admit_new_work(",
+        ),
+        (
+            include_str!("../consult/insert.rs"),
+            "fn insert_consult_row_tx(",
+            "INSERT INTO consult\n",
+            "folder_change::admit_folder(",
+        ),
+        (
+            include_str!("../session_scope/sidekick.rs"),
+            "fn register_placed_sidekick_session_scope(",
+            "INSERT INTO sidekick_session_binding",
+            "folder_change::admit_folder(",
+        ),
+        (
+            include_str!("../reviews.rs"),
+            "fn create_tx(",
+            "INSERT INTO review(",
+            "folder_change::admit_agent(",
+        ),
+        (
+            include_str!("../quick_sessions.rs"),
+            "fn reserve_quick_session(",
+            "INSERT INTO quick_sessions(",
+            "folder_change::admit_folder(",
+        ),
+        (
+            include_str!("../hire_request.rs"),
+            "fn register_hire_with_configuration(",
+            "INSERT INTO hire_requests(",
+            "folder_change::admit_folder(",
+        ),
+        (
+            include_str!("../agent_move.rs"),
+            "fn begin(",
+            "INSERT INTO agent_move_freeze",
+            "folder_change::admit_agent(",
+        ),
+        (
+            include_str!("../runner_head/switch_harness.rs"),
+            "fn start_app_switch(",
+            "INSERT INTO runner_head_harness_switch(",
+            "folder_change::admit_agent(",
+        ),
+    ] {
+        let (_, definition) = source
+            .split_once(writer)
+            .unwrap_or_else(|| panic!("missing reservation writer {writer}"));
+        let (before, _) = definition
+            .split_once(reservation)
+            .unwrap_or_else(|| panic!("missing reservation in {writer}"));
+        assert!(
+            before.contains(fence),
+            "{writer} can reserve without checking for a hold"
+        );
+    }
+    // Work graph intents, sidekick request rows and review rounds do not reserve
+    // an executable folder. Worker, consult and sidekick session reservation do.
+}
+
+#[test]
 fn release_publishes_the_old_folder_at_a_new_epoch() {
     let (_scratch, store) = fixture();
     store
@@ -250,6 +467,9 @@ fn rewrite_resumes_then_a_second_move_leaves_the_reused_old_path_alone() {
 #[test]
 fn rewrite_keeps_settled_and_other_clone_bindings_but_updates_live_work_and_listing_folders() {
     let (_scratch, store) = fixture();
+    let change = hold(&store, "project", "/a/b", "hold", 20);
+    // Inject legacy work after the hold to exercise the rewriter independently
+    // of admission, which normally refuses a hold while this consult runs.
     store.with_board_write_for_test(|conn| {
         conn.execute_batch("INSERT INTO consult(consult_id,caller_kind,caller_directory,prompt_json,resolved_scope_json,phase,created_at,updated_at,
                    caller_project_id,caller_origin_dir,caller_project_id_provisional)
@@ -269,7 +489,7 @@ fn rewrite_keeps_settled_and_other_clone_bindings_but_updates_live_work_and_list
         }
         Ok(())
     }).unwrap();
-    let change = hold(&store, "project", "/a/b", "hold", 20);
+    assert!(store.folder_checkout_repair_pending("live").unwrap());
     store.follow_project_folder(change.id, "/new", 21).unwrap();
     finish_rewrite(
         &store,
@@ -280,6 +500,16 @@ fn rewrite_keeps_settled_and_other_clone_bindings_but_updates_live_work_and_list
             registration_epoch: "new".into(),
         }),
     );
+    let repairs = store.due_folder_checkout_repairs(100).unwrap();
+    assert_eq!(repairs.len(), 1);
+    assert_eq!(repairs[0].task_id, "live");
+    assert!(store.folder_checkout_repair_pending("live").unwrap());
+    assert!(!store.folder_checkout_repair_pending("settled").unwrap());
+    assert!(!store.folder_checkout_repair_pending("other").unwrap());
+    store
+        .finish_folder_checkout_repair(change.id, "live", None)
+        .unwrap();
+    assert!(!store.folder_checkout_repair_pending("live").unwrap());
     store.with_read(|conn| {
         for id in ["live","settled","other"] {
             let (origin, exec_origin, tree): (String,String,String) = conn.query_row(

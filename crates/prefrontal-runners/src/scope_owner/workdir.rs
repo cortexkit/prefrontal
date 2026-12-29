@@ -530,13 +530,20 @@ impl<P: ScopeSyncPort> ScopeOwner<P> {
     ) -> Result<Vec<(String, u64)>, ScopeCallError> {
         // A quick chat's record comes with its folder and project. Neither the
         // session rows nor an agent know them, so looking there would lose both.
-        let quick: HashSet<String> = self
+        let mut quick: HashSet<String> = self
             .store
             .live_quick_session_scopes()
             .map_err(read_error)?
             .into_iter()
             .map(|row| row.scope)
             .collect();
+        quick.extend(
+            self.store
+                .folder_change_quick_scopes()
+                .map_err(read_error)?
+                .into_iter()
+                .map(|row| row.scope),
+        );
         let mut sessions = Vec::new();
         for record in set.iter_mut().filter(|record| {
             matches!(record.kind, ScopeKind::Head | ScopeKind::Worker)

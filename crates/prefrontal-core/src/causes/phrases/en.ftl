@@ -578,6 +578,12 @@ program_takes_no_messages = Messages aren’t reaching { $module }.
 # The text below the title of `program_takes_no_messages`.
 program_takes_no_messages_more = { $fonsos } got none for { $stuck }. They wait and arrive once it works again.
 
+# The folder of a project was taken out of it while chats worked there, and no other folder took its place.
+project_folder_gone = Some chats have lost their project’s folder.
+
+# The text below the title of `project_folder_gone`.
+project_folder_gone_more = The folder { $folder } was taken out of its project, and no other folder took its place. The Fonsos and quick sessions that worked there wait. To let them go on, add this folder to the project again.
+
 # An update was undone or a backup was put back, so what happened in between is missing in the records.
 records_set_back = { -cortexkit }’s records are from an earlier time.
 
@@ -812,6 +818,12 @@ work_waits_for_room_more = { $count ->
         [1] One task has waited since { $since }.
        *[other] { $count } tasks have waited since { $since }.
     } The next try is at { $next }, and the work goes on by itself.
+
+# A project's folder was moved. The folder in which a coding worker did its work isn't connected to the new place yet.
+worker_folder_not_joined = A coding worker’s folder isn’t connected to its moved project.
+
+# The text below the title of `worker_folder_not_joined`. `folder` stands in a command that is typed as it is.
+worker_folder_not_joined_more = All its files are still in { $folder }. This is tried again every minute. To repair it yourself, open the project’s new folder in a terminal and run: git worktree repair "{ $folder }"
 
 # Heading of a row on the Permissions page: the permission is about the person's chats.
 your_chats = Your chats

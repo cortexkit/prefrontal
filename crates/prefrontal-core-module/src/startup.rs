@@ -304,6 +304,9 @@ impl CoreHandler {
             manager = manager.with_catalog_trust_file(&sqlite_path);
         }
         let manager = Arc::new(manager);
+        manager
+            .shared_projects_consumer()
+            .set_launch_store(Arc::clone(&store));
         if breaker.is_none() {
             if let Err(error) = store.fed_retry_held_on_start() {
                 tracing::warn!(%error, "could not reopen held hand-offs for a portability check");
@@ -499,6 +502,10 @@ impl CoreHandler {
             }
         }
         if breaker.is_none() {
+            background_tasks._handles.push(crate::project_folder::spawn(
+                Arc::clone(&manager),
+                Arc::clone(&store),
+            ));
             background_tasks
                 ._handles
                 .push(crate::app_operation::project_removal::spawn_expiry(

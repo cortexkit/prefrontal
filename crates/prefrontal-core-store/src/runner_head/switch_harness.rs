@@ -328,6 +328,7 @@ impl AlfonsoCoreStore {
             )? {
                 return Ok(StartSwitch::Busy(None));
             }
+            crate::folder_change::admit_agent(&tx, agent)?;
             let Some(source) = source.filter(|source| source.agent_id == agent) else {
                 return Ok(StartSwitch::NoSource);
             };

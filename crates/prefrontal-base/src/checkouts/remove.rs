@@ -1128,6 +1128,10 @@ impl Checkouts {
                 flag.store(true, std::sync::atomic::Ordering::SeqCst);
             }
         };
+        if store_try.folder_checkout_repair_pending(&task_id_try) != Ok(false) {
+            mark_removal_failed();
+            return false;
+        }
         let Some((fresh, current_worktree)) = read_scheduled_worktree_removal(
             store_try.as_ref(),
             &task_id_try,
@@ -1528,6 +1532,9 @@ impl Checkouts {
             Ok(candidates) => {
                 let task_owners = Arc::new(crate::worktree_runtime::checkout_owners::CheckoutTaskOwners::default());
                 for task in candidates.into_iter().map(WorktreeReclaimCandidate::into_task_record) {
+                    if self.store.folder_checkout_repair_pending(&task.background_task_id) != Ok(false) {
+                        continue;
+                    }
                     if worktree_preservation_waits_for_owner(&self.health, &task.background_task_id) { continue; }
                     if host.worker_is_paused(&task.background_task_id) { continue; }
                     if worktree_retained_for_task(self.store.as_ref(), &task, now) {

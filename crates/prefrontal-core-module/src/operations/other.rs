@@ -211,6 +211,18 @@ pub(super) static PROJECT_RESOLVE: Row = Row {
     ..query(prefrontal_base::project_resolve::OP_RESOLVE)
 };
 
+pub(super) static PROJECT_FOLDER_CHECK: Row = Row {
+    through: Through::Breaker,
+    terminal: Terminal::Served,
+    ..query(crate::project_folder::CHECK)
+};
+
+pub(super) static PROJECT_FOLDER_HOLD: Row = Row {
+    through: Through::Breaker,
+    terminal: Terminal::Served,
+    ..mutate(crate::project_folder::HOLD)
+};
+
 pub(super) static RESTORE_HERE: Row = Row {
     terminal: Terminal::Served,
     plain: Some(plain::AGENT_PROJECT_FACTS),

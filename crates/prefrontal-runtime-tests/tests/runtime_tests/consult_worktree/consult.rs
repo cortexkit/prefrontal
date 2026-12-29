@@ -17821,6 +17821,7 @@ impl crate::projects_consumer::ProjectsConsumer for EvidenceProjects {
                     roots: vec![root.clone()],
                     root_records: Some(vec![ProjectRootRecord {
                         root,
+                        replaced_roots: Vec::new(),
                         remotes: vec![],
                         identity: Some(RootIdentity::Bound),
                         incarnation: Some(RootIncarnation {

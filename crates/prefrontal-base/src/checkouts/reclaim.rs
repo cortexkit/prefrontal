@@ -275,6 +275,9 @@ fn disk_truth_task_lookup_for_row(
         Ok(None) => return crate::worktree_reclaim::TaskLookup::Absent,
         Err(error) => return crate::worktree_reclaim::TaskLookup::LookupFailed(error),
     };
+    if store.folder_checkout_repair_pending(&task.background_task_id) != Ok(false) {
+        return crate::worktree_reclaim::TaskLookup::RetainedForManualRecovery;
+    }
     if task.finalized_at.is_none()
         && store.is_closed_older_execution(&task.background_task_id) != Ok(false)
     {
