@@ -747,6 +747,55 @@ async fn the_writer_follows_commits_through_the_change_feed() {
     .expect("the writer applied the commit");
 }
 
+#[tokio::test]
+async fn fleet_watch_patches_waiting_counts_when_only_launch_progress_changes() {
+    let mut f = Fixture::new("fleet-view-routing-wait");
+    f.view = FleetView::new(Arc::clone(&f.store), Arc::clone(&f.activity));
+    f.agent("agent-a", Some("ses-a"), None);
+    f.sql(
+        "INSERT INTO manager_task (background_task_id,parent_session_id,task_state,status_snapshot,time_created,time_updated)
+         VALUES ('bg_held','ses-a','pending','pending',1,1);
+         INSERT OR REPLACE INTO work_owner(kind,id,agent_id,created_at)
+         VALUES ('task','bg_held','agent-a',1);",
+    );
+    let mut published = f.view.subscribe();
+    let initial = f.view.ready(Duration::from_secs(10)).await.unwrap();
+    assert!(f.row("agent-a").get("waitingCounts").is_none());
+    let mut previous = initial.version();
+    for (progress, waiting) in [
+        (
+            Some(r#"{"masonAccountLaunchWait":{"since":1,"wait":{"reason":"paid_choice"}}}"#),
+            json!({"sidekick":1}),
+        ),
+        (None, Value::Null),
+    ] {
+        published.borrow_and_update();
+        f.store
+            .with_board_write_for_test(|conn| {
+                conn.execute(
+                    "UPDATE manager_task SET progress_json=?1 WHERE background_task_id='bg_held'",
+                    [progress],
+                )
+            })
+            .unwrap();
+        let current = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                published.changed().await.unwrap();
+                if f.row("agent-a")["waitingCounts"] == waiting {
+                    break f.view.snapshot();
+                }
+            }
+        })
+        .await
+        .expect("the fleet writer should observe a progress-only change to the launch hold");
+        assert_eq!(
+            current.changes_since(previous).unwrap(),
+            vec![json!({"agentId":"agent-a","waitingCounts":waiting})]
+        );
+        previous = current.version();
+    }
+}
+
 /// The writer sends a failed start, each deferred attempt and the start that
 /// succeeded when they are committed, without the five-minute check.
 #[tokio::test]

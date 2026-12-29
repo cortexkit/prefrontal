@@ -2000,6 +2000,23 @@
       ]
     },
     {
+      "code": "work_waits_for_paid_choice",
+      "as": "title",
+      "about": "Work waits for a decision about using a pay-per-use plan."
+    },
+    {
+      "code": "work_waits_for_paid_choice_more",
+      "as": "sentence",
+      "about": "The text below the title of `work_waits_for_paid_choice`.",
+      "values": [
+        {
+          "name": "plans",
+          "type": "names",
+          "optional": true
+        }
+      ]
+    },
+    {
       "code": "work_waits_for_room",
       "as": "title",
       "about": "Work and Fonsos wait because every account of their model is used up or busy. They go on by themselves.",

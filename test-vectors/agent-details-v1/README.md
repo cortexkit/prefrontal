@@ -45,7 +45,7 @@ includes only those kinds; omitting `kinds` includes all kinds.
 An empty list, a repeated `prompt` or an unknown value receives
 `invalid_request`; an unknown or duplicate value is named in the message. With
 `omit:["prompt"]`, rows in `work` and, on the first work page, in `running` and
-`paused` omit `prompt`. Titles (including titles derived from the prompt),
+`paused` and `waiting` omit `prompt`. Titles (including titles derived from the prompt),
 execution labels, counts, cursors, `parents` and every other field are
 byte-for-byte what they are without `omit`. The work cursor does not bind `omit`,
 so a caller may change it between pages. Omit `omit` (or pass `null`) to include
@@ -112,6 +112,19 @@ of `kinds` and `limit`; an agent with none has `pausedCounts: {}`. A worker with
 an open owner pause never contributes to `runningCounts`, even when its underlying
 task state is `running`. Paused workers still contribute to `workCounts` and
 `activeCounts` as before.
+
+`waiting-launch.json` shows a coding worker whose launch is held by Routing
+before any session exists. On the first work page, `waiting` lists these rows
+in the same form as `running`, with `wait: {since_ms, next_try_at_ms?, causes}`.
+The shared `causes/v1` list starts with a cause code and its display values,
+followed by any causes from Routing itself. The list respects `kinds` and is
+capped at 50 with `waitingTruncated` when more rows match. `waitingCounts` is
+unfiltered and counts all held launches by kind. Empty waiting fields are
+omitted. Fleet status also includes optional `waitingCounts` on each agent row,
+with the same kind keys. Waiting rows can also appear in history (`work`) and
+are already counted in `activeCounts`; do not add `waitingCounts` to `activeCounts`.
+`waiting-launch-started.json` shows the same work after launch, when it has moved
+out of `waiting` into `running`.
 
 Work entries have `{kind, id, title, parent?, prompt?, status, model?, variant?,
 startedAtMs?, endedAtMs?, score?, session?, executions?}`. Known kinds are `mason`, `sidekick`, `consult`, and

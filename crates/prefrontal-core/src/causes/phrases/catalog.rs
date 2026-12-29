@@ -970,6 +970,16 @@ phrases! {
             Spec::new("next", ValueType::Time) => Some(Value::time(next))
         ];
 
+    work_waits_for_paid_choice() => "title",
+        "Work waits for a decision about using a pay-per-use plan.",
+        [];
+
+    work_waits_for_paid_choice_more(plans: Option<&Names>) => "sentence",
+        "The text below the title of `work_waits_for_paid_choice`.",
+        [
+            Spec::new("plans", ValueType::Names).optional() => plans.map(Names::value)
+        ];
+
     work_waits_for_room(model: &Thing) => "title",
         "Work and Fonsos wait because every account of their model is used up or busy. They go on by themselves.",
         [

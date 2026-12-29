@@ -94,6 +94,45 @@ fn no_route_sentence(reason: &str) -> Option<&'static str> {
     })
 }
 
+pub fn launch_wait_sentence(reason: &str, plans: &[&str]) -> String {
+    use crate::routing_wait::{
+        CATALOG_WITHDRAWN, PAID_CHOICE, PROJECT_SETTINGS, ROUTING_NOT_READY, ROUTING_OUTAGE,
+    };
+
+    if let Some(sentence) = no_route_sentence(reason) {
+        return sentence.into();
+    }
+    if reason == PAID_CHOICE {
+        if let Some(sentence) = paid_choice_sentence(plans) {
+            return sentence;
+        }
+    }
+    match reason {
+        PAID_CHOICE => "TODO_HEAD_TEXT: paid_choice without recorded plans",
+        CATALOG_WITHDRAWN => "TODO_HEAD_TEXT: catalog_withdrawn",
+        ROUTING_NOT_READY => "TODO_HEAD_TEXT: routing_not_ready",
+        PROJECT_SETTINGS => "TODO_HEAD_TEXT: project_settings",
+        ROUTING_OUTAGE => "TODO_HEAD_TEXT: routing_outage",
+        "account_pool_reserve_limited" => "TODO_HEAD_TEXT: account_pool_reserve_limited",
+        "account_pool_exhausted" => "TODO_HEAD_TEXT: account_pool_exhausted",
+        "account_selection_unavailable" => "TODO_HEAD_TEXT: account_selection_unavailable",
+        "selection_unavailable" => "TODO_HEAD_TEXT: selection_unavailable",
+        "account_limit_exhausted" => "TODO_HEAD_TEXT: account_limit_exhausted",
+        "account_selection_refused" => "TODO_HEAD_TEXT: account_selection_refused",
+        _ => return format!("TODO_HEAD_TEXT: {}", field(reason, 48)),
+    }
+    .into()
+}
+
+pub fn launch_wait_paid_plans(evidence: &str) -> Vec<String> {
+    v1_select_refusal(evidence).map_or_else(Vec::new, |refusal| {
+        undecided_paid_plans(&refusal)
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    })
+}
+
 /// The pay-per-use plans that could do the job, while the person hasn't said yet
 /// whether they may be used without naming a model.
 pub(super) fn undecided_paid_plans(refusal: &Refusal) -> Vec<&str> {

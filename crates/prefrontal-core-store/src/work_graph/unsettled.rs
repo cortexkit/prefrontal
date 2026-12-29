@@ -119,7 +119,7 @@ pub struct BoardReviewContext {
     pub agent_id: Option<String>,
 }
 
-// The fleet token ignores clocks and progress, but the list uses the task's
+// The fleet token ignores clocks and ordinary progress, but the list uses the task's
 // terminal time. A thirty-second ceiling keeps the list fresh for the board-tidy
 // flow (which runs every five minutes) without rescanning on every progress write.
 const BOARD_REVIEW_MAX_AGE: Duration = Duration::from_secs(30);

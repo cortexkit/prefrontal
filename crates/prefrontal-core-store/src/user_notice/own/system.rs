@@ -182,6 +182,27 @@ pub struct WorkWaitsForRoom {
 
 pub struct WorkWaitsForAnyRoom(pub RoomWait);
 
+pub struct WorkWaitsForPaidChoice {
+    pub plans: Option<Names>,
+}
+
+impl OwnNotice for WorkWaitsForPaidChoice {
+    fn content(&self) -> UserNoticeContent {
+        let body = self.plans.as_ref().map_or_else(
+            || "TODO_HEAD_TEXT".to_owned(),
+            |plans| format!("TODO_HEAD_TEXT: {}", forms::names(plans)),
+        );
+        content(
+            "attention",
+            Line::new("TODO_HEAD_TEXT", p::work_waits_for_paid_choice()),
+            Some(Line::new(
+                body,
+                p::work_waits_for_paid_choice_more(self.plans.as_ref()),
+            )),
+        )
+    }
+}
+
 pub struct RoomWait {
     pub count: u64,
     pub since: u64,

@@ -118,8 +118,8 @@ fn update_columns(table: &str) -> &'static str {
         "inbox_move_hold_claim" => "agent_id,claim",
         "agent_move_incoming" => "agent_id,phase",
         "agent_move_tombstone" => "agent_id,archive_id,destination_machine_id",
-        // The fleet view's work counts also read finalization through this token.
-        "manager_task" => "background_task_id,session_id,task_state,status_snapshot,finalized_at",
+        // The fleet counts both running tasks and pending launches held by Routing.
+        "manager_task" => "background_task_id,session_id,task_state,status_snapshot,finalized_at,started_at,recovery_state",
         "session_scope" => "task_id,kind,bound_session,removed_at,scope_epoch,worker_runner,harness,scope_ref",
         "flow_instance" => "flow_id,agent_id,package,declared_version,confirmed_version,pin_version,disabled,recorded_conflict,removed_at_ms,marker_op,marker_version,marker_generation,last_error,generation,updated_at_ms",
         "flow_instance_admitted_version" => "flow_id,package,version",
@@ -186,17 +186,28 @@ fn install_tables(conn: &Connection, inputs: BTreeSet<&str>) -> rusqlite::Result
         for (suffix, event) in [("i", "INSERT"), ("u", "UPDATE"), ("d", "DELETE")] {
             let (of, when) = if event == "UPDATE" {
                 let columns = update_columns(table);
-                (
-                    format!(" OF {columns}"),
-                    format!(
-                        " WHEN {}",
-                        columns
-                            .split(',')
-                            .map(|column| format!("OLD.{column} IS NOT NEW.{column}"))
-                            .collect::<Vec<_>>()
-                            .join(" OR ")
-                    ),
-                )
+                let mut of = format!(" OF {columns}");
+                let mut when = format!(
+                    " WHEN {}",
+                    columns
+                        .split(',')
+                        .map(|column| format!("OLD.{column} IS NOT NEW.{column}"))
+                        .collect::<Vec<_>>()
+                        .join(" OR ")
+                );
+                if table == "manager_task" {
+                    // Counts change when the hold appears or goes away, not
+                    // when the retry clock moves or a worker reports progress.
+                    of.push_str(",progress_json");
+                    let has_hold = |row| {
+                        format!("CASE WHEN json_valid({row}.progress_json) THEN
+                        json_type({row}.progress_json,'$.masonAccountLaunchWait.wait.reason') IS 'text' ELSE 0 END")
+                    };
+                    when.push_str(&format!(" OR CASE WHEN OLD.task_state='pending' AND NEW.task_state='pending'
+                        AND OLD.progress_json IS NOT NEW.progress_json THEN ({}) IS NOT ({}) ELSE 0 END",
+                        has_hold("OLD"), has_hold("NEW")));
+                }
+                (of, when)
             } else {
                 (String::new(), String::new())
             };
@@ -238,8 +249,13 @@ mod tests {
                 .collect::<Vec<_>>()
                 .join(",");
             conn.execute_batch(&format!(
-                "CREATE TABLE {table}({columns},unselected_progress TEXT);
-                INSERT INTO {table} DEFAULT VALUES;"
+                "CREATE TABLE {table}({columns},unselected_progress TEXT{});
+                INSERT INTO {table} DEFAULT VALUES;",
+                if *table == "manager_task" {
+                    ",progress_json TEXT"
+                } else {
+                    ""
+                }
             ))
             .unwrap();
         }

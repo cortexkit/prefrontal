@@ -659,21 +659,43 @@ impl WorkService {
             return None;
         }
         let task_id = task.background_task_id.as_str();
-        let queued = {
-            let queue = self.queued.lock().expect("queued poisoned");
-            queue.get(task_id).cloned()?
-        };
-        if queued.prompt {
+        let queued = self
+            .queued
+            .lock()
+            .expect("queued poisoned")
+            .get(task_id)
+            .cloned();
+        let held = crate::routing_wait::launch_routing_wait(task);
+        if queued.as_ref().is_some_and(|row| row.prompt) || (queued.is_none() && held.is_none()) {
             return None;
         }
-        let position = match queued.project {
-            Some(_) => 1 + self.earlier_in_queue(task_id, &queued, |_| true).len(),
-            None => 1,
-        };
-        Some(
-            json!({"since": queued.queued_at, "model": queued.model_key, "position": position,
-            "owner": self.queue_owner(task)}),
-        )
+        let since = held
+            .as_ref()
+            .map(|wait| wait.since_ms)
+            .or_else(|| queued.as_ref().map(|row| row.queued_at))?;
+        let mut status = json!({"since": since, "owner": self.queue_owner(task)});
+        if let Some(queued) = queued {
+            let position = match queued.project {
+                Some(_) => 1 + self.earlier_in_queue(task_id, &queued, |_| true).len(),
+                None => 1,
+            };
+            status["model"] = json!(queued.model_key);
+            status["position"] = json!(position);
+        }
+        if let Some(held) = held {
+            if held.reason == crate::routing_wait::PAID_CHOICE {
+                let plans = held
+                    .evidence
+                    .as_deref()
+                    .map_or_else(Vec::new, crate::routing_cooldown::launch_wait_paid_plans);
+                status["paidPlans"] = json!(plans);
+            }
+            status["reason"] = json!(held.reason);
+            if let Some(next) = held.next_try_at_ms {
+                status["nextTryAt"] = json!(next);
+            }
+        }
+        Some(status)
     }
 
     pub fn queue_owner(&self, task: &ManagerTaskRecord) -> Option<String> {
