@@ -2,9 +2,10 @@
 use super::*;
 use cortexkit_role_routing::budget::{quote, BudgetSeat};
 use cortexkit_role_routing::panel::{
-    check_panel_answer, check_panel_replacement, parse_select_panel_request_serving, PanelProblem,
-    PanelReplacement, PanelReplacementRequest, PanelRequirements, PanelSeat, PanelState,
-    SelectPanelAnswer, SelectPanelEstimate, SelectPanelRequest,
+    check_panel_answer, check_panel_estimate_cost, check_panel_replacement,
+    parse_select_panel_request_serving, PanelProblem, PanelReplacement, PanelReplacementRequest,
+    PanelRequirements, PanelSeat, PanelState, SelectPanelAnswer, SelectPanelEstimate,
+    SelectPanelRequest,
 };
 
 const PANEL_RULE_VIOLATION: &str = "panel_rule_violation";
@@ -29,11 +30,32 @@ pub fn terminal_select_request_refusal(error: &str) -> Option<Refusal> {
             refusal.wait_until_ms().is_none()
                 && matches!(
                     refusal.detail.get("reason").and_then(Value::as_str),
-                    Some("all_inadequate" | "context_too_small" | "missing_capability")
+                    Some(
+                        "all_inadequate"
+                            | "context_too_small"
+                            | "missing_capability"
+                            | "none_without_extra_cost"
+                    )
                 )
         }
-        code => code.as_str() == PANEL_RULE_VIOLATION,
+        RefusalCode::PinUnavailable => refusal.detail["reason"] == "costs_extra",
+        code => matches!(
+            code.as_str(),
+            PANEL_RULE_VIOLATION | COST_RESTRICTION_UNCONFIRMED
+        ),
     })
+}
+
+fn panel_cost_error(problem: &PanelProblem) -> Option<String> {
+    matches!(
+        problem,
+        PanelProblem::CostEcho
+            | PanelProblem::SeatAnswer {
+                problem: AnswerProblem::CostEcho,
+                ..
+            }
+    )
+    .then(|| cost_restriction_error("echo_mismatch"))
 }
 
 fn panel_rule_error(
@@ -41,6 +63,9 @@ fn panel_rule_error(
     request: &SelectPanelRequest,
     seats: &[PanelSeat],
 ) -> String {
+    if let Some(error) = panel_cost_error(&problem) {
+        return error;
+    }
     let code = RefusalCode::parse(PANEL_RULE_VIOLATION);
     if let PanelProblem::PackageCeiling(slot) = problem {
         if let (Some(package), Some(seat)) = (
@@ -108,6 +133,9 @@ pub(super) fn request_body(
         .unwrap_or("audit")
         .to_lowercase();
     let mut params = json!({"class":class,"consumer":input.consumer,"settings":{}});
+    if let Some(cost) = input.cost {
+        params["cost"] = json!(cost);
+    }
     if let Some(project) = project {
         params["settings"]["project_id"] = json!(project);
     }
@@ -174,8 +202,14 @@ fn member(
     request: &SelectPanelRequest,
     panel_id: &str,
     seat: &PanelSeat,
+    replaces: bool,
 ) -> Result<PanelMember, String> {
-    let selected = route_select_from_v1(&request.seat_request(&[]), seat.answer.clone())?;
+    let mut seat_request = request.seat_request(&[]);
+    if replaces {
+        // The replacement inherits the panel restriction without sending or echoing it.
+        seat_request.cost = None;
+    }
+    let selected = route_select_from_v1(&seat_request, seat.answer.clone())?;
     let mut prompt_params = selected.selected.prompt_params;
     prompt_params["decision_id"] = json!(seat.answer.decision_id);
     prompt_params["replacementDecisionID"] = json!(seat.answer.decision_id);
@@ -324,6 +358,10 @@ impl LazyRoutingCooldownRecorder {
         }
         let lease = self.lease_project(project.as_deref()).await?;
         let provider = self.v1_provider(&lease).await?;
+        if let Err(error) = require_cost_group(input.cost, &provider.description) {
+            self.forget_discovery(&lease);
+            return Err(error);
+        }
         if !provider
             .description
             .capabilities
@@ -350,8 +388,9 @@ impl LazyRoutingCooldownRecorder {
                 .any(|g| g == "select_panel_estimate")
         {
             params["estimate"] = json!(true);
-            parse_select_panel_request_serving(&params, &provider.description.capabilities)
-                .map_err(|r| v1_select_refusal_error(&r))?;
+            let request =
+                parse_select_panel_request_serving(&params, &provider.description.capabilities)
+                    .map_err(|r| v1_select_refusal_error(&r))?;
             match self
                 .send_with_timeout(
                     &lease,
@@ -366,6 +405,8 @@ impl LazyRoutingCooldownRecorder {
                     let answer =
                         cortexkit_role_routing::wire::read_reply::<SelectPanelEstimate>(&bytes)
                             .map_err(|e| e.to_string())?;
+                    check_panel_estimate_cost(&request, &answer)
+                        .map_err(|problem| panel_rule_error(problem, &request, &[]))?;
                     return Ok(estimate_result(answer, &bare));
                 }
                 Err(RoutingCallError::Module { code, detail, .. })
@@ -444,7 +485,13 @@ impl LazyRoutingCooldownRecorder {
                     )
                     .map_err(|e| e.to_string())?;
             }
-            let mut member = member(&request, &answer.panel_id, seat)?;
+            let replaces = history.iter().any(|replacement| {
+                replacement
+                    .seat
+                    .as_ref()
+                    .is_some_and(|next| next.answer.decision_id == seat.answer.decision_id)
+            });
+            let mut member = member(&request, &answer.panel_id, seat, replaces)?;
             if let Some(project) = project.as_deref() {
                 member.prompt_params["project_id"] = json!(project);
             }
@@ -486,11 +533,19 @@ impl LazyRoutingCooldownRecorder {
         record: Value,
         slot: u64,
         exclude: Vec<String>,
+        cost: Option<Cost>,
     ) -> Result<(Option<PanelMember>, Value), String> {
         let request: SelectPanelRequest =
             serde_json::from_value(record["request"].clone()).map_err(|e| e.to_string())?;
         let answer: SelectPanelAnswer =
             serde_json::from_value(record["answer"].clone()).map_err(|e| e.to_string())?;
+        if cost.is_some() && cost != request.cost {
+            return Err(cost_restriction_error("panel_not_restricted"));
+        }
+        if request.cost.is_some() {
+            check_panel_answer(&request, &answer)
+                .map_err(|problem| panel_rule_error(problem, &request, &answer.seats))?;
+        }
         let mut state = PanelState::new(request.clone(), answer.clone());
         let mut history: Vec<PanelReplacement> =
             serde_json::from_value(record["history"].clone()).map_err(|e| e.to_string())?;
@@ -500,6 +555,10 @@ impl LazyRoutingCooldownRecorder {
         self.restore_decision_project(&answer.panel_id, record["project_id"].as_str());
         let lease = self.lease_project(record["project_id"].as_str()).await?;
         let provider = self.v1_provider(&lease).await?;
+        if let Err(error) = require_cost_group(request.cost, &provider.description) {
+            self.forget_discovery(&lease);
+            return Err(error);
+        }
         if !provider
             .description
             .capabilities
@@ -527,7 +586,9 @@ impl LazyRoutingCooldownRecorder {
                 .map_err(call_error)?;
             let replacement = cortexkit_role_routing::wire::read_reply::<PanelReplacement>(&bytes)
                 .map_err(|e| e.to_string())?;
-            check_panel_replacement(&state, &replace, &replacement).map_err(|e| e.to_string())?;
+            check_panel_replacement(&state, &replace, &replacement).map_err(|problem| {
+                panel_cost_error(&problem).unwrap_or_else(|| problem.to_string())
+            })?;
             state.apply(&replacement);
             history.push(replacement.clone());
             if let Some(seat) = replacement.seat.as_ref() {
@@ -554,7 +615,7 @@ impl LazyRoutingCooldownRecorder {
                         )
                         .map_err(|e| e.to_string())?;
                 }
-                let mut seated = member(&request, &answer.panel_id, seat)?;
+                let mut seated = member(&request, &answer.panel_id, seat, true)?;
                 // Models of excluded providers that Routing offered first never held
                 // the seat, so the member keeps only the answer that seated it.
                 seated.prompt_params[PANEL_REPLACEMENT] = json!(replacement);

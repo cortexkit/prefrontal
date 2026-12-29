@@ -408,6 +408,7 @@ impl super::LlmRunnerConsumer {
         scope: Option<&subc_client_rs::ScopeSelector>,
         request: &mut Value,
     ) -> Result<(), subc_client_rs::CallError> {
+        Box::pin(self.check_send_spend_limit(request)).await?;
         let substrate = self.send_substrate();
         super::worker_cache::strip_fallback(request);
         if substrate == WorkerSubstrate::Broca {

@@ -385,6 +385,7 @@ impl CampaignService {
             serde_json::from_str(raw).map_err(|error| ManagerOpError::corrupt(error.to_string()))
         };
         Ok(RouteSelectInput {
+            cost: None,
             project_root: Some(snapshot.consult.caller_directory.clone()),
             tier_consumer: None,
             service_tier: None,

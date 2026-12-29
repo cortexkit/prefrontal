@@ -203,6 +203,7 @@ async fn session_send_model_projects_routed_worker_and_short_calls() {
             Some(json!([])),
             policy,
             Some(&scope),
+            None,
         )
         .await
         .unwrap();
