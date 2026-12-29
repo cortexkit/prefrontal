@@ -15,11 +15,14 @@ pub(super) fn filter_saved_rows(lists: &PersonaLists, saved: &mut Option<AgentCo
             let id = row.item_id.as_str();
             match row.kind {
                 ConfigurationItemKind::Capability => {
-                    lists.capabilities.iter().any(|item| {
-                        item.capability == id
-                            || is_coarse_tag(id)
-                                && COARSE_GROUPS.contains(&item.capability.as_str())
-                    }) || is_coarse_tag(id) && lists.protected_head_tools
+                    // The Tools page can save a capability the private persona did not name.
+                    lists.private_catalog_base
+                        || lists.capabilities.iter().any(|item| {
+                            item.capability == id
+                                || is_coarse_tag(id)
+                                    && COARSE_GROUPS.contains(&item.capability.as_str())
+                        })
+                        || is_coarse_tag(id) && lists.protected_head_tools
                 }
                 ConfigurationItemKind::Flow => {
                     lists.flows.iter().any(|item| item.package == id)

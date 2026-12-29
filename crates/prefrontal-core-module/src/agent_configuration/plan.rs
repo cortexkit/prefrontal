@@ -900,11 +900,12 @@ impl ManagerRuntime {
         let runner_choices = runner_head(spec).then(|| runner_provider_choices(stored));
         let stored = runner_choices.as_deref().unwrap_or(stored);
         let has_saved_configuration = if input.configured.lists.private_catalog_defaults {
-            private_choices::has_choice(
-                &input.configured.lists,
-                choices(persona, saved),
-                &input.saved_options,
-            )
+            lists.private_catalog_base
+                || private_choices::has_choice(
+                    &input.configured.lists,
+                    choices(persona, saved),
+                    &input.saved_options,
+                )
         } else {
             person_saved_configuration(
                 &persona.id,
@@ -913,6 +914,9 @@ impl ManagerRuntime {
                 &input.saved_options,
             )
         };
+        let strict_tools = lists.private_catalog_base
+            || has_saved_configuration
+                && matches!(input.configured.source, persona::Source::Catalog { .. });
         let catalog_defaults = !has_saved_configuration
             && (input.configured.lists.private_catalog_defaults
                 || matches!(input.configured.source, persona::Source::Catalog { .. }));
@@ -1095,7 +1099,7 @@ impl ManagerRuntime {
             }
         }
         let configured = configured_capabilities(lists, stored);
-        if configured.is_empty() && selection.pinned_skills.is_empty() {
+        if !strict_tools && configured.is_empty() && selection.pinned_skills.is_empty() {
             if let Some(item) = spec
                 .system_text_items
                 .iter_mut()
@@ -1119,6 +1123,7 @@ impl ManagerRuntime {
             providers,
             &configured,
             &mut selection,
+            strict_tools,
         )
         .await
     }
@@ -1783,9 +1788,10 @@ async fn apply_selection<P: PreflightPort>(
     mut providers: BTreeMap<String, Provider>,
     configured: &BTreeSet<&str>,
     selection: &mut HeadSelection,
+    strict_tools: bool,
 ) -> Result<(), ErrorBody> {
     // Installing a searchable skill or a flow does not change tool permissions.
-    if configured.is_empty() && selection.pinned_skills.is_empty() {
+    if !strict_tools && configured.is_empty() && selection.pinned_skills.is_empty() {
         return Ok(());
     }
     providers.retain(|module, provider| {
@@ -1841,14 +1847,18 @@ async fn apply_selection<P: PreflightPort>(
             .iter()
             .position(|tool| tool.item.provider == module);
         if let Some(index) = index {
-            if !provider.tools_param {
+            let keep_defaults =
+                !strict_tools || prefrontal_core::is_self(&module) || module == "magic-context";
+            if keep_defaults && !provider.tools_param {
                 continue;
             }
-            if !provider.manifest.tools.iter().any(|tool| {
-                tool.capabilities
-                    .iter()
-                    .any(|tag| configured.contains(tag.as_str()))
-            }) {
+            if keep_defaults
+                && !provider.manifest.tools.iter().any(|tool| {
+                    tool.capabilities
+                        .iter()
+                        .any(|tag| configured.contains(tag.as_str()))
+                })
+            {
                 // Keep default tools for providers without capability choices.
                 // A tool added to run programs must not replace those defaults.
                 let defaults: BTreeSet<_> = spec.tool_items[index]
@@ -1861,6 +1871,29 @@ async fn apply_selection<P: PreflightPort>(
                 }
                 checked.extend(defaults.iter().cloned());
                 direct.extend(defaults);
+            }
+            if !keep_defaults {
+                // Keep default untagged tools such as `status` in older Agent
+                // Foundational Toolkit catalogs because the Tools page cannot restore them.
+                let untagged = spec.tool_items[index]
+                    .tools
+                    .iter()
+                    .filter(|tool| tool.capabilities.is_empty())
+                    .map(|tool| tool.name.clone());
+                direct.extend(untagged);
+                checked.extend(direct.iter().cloned());
+                if !provider.tools_param
+                    && !checked.is_empty()
+                    && provider
+                        .manifest
+                        .tools
+                        .iter()
+                        .any(|tool| !direct.contains(&tool.name))
+                {
+                    return Err(catalog_selection_mismatch(&module));
+                }
+                spec.tool_definitions
+                    .retain(|name, tool| tool["module"] != module || checked.contains(name));
             }
         }
         if checked.is_empty() {
