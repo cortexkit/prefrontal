@@ -981,10 +981,10 @@ pub fn build(
         .collect();
     let mut reply = serde_json::json!({"work":work,"closedAsks":asks,"statusHistory":statuses,"timeline":{"events":timeline_events}});
     if let Some(status) = store
-        .catalog_hire_start_status(&request.agent_id)
+        .app_start_status(&request.agent_id)
         .map_err(|error| ManagerOpError::store(error.to_string()))?
     {
-        reply["status"] = crate::agent_hire::start_status::value(&status);
+        reply["status"] = crate::agent_hire::start_status::app_value(&status);
     }
     if store
         .runner_head_is_probe(&request.agent_id)

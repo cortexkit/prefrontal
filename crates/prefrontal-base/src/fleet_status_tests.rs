@@ -622,6 +622,108 @@ async fn missing_placement_refuses_reads_until_one_is_committed() {
 }
 
 #[tokio::test]
+async fn admission_status_reaches_live_fleet_and_agent_details() {
+    use prefrontal_core_store::{
+        entorhinal_residence::EntorhinalResidence,
+        replaced_computer::{Replacement, ReplacementState},
+    };
+
+    let mut f = Fixture::new("fleet-admission-wait");
+    f.view = FleetView::new(Arc::clone(&f.store), Arc::clone(&f.activity));
+    f.agent("fern", Some("ses-fern"), Some("project-1"));
+    f.agent("ash", Some("ses-ash"), Some("project-2"));
+    f.store
+        .replace_agent_placement(
+            &serde_json::from_value(json!({
+                "watermark": "1", "last_success_ms": 1, "lag_ms": 0,
+                "projects": [
+                    {"project_id": "project-1", "workspace_id": null, "roots": ["/p1"]},
+                    {"project_id": "project-2", "workspace_id": null, "roots": ["/p2"]}
+                ]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    let residence = |agent: &str, status: &str, at| EntorhinalResidence {
+        agent_id: agent.into(),
+        status: status.into(),
+        epoch: 1,
+        observed_at_ms: at,
+        holder: None,
+        holder_name: None,
+        holder_box: None,
+    };
+    f.store
+        .record_entorhinal_residence(&residence("ash", "held_elsewhere", 20))
+        .unwrap();
+    let details = |agent| {
+        crate::agent_details::build(
+            &f.store,
+            json!({"agentId":agent}),
+            100,
+            &Default::default(),
+            &Default::default(),
+        )
+        .unwrap()
+    };
+    let mut published = f.view.subscribe();
+    f.view.ready(Duration::from_secs(10)).await.unwrap();
+    let untouched_details = serde_json::to_vec(&details("ash")).unwrap();
+    let untouched_row = serde_json::to_vec(&f.row("ash")).unwrap();
+    assert!(details("fern").get("status").is_none());
+    assert!(f.row("fern").get("status").is_none());
+
+    f.store
+        .observe_computer_replacement(
+            Replacement {
+                id: "10".repeat(16),
+                by: Some("Studio".into()),
+                at_ms: 5,
+                state: ReplacementState::Kept,
+            },
+            10,
+        )
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while f.row("fern")["status"].is_null() {
+            published.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("fleet publishes the admission wait");
+
+    let status = &f.row("fern")["status"];
+    assert_eq!(details("fern")["status"], *status);
+    assert_eq!(status["state"], "waiting");
+    assert_eq!(status["code"], "residence_pending");
+    assert!(status["text"].as_str().is_some_and(|text| !text.is_empty()));
+    assert_eq!(status["causes"].as_array().unwrap().len(), 1);
+    assert_eq!(status["causes"][0]["code"], "fonso_admission_wait");
+    assert_eq!(
+        serde_json::to_vec(&details("ash")).unwrap(),
+        untouched_details
+    );
+    assert_eq!(serde_json::to_vec(&f.row("ash")).unwrap(), untouched_row);
+
+    let before = f.view.snapshot().version();
+    f.store
+        .record_entorhinal_residence(&residence("fern", "held_here", 21))
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while f.row("fern").get("status").is_some() {
+            published.changed().await.unwrap();
+        }
+    })
+    .await
+    .expect("fleet publishes that the wait ended");
+    assert_eq!(
+        f.view.snapshot().changes_since(before).unwrap(),
+        [json!({"agentId":"fern","status":null})]
+    );
+    assert!(details("fern").get("status").is_none());
+}
+
+#[tokio::test]
 async fn the_writer_follows_commits_through_the_change_feed() {
     let mut f = Fixture::new("fleet-view-writer");
     f.view = FleetView::new(Arc::clone(&f.store), Arc::clone(&f.activity));

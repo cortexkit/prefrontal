@@ -13,6 +13,7 @@ use crate::agent_registry::{
     AgentResidence, AgentRole, GithubIdentity, ResidenceHarness, ResidenceState,
 };
 use crate::{AlfonsoCoreStore, CoreStoreError};
+mod live_again;
 mod read;
 pub(crate) use read::{query_cutover_state, query_placement_snapshot, query_placement_workspace};
 mod snapshot_rows;
@@ -1017,6 +1018,7 @@ fn terminal_effects(
     terminal_residence::end(conn, &a.agent_id, now)
 }
 fn reconcile(conn: &rusqlite::Transaction<'_>, now: i64) -> rusqlite::Result<()> {
+    live_again::repair(conn, now)?;
     let agents = conn
         .prepare("SELECT row_json FROM agent_identity_replica_agent")?
         .query_map([], |r| r.get::<_, String>(0))?
@@ -1774,6 +1776,7 @@ mod tests {
     use super::*;
     use crate::agent_registry::{ResidenceHarness, ResidenceState};
     use crate::{dev_descriptor, ScratchDir};
+    mod admission_recovery_tests;
     mod awaited_work_tests;
     mod history_release_tests;
     mod snapshot_diff_tests;

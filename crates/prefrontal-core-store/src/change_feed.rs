@@ -56,6 +56,7 @@ pub const STORE_TIME_KEY: &str = "store_time";
 
 /// Restore progress is startup bookkeeping, not a settings change.
 pub(crate) const RESTORED_KEY: &str = "restored";
+pub(crate) const ADMISSION_CONFIG_INPUT: &str = "fonso_admission_config";
 
 pub(crate) const BOARD_REVIEW_TABLES: &[&str] = &[
     "work_item_executions",
@@ -496,6 +497,25 @@ impl ChangeFeed {
                     "CREATE TEMP TRIGGER IF NOT EXISTS {trigger} AFTER {event} ON main.{quoted}
                      {condition} BEGIN SELECT {touch}; END;\n"
                 ));
+                if *table == "module_config" && tables.contains(ADMISSION_CONFIG_INPUT) {
+                    // Restore-marker writes do not wake inbox delivery, and
+                    // ordinary settings changes do not affect fleet admission.
+                    let relevant = |row| {
+                        format!(
+                        "{row}.key IN ('replaced_computer','{RESTORED_KEY}') OR {row}.key GLOB 'restore_head_folder:*'"
+                    )
+                    };
+                    let when = match event {
+                        "INSERT" => relevant("NEW"),
+                        "DELETE" => relevant("OLD"),
+                        _ => format!("{} OR {}", relevant("OLD"), relevant("NEW")),
+                    };
+                    ddl.push_str(&format!(
+                        "CREATE TEMP TRIGGER IF NOT EXISTS {CHANGE_FUNCTION}_{suffix}_{ADMISSION_CONFIG_INPUT}
+                         AFTER {event} ON main.{quoted} WHEN {when}
+                         BEGIN SELECT {CHANGE_FUNCTION}('{ADMISSION_CONFIG_INPUT}'); END;\n"
+                    ));
+                }
             }
         }
         conn.execute_batch(&ddl)?;

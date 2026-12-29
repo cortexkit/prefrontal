@@ -238,6 +238,20 @@ fonso_turns_fail = { $fonso } can’t answer: its last { $count } turns ended wi
 # The text below the title of `fonso_turns_fail`.
 fonso_turns_fail_more = This began at { $since }. Its messages wait until a turn works again.
 
+# Fonsos can't take messages for ten minutes or longer, because this computer was replaced or its data was restored.
+fonso_admission_wait_notice = { $fonsos } can’t take messages right now
+
+# The text below the title of `fonso_admission_wait_notice`: why they can't take messages, and what the person can do. It is about one or more Fonsos, so it names none.
+fonso_admission_wait_notice_more = { $reason ->
+        [computer_replaced] Another computer took this one’s place, so messages are answered there.
+        [residence_pending] This computer’s data was copied or restored, and CortexKit still has to confirm which Fonsos work here. Messages wait until then. Make sure that this computer is online. If it stays like this, check for updates.
+        [replacement_summary_pending] This computer is used again after another one had taken its place, and CortexKit is still finding out which work was cut off. Messages wait until then.
+        [folder_not_approved] The data comes from a backup, and the project’s folder isn’t approved on this computer yet. Approve it, or choose where the folder is now. Messages wait until then.
+        [restored_chat_pending] The data comes from a backup, and CortexKit is still checking the chat with the program that runs it. Messages wait until then.
+        [restored_chat_missing] There is no chat on this computer, and nobody can answer without one. Bring back a backup that has the chat, or hire a new Fonso for the work.
+       *[other] CortexKit is still checking the data on this computer. Messages wait until then.
+    }
+
 # A question to the person has been open for some time, and the Fonso can't go on without the answer.
 fonso_waits_for_answer = { $fonso } has waited { $waited } for your answer.
 

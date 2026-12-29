@@ -1,5 +1,19 @@
 use super::*;
 
+pub(crate) fn admission_wait(reason: &str, fonsos: &Names) -> UserNoticeContent {
+    content(
+        "attention",
+        Line::new(
+            format!("{} can't take messages right now", forms::names(fonsos)),
+            p::fonso_admission_wait_notice(fonsos),
+        ),
+        Some(Line::new(
+            prefrontal_core::causes::restore::admission_wait_text(reason),
+            p::fonso_admission_wait_notice_more(reason),
+        )),
+    )
+}
+
 #[derive(Clone, Copy)]
 pub enum ModuleGoneHow {
     Stopped,

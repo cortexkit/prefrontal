@@ -407,7 +407,7 @@ impl Inputs {
             agent
                 .start_status
                 .as_ref()
-                .map_or(Value::Null, crate::agent_hire::start_status::value),
+                .map_or(Value::Null, crate::agent_hire::start_status::app_value),
             self.last_turn_failed.clone(),
         ]
     }

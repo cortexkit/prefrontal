@@ -293,6 +293,14 @@ phrases! {
             Spec::new("since", ValueType::Time) => Some(Value::time(since))
         ];
 
+    fonso_admission_wait_notice(fonsos: &Names) => "title",
+        "Fonsos can't take messages for ten minutes or longer, because this computer was replaced or its data was restored.",
+        [Spec::new("fonsos", ValueType::Names) => Some(fonsos.value())];
+
+    fonso_admission_wait_notice_more(reason: &str) => "sentence",
+        "The text below the title of `fonso_admission_wait_notice`: why they can't take messages, and what the person can do. It is about one or more Fonsos, so it names none.",
+        [Spec::choice("reason", super::super::restore::ADMISSION_REASONS) => Some(Value::choice(reason))];
+
     fonso_waits_for_answer(fonso: &Thing, waited: u64) => "title",
         "A question to the person has been open for some time, and the Fonso can't go on without the answer.",
         [

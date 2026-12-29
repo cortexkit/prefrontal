@@ -14,7 +14,8 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::entorhinal_residence::{HoldingComputer, WaitingModule};
-use crate::hire_request::{start_statuses, CatalogHireStartStatus};
+use crate::fonso_admission::{AdmissionMarkers, FONSO_ROLE_SQL};
+use crate::hire_request::{fleet_start_statuses, AppStartStatus};
 use crate::runner_head::switch_harness::SwitchState;
 use crate::runner_head_typed::{fleet_plan_candidates, fleet_plan_in, FleetPlan};
 use crate::{AlfonsoCoreStore, CoreStoreError, FleetBoardStatus};
@@ -102,6 +103,14 @@ impl FleetGroup {
                 "ask_requests",
                 // Whether an agent waits for a module its chat needs.
                 "runner_head_delivery_refusals",
+                // Replacement or restore admission can hold a Fonso without a hire.
+                "module_config",
+                "inbox_move_hold_claim",
+                "agent_move_incoming",
+                "agent_move_freeze",
+                "agent_move_tombstone",
+                "import_run",
+                "import_run_row",
             ],
             FleetGroup::Board => &[
                 "board_block",
@@ -163,26 +172,28 @@ impl FleetGroup {
         }
     }
 
+    fn wake_inputs(self) -> impl Iterator<Item = &'static str> {
+        self.input_tables().iter().map(|table| match *table {
+            "module_config" => crate::change_feed::ADMISSION_CONFIG_INPUT,
+            table => table,
+        })
+    }
+
     /// The groups a commit touching `tables` may have changed.
     pub fn touched_by<'a>(tables: impl IntoIterator<Item = &'a str>) -> BTreeSet<FleetGroup> {
         let tables: BTreeSet<&str> = tables.into_iter().collect();
         Self::ALL
             .into_iter()
-            .filter(|group| {
-                group
-                    .input_tables()
-                    .iter()
-                    .any(|table| tables.contains(table))
-            })
+            .filter(|group| group.wake_inputs().any(|table| tables.contains(table)))
             .collect()
     }
 }
 
-/// Every table any fleet group reads; the change feed observes all of them.
+/// What wakes the fleet. Only admission-related keys in `module_config` can.
 pub fn fleet_status_input_tables() -> BTreeSet<&'static str> {
     FleetGroup::ALL
-        .iter()
-        .flat_map(|group| group.input_tables().iter().copied())
+        .into_iter()
+        .flat_map(FleetGroup::wake_inputs)
         .collect()
 }
 
@@ -206,9 +217,8 @@ pub struct FleetAgent {
     pub session: Option<String>,
     pub released_here: Option<crate::ReleasedHere>,
     pub probe: bool,
-    /// Why a hired agent has no chat yet. `None` from `residence_in`, which
-    /// doesn't read it.
-    pub start_status: Option<CatalogHireStartStatus>,
+    /// Why a Fonso has no chat yet or cannot take messages.
+    pub start_status: Option<AppStartStatus>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -426,20 +436,13 @@ pub(crate) fn fleet_status_in(
             return Err(FleetStatusReadError::NotActivated);
         }
     }
-    let mut agents = residence_in(c, cut, store.is_read_only())?;
+    let (placement_ready, markers) = fleet_placement_and_admission(c)?;
+    let mut agents = residence_in(c, cut, store.is_read_only(), !markers.is_empty())?;
     let ids: Vec<&str> = agents.iter().map(|agent| agent.agent_id.as_str()).collect();
-    let mut starts = start_statuses(c, store.is_read_only(), &ids)?;
+    let mut starts = fleet_start_statuses(c, store.is_read_only(), &ids, &markers)?;
     for agent in &mut agents {
         agent.start_status = starts.remove(&agent.agent_id);
     }
-    let placement_ready = c
-        .query_row(
-            "SELECT 1 FROM agent_placement_state WHERE singleton=1",
-            [],
-            |_| Ok(()),
-        )
-        .optional()?
-        .is_some();
     if agents.iter().any(|agent| agent.project_id.is_some()) && !placement_ready {
         return Err(FleetStatusReadError::PlacementUnavailable);
     }
@@ -733,10 +736,32 @@ fn dnd_in(c: &Connection) -> rusqlite::Result<BTreeMap<String, Vec<FleetDndLayer
     Ok(layers)
 }
 
-pub(crate) fn residence_in(
+fn fleet_placement_and_admission(c: &Connection) -> rusqlite::Result<(bool, AdmissionMarkers)> {
+    // The marker lookup rides the placement readiness statement so a normal
+    // read has no additional statements or admission facts to collect.
+    let mut statement = c.prepare_cached(&format!(
+        "SELECT NULL,NULL FROM agent_placement_state WHERE singleton=1
+         UNION ALL SELECT key,value_json FROM module_config WHERE key IN {}",
+        AdmissionMarkers::KEYS,
+    ))?;
+    let mut rows = statement.query([])?;
+    let mut placement = false;
+    let mut markers = AdmissionMarkers::default();
+    while let Some(row) = rows.next()? {
+        if let Some(key) = row.get::<_, Option<String>>(0)? {
+            markers.load(&key, &row.get::<_, String>(1)?)?;
+        } else {
+            placement = true;
+        }
+    }
+    Ok((placement, markers))
+}
+
+fn residence_in(
     c: &Connection,
     _cut: bool,
     read_only: bool,
+    include_confirmed_local: bool,
 ) -> rusqlite::Result<Vec<FleetAgent>> {
     use crate::released_here::{self, COLUMNS};
     const RELEASE_JOIN: &str = "LEFT JOIN entorhinal_head_session_end e ON e.rowid=(
@@ -770,8 +795,14 @@ pub(crate) fn residence_in(
     } else {
         COMPUTER_COLUMNS
     };
+    let confirmed_local = if include_confirmed_local {
+        format!("UNION SELECT e.agent_id FROM entorhinal_residence e JOIN agent a USING(agent_id)
+                 WHERE {FONSO_ROLE_SQL} AND e.status='held_here' AND e.epoch>0 AND NOT coalesce(e.moving,0)")
+    } else {
+        String::new()
+    };
     let sql = format!("SELECT local.agent_id,a.project_id,d.residence_harness,d.residence_address_json,p.name,p.roots_json,h.project_root,{COLUMNS},coalesce(h.probe,EXISTS(SELECT 1 FROM runner_head_probe_retry WHERE agent_id=local.agent_id)),a.supervisor_agent_id,a.role,a.workspace_id,{},s.agent_id,s.name,{computer_columns}
-         FROM (SELECT agent_id FROM agent_runtime UNION SELECT agent_id FROM agent_residence) local
+         FROM (SELECT agent_id FROM agent_runtime UNION SELECT agent_id FROM agent_residence {confirmed_local}) local
            LEFT JOIN agent_identity_replica_agent a ON a.agent_id=local.agent_id
            LEFT JOIN agent_identity_replica_agent s ON s.agent_id=a.supervisor_agent_id
              AND a.role IN ('head', 'workspace_head') AND s.role='workspace_head' AND s.terminal_reason IS NULL

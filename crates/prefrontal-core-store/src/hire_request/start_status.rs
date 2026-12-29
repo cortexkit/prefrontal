@@ -8,6 +8,7 @@ use super::*;
 use crate::ask::hire_decision::{
     active_approved_hire_in, active_edited_hire_in, approval_runner_goes_on,
 };
+use crate::fonso_admission::{AdmissionMarkers, FonsoWait};
 
 /// Why an agent has no chat yet, or takes no turn in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,6 +23,12 @@ pub enum CatalogHireStartStatus {
     /// Its persona needs a module that the person hasn't allowed in chats. Holds
     /// what [`AlfonsoCoreStore::hold_head_for_module`] saved.
     WaitsForModule(serde_json::Value),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AppStartStatus {
+    Hire(CatalogHireStartStatus),
+    Admission(FonsoWait),
 }
 
 /// The deferred starts that `resume_deferred_catalog_hires` goes on with.
@@ -53,10 +60,11 @@ const MODULE_HOLDS: &str = "SELECT listed.value,r.module_hold FROM json_each(?1)
     CROSS JOIN runner_head_delivery_refusals r ON r.agent_id=listed.value
     WHERE r.module_hold IS NOT NULL";
 
-fn deferred_starts_sql(detail: &str) -> String {
+fn deferred_starts_sql(detail: &str, with_markers: bool) -> String {
+    let marker_column = if with_markers { ",0" } else { "" };
     format!(
         "SELECT listed.value,last_error,{detail},{DEFERRED_START_RESUMES},
-           (SELECT json_extract(h.params_json,'$.harness') FROM hire_requests h WHERE h.request_key=d.request_key)
+           (SELECT json_extract(h.params_json,'$.harness') FROM hire_requests h WHERE h.request_key=d.request_key){marker_column}
          FROM json_each(?1) listed
          CROSS JOIN catalog_hire_deferred_start d ON d.agent_id=listed.value
          WHERE state IN ('waiting','failed')"
@@ -115,6 +123,67 @@ pub(crate) fn start_statuses(
     read_only: bool,
     agents: &[&str],
 ) -> rusqlite::Result<BTreeMap<String, CatalogHireStartStatus>> {
+    read_start_statuses(conn, read_only, agents, None)
+}
+
+pub(crate) fn app_start_statuses(
+    conn: &Connection,
+    read_only: bool,
+    agents: &[&str],
+) -> rusqlite::Result<BTreeMap<String, AppStartStatus>> {
+    let mut markers = AdmissionMarkers::default();
+    let hires = read_start_statuses(conn, read_only, agents, Some(&mut markers))?;
+    with_admission_statuses(conn, agents, hires, &markers)
+}
+
+pub(crate) fn fleet_start_statuses(
+    conn: &Connection,
+    read_only: bool,
+    agents: &[&str],
+    markers: &AdmissionMarkers,
+) -> rusqlite::Result<BTreeMap<String, AppStartStatus>> {
+    with_admission_statuses(
+        conn,
+        agents,
+        start_statuses(conn, read_only, agents)?,
+        markers,
+    )
+}
+
+fn with_admission_statuses(
+    conn: &Connection,
+    agents: &[&str],
+    hires: BTreeMap<String, CatalogHireStartStatus>,
+    markers: &AdmissionMarkers,
+) -> rusqlite::Result<BTreeMap<String, AppStartStatus>> {
+    if markers.is_empty() {
+        return Ok(hires
+            .into_iter()
+            .map(|(id, status)| (id, AppStartStatus::Hire(status)))
+            .collect());
+    }
+    let other: Vec<_> = agents
+        .iter()
+        .copied()
+        .filter(|id| !hires.contains_key(*id))
+        .collect();
+    let waits = markers.waits(conn, &other)?;
+    Ok(hires
+        .into_iter()
+        .map(|(id, status)| (id, AppStartStatus::Hire(status)))
+        .chain(waits.into_iter().filter_map(|(id, wait)| {
+            (wait.reason != FonsoWait::NotHere)
+                .then_some((id, AppStartStatus::Admission(wait.reason)))
+        }))
+        .collect())
+}
+
+fn read_start_statuses(
+    conn: &Connection,
+    read_only: bool,
+    agents: &[&str],
+    mut markers: Option<&mut AdmissionMarkers>,
+) -> rusqlite::Result<BTreeMap<String, CatalogHireStartStatus>> {
     // Read-only startup skips migrations, so a table or a column can be missing.
     let mut detail = "last_error_detail";
     let mut holds = true;
@@ -157,9 +226,24 @@ pub(crate) fn start_statuses(
             .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))
     };
 
-    let deferred = conn
-        .prepare_cached(&deferred_starts_sql(detail))?
-        .query_map([undecided(&decided)?], |row| {
+    let mut deferred_sql = deferred_starts_sql(detail, markers.is_some());
+    if markers.is_some() {
+        // Check these keys once in the existing statement, not once per agent.
+        deferred_sql.push_str(&format!(
+            " UNION ALL SELECT key,value_json,NULL,NULL,NULL,1 FROM module_config WHERE key IN {}",
+            AdmissionMarkers::KEYS
+        ));
+    }
+    {
+        let mut query = conn.prepare_cached(&deferred_sql)?;
+        let mut rows = query.query([undecided(&decided)?])?;
+        while let Some(row) = rows.next()? {
+            if let Some(markers) = markers.as_deref_mut() {
+                if row.get::<_, bool>(5)? {
+                    markers.load(&row.get::<_, String>(0)?, &row.get::<_, String>(1)?)?;
+                    continue;
+                }
+            }
             let status = match row.get::<_, Option<String>>(1)? {
                 Some(code) => CatalogHireStartStatus::StartFailed {
                     failure: HireFailure {
@@ -171,10 +255,9 @@ pub(crate) fn start_statuses(
                 },
                 None => CatalogHireStartStatus::WaitingForPersona,
             };
-            Ok((row.get(0)?, Some(status)))
-        })?
-        .collect::<rusqlite::Result<Vec<(String, Option<CatalogHireStartStatus>)>>>()?;
-    decided.extend(deferred);
+            decided.insert(row.get(0)?, Some(status));
+        }
+    }
 
     let failed = conn
         .prepare_cached(FAILED_DIRECT_STARTS)?
@@ -220,6 +303,10 @@ pub(crate) fn start_statuses(
 }
 
 impl AlfonsoCoreStore {
+    pub fn app_start_status(&self, agent: &str) -> Result<Option<AppStartStatus>, CoreStoreError> {
+        self.with_read(|c| Ok(app_start_statuses(c, self.is_read_only(), &[agent])?.remove(agent)))
+    }
+
     pub fn catalog_hire_start_status(
         &self,
         agent: &str,

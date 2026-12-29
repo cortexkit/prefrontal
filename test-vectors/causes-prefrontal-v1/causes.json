@@ -250,6 +250,25 @@
       "about": "The whole disk or the whole home folder was chosen."
     },
     {
+      "code": "fonso_admission_wait",
+      "group": "other",
+      "about": "A Fonso can't take messages yet, because this computer was replaced by another one, is used again, or has its data from a backup. The reason says what is still missing.",
+      "values": [
+        {
+          "name": "reason",
+          "type": "choice",
+          "options": [
+            "computer_replaced",
+            "residence_pending",
+            "replacement_summary_pending",
+            "folder_not_approved",
+            "restored_chat_pending",
+            "restored_chat_missing"
+          ]
+        }
+      ]
+    },
+    {
       "code": "fonso_archived",
       "group": "other",
       "about": "The Fonso is archived.",
@@ -2232,6 +2251,36 @@
       "code": "do_not_allow",
       "as": "button",
       "about": "No to the module."
+    },
+    {
+      "code": "fonso_admission_wait_notice",
+      "as": "title",
+      "about": "Fonsos can't take messages for ten minutes or longer, because this computer was replaced or its data was restored.",
+      "values": [
+        {
+          "name": "fonsos",
+          "type": "names"
+        }
+      ]
+    },
+    {
+      "code": "fonso_admission_wait_notice_more",
+      "as": "sentence",
+      "about": "The text below the title of `fonso_admission_wait_notice`: why they can't take messages, and what the person can do. It is about one or more Fonsos, so it names none.",
+      "values": [
+        {
+          "name": "reason",
+          "type": "choice",
+          "options": [
+            "computer_replaced",
+            "residence_pending",
+            "replacement_summary_pending",
+            "folder_not_approved",
+            "restored_chat_pending",
+            "restored_chat_missing"
+          ]
+        }
+      ]
     },
     {
       "code": "fonso_chat_missing",

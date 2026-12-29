@@ -1721,6 +1721,9 @@ impl ManagerRuntime {
         crate::op_error::ManagerOpError::require_current_computer(&self.store)
             .map_err(|error| refuse(error.code, error.message))?;
         self.refuse_reserved_runner_head(&request.agent_id)?;
+        if hire_key.is_none() {
+            self.admit_fonso_start(&request.agent_id)?;
+        }
         let agent = self
             .store
             .get_agent_row(&request.agent_id)

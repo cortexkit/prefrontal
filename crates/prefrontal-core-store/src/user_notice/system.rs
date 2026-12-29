@@ -3,6 +3,7 @@ use std::collections::HashSet;
 use super::own::*;
 use super::*;
 
+mod admission_wait;
 pub(crate) mod head_delivery_refusals;
 mod head_turn_failures;
 mod outage;
@@ -50,6 +51,7 @@ system_notice_prefixes! {
     SetBack => ("records-set-back", "CortexKit's records set back"),
     LeftFiles => ("left-files", "files that a moved or retired Fonso left behind"),
     ChatMissing => ("chat-missing", "chats that a backup didn't have"),
+    AdmissionWait => ("fonso-admission-wait", "Fonsos that can't take messages after a restore or a new computer"),
 }
 
 pub(crate) fn import_end_notice_key(import_id: &str, terminal_count: u32) -> String {

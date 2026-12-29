@@ -223,6 +223,13 @@ pub(crate) fn home_wait(
     Ok(home_waits(conn, marker, Some(agent), Moving::Waits)?.remove(agent))
 }
 
+pub(crate) fn stationary_home_waits(
+    conn: &Connection,
+    marker: &RestoreMarker,
+) -> rusqlite::Result<BTreeMap<String, FonsoWait>> {
+    home_waits(conn, marker, None, Moving::Waits)
+}
+
 /// Whether a Fonso that lives here but is being moved counts as at home.
 enum Moving {
     Waits,
@@ -275,6 +282,19 @@ pub(crate) fn read(conn: &Connection) -> rusqlite::Result<Option<RestoreMarker>>
     value
         .map(|json| serde_json::from_str(&json).map_err(json_error))
         .transpose()
+}
+
+pub(crate) fn forget_confirmed_residence_deletion(
+    conn: &Connection,
+    agent: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    if let Some(mut marker) = read(conn)? {
+        if marker.deleted_fonsos.remove(agent) {
+            write(conn, &marker, now)?;
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn forget_arriving_fonso(

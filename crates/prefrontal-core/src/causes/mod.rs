@@ -71,6 +71,7 @@ pub const LIST: StaticCauseList = StaticCauseList::new(
         refusals::projects::FOLDER_NOT_FOUND,
         refusals::projects::FOLDER_NOT_READABLE,
         refusals::projects::FOLDER_TOO_BROAD,
+        restore::FONSO_ADMISSION_WAIT,
         refusals::fonsos::FONSO_ARCHIVED,
         refusals::fonsos::FONSO_DATA_MOVING,
         refusals::fonsos::FONSO_GONE,

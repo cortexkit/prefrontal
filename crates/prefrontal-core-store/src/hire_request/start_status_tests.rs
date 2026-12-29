@@ -91,7 +91,7 @@ fn status(store: &AlfonsoCoreStore) -> Option<(String, bool)> {
         .unwrap()
         .agents;
     if let Some(row) = fleet.iter().find(|row| row.agent_id == AGENT) {
-        assert_eq!(row.start_status, status);
+        assert_eq!(row.start_status, status.clone().map(AppStartStatus::Hire));
     }
     status.map(|status| match status {
         CatalogHireStartStatus::StartFailed {
@@ -448,6 +448,9 @@ fn more_agents_dont_add_statements_to_the_fleets_residence_read() {
             .unwrap()
     };
     let one = statements();
+    // One residence read, one placement check and three hire-status reads.
+    // The identity cut adds its state and pair checks, but no admission query.
+    assert_eq!(one, if store.fleet_status_cut() { 7 } else { 5 });
     for i in 0..30 {
         let agent = format!("fleet-{i}");
         store
@@ -459,6 +462,27 @@ fn more_agents_dont_add_statements_to_the_fleets_residence_read() {
             .unwrap();
     }
     assert_eq!(statements(), one);
+}
+
+#[test]
+fn admission_status_without_markers_adds_no_statement_to_app_reads() {
+    let store = store();
+    store
+        .with_read(|conn| {
+            let many: Vec<_> = (0..30).map(|id| format!("head-{id}")).collect();
+            let many: Vec<_> = many.iter().map(String::as_str).collect();
+            for agents in [&[AGENT][..], many.as_slice()] {
+                let (old, old_count) = counted(conn, || start_statuses(conn, false, agents));
+                let (new, new_count) = counted(conn, || app_start_statuses(conn, false, agents));
+                assert!(old?.is_empty() && new?.is_empty());
+                assert_eq!(
+                    new_count, old_count,
+                    "no additional statement without markers"
+                );
+            }
+            Ok(())
+        })
+        .unwrap();
 }
 
 /// The fleet reads this for every live agent on every pass, so nothing in it
@@ -475,7 +499,7 @@ fn the_start_status_seeks_by_agent_and_by_key() {
         .with_read(|c| {
             for (sql, seeks) in [
                 (
-                    deferred_starts_sql("last_error_detail"),
+                    deferred_starts_sql("last_error_detail", false),
                     &["d USING INDEX sqlite_autoindex_catalog_hire_deferred_start_2 (agent_id=?)"][..],
                 ),
                 (

@@ -904,10 +904,24 @@ impl ManagerRuntime {
     }
 
     pub(super) fn admit_fonso_send(&self, agent: &str) -> Result<(), ErrorBody> {
+        self.admit_fonso_unless(agent, |_| true)
+    }
+
+    pub(super) fn admit_fonso_start(&self, agent: &str) -> Result<(), ErrorBody> {
+        use prefrontal_core_store::fonso_admission::FonsoWait;
+        self.admit_fonso_unless(agent, |wait| wait == FonsoWait::ChatMissing)
+    }
+
+    fn admit_fonso_unless(
+        &self,
+        agent: &str,
+        blocked: impl FnOnce(prefrontal_core_store::fonso_admission::FonsoWait) -> bool,
+    ) -> Result<(), ErrorBody> {
         if let Some(wait) = self
             .store
             .fonso_wait(agent)
             .map_err(|error| refuse("runner_head_store", error.to_string()))?
+            .filter(|wait| blocked(*wait))
         {
             let mut error = refuse(prefrontal_core_store::fonso_admission::WAIT_CODE, "");
             error.detail = Some(json!({"reason":wait.reason()}));

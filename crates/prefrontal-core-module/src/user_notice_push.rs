@@ -189,6 +189,9 @@ impl ManagerRuntime {
         if let Err(error) = self.store.scan_user_notice_delivery_refusals(now) {
             eprintln!("[notice] delivery-refusal scan failed: {error}");
         }
+        if let Err(error) = self.store.scan_fonso_admission_wait_notices(now) {
+            eprintln!("[notice] Fonso admission wait scan failed: {error}");
+        }
         if let Err(error) = super::quota_wait_notice::scan(
             &self.store,
             now,

@@ -1,14 +1,32 @@
 //! What a person reads about an agent whose chat didn't start, or that takes no
 //! turn in it.
 
-use prefrontal_core::causes::{hire, Cause};
-use prefrontal_core_store::hire_request::{CatalogHireStartStatus, HireFailure};
+use prefrontal_core::causes::{hire, restore, Cause};
+use prefrontal_core_store::{
+    fonso_admission::FonsoWait,
+    hire_request::{AppStartStatus, CatalogHireStartStatus, HireFailure},
+};
 use prefrontal_ground::cause_answer;
 use serde_json::{json, Value};
 
 use crate::fetch_plan::required::Unserved;
 
 /// The `status` object of `agent.details` and of a fleet row.
+pub fn app_value(status: &AppStartStatus) -> Value {
+    let wait = match status {
+        AppStartStatus::Hire(status) => return value(status),
+        AppStartStatus::Admission(wait) => *wait,
+    };
+    if wait == FonsoWait::NotHere {
+        return Value::Null;
+    }
+    let code = wait.reason();
+    let mut status =
+        json!({"state":"waiting", "code":code, "text":restore::admission_wait_text(code)});
+    cause_answer::add_to(&mut status, [restore::fonso_admission_wait(code)]);
+    status
+}
+
 pub fn value(status: &CatalogHireStartStatus) -> Value {
     match status {
         CatalogHireStartStatus::WaitingForPersona => {
