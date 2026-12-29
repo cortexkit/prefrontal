@@ -12,7 +12,10 @@ use semver::Version;
 use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
 
-use super::super::{refusal, store_error};
+use super::{
+    super::{refusal, store_error},
+    changelog,
+};
 
 pub(super) fn name(params: &Value, package: &LocalPersona) -> Result<String, ErrorBody> {
     let scope = params["scope"].as_str().ok_or_else(|| invalid("name"))?;
@@ -56,6 +59,7 @@ pub(super) fn plan(
     data_dir: Option<&Path>,
     baseline: Option<ReleaseFiles>,
 ) -> Result<ReleasePlan, ErrorBody> {
+    let changes = changelog::requested(params)?;
     let explicit = params
         .get("version")
         .map(|value| {
@@ -78,6 +82,10 @@ pub(super) fn plan(
                     .as_object_mut()
                     .expect("stored release manifest is an object")
                     .remove("version");
+                // New notes alone are no new release.
+                if let Some(files) = manifest["files"].as_array_mut() {
+                    files.retain(|file| file["path"] != changelog::FILE);
+                }
                 manifest
             })
         })
@@ -94,12 +102,31 @@ pub(super) fn plan(
         (None, Some(version), Some(before)) => bump(version, patch_only(before, &manifest))?,
         _ => Version::new(1, 0, 0),
     };
-    let content_hash = content_hash(&manifest, &package.prompt);
     let version_text = version.to_string();
+    let first = baseline.is_none();
+    let earlier = baseline.map_or_else(Vec::new, |baseline| baseline.changelog);
+    // An app without the member leaves a version out of the history. The next
+    // file then has to start anew, because the Catalog refuses a gap.
+    let changelog = match changes.clone() {
+        Some(changes) if !changes.is_empty() => changelog::extend(&version_text, changes, earlier),
+        _ => Vec::new(),
+    };
+    let notes = (!changelog.is_empty()).then(|| changelog::text(&changelog));
+    if let (Some(notes), Some(files)) = (&notes, manifest["files"].as_array_mut()) {
+        files.insert(
+            0,
+            json!({"path": changelog::FILE, "bytes": notes.len(), "sha256": digest(notes.as_bytes())}),
+        );
+    }
+    let content_hash = content_hash(&manifest, &package.prompt);
     manifest["version"] = json!(version_text);
     let serialized = manifest.to_string();
-    validate_release_manifest(serialized.as_bytes(), package.prompt.as_bytes())
-        .map_err(|field| invalid(&field))?;
+    validate_release_manifest(
+        serialized.as_bytes(),
+        package.prompt.as_bytes(),
+        notes.as_deref().map(str::as_bytes),
+    )
+    .map_err(|field| invalid(&field))?;
     if unchanged {
         return Err(ErrorBody::new(
             "release_unchanged",
@@ -112,6 +139,9 @@ pub(super) fn plan(
     {
         return Err(version_exists(name, &version_text));
     }
+    if !first && changes.is_some_and(|changes| changes.is_empty()) {
+        return Err(changelog::missing());
+    }
     let data_dir = data_dir.ok_or_else(|| store_error("missing persona release data directory"))?;
     let dir = std::path::absolute(data_dir)
         .map_err(super::files::io_error)?
@@ -121,14 +151,19 @@ pub(super) fn plan(
     let path = dir
         .to_str()
         .ok_or_else(|| store_error("persona release path is not UTF-8"))?;
+    let mut reply = json!({"path": path, "preview": manifest});
+    if !changelog.is_empty() {
+        reply["changelog"] = json!(changelog);
+    }
     Ok(ReleasePlan {
         files: ReleaseFiles {
             version: version_text,
             manifest: serialized,
             prompt: package.prompt,
+            changelog,
         },
         content_hash,
-        reply: json!({"path":path, "preview":manifest}),
+        reply,
     })
 }
 
