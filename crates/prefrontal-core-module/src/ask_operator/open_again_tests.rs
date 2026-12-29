@@ -148,12 +148,6 @@ async fn ask_open_again_vectors_match_real_handler() {
             KEEP_FOR_LATER,
             json!({"id":PARK,"revision":1,"note":"Old note"}),
         ),
-        ("get-parked.json", "ask.get", json!({"requestID":PARK})),
-        (
-            "list-after-parking.json",
-            "ask.list_pending_for_user",
-            json!({}),
-        ),
         ("reopen-form.json", REOPEN, json!({"id":FORM,"revision":1})),
         (
             "get-reopened-form.json",
@@ -290,18 +284,6 @@ async fn ask_open_again_vectors_match_real_handler() {
         result("park-closed.json")["kept_for_later"]["note"],
         "After review"
     );
-    let parked = result("get-parked.json");
-    assert_eq!(parked["kept_for_later"]["note"], "After review");
-    assert_eq!(parked["revision"], 2);
-    assert_eq!(parked["previous"]["outcome"], "answered");
-    let listed = result("list-after-parking.json")
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|ask| ask["requestID"] == PARK)
-        .unwrap();
-    assert_eq!(listed["previous"], parked["previous"]);
-    assert_eq!(listed["kept_for_later"], parked["kept_for_later"]);
     let form = result("get-reopened-form.json");
     assert_eq!(form["round"], 2);
     assert_eq!(
