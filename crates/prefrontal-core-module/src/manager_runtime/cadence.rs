@@ -34,7 +34,7 @@ impl ManagerRuntime {
         self.run_rooms_deadline_sweep(now).await;
         // The drains retain large liveness futures. Keep them out of the
         // management request's nested poll frames, which share a worker stack.
-        Box::pin(self.run_drain_steps(true)).await;
+        Box::pin(self.run_drain_steps(true, true)).await;
         // One settled-create recovery pass too, as the 30 s recovery loop runs: it
         // alone re-drives a starting task's first send after a runner that stays
         // listed refused its plan, so a forced sweep reaches that retry as well.

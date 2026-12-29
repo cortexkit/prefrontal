@@ -24,7 +24,7 @@ mod fanout;
 mod nats;
 mod schedule;
 mod wakes;
-pub use fanout::run_fanout;
+pub use fanout::{run_fanout, run_fanout_pass};
 pub use nats::{run_consumer, run_publisher, run_publisher_reporting, NatsRoomHub};
 pub use schedule::RoomHubChanges;
 

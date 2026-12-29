@@ -126,25 +126,7 @@ impl ManagerRuntime {
                 PassOwner::Inbox,
                 move || {
                     let rt = Arc::clone(&rt);
-                    async move {
-                        match rt
-                            .run_cadence_pass(
-                                "inbox_scheduler",
-                                rt.run_inbox_scheduler_pass_checked(),
-                            )
-                            .await
-                        {
-                            Some((_, next, false)) => Ok(next),
-                            Some((_, _, true)) => {
-                                Err("inbox pass failed; input revision remains unacknowledged"
-                                    .into())
-                            }
-                            None => {
-                                Err("inbox pass panicked; input revision remains unacknowledged"
-                                    .into())
-                            }
-                        }
-                    }
+                    async move { rt.run_inbox_owner_pass().await }
                 },
                 move || {
                     let metrics = summary_runtime
@@ -160,6 +142,19 @@ impl ManagerRuntime {
             );
             tokio::select! { _ = activity_wakes => {}, _ = trust_wakes => {}, _ = held_sidekicks => {}, _ = owner => {} }
         })
+    }
+
+    pub(super) async fn run_inbox_owner_pass(self: &Arc<Self>) -> Result<Option<i64>, String> {
+        match self
+            .run_cadence_pass("inbox_scheduler", self.run_inbox_scheduler_pass_checked())
+            .await
+        {
+            Some((_, next, false)) => Ok(next),
+            Some((_, _, true)) => {
+                Err("inbox pass failed; input revision remains unacknowledged".into())
+            }
+            None => Err("inbox pass panicked; input revision remains unacknowledged".into()),
+        }
     }
 
     /// Runs until the process ends, also when no policy is composed.
