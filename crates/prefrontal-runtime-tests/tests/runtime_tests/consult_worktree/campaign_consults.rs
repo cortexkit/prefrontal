@@ -2,6 +2,9 @@
 
 pub use prefrontal_core_module::runtime_tests::spec_campaign::campaign_scaffolding::*;
 
+#[path = "review_spend_tests.rs"]
+mod review_spend_tests;
+
 pub mod runtime_behavior_tests {
     pub use prefrontal_core_module::runtime_tests::spec_campaign::campaign_scaffolding::runtime_behavior_tests::*;
 
@@ -4700,7 +4703,7 @@ pub mod runtime_behavior_tests {
         }
     }
 
-    fn seed_panel_snapshot(
+    pub(super) fn seed_panel_snapshot(
         runtime: &ManagerRuntime,
         id: &str,
         class: &str,
