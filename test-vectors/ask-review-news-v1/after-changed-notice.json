@@ -1,0 +1,136 @@
+{
+  "get": {
+    "reply": {
+      "answerKind": "free_form",
+      "answerPhotos": true,
+      "askedAt": 1,
+      "askerAgentID": "<asking-agent>",
+      "askerSessionID": "ses_caller",
+      "attachments": [
+        {
+          "artifactId": "<revised-artifact>",
+          "attachedAtMs": "<revised-at>",
+          "byteCount": 39,
+          "kind": "file",
+          "mime": "text/markdown",
+          "sealed": true,
+          "sha256": "7d4baf6db30641ae3e82cbd8f4f7d32ad0778cc151fd7ef5feaa6abca0819ac4",
+          "title": "Design notes.md"
+        }
+      ],
+      "attachmentsRevisedAtMs": "<revised-at>",
+      "blocking": false,
+      "deliver": "desktop",
+      "materialDamage": false,
+      "purpose": "general",
+      "question": "Is the attached design ready to build?",
+      "recipientKind": "user",
+      "renudgeAttempts": 0,
+      "requestID": "ask-review-news",
+      "reviewNotice": {
+        "atMs": "<second-notice-at>",
+        "changed": true,
+        "deliver": "desktop",
+        "replied": false,
+        "seq": 2
+      },
+      "reviews": [
+        {
+          "agentReplies": 4,
+          "artifact": "<original-artifact>",
+          "askRevision": 1,
+          "id": "<review-id>",
+          "lastAgentReplyAtMs": "<served-at>",
+          "openNotes": 0
+        }
+      ],
+      "revision": 2,
+      "revisions": [
+        {
+          "question": "Is the attached design ready to build?",
+          "revision": 1,
+          "supersededAtMs": "<revised-at>"
+        }
+      ],
+      "silencePolicy": {
+        "effectiveAutonomy": 0.0,
+        "mode": "block"
+      },
+      "updatedAtMs": "<revised-at>",
+      "urgency": "normal"
+    },
+    "request": {
+      "method": "ask.get",
+      "params": {
+        "requestID": "ask-review-news"
+      }
+    }
+  },
+  "list": {
+    "reply": [
+      {
+        "answerKind": "free_form",
+        "answerPhotos": true,
+        "askedAt": 1,
+        "askerAgentID": "<asking-agent>",
+        "askerSessionID": "ses_caller",
+        "attachments": [
+          {
+            "artifactId": "<revised-artifact>",
+            "attachedAtMs": "<revised-at>",
+            "byteCount": 39,
+            "kind": "file",
+            "mime": "text/markdown",
+            "sealed": true,
+            "sha256": "7d4baf6db30641ae3e82cbd8f4f7d32ad0778cc151fd7ef5feaa6abca0819ac4",
+            "title": "Design notes.md"
+          }
+        ],
+        "attachmentsRevisedAtMs": "<revised-at>",
+        "blocking": false,
+        "deliver": "desktop",
+        "materialDamage": false,
+        "purpose": "general",
+        "question": "Is the attached design ready to build?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-review-news",
+        "reviewNotice": {
+          "atMs": "<second-notice-at>",
+          "changed": true,
+          "deliver": "desktop",
+          "replied": false,
+          "seq": 2
+        },
+        "reviews": [
+          {
+            "agentReplies": 4,
+            "artifact": "<original-artifact>",
+            "askRevision": 1,
+            "id": "<review-id>",
+            "lastAgentReplyAtMs": "<served-at>",
+            "openNotes": 0
+          }
+        ],
+        "revision": 2,
+        "revisions": [
+          {
+            "question": "Is the attached design ready to build?",
+            "revision": 1,
+            "supersededAtMs": "<revised-at>"
+          }
+        ],
+        "silencePolicy": {
+          "effectiveAutonomy": 0.0,
+          "mode": "block"
+        },
+        "updatedAtMs": "<revised-at>",
+        "urgency": "normal"
+      }
+    ],
+    "request": {
+      "method": "ask.list_pending_for_user",
+      "params": {}
+    }
+  }
+}
