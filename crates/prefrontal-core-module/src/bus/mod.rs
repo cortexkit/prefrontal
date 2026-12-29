@@ -919,10 +919,6 @@ pub(crate) fn start_with_rewind(
             store.clone(),
             manager.clone(),
         )));
-        // Queued room posts are store work: deliver them without a bus, too.
-        let _room_fanout = AbortOnDrop(tokio::spawn(prefrontal_base::bus::room_hub::run_fanout(
-            store.clone(),
-        )));
         #[cfg(debug_assertions)]
         if let Some(test_bus) = test_bus::from_env() {
             test_bus::run(test_bus, store, manager, path, health, reader_bus, readers).await;

@@ -129,7 +129,7 @@ impl OwnerLoop {
         match result {
             Ok(deadline) => {
                 if let Err(error) =
-                    store.background_pass_finished(self.owner, checkpoint.revision, deadline)
+                    store.background_pass_finished(self.owner, checkpoint, deadline, completed)
                 {
                     self.retry_at = now.saturating_add(PASS_ERROR_RETRY_MS);
                     return Err(error.to_string());
@@ -584,6 +584,7 @@ async fn serve_with_summary_and_clock<F, Fut, Clock>(
     let wake = Arc::new(Notify::new());
     let notify = Arc::clone(&wake);
     store.background_pass_set_waker(owner, Arc::new(move || notify.notify_one()));
+    let _active = store.background_pass_started(owner, clock());
     let mut state = OwnerLoop::new(owner);
     let mut window_at = clock();
     let mut summary_at = window_at.saturating_add(3_600_000);
