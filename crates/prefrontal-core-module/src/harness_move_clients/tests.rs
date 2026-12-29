@@ -663,6 +663,14 @@ fn magic_context_move_check_and_run_owner_answers() {
     );
     assert_eq!(
         mc::decode_move_check(wire(
+            r#"{"state":"done","ok":true,"messages":9,"summaries":2,"prompt_tokens":80400}"#
+        )),
+        Ok(MoveCheck::OkWithPromptTokens {
+            prompt_tokens: 80_400
+        })
+    );
+    assert_eq!(
+        mc::decode_move_check(wire(
             r#"{"ok":false,"obstacles":[{"code":"history_changed","count":1}]}"#
         )),
         Ok(MoveCheck::Refused(MoveCheckRefusal {

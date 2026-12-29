@@ -375,15 +375,18 @@ async fn sealing_stops_one_hour_after_the_last_growth() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn only_a_chat_that_fits_skips_the_summary() {
-    for (size, limit, reason) in [
-        (100, Some(1_000), None),
-        (5_000, Some(1_000), Some("size_unknown_or_too_large")),
-        (100, None, Some("no_limit_known")),
+async fn only_a_measured_request_above_the_limit_needs_a_summary_up_front() {
+    for (size, known, limit, reason) in [
+        (100, true, Some(1_000), None),
+        (5_000, true, Some(1_000), Some("measured_too_large")),
+        (5_000, false, Some(1_000), None),
+        (5_000, true, None, None),
+        (5_000, false, None, None),
     ] {
         let summary = reason.is_some();
         let rig = Rig::new();
         rig.world.state().size = size;
+        rig.world.state().size_known = known;
         rig.world.state().limit = limit;
         let row = rig.switch(ID, "broca").await;
         assert_eq!(row.state, SwitchState::Done);

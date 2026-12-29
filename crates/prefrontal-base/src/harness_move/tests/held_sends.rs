@@ -502,6 +502,50 @@ async fn a_waiting_message_goes_to_the_new_session_exactly_once() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_message_posted_during_the_second_preparation_goes_only_to_the_new_session() {
+    let configure = |rig: &Rig| {
+        rig.world
+            .state()
+            .checks
+            .push_back(MoveCheck::Refused(MoveCheckRefusal {
+                obstacles: vec![json!({"code": "first_request_too_large"})],
+                truncated: false,
+            }));
+        rig.begin(History::Sealed);
+    };
+    let baseline = Rig::new();
+    configure(&baseline);
+    baseline.drive(ID, |_| {}).await;
+    let second_import = baseline
+        .world
+        .state()
+        .calls
+        .iter()
+        .rposition(|call| call == "import")
+        .unwrap()
+        + 1;
+
+    let rig = Rig::new();
+    configure(&rig);
+    rig.world.state().stop = Some((second_import, Stop::BeforeTheReplyArrived));
+    let item = std::cell::OnceCell::new();
+    rig.drive(ID, |rig| {
+        assert!(rig.held());
+        let id = rig.inbox().post();
+        assert_eq!(rig.inbox().state(&id), ItemState::Pending);
+        item.set(id).unwrap();
+    })
+    .await;
+    let row = rig.ended();
+    assert_eq!(row.state, SwitchState::Done);
+    let destination = row.destination.unwrap().native_session;
+    rig.inbox().pass(60).await;
+    rig.inbox().pass(120).await;
+    assert_eq!(rig.sends.fates(), [(destination, Fate::Received)]);
+    assert_eq!(rig.inbox().state(item.get().unwrap()), ItemState::Landed);
+}
+
+#[tokio::test(start_paused = true)]
 async fn after_an_abort_a_waiting_message_goes_to_the_old_session_exactly_once() {
     let rig = Rig::new();
     let item = rig.waiting_message().await;
