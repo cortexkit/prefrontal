@@ -167,14 +167,16 @@ pub fn prune_container_markers(
 
 pub fn prune_pool_and_seed_artifacts(
     store: &AlfonsoCoreStore,
+    config: &crate::worktree::WorktreesConfig,
     root: &Path,
     nested: &[PathBuf],
     now: i64,
 ) {
     let containers =
         crate::disk_truth::enumerate_containers(&[root.to_path_buf()], nested, &mut Vec::new());
-    crate::worktree::orphan_pool::sweep(store, root, &containers, now);
+    crate::worktree::orphan_pool::sweep(store, config, root, &containers, now);
     crate::worktree::rust_seed::sweep(root, &containers, now);
+    crate::worktree::package_sets::sweep(&containers, now);
 }
 
 #[cfg(test)]
@@ -197,6 +199,9 @@ mod quick_session_tests {
             let seed = dir.join(".rust-build-seeds/0123456789abcdef.retired-7");
             std::fs::create_dir_all(&seed).unwrap();
             std::fs::write(seed.join("data"), b"content").unwrap();
+            let packages = dir.join(".package-sets/0123456789abcdef/incoming-crash");
+            std::fs::create_dir_all(&packages).unwrap();
+            std::fs::write(packages.join("data"), b"content").unwrap();
             std::fs::File::create(dir.join("bg_fixture.reclaimed"))
                 .unwrap()
                 .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(86_400))
@@ -205,10 +210,11 @@ mod quick_session_tests {
         let now = crate::clock::now_ms();
         let nested = std::slice::from_ref(&chat);
         prune_container_markers(&store, &root, nested, now, 10);
-        prune_pool_and_seed_artifacts(&store, &root, nested, now);
+        prune_pool_and_seed_artifacts(&store, &Default::default(), &root, nested, now);
         for suffix in [
             "bg_fixture.reclaimed",
             ".rust-build-seeds/0123456789abcdef.retired-7/data",
+            ".package-sets/0123456789abcdef/incoming-crash/data",
         ] {
             assert!(chat.join(suffix).exists(), "{suffix}");
             assert!(!checkout_container.join(suffix).exists(), "{suffix}");

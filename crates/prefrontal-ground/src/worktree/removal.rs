@@ -2,17 +2,45 @@
 
 use super::{
     checkout_lock::CheckoutOperation, git, local_branch_ref_exists, local_branch_ref_is_missing,
-    node_hydration, pool_cleanup_git, registered_worktree_for_path, KeptCheckout, WorktreeError,
+    node_hydration, package_sets, pool_cleanup_git, registered_worktree_for_path, KeptCheckout,
+    WorktreeError, WorktreesConfig,
 };
 use crate::git_policy::worker::CheckoutSealCleanup;
 use prefrontal_core_store::AlfonsoCoreStore;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+pub(super) fn lease_for_checkout(
+    path: &Path,
+    kept: bool,
+) -> Result<Option<node_hydration::RemovalLease>, String> {
+    if kept {
+        node_hydration::lock_for_removal(path)
+    } else {
+        node_hydration::invalidate_for_removal(path)
+    }
+}
+
+pub(super) fn park_before_git_removal(
+    root: &Path,
+    repo: &str,
+    config: &WorktreesConfig,
+    lease: Option<&node_hydration::RemovalLease>,
+) -> Result<(), String> {
+    if let Some(lease) = lease {
+        if package_sets::enabled(repo, config) {
+            package_sets::park(root, Path::new(repo), lease, |_| Ok(()));
+        }
+        lease.invalidate_receipt()?;
+    }
+    Ok(())
+}
 
 /// Remove the checkout of a pool slot whose row is about to go. After a backup is put back, the
 /// slot's row can name a folder that a worker has taken over since. So a folder that isn't
 /// provably the slot's own and unused stays, and the caller drops the row alone.
 pub fn remove_pool_worktree(
     store: &AlfonsoCoreStore,
+    config: &WorktreesConfig,
     repo_root: &str,
     path: &str,
     branch: &str,
@@ -34,7 +62,11 @@ pub fn remove_pool_worktree(
     // gone so a clean slot does not launch git.
     let _unused = if Path::new(path).exists() {
         match super::orphan_pool::claim_unused(store, repo_root, path, branch, 1, now) {
-            Ok(unused) => Some(unused),
+            Ok((unused, lease)) => {
+                park_before_git_removal(Path::new(path), repo_root, config, lease.as_ref())
+                    .map_err(WorktreeError::Io)?;
+                Some((unused, lease))
+            }
             Err(reason) => {
                 eprintln!(
                     "[{}] the pool gives up its slot at {path} and leaves the folder in place: {reason}",
@@ -138,6 +170,7 @@ pub(super) fn remove_registered_checkout(
     path: &str,
     branch: Option<&str>,
     kept: Option<&KeptCheckout<'_>>,
+    lease: Option<&node_hydration::RemovalLease>,
 ) -> Result<(bool, Vec<String>), String> {
     if operation.is_initializing(repo)? {
         // An absent task checkout did not pass the on-disk ownership checks. Verify that its
@@ -159,7 +192,7 @@ pub(super) fn remove_registered_checkout(
     // A worker's checkout can gain a file until the last moment, so it is never deleted unseen.
     // The force below is for the registration of a missing one, and for core's own copies.
     if let Some(kept) = kept.filter(|_| !super::task_checkout_is_missing(path)) {
-        return Ok(match kept.remove(repo) {
+        return Ok(match kept.remove(repo, lease) {
             Ok(()) => (true, Vec::new()),
             Err(error) => (false, vec![error]),
         });
@@ -199,18 +232,45 @@ pub(super) fn remove_registered_checkout(
 /// Clear permissions that would block deletion. Call only after retaining the work that must
 /// survive and checking that this checkout is authorized for removal.
 pub fn prepare_checkout_removal(path: &Path) -> Result<(), String> {
+    prepare_checkout_removal_except(path, &[])
+}
+
+pub(super) fn prepare_checkout_removal_except(
+    path: &Path,
+    excluded: &[PathBuf],
+) -> Result<(), String> {
+    let excluded = excluded
+        .iter()
+        .map(PathBuf::as_path)
+        .collect::<std::collections::BTreeSet<_>>();
+    let skip = |entry: &Path| {
+        let excluded = !excluded.is_empty()
+            && entry
+                .strip_prefix(path)
+                .is_ok_and(|relative| excluded.contains(relative));
+        #[cfg(test)]
+        if !excluded {
+            PREPARE_ENTRY.with(|probe| probe.get().map_or(Ok(()), |probe| probe(entry)))?;
+        }
+        Ok(excluded)
+    };
     #[cfg(unix)]
     {
-        unix::prepare(path)
+        unix::prepare(path, &skip)
             .map_err(|error| format!("prepare removal of {}: {error}", path.display()))
     }
     #[cfg(windows)]
     {
-        windows::prepare(path).map_err(|error| {
+        windows::prepare(path, &skip).map_err(|error| {
             let path = prefrontal_process::strip_windows_verbatim_prefix(path);
             format!("prepare removal of {}: {error}", path.display())
         })
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    pub(in crate::worktree) static PREPARE_ENTRY: std::cell::Cell<Option<fn(&Path) -> std::io::Result<()>>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(windows)]
@@ -236,7 +296,10 @@ mod windows {
             .open(path)
     }
 
-    pub(super) fn prepare(path: &Path) -> io::Result<()> {
+    pub(super) fn prepare(
+        path: &Path,
+        skip: &impl Fn(&Path) -> io::Result<bool>,
+    ) -> io::Result<()> {
         let root = match open(path, FILE_READ_ATTRIBUTES) {
             Ok(root) => root,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -251,12 +314,19 @@ mod windows {
                 path.display()
             )));
         }
-        visit(path, root)
+        visit(path, root, skip)
     }
 
-    fn visit(path: &Path, _directory: File) -> io::Result<()> {
+    fn visit(
+        path: &Path,
+        _directory: File,
+        skip: &impl Fn(&Path) -> io::Result<bool>,
+    ) -> io::Result<()> {
         for entry in fs::read_dir(path)? {
             let path = entry?.path();
+            if skip(&path)? {
+                continue;
+            }
             let entry = match open(&path, FILE_READ_ATTRIBUTES) {
                 Ok(entry) => entry,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
@@ -279,7 +349,7 @@ mod windows {
                     Err(error) => return Err(error),
                 }
             } else if is_directory {
-                visit(&path, entry)?;
+                visit(&path, entry, skip)?;
             } else if metadata.is_file() && attributes & FILE_ATTRIBUTE_READONLY != 0 {
                 let writable = open(&path, FILE_WRITE_ATTRIBUTES)?;
                 clear_readonly(&writable, attributes)?;
@@ -418,7 +488,10 @@ mod unix {
         })
     }
 
-    pub(super) fn prepare(path: &Path) -> io::Result<()> {
+    pub(super) fn prepare(
+        path: &Path,
+        skip: &impl Fn(&Path) -> io::Result<bool>,
+    ) -> io::Result<()> {
         let name = CString::new(path.as_os_str().as_bytes())?;
         let fd = unsafe {
             libc::open(
@@ -434,7 +507,7 @@ mod unix {
                 Err(at_path(path, error))
             };
         }
-        visit(unsafe { File::from_raw_fd(fd) }, path, None)
+        visit(unsafe { File::from_raw_fd(fd) }, path, None, skip)
     }
 
     fn is_directory_at(directory: &File, name: &CStr) -> io::Result<bool> {
@@ -455,7 +528,12 @@ mod unix {
         Ok(unsafe { stat.assume_init() }.st_mode & libc::S_IFMT == libc::S_IFDIR)
     }
 
-    fn visit(directory: File, path: &Path, boundary: Option<Filesystem>) -> io::Result<()> {
+    fn visit(
+        directory: File,
+        path: &Path,
+        boundary: Option<Filesystem>,
+        skip: &impl Fn(&Path) -> io::Result<bool>,
+    ) -> io::Result<()> {
         #[cfg(test)]
         tests::record_directory_metadata();
         let metadata = directory.metadata().map_err(|error| at_path(path, error))?;
@@ -521,6 +599,9 @@ mod unix {
                 continue;
             }
             let child_path = path.join(child);
+            if skip(&child_path)? {
+                continue;
+            }
             let fd = unsafe {
                 libc::openat(
                     directory.as_raw_fd(),
@@ -535,6 +616,7 @@ mod unix {
                 unsafe { File::from_raw_fd(fd) },
                 &child_path,
                 Some(boundary),
+                skip,
             )?;
         }
         Ok(())
@@ -653,7 +735,7 @@ mod unix {
             let directory = File::open(path).unwrap();
             let mut boundary = filesystem(&directory, directory.metadata().unwrap().dev()).unwrap();
             boundary.device = boundary.device.wrapping_add(1);
-            let error = visit(directory, path, Some(boundary)).unwrap_err();
+            let error = visit(directory, path, Some(boundary), &|_| Ok(false)).unwrap_err();
             let mode = std::fs::metadata(path).unwrap().mode() & 0o777;
             std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
             assert!(error.to_string().contains("filesystem boundary"));
@@ -667,10 +749,12 @@ mod unix {
             let directory = File::open(scratch.path()).unwrap();
             let mut boundary = filesystem(&directory, directory.metadata().unwrap().dev()).unwrap();
             boundary.mount = boundary.mount.wrapping_add(1);
-            assert!(visit(directory, scratch.path(), Some(boundary))
-                .unwrap_err()
-                .to_string()
-                .contains("filesystem boundary"));
+            assert!(
+                visit(directory, scratch.path(), Some(boundary), &|_| Ok(false))
+                    .unwrap_err()
+                    .to_string()
+                    .contains("filesystem boundary")
+            );
         }
     }
 }
