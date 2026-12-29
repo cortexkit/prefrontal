@@ -28,6 +28,9 @@ fn omitted(method: &str) -> Option<&'static str> {
         | "session.watch"
         | "work.graph_watch" => Some("opens a watch"),
         "runner_head.refetch_all" => Some("starts a refetch of all heads"),
+        "project.folder_check" | "project.folder_hold" => {
+            Some("recorded in project-folder-follow-v1")
+        }
         "store.vacuum" => Some("compacts the store"),
         _ => None,
     }

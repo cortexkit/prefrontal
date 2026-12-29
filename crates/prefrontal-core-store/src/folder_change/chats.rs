@@ -27,6 +27,8 @@ pub struct FolderChangeChat {
     pub kind: FolderChangeChatKind,
     pub id: String,
     pub old_path: String,
+    /// Detect a runner switch that left the agent and project path unchanged.
+    pub observed_epoch: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +52,7 @@ fn member(row: &Row<'_>) -> rusqlite::Result<FolderChangeChat> {
         kind,
         id: row.get(1)?,
         old_path: row.get(2)?,
+        observed_epoch: row.get(3)?,
     })
 }
 
@@ -68,6 +71,27 @@ impl AlfonsoCoreStore {
 
     pub fn folder_change_chats(&self, id: i64) -> Result<Vec<FolderChangeChat>, CoreStoreError> {
         self.with_read(|conn| conn.prepare(MEMBERS)?.query_map([id], member)?.collect())
+    }
+
+    /// Read restore and relocation waits in the same snapshot. A relocation
+    /// shouldn't turn into an approval refusal while it is being released.
+    pub fn head_folder_wait(&self, agent: &str) -> Result<(bool, bool), CoreStoreError> {
+        self.with_read(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM module_config WHERE key=?1),
+            EXISTS(SELECT 1 FROM folder_change_chat WHERE kind='head' AND chat_id=?2)",
+                params![format!("{HEAD_PREFIX}{agent}"), agent],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+        })
+    }
+
+    pub fn project_folder_moving_chats(
+        &self,
+        project: &str,
+        root: &str,
+    ) -> Result<Vec<FolderChangeChat>, CoreStoreError> {
+        self.with_read(|conn| moving(conn, project, root))
     }
 
     /// Publish these live epochs with no workdir, not as removed scopes.
@@ -92,22 +116,44 @@ impl AlfonsoCoreStore {
     }
 }
 
-fn candidates(
+pub(super) fn moving(
+    conn: &Connection,
+    project: &str,
+    root: &str,
+) -> rusqlite::Result<Vec<FolderChangeChat>> {
+    let mut blocked = Vec::new();
+    let mut query = conn.prepare_cached(
+        "SELECT EXISTS(SELECT 1 FROM agent_move_freeze WHERE agent_id=?1)
+        OR EXISTS(SELECT 1 FROM runner_head_harness_switch WHERE agent_id=?1 AND phase='open')",
+    )?;
+    for (chat, _) in candidates(conn, project, root)? {
+        if chat.kind == FolderChangeChatKind::Head
+            && query.query_row([&chat.id], |r| r.get::<_, bool>(0))?
+        {
+            blocked.push(chat);
+        }
+    }
+    Ok(blocked)
+}
+
+pub(super) fn candidates(
     conn: &Connection,
     project: &str,
     root: &str,
 ) -> rusqlite::Result<Vec<(FolderChangeChat, Option<i64>)>> {
     let mut result = Vec::new();
     let mut head_query = conn.prepare(concat!(
-        "SELECT a.agent_id,a.residence_address_json,b.project_root FROM agent a
+        "SELECT a.agent_id,a.residence_address_json,b.project_root,s.scope_epoch FROM agent a
            JOIN machine_binding m ON m.machine_id=a.residence_machine_id
            LEFT JOIN runner_head_binding b ON b.agent_id=a.agent_id
+           LEFT JOIN session_scope s ON s.agent_id=a.agent_id AND s.removed_at IS NULL
           WHERE a.project_id=?1 AND m.binding_kind='local' AND a.terminal_reason IS NULL
             AND NOT EXISTS (SELECT 1 FROM entorhinal_residence e WHERE e.agent_id=a.agent_id
                             AND e.status IN ('held_elsewhere','archived'))
             AND NOT EXISTS (SELECT 1 FROM module_config c WHERE c.key=?2 || a.agent_id)
             AND a.role IN ",
         crate::agent_registry::head_roles_sql!(),
+        " ORDER BY a.agent_id",
     ))?;
     let mut heads = head_query.query(params![project, HEAD_PREFIX])?;
     while let Some(row) = heads.next()? {
@@ -121,6 +167,7 @@ fn candidates(
                     kind: FolderChangeChatKind::Head,
                     id: row.get(0)?,
                     old_path,
+                    observed_epoch: row.get(3)?,
                 },
                 None,
             ));
@@ -128,7 +175,7 @@ fn candidates(
     }
     let mut quick_query = conn.prepare(
         "SELECT id,folder,scope_epoch FROM quick_sessions WHERE project_id=?1
-          AND scope_live=1 AND delete_step=0 AND restore_folder IS NULL AND own_folder=0",
+          AND scope_live=1 AND delete_step=0 AND restore_folder IS NULL AND own_folder=0 ORDER BY id",
     )?;
     let mut quick = quick_query.query([project])?;
     while let Some(row) = quick.next()? {
@@ -139,6 +186,7 @@ fn candidates(
                     kind: FolderChangeChatKind::Quick,
                     id: row.get(0)?,
                     old_path,
+                    observed_epoch: Some(row.get(2)?),
                 },
                 Some(row.get(2)?),
             ));
@@ -253,5 +301,11 @@ pub(super) fn end_one(
         "DELETE FROM folder_change_chat WHERE kind=?1 AND chat_id=?2 AND change_id=?3",
         params![chat.kind.as_str(), chat.id, change.id],
     )?;
+    if target.is_some() && chat.kind == FolderChangeChatKind::Head {
+        conn.execute(
+            "INSERT INTO folder_change_plan_refresh(change_id,agent_id) VALUES(?1,?2)",
+            params![change.id, chat.id],
+        )?;
+    }
     Ok(true)
 }

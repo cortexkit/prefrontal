@@ -3,13 +3,22 @@ use crate::task_lifecycle::launch_admission::{
     folder_approval_lost, manager_error, require_folder_approval,
 };
 use prefrontal_core_store::agent_registry::ResidenceState;
-use prefrontal_core_store::inbox::FOLDER_NOT_APPROVED;
+use prefrontal_core_store::inbox::{FOLDER_NOT_APPROVED, PROJECT_FOLDER_CHANGING};
 use prefrontal_core_store::runner_head::RunnerHeadBinding;
 
 fn folder_refusal(path: &str, name: &str) -> ErrorBody {
     refuse(FOLDER_NOT_APPROVED, format!(
         "The folder {path} isn't approved for {name}'s project any more, or another folder lies in its place.",
     ))
+}
+
+fn changing_folder() -> ErrorBody {
+    let mut error = refuse(
+        PROJECT_FOLDER_CHANGING,
+        prefrontal_core::causes::refusals::projects::PROJECT_FOLDER_CHANGING_TEXT,
+    );
+    error.detail = Some(serde_json::json!({"group":"wait","retryable":true}));
+    error
 }
 
 impl ManagerRuntime {
@@ -20,22 +29,27 @@ impl ManagerRuntime {
         let store_error = |error: prefrontal_core_store::CoreStoreError| {
             refuse("runner_head_store", error.to_string())
         };
-        if self.store.restored_marker().map_err(store_error)?.is_none() {
+        let (waits, moving) = self
+            .store
+            .head_folder_wait(&binding.agent_id)
+            .map_err(store_error)?;
+        if moving {
+            return Err(changing_folder());
+        }
+        let restored = self.store.restored_marker().map_err(store_error)?.is_some();
+        let current = self
+            .store
+            .runner_head_route(&binding.agent_id)
+            .map_err(store_error)?;
+        if !waits && !restored {
+            if current.is_some_and(|current| current.project_root != binding.project_root) {
+                return Err(changing_folder());
+            }
             return Ok(());
         }
-        let waits = self
-            .store
-            .restored_head_waits_for_folder(&binding.agent_id)
-            .map_err(store_error)?;
         // A caller can have read its binding just before the folder was committed.
         // Retry with the updated binding rather than opening a route at the old folder.
-        if waits
-            || !self
-                .store
-                .runner_head_binding(&binding.agent_id)
-                .map_err(store_error)?
-                .is_some_and(|current| current.project_root == binding.project_root)
-        {
+        if waits || !current.is_some_and(|current| current.project_root == binding.project_root) {
             let name = self
                 .store
                 .get_agent_row(&binding.agent_id)

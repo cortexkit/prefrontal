@@ -189,6 +189,17 @@ pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
         WakeCreate => heap_future(|| runtime::wake(request)).await,
         PolicyResolve | PolicySet | PolicyList => heap_future(|| runtime::policy(request)).await,
         ProjectResolve => heap_future(|| runtime::project_resolve(request)).await,
+        ProjectFolderCheck | ProjectFolderHold => {
+            heap_future(|| {
+                crate::project_folder::serve(
+                    &request.state,
+                    request.route_context.as_ref(),
+                    &request.envelope.method,
+                    request.envelope.params,
+                )
+            })
+            .await
+        }
         WindowCheck => heap_future(|| runtime::window_check(request)).await,
         PageBundle => heap_future(|| runtime::page_bundle(request)).await,
         SessionUserCommand | SessionUserCommandStatus => {

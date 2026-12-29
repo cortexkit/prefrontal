@@ -132,6 +132,7 @@ pub(super) const ROWS: &[(&str, StaticCauseDefinition, &str)] = &[
     ("placement_taken:unfinished", projects::PROJECT_HAS_UNFINISHED_HIRE, "no"),
     ("plugin_delivery_unavailable", personas::PLUGINS_UNREAD, "no"),
     ("private_persona_missing", personas::PERSONA_NOT_INSTALLED, "no"),
+    ("project_folder_changing", projects::PROJECT_FOLDER_CHANGING, "no"),
     ("project_has_no_head", projects::PROJECT_WITHOUT_FONSO, "no"),
     ("project_head_pending", projects::PROJECT_GETS_FONSO, "no"),
     ("project_not_found", projects::PROJECT_UNKNOWN_HERE, "no"),

@@ -40,6 +40,15 @@ pub const PROJECT_GETS_FONSO: StaticCauseDefinition = StaticCauseDefinition::new
     "Another import is setting up the main Fonso of one of the projects.",
 );
 
+pub const PROJECT_FOLDER_CHANGING: StaticCauseDefinition = StaticCauseDefinition::new(
+    "project_folder_changing",
+    "wait",
+    "The project's folder is being moved right now, so nothing new starts in it for a moment.",
+);
+
+/// The English words of [`PROJECT_FOLDER_CHANGING`] for whoever asked.
+pub const PROJECT_FOLDER_CHANGING_TEXT: &str = "This project's folder is being moved right now, so nothing new starts in it. Try again in a minute.";
+
 pub const PROJECT_HAS_FONSO: StaticCauseDefinition = StaticCauseDefinition::new(
     "project_has_fonso",
     "input",

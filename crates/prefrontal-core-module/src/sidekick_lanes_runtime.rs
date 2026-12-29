@@ -1578,9 +1578,16 @@ impl BrocaLanesBackend {
         shared
             .wait("session_scope_timeout", session_id, SETUP_TIMEOUT, registration)
             .await
-            .and_then(|scope| scope.ok_or_else(|| StageError { detail: None, code: "session_scope_unavailable".into(),
-            message: "Core couldn't register this reader's session scope with the daemon, so the reader didn't start.".into(),
-            transient: None, }))
+            .and_then(|scope| scope.map_err(|refusal| match refusal {
+                session_scope::ScopeRefusal::FolderChanging => StageError {
+                    code: "project_folder_changing".into(), message: prefrontal_core::causes::refusals::projects::PROJECT_FOLDER_CHANGING_TEXT.into(),
+                    detail: Some(json!({"group":"wait","retryable":true})), transient: None,
+                },
+                session_scope::ScopeRefusal::Unavailable => StageError { detail: None, code: "session_scope_unavailable".into(),
+                    message: "Core couldn't register this reader's session scope with the daemon, so the reader didn't start.".into(),
+                    transient: None,
+                },
+            }))
     }
 
     /// The reader fetch plan for one map or explore session, with the repository

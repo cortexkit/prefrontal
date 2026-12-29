@@ -112,6 +112,7 @@ pub(crate) fn capability_declarations(projects_registry_enabled: bool) -> Capabi
             prefrontal_core_module::forwarding_provider::tool_display::SERVE_TOOL_VIEWS
                 .then(|| "tool-views/v1".to_owned()),
         )
+        .chain(projects_registry_enabled.then(|| "project-folder-follow/v1".to_owned()))
         .collect(),
         requires: {
             let mut needs = Vec::new();

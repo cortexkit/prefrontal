@@ -166,6 +166,12 @@ impl AlfonsoCoreStore {
                 // means the id was reused; never rebind it to another task.
                 return Ok(None);
             }
+            let project = tx.query_row(
+                "SELECT COALESCE(w.caller_project_id,a.project_id) FROM agent_sidekick_work w
+                  LEFT JOIN agent a USING(agent_id) WHERE w.request_id=?1",
+                [&scope.request_id], |r| r.get::<_, Option<String>>(0),
+            ).optional()?.flatten();
+            crate::folder_change::admit_folder(&tx, project.as_deref(), &scope.binding_root)?;
             tx.execute(
                 "INSERT INTO session_scope
                     (scope_ref, kind, scope_epoch, harness, agent_id, task_id, v2_session,

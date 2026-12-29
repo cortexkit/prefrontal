@@ -155,6 +155,10 @@ impl HireReply {
             detail: match code {
                 INVALID_START_FOLDER => Some(START_FOLDER_MESSAGE.into()),
                 PLACEMENT_ROOT_CHANGED => Some(START_FOLDER_REMOVED_MESSAGE.into()),
+                "project_folder_changing" => Some(
+                    prefrontal_core::causes::refusals::projects::PROJECT_FOLDER_CHANGING_TEXT
+                        .into(),
+                ),
                 _ => None,
             },
             dependency: None,
@@ -558,6 +562,9 @@ impl AlfonsoCoreStore {
                 Ok(launch) => (Some(launch), None),
                 Err(code) => (None, Some(HireReply::refused(code))),
             };
+            if let Some(launch) = launch {
+                crate::folder_change::admit_folder(&tx, placement.project_id(), &launch.bound_folder)?;
+            }
             let mut supervisor = None;
             if launch.is_some() {
                 supervisor = match placement {

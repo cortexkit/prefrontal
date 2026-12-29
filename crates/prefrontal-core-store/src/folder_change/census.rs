@@ -124,6 +124,11 @@ const COLUMNS: &[(&str, Class, &str)] = &[
         "One held chat's original spelling",
     ),
     (
+        "folder_change_checkout.checkout_path",
+        Own,
+        "Recorded checkout whose Git pointer still needs verification",
+    ),
+    (
         "harness_instance.session_directory_ref",
         Own,
         "Harness-owned session locator",

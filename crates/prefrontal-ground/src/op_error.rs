@@ -24,6 +24,14 @@ impl From<prefrontal_core::ask::store::AskStoreError> for ManagerOpError {
 }
 
 impl ManagerOpError {
+    pub fn project_folder_changing() -> Self {
+        Self {
+            code: "project_folder_changing",
+            message: prefrontal_core::causes::refusals::projects::PROJECT_FOLDER_CHANGING_TEXT
+                .into(),
+        }
+    }
+
     pub fn require_current_computer(
         store: &prefrontal_core_store::AlfonsoCoreStore,
     ) -> Result<(), Self> {
@@ -90,6 +98,12 @@ impl ManagerOpError {
         }
     }
     pub fn store(error: impl std::fmt::Display + std::any::Any) -> Self {
+        if matches!(
+            prefrontal_core_store::StoreFailure::decode(&error.to_string()),
+            prefrontal_core_store::StoreFailure::Refusal("project_folder_changing")
+        ) {
+            return Self::project_folder_changing();
+        }
         if let Some(error) = (&error as &dyn std::any::Any)
             .downcast_ref::<prefrontal_core::work_graph::store::WorkGraphStoreError>(
         ) {

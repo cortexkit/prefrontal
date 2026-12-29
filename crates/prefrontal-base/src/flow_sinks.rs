@@ -185,7 +185,8 @@ fn sink_refusal_code(refusal: StoreRefusal) -> Option<&'static str> {
         | StoreRefusal::HeadReaderCallEnded
         | StoreRefusal::AgentMoveFrozen
         | StoreRefusal::AgentMoveReleased
-        | StoreRefusal::HireUnfinished => return None,
+        | StoreRefusal::HireUnfinished
+        | StoreRefusal::ProjectFolderChanging => return None,
     })
 }
 impl From<FlowBoardStoreError> for SinkError {
