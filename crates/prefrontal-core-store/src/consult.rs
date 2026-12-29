@@ -2335,61 +2335,6 @@ impl AlfonsoCoreStore {
         .map_err(err)
     }
 
-    /// The consults the Athena list shows: every unfinished consult,
-    /// the `finished_limit` newest finished ones, and how many finished consults
-    /// exist in total, all newest first by creation order. Spec campaigns are left
-    /// out because they are inspected through `work show`. Only
-    /// the bare consult rows are read (no panel, plan or synthesis decode), and the
-    /// finished total is a `COUNT`, so the cost follows what the list prints.
-    /// `caller_session` scopes like [`Self::list_consult_observations_filtered`].
-    pub fn list_consult_glance(
-        &self,
-        finished_limit: usize,
-        caller_session: Option<&str>,
-    ) -> Result<ConsultGlance, ConsultStoreError> {
-        self.with_read(|conn| {
-            let mut open_stmt = conn.prepare(
-                "SELECT * FROM consult
-                 WHERE consult_kind='verdict'
-                   AND phase NOT IN ('done','failed','superseded')
-                   AND (?1 IS NULL OR caller_session = ?1)
-                 ORDER BY rowid DESC",
-            )?;
-            let open = open_stmt
-                .query_map(params![caller_session], row_to_consult)?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            drop(open_stmt);
-            let mut finished_stmt = conn.prepare(
-                "SELECT * FROM consult
-                 WHERE consult_kind='verdict'
-                   AND phase IN ('done','failed','superseded')
-                   AND (?1 IS NULL OR caller_session = ?1)
-                 ORDER BY rowid DESC LIMIT ?2",
-            )?;
-            let finished = finished_stmt
-                .query_map(
-                    params![caller_session, finished_limit as i64],
-                    row_to_consult,
-                )?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            drop(finished_stmt);
-            let finished_total: i64 = conn.query_row(
-                "SELECT COUNT(*) FROM consult
-                 WHERE consult_kind='verdict'
-                   AND phase IN ('done','failed','superseded')
-                   AND (?1 IS NULL OR caller_session = ?1)",
-                params![caller_session],
-                |row| row.get(0),
-            )?;
-            Ok(ConsultGlance {
-                open,
-                finished,
-                finished_total,
-            })
-        })
-        .map_err(err)
-    }
-
     pub fn consult_ordinal(&self, consult_id: &str) -> Result<Option<i64>, ConsultStoreError> {
         self.with_conn(|conn| {
             conn.query_row(

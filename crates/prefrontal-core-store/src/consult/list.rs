@@ -89,7 +89,104 @@ pub(crate) fn page_sql(scoped: bool) -> String {
     PAGE_SQL.replace("{scope}", scope)
 }
 
+/// The rows of a list, picked before any of them is read whole: a consult holds its whole
+/// prompt, hundreds of kilobytes, and the phase lies behind it. For one caller both come
+/// from the index.
+macro_rules! glance_sql {
+    ($columns:literal, $source:literal, $phase:literal, $end:literal) => {
+        concat!(
+            "SELECT ",
+            $columns,
+            " FROM consult ",
+            $source,
+            " AND consult_kind='verdict' AND phase ",
+            $phase,
+            " ('done','failed','superseded')",
+            $end
+        )
+    };
+}
+macro_rules! whole_rows {
+    ($picked:expr) => {
+        concat!(
+            "SELECT c.* FROM (",
+            $picked,
+            ") picked CROSS JOIN consult c ON c.rowid=picked.id ORDER BY c.rowid DESC"
+        )
+    };
+}
+const OPEN_OF_CALLER_SQL: &str = whole_rows!(glance_sql!(
+    "rowid AS id",
+    "INDEXED BY board_version_consult_owner_idx WHERE caller_session=?1",
+    "NOT IN",
+    ""
+));
+const FINISHED_OF_CALLER_SQL: &str = whole_rows!(glance_sql!(
+    "rowid AS id",
+    "INDEXED BY board_version_consult_owner_idx WHERE caller_session=?1",
+    "IN",
+    " ORDER BY rowid DESC LIMIT ?2"
+));
+const FINISHED_COUNT_OF_CALLER_SQL: &str = glance_sql!(
+    "count(*)",
+    "INDEXED BY board_version_consult_owner_idx WHERE caller_session=?1",
+    "IN",
+    ""
+);
+const OPEN_SQL: &str = whole_rows!(glance_sql!("rowid AS id", "WHERE ?1 IS NULL", "NOT IN", ""));
+const FINISHED_SQL: &str = whole_rows!(glance_sql!(
+    "rowid AS id",
+    "WHERE ?1 IS NULL",
+    "IN",
+    " ORDER BY rowid DESC LIMIT ?2"
+));
+const FINISHED_COUNT_SQL: &str = glance_sql!("count(*)", "WHERE ?1 IS NULL", "IN", "");
+
 impl AlfonsoCoreStore {
+    /// The consults the Athena list shows: every unfinished consult,
+    /// the `finished_limit` newest finished ones, and how many finished consults
+    /// exist in total, all newest first by creation order. Spec campaigns are left
+    /// out because they are inspected through `work show`. Only
+    /// the bare consult rows are read (no panel, plan or synthesis decode).
+    /// `caller_session` scopes like [`Self::list_consult_observations_filtered`].
+    pub fn list_consult_glance(
+        &self,
+        finished_limit: usize,
+        caller_session: Option<&str>,
+    ) -> Result<super::ConsultGlance, ConsultStoreError> {
+        let [open, finished, count] = if caller_session.is_some() {
+            [
+                OPEN_OF_CALLER_SQL,
+                FINISHED_OF_CALLER_SQL,
+                FINISHED_COUNT_OF_CALLER_SQL,
+            ]
+        } else {
+            [OPEN_SQL, FINISHED_SQL, FINISHED_COUNT_SQL]
+        };
+        self.with_read(|conn| {
+            let open = conn
+                .prepare_cached(open)?
+                .query_map([caller_session], super::row_to_consult)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let finished = conn
+                .prepare_cached(finished)?
+                .query_map(
+                    params![caller_session, finished_limit as i64],
+                    super::row_to_consult,
+                )?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let finished_total = conn
+                .prepare_cached(count)?
+                .query_row([caller_session], |row| row.get(0))?;
+            Ok(super::ConsultGlance {
+                open,
+                finished,
+                finished_total,
+            })
+        })
+        .map_err(err)
+    }
+
     pub fn campaign_review_candidates(
         &self,
         agent_id: &str,
