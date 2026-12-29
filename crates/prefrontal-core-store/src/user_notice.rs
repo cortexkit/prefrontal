@@ -148,9 +148,10 @@ pub(crate) fn insert_conn(
     input: &NewUserNotice,
 ) -> rusqlite::Result<UserNotice> {
     conn.query_row(
-        "INSERT INTO user_notice(sender_kind,sender_id,subject_agent_id,key,
+        "INSERT INTO user_notice(id,sender_kind,sender_id,subject_agent_id,key,
             requested_severity,delivered_severity,rate_limit_mark,title,body,attachments,words_json,created_at,updated_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12) RETURNING *",
+         VALUES ((SELECT last_id+1 FROM user_notice_id_floor WHERE table_name='user_notice'),
+            ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?12) RETURNING *",
         params![input.sender_kind, input.sender_id, input.subject_agent_id, input.key,
             input.requested_severity, input.delivered_severity, input.rate_limit_mark,
             input.title, input.body, input.attachments, input.words_json, input.now],

@@ -476,18 +476,22 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// Whether the card's `round` no longer waits for the person: it was closed,
-    /// or the card opened again in a higher round.
+    /// Whether the card's round closed, expired, or was superseded. Read the
+    /// stored deadline because another opening can extend the same round.
     pub fn tool_permission_round_is_over(
         &self,
         id: &str,
         round: u32,
+        now: i64,
     ) -> Result<bool, CoreStoreError> {
         self.with_read(|conn| {
             conn.query_row(
                 "SELECT EXISTS(SELECT 1 FROM tool_permission_notice WHERE elicitation_id=?1
-                   AND (round>?2 OR round=?2 AND purpose IN ('settled','withdrawn')))",
-                params![id, round],
+                   AND (round>?2 OR round=?2 AND purpose IN ('settled','withdrawn')))
+                 OR COALESCE((SELECT json_extract(body_json,'$.fields.expires_at_ms')<=?3
+                   FROM tool_permission_notice WHERE elicitation_id=?1 AND round=?2
+                   AND purpose IN ('escalated','user_ask') ORDER BY purpose LIMIT 1),0)",
+                params![id, round, now],
                 |row| row.get(0),
             )
         })
