@@ -26,6 +26,11 @@ pub const MAX_AGE_MS: i64 = 14 * 24 * 60 * 60_000;
 /// these prompts, which get none, from later ones.
 pub(crate) const NAMESPACE: &str = "runner_head_restart_prompt";
 
+/// The families whose prompt starts a turn only if nothing else does.
+pub(crate) fn starts_only_an_idle_head(family: &str) -> bool {
+    matches!(family, FAMILY | super::safety_filter::FAMILY)
+}
+
 pub fn key(native_session: &str, run: &str) -> String {
     format!("restart-cut:{native_session}:{run}")
 }
@@ -160,7 +165,7 @@ pub(super) fn admission(
             params![
                 head,
                 now,
-                FAMILY,
+                item.family,
                 super::account_continuation::FAMILY,
                 since,
                 OTHER_WAKE_GRACE_MS
@@ -195,8 +200,8 @@ pub(crate) fn retire_head(tx: &Transaction<'_>, head: &str, now: i64) -> rusqlit
     tx.execute(
         "UPDATE inbox_item INDEXED BY inbox_item_due
          SET state='retired',retired_reason='obsolete',terminal_at_ms=?2
-         WHERE target_kind='head' AND target_id=?1 AND state='pending' AND family=?3",
-        params![head, now, FAMILY],
+         WHERE target_kind='head' AND target_id=?1 AND state='pending' AND family IN (?3,?4)",
+        params![head, now, FAMILY, super::safety_filter::FAMILY],
     )
 }
 
@@ -224,14 +229,23 @@ impl AlfonsoCoreStore {
         run: &str,
         now: i64,
     ) -> Result<bool, CoreStoreError> {
-        self.with_inbox_writer("withdraw_restart_prompt", |c| {
+        self.inbox_withdraw_turn_prompt(FAMILY, agent, &key(native_session, run), now)
+    }
+
+    /// Withdraw the prompt of `family` that was reserved under `key`, if the head hasn't got it.
+    pub(super) fn inbox_withdraw_turn_prompt(
+        &self,
+        family: &str,
+        agent: &str,
+        key: &str,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_inbox_writer("withdraw_turn_prompt", |c| {
             let tx: Transaction<'_> =
                 Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
             let Some(id) = tx
                 .prepare_cached(RESERVED_SQL)?
-                .query_row(params![FAMILY, agent, key(native_session, run)], |r| {
-                    r.get::<_, String>(0)
-                })
+                .query_row(params![family, agent, key], |r| r.get::<_, String>(0))
                 .optional()?
             else {
                 return Ok(false);

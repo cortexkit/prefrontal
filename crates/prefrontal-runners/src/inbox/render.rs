@@ -576,7 +576,8 @@ fn family_heading(family: &str) -> String {
         "room_lifecycle" => "Room lifecycle",
         "runner_head_refresh" => "Plan updates",
         prefrontal_core_store::inbox::HEAD_TEAM_TRANSFER => "Reporting line",
-        prefrontal_core_store::inbox::move_wait::FAMILY => "Your unfinished turn",
+        prefrontal_core_store::inbox::move_wait::FAMILY
+        | prefrontal_core_store::inbox::safety_filter::FAMILY => "Your unfinished turn",
         "flow_digest" => "Flow digests",
         "flow_owner_notice" => "Automations",
         "module_notice" => "Module notices",

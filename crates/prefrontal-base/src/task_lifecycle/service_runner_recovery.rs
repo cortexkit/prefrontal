@@ -457,8 +457,8 @@ impl WorkService {
             return true;
         }
         // A safety finish or a typed policy error is evidence about this input on
-        // this provider. Do not resume the same session; retain item-scoped routing
-        // evidence so the head can retry without rewording the brief.
+        // this provider. After its one note, don't resume the same session; retain
+        // item-scoped routing evidence so the head can retry without rewording the brief.
         if let Some(refusal) = broca_policy_refusal(task, snapshot, now) {
             heap_future(|| {
                 self.terminalize_provider_policy_refusal(
@@ -466,6 +466,7 @@ impl WorkService {
                     task,
                     session_id,
                     refusal,
+                    snapshot.run_id.as_deref(),
                     snapshot.error.as_ref(),
                 )
             })

@@ -17,6 +17,7 @@ pub mod execution_facts;
 pub mod failure_reason;
 mod first_send_plan;
 mod held_launch;
+pub mod safety_note;
 pub(crate) use crate::inherited_capabilities;
 pub mod launch_admission;
 mod launch_files_notice;

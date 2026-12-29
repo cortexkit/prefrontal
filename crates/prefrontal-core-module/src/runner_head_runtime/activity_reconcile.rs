@@ -172,6 +172,7 @@ impl RunnerHeadSubscription {
                 .await?;
             self.retire_account_wait(&mut reading, run)?;
             self.retire_restart_prompt(&mut reading, run)?;
+            self.retire_safety_note(&mut reading, run)?;
             reading.latest_started_run = Some(run.clone());
         } else if let Some(run) = terminal {
             let error = head
@@ -184,6 +185,7 @@ impl RunnerHeadSubscription {
                 .await?;
             self.retire_account_wait(&mut reading, &run.run_id)?;
             self.retire_restart_prompt(&mut reading, &run.run_id)?;
+            self.retire_safety_note(&mut reading, &run.run_id)?;
             reading.latest_started_run = Some(run.run_id.clone());
             self.observe_head_turn_end(
                 &mut reading,

@@ -1745,6 +1745,9 @@ impl WorkService {
                     refusal,
                     snapshot
                         .as_ref()
+                        .and_then(|snapshot| snapshot.run_id.as_deref()),
+                    snapshot
+                        .as_ref()
                         .and_then(|snapshot| snapshot.error.as_ref()),
                 )
                 .await;
@@ -2044,7 +2047,14 @@ impl WorkService {
             return Some(BrocaSessionErrorOutcome::Handled { terminal: false });
         }
         let terminal = self
-            .terminalize_provider_policy_refusal(ports, &fresh, session_id, refusal, Some(error))
+            .terminalize_provider_policy_refusal(
+                ports,
+                &fresh,
+                session_id,
+                refusal,
+                Some(run),
+                Some(error),
+            )
             .await;
         self.clear_pending_session_error(session_id);
         Some(BrocaSessionErrorOutcome::Handled { terminal })
@@ -2056,9 +2066,16 @@ impl WorkService {
         task: &ManagerTaskRecord,
         session_id: &str,
         refusal: prefrontal_core::manager::provider_policy::ProviderPolicyRefusal,
+        blocked_run: Option<&str>,
         error: Option<&Value>,
     ) -> bool {
         use prefrontal_core::manager::provider_policy::{PROGRESS_KEY, PROVIDER_POLICY_REFUSAL};
+        if self
+            .continue_after_blocked_reply(ports, task, session_id, blocked_run, refusal.refused_at)
+            .await
+        {
+            return false;
+        }
         // Record routing evidence before minting the failure wake. If storage is
         // unavailable, leave the task running so a later observation retries the write.
         let recorded = (|| -> Result<(), String> {

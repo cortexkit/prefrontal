@@ -14,6 +14,7 @@ mod task_lifecycle_paused_prompt;
 mod task_lifecycle_prompt_session;
 mod task_lifecycle_refused_continuation;
 mod task_lifecycle_refused_send;
+mod task_lifecycle_safety_note;
 mod task_lifecycle_substrate_wait;
 mod task_lifecycle_user_pin_origin;
 mod task_lifecycle_work_list_paging;
