@@ -106,7 +106,15 @@ fn begin(
                         .filter(|name| prefrontal_base::skill_inventory::is_folder_skill_name(name))
                         .collect();
                     if !folders.is_empty() {
-                        return Err(refusal("release_local_skills", "TODO_HEAD_TEXT", json!({"skills": folders})));
+                        let text = format!(
+                            "This persona uses skill folders of this computer, and they can't be published with it: {}. Publish them as skills first and name those, or take them out of the persona.",
+                            folders.join(", ")
+                        );
+                        return Err(refusal(
+                            "release_local_skills",
+                            &text,
+                            json!({"skills": folders}),
+                        ));
                     }
                     manifest::name(params, &package)
                 },
