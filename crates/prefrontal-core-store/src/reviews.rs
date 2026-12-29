@@ -660,6 +660,10 @@ fn create_tx(
         }
     }
     crate::agent_move::review_write(tx, &input.agent_id, input.ask_request_id.as_deref())?;
+    crate::folder_change::admit_agent(tx, &input.agent_id)?;
+    if let Some(path) = input.file_path.as_deref() {
+        crate::folder_change::admit_folder(tx, None, path)?;
+    }
     let review_id = match &input.review_id {
         Some(id) => id.clone(),
         None => tx.query_row("SELECT 'rv_' || lower(hex(randomblob(8)))", [], |r| {

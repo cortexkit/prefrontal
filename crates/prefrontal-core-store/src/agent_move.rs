@@ -438,6 +438,7 @@ fn begin(
     if load_cut(tx, cut)?.is_some() {
         return Ok(Finished);
     }
+    crate::folder_change::admit_agent(tx, agent)?;
     // The package names the parts but doesn't hold their messages, and the
     // release at the source deletes every part the package names. If a part
     // didn't travel on its own, its messages would be lost.

@@ -517,6 +517,7 @@ pub enum StoreRefusal {
     AgentMoveFrozen,
     /// The agent's data was released to another computer; do not retry here.
     AgentMoveReleased,
+    ProjectFolderChanging,
     /// A named head-reader call cannot be reopened after its lease ends.
     HeadReaderCallEnded,
     /// Only the hiring operation's welcome message may be the first send while
@@ -545,9 +546,10 @@ pub enum StoreRefusal {
 }
 
 impl StoreRefusal {
-    const ALL: [StoreRefusal; 14] = [
+    const ALL: [StoreRefusal; 15] = [
         StoreRefusal::AgentMoveFrozen,
         StoreRefusal::AgentMoveReleased,
+        StoreRefusal::ProjectFolderChanging,
         StoreRefusal::HeadReaderCallEnded,
         StoreRefusal::HireUnfinished,
         StoreRefusal::IdempotencyConflict,
@@ -567,6 +569,7 @@ impl StoreRefusal {
         match self {
             StoreRefusal::AgentMoveFrozen => "agent_move_frozen",
             StoreRefusal::AgentMoveReleased => "agent_move_released",
+            StoreRefusal::ProjectFolderChanging => "project_folder_changing",
             StoreRefusal::HeadReaderCallEnded => "head_reader_call_ended",
             StoreRefusal::HireUnfinished => "hire_unfinished",
             StoreRefusal::IdempotencyConflict => "idempotency_conflict",

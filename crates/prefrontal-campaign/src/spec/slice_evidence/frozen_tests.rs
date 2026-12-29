@@ -118,6 +118,7 @@ fn fixture_projects(workspace: &Path, sibling: &Path) -> SharedProjectsConsumer 
         workspace: workspace.to_str().unwrap().into(),
         sibling: ProjectRootRecord {
             root: root.into(),
+            replaced_roots: Vec::new(),
             remotes: Vec::new(),
             identity: Some(RootIdentity::Bound),
             incarnation: Some(incarnation),

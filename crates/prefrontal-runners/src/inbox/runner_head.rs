@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use async_trait::async_trait;
 use prefrontal_core_store::inbox::{
     InboxAttempt, InboxItem, InboxTarget, ReceiptOutcome, ReturnCause, FOLDER_NOT_APPROVED,
-    REFUSAL_RETRY_MS,
+    PROJECT_FOLDER_CHANGING, REFUSAL_RETRY_MS,
 };
 use prefrontal_core_store::runner_head::CreatingPlan;
 use prefrontal_core_store::AlfonsoCoreStore;
@@ -549,7 +549,9 @@ fn temporary_refusal(code: &str) -> bool {
         || daemon_route_refusal("", code)
         || matches!(
             code,
-            "runner_head_broca_describe_unavailable" | "runner_head_not_sent"
+            "runner_head_broca_describe_unavailable"
+                | "runner_head_not_sent"
+                | PROJECT_FOLDER_CHANGING
         )
 }
 
@@ -1803,6 +1805,21 @@ impl RunnerHeadAdapter {
         now: i64,
     ) -> Result<prefrontal_core_store::inbox::ReceiptReport, prefrontal_core_store::CoreStoreError>
     {
+        if reply
+            .as_ref()
+            .is_err_and(|body| body.code == PROJECT_FOLDER_CHANGING)
+        {
+            // A folder hold is not a request for approval. Keep the delivery
+            // queued without starting the refusal notice or the slow backoff.
+            return self.store.inbox_returned_send_receipt(
+                id,
+                &ReceiptOutcome::Unsent(ReturnCause::RetryAt {
+                    retry_at_ms: now.saturating_add(1_000),
+                }),
+                now,
+                None,
+            );
+        }
         if reply.as_ref().is_err_and(upgrade_transient) {
             return self.store.inbox_returned_send_receipt(
                 id,

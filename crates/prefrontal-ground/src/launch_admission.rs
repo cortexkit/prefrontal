@@ -94,6 +94,7 @@ pub fn manager_error(message: impl Into<String>) -> crate::op_error::ManagerOpEr
     // worktree attachment keeps its code too; those codes are listed once,
     // with the attach call ([`crate::projects_consumer::ATTACHMENT_REFUSAL_CODES`]).
     const CODES: &[&str] = &[
+        "project_folder_changing",
         "project_identity_unavailable",
         "root_not_in_project",
         "root_not_approved",
@@ -464,6 +465,9 @@ pub async fn require_folder_approval(
     expected_project: Option<&str>,
     exact_root: bool,
 ) -> Result<String, String> {
+    if let Some(project) = expected_project {
+        admit_folder_change(consumer, project, directory)?;
+    }
     let query = canonical(directory)?;
     let ProjectAdmission::Resolved {
         project_id,
@@ -485,6 +489,7 @@ pub async fn require_folder_approval(
     if let Some(expected) = expected_project.filter(|expected| *expected != project_id) {
         return Err(foreign_root_refusal(&query, &project_id, expected));
     }
+    admit_folder_change(consumer, &project_id, &query)?;
     if gone.is_none() {
         return Err(refusal(
             "project_identity_unavailable",
@@ -531,6 +536,25 @@ pub async fn require_folder_approval(
     }
     require_root_record_approval(&root, folder_root_record(&scope, &root))?;
     Ok(project_id)
+}
+
+fn admit_folder_change(
+    consumer: &SharedProjectsConsumer,
+    project: &str,
+    path: &str,
+) -> Result<(), String> {
+    if let Some(store) = consumer.launch_store() {
+        if store
+            .project_folder_is_held(project, path)
+            .map_err(|error| error.to_string())?
+        {
+            return Err(format!(
+                "project_folder_changing: {}",
+                prefrontal_core::causes::refusals::projects::PROJECT_FOLDER_CHANGING_TEXT
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn folder_approval_root<'a>(scope: &'a ProjectScope, query: &'a str) -> &'a str {
@@ -670,6 +694,9 @@ async fn admit_with_policy(
     purpose: AdmissionPurpose,
 ) -> Result<Option<Admission>, String> {
     let new_work = matches!(purpose, AdmissionPurpose::Launch);
+    if let Some(binding) = inherited.filter(|_| new_work) {
+        admit_folder_change(consumer, &binding.project_id, target.unwrap_or(directory))?;
+    }
     if target.is_some() && (!eligible || nested) {
         return Err(refusal(
             if nested {
@@ -703,6 +730,12 @@ async fn admit_with_policy(
     else {
         unreachable!()
     };
+    if new_work {
+        admit_folder_change(consumer, &project_id, &query)?;
+        if let Some(source) = scope.source_root.as_deref() {
+            admit_folder_change(consumer, &project_id, source)?;
+        }
+    }
     if new_work && gone.is_none() {
         return Err(refusal(
             "project_identity_unavailable",

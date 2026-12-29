@@ -113,6 +113,8 @@ pub(super) const TABLES: &[(Class, &[&str])] = &[
         &[
             "folder_change_rewrite_skip",
             "folder_change_rewrite_seen",
+            "folder_change_checkout",
+            "folder_change_plan_refresh",
             "folder_change_chat",
             "folder_change_request",
             "folder_change",

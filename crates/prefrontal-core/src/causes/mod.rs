@@ -18,6 +18,7 @@ macro_rules! define_cause {
     };
 }
 
+pub mod folder_follow;
 pub mod health;
 pub mod hire;
 pub mod import;
@@ -52,6 +53,9 @@ pub const LIST: StaticCauseList = StaticCauseList::new(
         refusals::requests::CHANGE_UNKNOWN,
         refusals::imports::CHAT_ALREADY_HERE,
         refusals::programs::CHAT_MODULE_UNUSABLE,
+        folder_follow::CHAT_MOVING,
+        folder_follow::CHAT_PROGRAM_NOT_RUNNING,
+        folder_follow::CHAT_PROGRAM_TOO_OLD,
         health::CHAT_STATE_UNREADABLE,
         refusals::fonsos::CHAT_WAS_REPLACED,
         refusals::requests::COMPUTER_STARTS_NOTHING,
@@ -171,6 +175,7 @@ pub const LIST: StaticCauseList = StaticCauseList::new(
         refusals::programs::PROGRAM_CHANGE_UNCHECKED,
         refusals::programs::PROGRAM_KEEPS_MODEL,
         refusals::programs::PROGRAM_NOT_READY,
+        refusals::projects::PROJECT_FOLDER_CHANGING,
         refusals::projects::PROJECT_FOLDER_NOT_HERE,
         refusals::projects::PROJECT_GETS_FONSO,
         refusals::projects::PROJECT_HAS_FONSO,
@@ -279,12 +284,14 @@ pub const LIST: StaticCauseList = StaticCauseList::new(
         refusals::personas::TOO_MANY_SKILLS_AT_HAND,
         refusals::personas::TOOLS_WITH_SAME_NAME,
         turn::TURN_FAILED,
+        folder_follow::TURN_RUNNING,
         health::UPDATES_WAITING,
         refusals::imports::UPLOAD_DAMAGED,
         refusals::imports::UPLOAD_GONE,
         restore::WAKE_FONSOS,
         health::WAKEUPS_STUCK,
         health::WORK_RECORDS_DIFFER,
+        folder_follow::WORK_RUNNING,
         refusals::workers::WORKER_ENDED,
         refusals::workers::WORKER_GONE,
         refusals::workers::WORKER_PART_OF_PLAN,

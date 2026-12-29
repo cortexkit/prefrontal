@@ -76,3 +76,63 @@ async fn a_quick_chat_is_published_with_its_folder_and_its_runner() {
             .any(|target| target == runner));
     }
 }
+
+#[tokio::test]
+async fn project_folder_follow_publishes_held_quick_chat_as_live_without_its_old_folder() {
+    use prefrontal_core_store::folder_change::HoldProjectFolder;
+
+    let fixture = Fixture::new("held-quick-chat-scope");
+    reserve(&fixture, "one", "broca", "broca");
+    let port = Arc::new(FakePort::default());
+    let mut owner = ScopeOwner::new(fixture.store().clone(), port.clone(), CORE);
+    owner.scope_workdir_supported = true;
+    owner.coordinator = fixture.coordinator.clone();
+    assert!(matches!(
+        owner.sync_once(1_000).await,
+        SyncOutcome::Sent { .. }
+    ));
+    let HoldProjectFolder::Held(change) = fixture
+        .store()
+        .hold_project_folder("proj_example", FOLDER, "move", 1_001)
+        .unwrap()
+    else {
+        panic!("expected a hold");
+    };
+    assert!(matches!(
+        owner.sync_once(1_002).await,
+        SyncOutcome::Sent { .. }
+    ));
+    let calls = port.calls();
+    let scope = calls
+        .last()
+        .unwrap()
+        .1
+        .iter()
+        .find(|row| row.scope_ref == "scope-one")
+        .unwrap();
+    assert_eq!(scope.scope_epoch, 2);
+    assert_eq!(scope.workdir, None);
+    assert!(scope
+        .carriers
+        .iter()
+        .any(|carrier| carrier.principal == reserved("broca")));
+
+    fixture
+        .store()
+        .release_project_folder(change.id, 1_003)
+        .unwrap();
+    assert!(matches!(
+        owner.sync_once(1_004).await,
+        SyncOutcome::Sent { .. }
+    ));
+    let calls = port.calls();
+    let scope = calls
+        .last()
+        .unwrap()
+        .1
+        .iter()
+        .find(|row| row.scope_ref == "scope-one")
+        .unwrap();
+    assert_eq!(scope.scope_epoch, 3);
+    assert_eq!(scope.workdir.as_deref(), Some(FOLDER));
+}

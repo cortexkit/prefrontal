@@ -784,20 +784,34 @@ async fn prepare(
     } else {
         store.begin_agent_move(agent, cut, &refs, params, now)
     };
-    let header = match begun.map_err(unavailable)? {
+    let begun = match begun {
+        Err(error)
+            if error.refusal()
+                == Some(prefrontal_core_store::StoreRefusal::ProjectFolderChanging) =>
+        {
+            PrepareSource::Busy("project_folder_changing")
+        }
+        outcome => outcome.map_err(unavailable)?,
+    };
+    let header = match begun {
         PrepareSource::Frozen(header) => header,
         PrepareSource::Busy(reason) => {
+            let explanation = if reason == "project_folder_changing" {
+                format!("Agent {agent} can't move right now, because the folder of its project is being moved. Try again in a minute.")
+            } else {
+                format!(
+                    "Agent {agent} can't move right now: {reason}. Try again once that finishes."
+                )
+            };
             return Err(ErrorBody::with_typed_detail(
                 Detail::Busy(BusyDetail::new(vec![BusyRef::new(
                     REF_KIND,
                     agent,
-                    format!(
-                    "Agent {agent} can't move right now: {reason}. Try again once that finishes."
-                ),
+                    explanation,
                 )
                 .with_reason_code(reason)])),
                 "agent cannot move now",
-            ))
+            ));
         }
         PrepareSource::NotExportable(reason) => {
             return Err(ErrorBody::new(

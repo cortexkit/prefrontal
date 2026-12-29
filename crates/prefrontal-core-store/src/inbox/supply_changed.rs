@@ -33,6 +33,7 @@ pub(crate) fn restored_chat_ready(
 /// provider, or because that sign-in has ended.
 const SIGN_IN_REFUSALS: [&str; 3] = ["provider_not_signed_in", "auth_required", "needs_reauth"];
 pub const FOLDER_NOT_APPROVED: &str = "folder_not_approved";
+pub const PROJECT_FOLDER_CHANGING: &str = "project_folder_changing";
 
 pub fn sign_in_refusal(code: &str) -> bool {
     SIGN_IN_REFUSALS.contains(&code)

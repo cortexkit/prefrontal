@@ -107,6 +107,12 @@ impl ReviewError {
                     .map_or(message.clone(), agent_move::released_refusal);
                 Self::new(refusal.payload(), message)
             }
+            Some(refusal @ StoreRefusal::ProjectFolderChanging) => Self {
+                code: refusal.payload(),
+                message: prefrontal_core::causes::refusals::projects::PROJECT_FOLDER_CHANGING_TEXT
+                    .into(),
+                detail: Some(json!({"group":"wait","retryable":true})),
+            },
             _ => Self::store(error),
         }
     }

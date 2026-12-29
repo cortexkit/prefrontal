@@ -1508,6 +1508,22 @@
       ]
     },
     {
+      "code": "project_folder_gone",
+      "as": "title",
+      "about": "The folder of a project was taken out of it while chats worked there, and no other folder took its place."
+    },
+    {
+      "code": "project_folder_gone_more",
+      "as": "sentence",
+      "about": "The text below the title of `project_folder_gone`.",
+      "values": [
+        {
+          "name": "folder",
+          "type": "name"
+        }
+      ]
+    },
+    {
       "code": "records_set_back",
       "as": "title",
       "about": "An update was undone or a backup was put back, so what happened in between is missing in the records."
@@ -1957,6 +1973,22 @@
         {
           "name": "next",
           "type": "time"
+        }
+      ]
+    },
+    {
+      "code": "worker_folder_not_joined",
+      "as": "title",
+      "about": "A project's folder was moved. The folder in which a coding worker did its work isn't connected to the new place yet."
+    },
+    {
+      "code": "worker_folder_not_joined_more",
+      "as": "sentence",
+      "about": "The text below the title of `worker_folder_not_joined`. `folder` stands in a command that is typed as it is.",
+      "values": [
+        {
+          "name": "folder",
+          "type": "name"
         }
       ]
     },

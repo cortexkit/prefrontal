@@ -303,6 +303,14 @@ impl QuickRuntime<'_> {
             return Err(refusal("session_needs_folder"));
         }
         let folder = folder.unwrap_or(&project.roots[0]);
+        if self
+            .0
+            .store
+            .project_folder_is_held(project_id, folder)
+            .map_err(store_error)?
+        {
+            return Err(refusal("project_folder_changing"));
+        }
         if !std::path::Path::new(folder).is_absolute()
             || subc_protocol::scope::validate_project_id(&project.project_id).is_err()
         {
@@ -314,7 +322,13 @@ impl QuickRuntime<'_> {
             picked_folder::daemon_path(folder).ok_or_else(|| refusal("folder_not_approved"))?;
         require_folder_approval(&projects, &folder, Some(&project.project_id), true)
             .await
-            .map_err(|_| refusal("folder_not_approved"))?;
+            .map_err(|error| {
+                refusal(if error.starts_with("project_folder_changing:") {
+                    "project_folder_changing"
+                } else {
+                    "folder_not_approved"
+                })
+            })?;
         Ok(folder)
     }
 }

@@ -85,9 +85,26 @@ fn automatic_changes_note(paths: &[String]) -> String {
     note
 }
 
+const CHECKOUT_NOT_JOINED: &str = "The project's folder was moved, and this worker's checkout isn't joined to the new folder yet. Nothing was changed. Try again in a minute. If it stays like this, run `git worktree repair` with the checkout's path in the project's new folder.";
+
 const REPORTS_NOT_SAVED: &str = "The worker's report files weren't saved, because reading its checkout had failed. The checkout is kept.";
 
 impl WorkService {
+    fn require_folder_checkout_repaired(&self, task: &str) -> Result<(), ManagerOpError> {
+        if self
+            .ctx
+            .store
+            .folder_checkout_repair_pending(task)
+            .map_err(ManagerOpError::store)?
+        {
+            return Err(ManagerOpError {
+                message: CHECKOUT_NOT_JOINED.into(),
+                ..ManagerOpError::project_folder_changing()
+            });
+        }
+        Ok(())
+    }
+
     /// Verify a delivery, reserve its item while applying Git effects, then commit
     /// acceptance and schedule worker cleanup. Failed effects never record acceptance.
     pub async fn task_lifecycle_work_settle_op(
@@ -380,6 +397,7 @@ impl WorkService {
         let task_id = context.execution_task_id.as_deref().ok_or_else(|| {
             ManagerOpError::invalid("settlement requires a linked execution for provenance")
         })?;
+        self.require_folder_checkout_repaired(task_id)?;
         let task = self
             .ctx
             .store
@@ -2574,6 +2592,14 @@ impl WorkService {
         task: &ManagerTaskRecord,
         timing: &mut crate::task_lifecycle::settlement_timing::SettlementTiming,
     ) -> Option<Value> {
+        if self
+            .require_folder_checkout_repaired(&task.background_task_id)
+            .is_err()
+        {
+            return Some(
+                json!({"ok":false,"code":"project_folder_changing","error":CHECKOUT_NOT_JOINED}),
+            );
+        }
         let wt = parse_worktree(task)?;
         if worktree_cleanup_completed(task) || !matches!(Path::new(&wt.path).try_exists(), Ok(true))
         {
@@ -2720,6 +2746,7 @@ impl WorkService {
         ) {
             return Err(super::capture_wait::pending());
         }
+        self.require_folder_checkout_repaired(&task_id)?;
         // A task that never started has no worker delivery to observe and its branch holds no
         // work of its own: no tip is captured and the branch is kept when the worktree goes.
         let never_started = task.started_at.is_none();

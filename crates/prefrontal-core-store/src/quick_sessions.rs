@@ -201,6 +201,7 @@ impl AlfonsoCoreStore {
     ) -> Result<bool, CoreStoreError> {
         self.with_conn(|conn| {
             let tx = transaction(conn)?;
+            crate::folder_change::admit_folder(&tx, row.project_id.as_deref(), &row.folder)?;
             if tx.execute(
                 "INSERT INTO quick_session_names(session,id) VALUES (?1,?2) ON CONFLICT DO NOTHING",
                 params![row.session, row.id],

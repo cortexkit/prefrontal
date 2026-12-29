@@ -3443,6 +3443,7 @@ fn approved_pool_authority(
             .unwrap();
             ProjectRootRecord {
                 root,
+                replaced_roots: Vec::new(),
                 remotes: vec![],
                 identity: Some(RootIdentity::Bound),
                 incarnation: Some(RootIncarnation {
