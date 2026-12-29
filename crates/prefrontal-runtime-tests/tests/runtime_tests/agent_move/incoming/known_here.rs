@@ -171,3 +171,110 @@ async fn a_message_from_the_first_computer_waits_once_after_the_fonso_came_back(
         refcounts(&a, &b);
     }
 }
+
+#[tokio::test]
+async fn a_peer_frame_after_the_return_snapshot_waits_for_the_new_residence() {
+    let (a, b) = two_stores();
+    lives(&a, &b, BOX_A, 41);
+    move_over(&a, &b, CUT, BOX_B, || lives(&a, &b, BOX_B, 42)).await;
+    let last = "pm_after_export";
+    let text = "Peer sent during the return";
+    for (pmid, body) in [(MESSAGE, BODY), (last, text)] {
+        crate::agent_registry_ops::queue_peer_delivery(
+            &a.store,
+            AGENT,
+            pmid,
+            Some(pmid),
+            None,
+            false,
+            "Other",
+            None,
+            Some(&prefrontal_core::rooms::RoomIdentity::new(
+                "opencode",
+                "external-session",
+            )),
+            body,
+            "high",
+        )
+        .unwrap();
+    }
+    pass(&a, BOX_A);
+    let frames: Vec<Frame> = a
+        .conn()
+        .prepare("SELECT frame_json FROM fed_handoff WHERE state='sent'")
+        .unwrap()
+        .query_map([], |r| r.get::<_, String>(0))
+        .unwrap()
+        .map(|wire| serde_json::from_str(&wire.unwrap()).unwrap())
+        .collect();
+    let frame = |pmid| {
+        frames
+            .iter()
+            .find(|frame| {
+                frame
+                    .peer_messages
+                    .as_ref()
+                    .is_some_and(|peers| peers.iter().any(|peer| peer.pmid == pmid))
+            })
+            .unwrap()
+    };
+    let accepted = frame(MESSAGE);
+    let unseen = frame(last);
+    assert_ne!(unseen.delivery_id, accepted.delivery_id);
+    let account_a = format!("box_{BOX_A}");
+    let account_b = format!("box_{BOX_B}");
+    let receive_peer = |frame| {
+        b.store
+            .fed_receive(&account_b, BOX_A, frame, crate::clock::now_ms())
+            .unwrap()
+    };
+    assert_eq!(receive_peer(accepted), Receive::Ack);
+    let custody =
+        |frame: &Frame| -> Custody {
+            let payload: String = b.conn().query_row(
+            "SELECT payload_json FROM bus_outbox WHERE object_kind='custody' AND object_key=?1",
+            [&frame.delivery_id], |r| r.get(0),
+        ).unwrap();
+            serde_json::from_str(&payload).unwrap()
+        };
+    a.store
+        .fed_custody(
+            &account_a,
+            BOX_B,
+            &custody(accepted),
+            crate::clock::now_ms(),
+        )
+        .unwrap();
+
+    let (_, back) = export(&b, OTHER_CUT).await;
+    assert_eq!(receive_peer(accepted), Receive::Ack);
+    assert_eq!(receive_peer(unseen), Receive::Delay);
+    assert_eq!(waiting(&b), [BODY]);
+    let receiver = Receiver::new(&a);
+    receive(&a, &back, &receiver, "agent_data.import", OTHER_CUT)
+        .await
+        .unwrap();
+    lives(&a, &b, BOX_A, 43);
+    receive(&a, &back, &receiver, "agent_data.activate", OTHER_CUT)
+        .await
+        .unwrap();
+    b.call(
+        &back,
+        "agent_data.release",
+        &release_request(OTHER_CUT, BOX_A),
+    )
+    .await
+    .unwrap();
+
+    for _ in 0..2 {
+        assert_eq!(receive_peer(unseen), Receive::Ack);
+        let redirect = custody(unseen);
+        assert_eq!(redirect.outcome, CustodyOutcome::AgentHeldElsewhere);
+        a.store
+            .fed_custody(&account_a, BOX_B, &redirect, crate::clock::now_ms())
+            .unwrap();
+        pass(&a, BOX_A);
+        let waiting = waiting(&a);
+        assert_eq!(waiting.iter().filter(|body| body.contains(text)).count(), 1);
+    }
+}

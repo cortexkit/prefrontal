@@ -43,6 +43,29 @@ fn fixture() -> (ScratchDir, AlfonsoCoreStore, HeadCatalogScope) {
     (dir, store, scope)
 }
 
+#[test]
+fn catalog_member_expiry_checks_only_the_attempt_and_its_items() {
+    let (_dir, store, _) = fixture();
+    store
+        .with_read(|c| {
+            let plan = c
+                .prepare(&format!("EXPLAIN QUERY PLAN {SENDABLE_MEMBERS}"))?
+                .query_map(params!["attempt", NOW], |r| r.get::<_, String>(3))?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+                .join("\n");
+            assert!(
+                plan.contains("SEARCH m ") && plan.contains("attempt_id=?"),
+                "{plan}"
+            );
+            assert!(
+                plan.contains("SEARCH i ") && plan.contains("item_id=?"),
+                "{plan}"
+            );
+            Ok(())
+        })
+        .unwrap();
+}
+
 fn context() -> InboxContext {
     InboxContext::core("fixture_notice", Attention::Wake)
 }

@@ -250,6 +250,28 @@ pub(crate) fn expiry_paused_since(
     })
 }
 
+impl AlfonsoCoreStore {
+    /// Only a peer past its stored deadline needs a read to decide whether
+    /// enough available time has elapsed. The claim checks again on the writer.
+    pub fn inbox_expired_for_selection(
+        &self,
+        item: &super::InboxItem,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        if item
+            .notice
+            .expires_at_ms
+            .is_none_or(|at| i128::from(at) > i128::from(now))
+        {
+            return Ok(false);
+        }
+        if item.family != super::adopt_c::PEER_MESSAGE {
+            return Ok(true);
+        }
+        self.with_read(|c| expiry_passed(c, item, now, Some(&self.head_availability)))
+    }
+}
+
 /// Whether `item`'s expiry has passed at `now`, counting only the time no hold
 /// paused it. While a hold pauses the item, it is expired only if its expiry
 /// passed before the hold began (or before it arrived, if later).

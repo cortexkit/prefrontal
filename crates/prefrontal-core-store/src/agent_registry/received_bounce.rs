@@ -73,10 +73,7 @@ pub(super) fn bounce(tx: &Connection, item: &str, cause: &str, now: i64) -> rusq
         );
     }
     for (message, recipient) in messages.into_iter().flatten() {
-        // Without an agent id there is no address: the name is only what the
-        // sender called itself on its own computer.
-        let sender = message.sender_agent_id.clone();
-        let bounce = prepare_delivery_bounce(&message, &recipient, cause, sender)?;
+        let bounce = prepare_delivery_bounce(&message, &recipient, cause)?;
         if write_delivery_bounce(tx, &message, bounce.as_ref(), cause, now)?.is_none() {
             tracing::warn!(
                 pmid = %message.delivery_id,

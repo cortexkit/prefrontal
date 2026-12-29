@@ -997,11 +997,7 @@ impl InboxScheduler {
             if readiness.is_ride_only() && item.notice.attention == Attention::Wake {
                 hold.reason = Some("wake_policy_or_family_ride_only".into());
             }
-            let unexpired = item
-                .notice
-                .expires_at_ms
-                .is_none_or(|at| i128::from(at) > i128::from(now_ms));
-            if unexpired {
+            if !self.store.inbox_expired_for_selection(item, now_ms)? {
                 match item.notice.attention {
                     Attention::Wake if readiness == Readiness::Ready => wake_ready = true,
                     Attention::Wake | Attention::Ride => ride_ready = true,
@@ -1466,18 +1462,13 @@ impl InboxScheduler {
                 BytesReply::Refused => return Ok(DeliveryOutcome::Refused),
             }
         }
-        if !self.store.inbox_mark_sending_with_account_check(
+        let Some(sending) = self.store.inbox_start_sending(
             &attempt.attempt_id,
             now_ms,
             claimed.checked_account_wait.as_ref(),
-        )? {
+        )?
+        else {
             return Ok(DeliveryOutcome::Refused);
-        }
-        let Some(sending) = self.store.inbox_attempt(&attempt.attempt_id)? else {
-            return Err(InboxError(format!(
-                "attempt {} vanished after sending",
-                attempt.attempt_id
-            )));
         };
         adapter.send(&sending);
         Ok(DeliveryOutcome::Sent {

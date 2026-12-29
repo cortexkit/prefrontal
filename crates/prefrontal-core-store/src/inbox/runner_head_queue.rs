@@ -709,8 +709,7 @@ impl AlfonsoCoreStore {
     }
 
     /// Return a retracted attempt's live members through the normal receipt
-    /// path, then retire obsolete notices and read peer wakes before another
-    /// claim can see them.
+    /// path, then retire obsolete notices before another claim can see them.
     pub fn inbox_runner_head_retracted(&self, id: &str, now: i64) -> Result<(), CoreStoreError> {
         self.with_inbox_writer("runner_head_retracted", |c| {
             let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
@@ -720,11 +719,11 @@ impl AlfonsoCoreStore {
                 return Ok(());
             }
             let owned = tx.prepare(
-                "SELECT m.item_id, m.peer_read_at_ms IS NOT NULL
+                "SELECT m.item_id
                  FROM inbox_attempt_member m JOIN inbox_item i USING (item_id)
                  WHERE m.attempt_id=?1 AND i.attempt_id=?1 AND i.state='in_flight' ORDER BY m.ordinal",
             )?
-                .query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))?
+                .query_map([id], |r| r.get::<_, String>(0))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             attempt::receipt_tx(
                 &tx,
@@ -733,16 +732,14 @@ impl AlfonsoCoreStore {
                 now,
                 "runner_retract",
             )?;
-            for (member, peer_read) in owned {
+            for member in owned {
                 let Some(item) = load_item(&tx, &member)? else {
                     continue;
                 };
                 if item.state != ItemState::Pending {
                     continue;
                 }
-                if peer_read {
-                    attempt::retire_quietly(&tx, &item, "read_in_peer_inbox", now)?;
-                } else if revocable_currentness(&tx, &item)? == Some(false) {
+                if revocable_currentness(&tx, &item)? == Some(false) {
                     attempt::retire(&tx, &item, "obsolete", now)?;
                 } else if let Some(reason) = super::fold::settled_reason(&tx, &item)? {
                     attempt::retire(&tx, &item, reason, now)?;

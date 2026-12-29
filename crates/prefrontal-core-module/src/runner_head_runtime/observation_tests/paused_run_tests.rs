@@ -106,6 +106,52 @@ async fn stale_paused_head_rechecks_on_its_stream_and_opens_the_ordinary_lane() 
 }
 
 #[tokio::test]
+async fn cancelled_pause_refresh_allows_another_request_after_reopen() {
+    use crate::subscription_hub::HeadSubscriptionStream;
+    use std::sync::atomic::Ordering;
+
+    let (scratch, store, binding) = fixture();
+    let rt = runtime(store.clone(), scratch.path());
+    let (port, _opened) = port();
+    let sub = chat_subscription(&rt, &binding, &port);
+    let now = crate::clock::now_ms();
+    ingest(&sub, 1, paused_event(now, now + REFRESH)).await;
+    port.stall_head.store(true, Ordering::Relaxed);
+    sub.request_head_refresh();
+    sub.head_refresh_requested().await;
+    {
+        let mut refresh = sub.refresh_head();
+        tokio::select! {
+            biased;
+            _ = &mut refresh => panic!("the head read must still be in progress"),
+            _ = std::future::ready(()) => {},
+        }
+        assert_eq!(*port.operations.lock().unwrap(), ["head"]);
+        // The connection's close cancels the wire loop that owns this future.
+    }
+    port.stall_head.store(false, Ordering::Relaxed);
+    *port.head_response.lock().unwrap() = Ok(json!({
+        "history_version":0,"incarnation":"runner-one",
+        "last_run_state":{"run_id":RUN,"state":"paused","reason":"account_limit"}
+    }));
+    let _stream = sub.open(sub.cursor().unwrap()).await.unwrap();
+    assert!(sub.has_paused_run(), "reopen does not establish a resume");
+
+    *port.head_response.lock().unwrap() = Ok(json!({
+        "history_version":0,"incarnation":"runner-one",
+        "last_run_state":{"run_id":RUN,"state":"active"}
+    }));
+    sub.request_head_refresh();
+    tokio::select! {
+        biased;
+        _ = sub.head_refresh_requested() => {},
+        _ = std::future::ready(()) => panic!("the second request must reach the stream"),
+    }
+    sub.refresh_head().await;
+    assert!(!sub.has_paused_run());
+}
+
+#[tokio::test]
 async fn spending_wait_holds_the_fonso_lane_and_does_not_count_as_available_time() {
     for reason in ["spend_check", "spending_unsettled"] {
         paused_head_opens_ordinary_lane(reason).await;

@@ -225,6 +225,47 @@ async fn session_hold_wake_survives_runner_downgrade_and_is_read_on_return() {
 }
 
 #[tokio::test]
+async fn session_hold_boot_roster_retries_without_another_change() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static DENIED: AtomicUsize = AtomicUsize::new(0);
+    let rig = Rig::new("opencode2", false).await;
+    let runner = Arc::new(Mutex::new(Runner {
+        supports_hold: true,
+        hold: Some(SessionHoldState::new(true, 12).with_reason("agent_asleep")),
+        queued: true,
+        ..Default::default()
+    }));
+    script(&rig, runner.clone());
+    rig.state
+        .store
+        .mark_live_runner_head_holds_unknown()
+        .unwrap();
+    rig.state
+        .store
+        .deny_sql_table_read("runner_head_session_hold", &DENIED);
+    let (_catalog, changes) = tokio::sync::watch::channel(ready(true));
+    let watch = prefrontal_core_module::runner_head_runtime::spawn_session_hold_reconcile_for_test(
+        rig.state.manager.clone(),
+        changes,
+    );
+    rig.wait("the boot roster read failed", || {
+        DENIED.load(Ordering::SeqCst) != 0
+    })
+    .await;
+    assert!(on(&runner));
+    rig.state.store.clear_sql_fault();
+    rig.wait("the roster retry lets the queued submission start", || {
+        runner.lock().unwrap().started
+    })
+    .await;
+    assert!(!on(&runner));
+    watch.abort();
+    let _ = watch.await;
+    rig.close().await;
+}
+
+#[tokio::test]
 async fn session_hold_arrival_is_unknown_and_person_wrote_and_deadline_wake() {
     let mut rig = Rig::new("opencode2", false).await;
     // The local binding has just been adopted and no local hold evidence came with it.
