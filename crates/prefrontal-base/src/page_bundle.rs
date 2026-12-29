@@ -57,20 +57,22 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 /// How far core follows a worker's parents to find the head agent owning it.
 const OWNER_LOOKUP_DEPTH: usize = 8;
 
-/// What core asks the provider to collect at most.
+/// What core asks the provider to collect at most. A page may carry its pictures inside the
+/// file, so it may be as large as any other file that the apps show. A provider whose own
+/// ceiling is lower collects up to that.
 pub fn limits() -> Value {
     json!({
-        "entry_max_bytes": 2_097_152,
-        "max_files": 64,
-        "max_file_bytes": 8_388_608,
-        "max_total_bytes": 20_971_520,
+        "entry_max_bytes": MAX_FILE_BYTES,
+        "max_files": MAX_FILES,
+        "max_file_bytes": MAX_FILE_BYTES,
+        "max_total_bytes": MAX_TOTAL_BYTES,
         "import_depth": 1,
-        "deadline_ms": 5000,
+        "deadline_ms": 15_000,
     })
 }
 const MAX_FILES: usize = 64;
-const MAX_FILE_BYTES: u64 = 8_388_608;
-const MAX_TOTAL_BYTES: u64 = 20_971_520;
+const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_TOTAL_BYTES: u64 = 64 * 1024 * 1024;
 
 /// One provider reply: its body bytes and whether the frame was flagged binary.
 #[derive(Debug, Clone)]
@@ -1289,6 +1291,23 @@ fn percent_decode(path: &str) -> String {
 /// Resource URLs keep their case; only HTML tag and attribute names ignore it.
 /// Base tags are not followed: a bundle's root is always its sealed file set.
 fn html_references(bytes: &[u8]) -> Vec<String> {
+    let mut references = all_html_references(bytes);
+    references.retain(|reference| !is_inside_the_page(reference));
+    references
+}
+
+/// Whether the reference is its own content. Such a picture needs no file, and its text can
+/// be many megabytes long, so it must not be listed as one that is missing.
+fn is_inside_the_page(reference: &str) -> bool {
+    let reference = reference.trim_start().as_bytes();
+    ["data:", "blob:"].iter().any(|scheme| {
+        reference
+            .get(..scheme.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(scheme.as_bytes()))
+    })
+}
+
+fn all_html_references(bytes: &[u8]) -> Vec<String> {
     let Ok(text) = std::str::from_utf8(bytes) else {
         return Vec::new();
     };
@@ -2244,6 +2263,15 @@ pub mod fake {
                 );
                 want[key] = json!(format!("<{key}>"));
                 got[key] = json!(format!("<{key}>"));
+            }
+            // The capture was made with core's earlier, smaller limits.
+            if let (Some(now), Some(then)) = (got["limits"].as_object(), want["limits"].as_object())
+            {
+                assert!(now.keys().eq(then.keys()), "{}: {now:?}", frame.name);
+                assert!(now
+                    .iter()
+                    .all(|(key, limit)| limit.as_u64() >= then[key].as_u64()));
+                want["limits"] = got["limits"].clone();
             }
             assert_eq!(
                 got, want,
