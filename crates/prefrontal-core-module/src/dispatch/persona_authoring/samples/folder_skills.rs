@@ -91,7 +91,7 @@ async fn persona_folder_skill_samples_match_real_handlers() {
     assert!(
         inventory
             .iter()
-            .any(|row| row["reasonCode"] == "not_installed" && row["title"] == "Never Here"),
+            .any(|row| row["reasonCode"] == "not_installed" && row["title"] == "Never here"),
         "{page}"
     );
 
