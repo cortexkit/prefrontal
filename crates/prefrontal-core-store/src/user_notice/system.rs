@@ -7,7 +7,7 @@ mod admission_wait;
 pub(crate) mod head_delivery_refusals;
 mod head_turn_failures;
 mod outage;
-mod quota_wait;
+pub(crate) mod quota_wait;
 mod stall;
 pub(crate) use head_delivery_refusals::head_delivery_refusals_key;
 pub use quota_wait::{QuotaWait, QuotaWaitInputs};

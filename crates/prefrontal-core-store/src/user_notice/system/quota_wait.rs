@@ -42,7 +42,7 @@ fn key(scope: &str) -> String {
     SystemNoticePrefix::QuotaWait.key(blake3::hash(scope.as_bytes()).to_hex().as_str())
 }
 
-const PAID_LAUNCH_WAIT_SQL: &str = concat!(
+pub(crate) const PAID_LAUNCH_WAIT_SQL: &str = concat!(
     include_str!("../../routing_launch_wait_candidates.sql"),
     "SELECT EXISTS (SELECT 1 FROM routing_launch_waits WHERE reason='paid_choice')"
 );
