@@ -21,6 +21,7 @@ use prefrontal_core::manager::task_record::ManagerTaskRecord;
 use prefrontal_core::manager::ManagerTaskStore;
 use prefrontal_core::manager::BROCA_SUBSTRATE_OWNER;
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
+use prefrontal_core_store::CoreStoreError;
 use serde_json::Value;
 use std::sync::Arc;
 
@@ -155,28 +156,64 @@ impl WorkService {
         session_id: &str,
         event: &crate::llm_runner_consumer::LlmRunnerSubscriptionEvent,
     ) -> bool {
+        // Keep the frame ahead of its usage, end and canonical effects. A retry
+        // must reacquire the task lock and read the current owner and replay marks.
+        let mut retries = crate::subscription_hub::SubscriptionRetries::default();
+        loop {
+            match self.try_reconcile_broca_run(ports, session_id, event).await {
+                Ok(current) => return current,
+                Err(error) => {
+                    tracing::warn!(%error, session_id, "retrying worker run reconciliation");
+                    tokio::time::sleep(retries.next_frame_retry_delay()).await;
+                    if let Ok(task) = self.ctx.store.task_run_state_by_session(session_id) {
+                        if task.as_ref().and_then(|task| task.task_state.as_deref())
+                            != Some("running")
+                        {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    async fn try_reconcile_broca_run(
+        &self,
+        ports: &dyn WorkPorts,
+        session_id: &str,
+        event: &crate::llm_runner_consumer::LlmRunnerSubscriptionEvent,
+    ) -> Result<bool, CoreStoreError> {
         // The session may have changed tasks since the event was decoded. Select
         // the lock key here and recheck ownership under the lock below.
         let (task_id, prepare_report) = if event.run_observation.is_some() {
-            let Ok(Some(identity)) = self.ctx.store.task_identity_by_session(session_id) else {
-                return false;
+            let Some(identity) = self
+                .ctx
+                .store
+                .task_identity_by_session(session_id)
+                .map_err(|error| CoreStoreError::new(error.0))?
+            else {
+                return Ok(false);
             };
             let mason = crate::finalization_contract::contract_agent(identity.agent.as_deref())
                 == Some(crate::finalization_contract::ContractAgent::Mason);
             (identity.background_task_id, mason)
         } else {
-            let Ok(Some(id)) = self.ctx.store.task_id_by_session(session_id) else {
-                return false;
+            let Some(id) = self
+                .ctx
+                .store
+                .task_id_by_session(session_id)
+                .map_err(|error| CoreStoreError::new(error.0))?
+            else {
+                return Ok(false);
             };
             (id, false)
         };
         if self.defer_unclassified_send_end(session_id, event).await {
-            return false;
+            return Ok(false);
         }
         let task_id = if prepare_report {
-            let Ok(Some(reading)) = self.worker_reads.by_session(&self.ctx.store, session_id)
-            else {
-                return false;
+            let Some(reading) = self.worker_reads.by_session(&self.ctx.store, session_id)? else {
+                return Ok(false);
             };
             Box::pin(self.prepare_mason_report_state(&reading.task))
                 .await
@@ -189,12 +226,12 @@ impl WorkService {
             crate::llm_runner_consumer::task_run_state_lock(&self.llm_runner_task_locks, &task_id)
                 .await;
         let _guard = lock.lock().await;
-        let Ok(Some(reading)) = self.worker_reads.by_id(&self.ctx.store, &task_id) else {
-            return false;
+        let Some(reading) = self.worker_reads.by_id(&self.ctx.store, &task_id)? else {
+            return Ok(false);
         };
         let task = &reading.task;
         if task.session_id.as_deref() != Some(session_id) {
-            return false;
+            return Ok(false);
         }
         let state = &reading.state;
         // Repair a pause left behind if the prior start committed just before
@@ -206,7 +243,7 @@ impl WorkService {
                     || state.control_terminal_run_id.as_ref() == Some(run)
             })
         {
-            return false;
+            return Ok(false);
         }
         if let Some(run) = event.run_id.as_deref() {
             let terminal = event.run_observation.is_some_and(|observation| {
@@ -229,7 +266,7 @@ impl WorkService {
                     && state.status_run_id() != Some(run)
                     && state.control_started_runs.iter().any(|known| known == run))
             {
-                return false;
+                return Ok(false);
             }
         }
         // A runner may publish a message start after its run has ended. Only a
@@ -247,7 +284,7 @@ impl WorkService {
                             .is_none_or(|started| started.run_id == ended)
                 })
         {
-            return false;
+            return Ok(false);
         }
         let now = now_ms();
         // A live attach replays the step still in flight. Counting that replay as
@@ -389,13 +426,9 @@ impl WorkService {
         let flushed = if overlay_only {
             None
         } else {
-            match self.flush_runner_control(&task.background_task_id, Some(&reading)) {
-                Ok(super::runner_control_overlays::Flush::Written(reading)) => reading,
-                Ok(_) => None,
-                Err(error) => {
-                    tracing::warn!(%error, task_id = %task.background_task_id, "could not flush runner control overlay before a run change");
-                    return false;
-                }
+            match self.flush_runner_control(&task.background_task_id, Some(&reading))? {
+                super::runner_control_overlays::Flush::Written(reading) => reading,
+                _ => None,
             }
         };
         let started_send = event
@@ -417,39 +450,24 @@ impl WorkService {
                 tracing::error!(%error, session_id, send, "could not record send admission");
             }
         }
-        let result = if deferred {
-            Some(None)
+        let encoding = |error: serde_json::Error| CoreStoreError::new(error.to_string());
+        let snapshot = if deferred {
+            None
         } else if overlay_only {
-            super::run_overlay::run_overlay(&state)
-                .ok()
-                .and_then(|overlay| {
-                    self.worker_reads
-                        .write_overlay(&self.ctx.store, &reading, overlay, now)
-                        .ok()
-                })
+            let overlay = super::run_overlay::run_overlay(&state).map_err(encoding)?;
+            self.worker_reads
+                .write_overlay(&self.ctx.store, &reading, overlay, now)?
         } else {
             #[cfg(any(test, feature = "test-support"))]
             FULL_RUN_WRITES.with(|writes| writes.set(writes.get() + 1));
-            serde_json::to_value(&flushed.as_ref().unwrap_or(&reading).state)
-                .ok()
-                .zip(serde_json::to_value(&state).ok())
-                .and_then(|(previous, value)| {
-                    self.ctx
-                        .store
-                        .set_task_run_value_if_changed(
-                            &task.background_task_id,
-                            previous,
-                            value,
-                            now,
-                        )
-                        .ok()
-                        .map(|()| None)
-                })
-        };
-        let Some(snapshot) = result else {
-            eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: Broca run reconciliation failed task_id={} run_id={:?}",
-                task.background_task_id, event.run_id);
-            return false;
+            self.ctx.store.set_task_run_value_if_changed(
+                &task.background_task_id,
+                serde_json::to_value(&flushed.as_ref().unwrap_or(&reading).state)
+                    .map_err(encoding)?,
+                serde_json::to_value(&state).map_err(encoding)?,
+                now,
+            )?;
+            None
         };
         // The frame already includes the pending replay markers. Discard them only
         // after its write succeeds, while the run-state lock still excludes the timer.
@@ -557,10 +575,17 @@ impl WorkService {
         // start a different run, whose absent report says nothing about this declaration.
         if let Some(run) = capture_run {
             if !heap_future(|| Box::pin(self.capture_mason_run_report(&task, &run))).await {
-                return false;
+                return Ok(false);
             }
-            let Ok(Some(fresh)) = self.ctx.store.get_task(&task.background_task_id) else {
-                return false;
+            // The terminal marker has committed. Retrying the whole frame now
+            // would mistake it for a replay and suppress the idle event.
+            let mut retries = crate::subscription_hub::SubscriptionRetries::default();
+            let fresh = loop {
+                match self.ctx.store.get_task(&task.background_task_id) {
+                    Ok(Some(fresh)) => break fresh,
+                    Ok(None) => return Ok(false),
+                    Err(_) => tokio::time::sleep(retries.next_frame_retry_delay()).await,
+                }
             };
             let state = parse_llm_runner_run_state(&fresh);
             if state.status_run_id() != Some(run.as_str())
@@ -568,11 +593,11 @@ impl WorkService {
                 || !state.queued_submission_ids.is_empty()
                 || !state.pending_steers.is_empty()
             {
-                return false;
+                return Ok(false);
             }
         }
         ports.bootstrap_running_candidacy(session_id);
-        current && !replayed_tool && !replayed_step && !replayed_result
+        Ok(current && !replayed_tool && !replayed_step && !replayed_result)
     }
 
     /// A completed task keeps its last transport error for forensics (eight of eleven

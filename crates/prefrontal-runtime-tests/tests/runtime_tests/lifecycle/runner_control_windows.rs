@@ -171,14 +171,17 @@ async fn runner_control_failed_terminal_write_leaves_pending_overlay_for_timer()
          BEGIN SELECT RAISE(ABORT, 'reject run end'); END;",
     )
     .unwrap();
-    assert!(
-        !frame(
-            &rt,
-            3,
-            json!({"type":"run_finished","run_id":RUN,"reason":"completed"})
-        )
-        .await
+    let end = frame(
+        &rt,
+        3,
+        json!({"type":"run_finished","run_id":RUN,"reason":"completed"}),
     );
+    tokio::pin!(end);
+    tokio::select! {
+        biased;
+        _ = &mut end => panic!("a failed write must not acknowledge the terminal control"),
+        _ = tokio::task::yield_now() => {}
+    }
     assert_eq!(writes(&conn).len(), 1, "neither overlay has committed yet");
     advance(5_000).await;
     let committed = writes(&conn);
@@ -188,6 +191,16 @@ async fn runner_control_failed_terminal_write_leaves_pending_overlay_for_timer()
         committed[1]["control_tool_results"],
         json!(["result-1", "result-2"])
     );
+    conn.execute_batch("DROP TRIGGER reject_run_end").unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), end)
+            .await
+            .unwrap(),
+        "the canonical transition is still due"
+    );
+    let committed = writes(&conn);
+    assert_eq!(committed.len(), 3);
+    assert_eq!(committed[2]["control_terminal_run_id"], RUN);
 }
 
 #[tokio::test(start_paused = true)]

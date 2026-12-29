@@ -665,12 +665,33 @@ impl LlmRunnerEffectExecutor {
         allow_replay: bool,
     ) -> Result<LlmRunnerSendFollow, LlmRunnerConsumerError> {
         let (root, session, scope) = route;
-        let follow = crate::bus::broca_run_events::read_as(
+        let follow = match crate::bus::broca_run_events::read_as(
             "inbox_delivery",
             self.consumer
                 .follow_send_receipt_inner(root, session, scope, request, allow_replay),
         )
-        .await?;
+        .await
+        {
+            Ok(follow) => follow,
+            Err(error) => {
+                if matches!(&error, LlmRunnerConsumerError::Module { code, message, detail, .. }
+                    if refusal_rule::send_retracted(code) || refusal_rule::prewrite_refusal(code, message, detail.as_ref()))
+                {
+                    // This follow can settle a refusal whose direct cleanup
+                    // could not commit. Preserve the runner's error for inbox policy.
+                    self.record_inbox_follow(
+                        snapshot,
+                        state,
+                        route,
+                        request,
+                        LlmRunnerSendFollow::UnknownSend,
+                        allow_replay,
+                    )
+                    .await?;
+                }
+                return Err(error);
+            }
+        };
         if matches!(follow, LlmRunnerSendFollow::TimedOut) {
             return Ok(follow);
         }
@@ -812,6 +833,55 @@ impl LlmRunnerEffectExecutor {
             reply.delivered = Some(LlmRunnerDeliveredAs::Turn);
         }
         Ok(true)
+    }
+
+    pub(super) async fn worker_inbox_send_result(
+        &self,
+        task_id: &str,
+        session: &str,
+        request: &Value,
+        answer: Result<Vec<u8>, CallError>,
+    ) -> Result<Vec<u8>, LlmRunnerConsumerError> {
+        let body = match answer {
+            Ok(bytes) => return Ok(bytes),
+            Err(CallError::Module(body)) => body,
+            Err(other) => return Err(msg(format!("{OP_SESSION_SEND}: {other}"))),
+        };
+        let settings_refusal =
+            refusal_rule::join_settings_refusal(&body.code, body.detail.as_ref());
+        let reason = body.code.clone();
+        let error = mapped_module_error(OP_SESSION_SEND, body);
+        if settings_refusal
+            || matches!(
+                crate::inbox::broca::send_error_verdict(&error),
+                crate::inbox::broca::BrocaVerdict::Unsent(_)
+            )
+        {
+            let lock = self.run_state_lock(task_id).await;
+            let _guard = lock.lock().await;
+            if let Some(task) = self
+                .store
+                .get_task(task_id)
+                .map_err(|error| msg(error.to_string()))?
+                .filter(|task| task.session_id.as_deref() == Some(session))
+            {
+                let mut state = parse_run_state(&task);
+                let reply =
+                    LlmRunnerSendReply::observed(LlmRunnerSendResponse::NotDelivered { reason });
+                if Self::apply_inbox_queue_reply(
+                    &mut state,
+                    request["send_id"].as_str().unwrap_or_default(),
+                    &reply,
+                ) {
+                    // Report the refusal only after cleanup commits. On a store
+                    // error the inbox keeps following the same send instead of
+                    // replacing the attempt while its queued request is still held.
+                    self.persist_run_state(task_id, &state, true)
+                        .map_err(|error| msg(error.to_string()))?;
+                }
+            }
+        }
+        Err(error)
     }
 
     fn apply_inbox_queue_reply(
