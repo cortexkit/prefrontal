@@ -29600,23 +29600,36 @@ fn outside_completion_campaign_fixture(
     rt: &ManagerRuntime,
     landed: bool,
 ) -> (String, String, String, String) {
+    let (slice, replacement, merged, delivery) = outside_completion_fixture(rt, landed, &[&[]], 1);
+    rt.store.cancel_campaign_item(&slice).unwrap();
+    (slice, replacement, merged, delivery)
+}
+
+fn outside_completion_git(root: &str, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(["-c", "user.name=test", "-c", "user.email=test@example.test"])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8_lossy(&output.stdout).trim().to_string()
+}
+
+fn outside_completion_fixture(
+    rt: &ManagerRuntime,
+    landed: bool,
+    dependencies: &[&[usize]],
+    target: usize,
+) -> (String, String, String, String) {
+    use outside_completion_git as git;
     let task_id = "bg_outside_completion";
     let (worktree, replacement) = record_settlement_reclaim_fixture(rt, task_id);
-    let git = |root: &str, args: &[&str]| {
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(root)
-            .args(["-c", "user.name=test", "-c", "user.email=test@example.test"])
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8_lossy(&output.stdout).trim().to_string()
-    };
     std::fs::write(
         Path::new(&worktree.path).join("outside.txt"),
         "equivalent implementation\n",
@@ -29670,19 +29683,25 @@ fn outside_completion_campaign_fixture(
             rigor: prefrontal_core::work_graph::types::RigorLevel::R2,
             epic_title: "outside completion".into(),
             spec_document_ref: "draft.md".into(),
-            slices: vec![prefrontal_core::work_graph::types::MintSliceInput {
-                title: "s5-fetch-plan-approve".into(),
-                acceptance_criteria: vec!["equivalent implementation landed".into()],
-                dependencies: vec![],
-                file_fence: vec![],
-                description: None,
-            }],
+            slices: dependencies
+                .iter()
+                .enumerate()
+                .map(
+                    |(index, dependencies)| prefrontal_core::work_graph::types::MintSliceInput {
+                        title: format!("implementation {}", index + 1),
+                        acceptance_criteria: vec!["equivalent implementation landed".into()],
+                        dependencies: dependencies.iter().copied().collect(),
+                        file_fence: vec![format!("slice-{}.txt", index + 1)],
+                        description: None,
+                    },
+                )
+                .collect(),
         })
         .unwrap();
     let slice = graph
         .item_ids
         .into_iter()
-        .find(|id| id.ends_with(":s1"))
+        .find(|id| id.ends_with(&format!(":s{target}")))
         .unwrap();
     crate::runtime_tests::spec_campaign::campaign_scaffolding::runtime_behavior_tests::create_test_campaign(rt, campaign, now_ms());
     let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
@@ -29711,7 +29730,6 @@ fn outside_completion_campaign_fixture(
     rt.store
         .link_execution(&slice, "bg_cancelled_slice")
         .unwrap();
-    rt.store.cancel_campaign_item(&slice).unwrap();
     (slice, replacement, merged, delivery)
 }
 
@@ -29764,6 +29782,117 @@ async fn cancelled_campaign_slice_settles_owner_attested_manual_work_without_sco
             .join(".cortexkit/internal-docs/audits/outside.md")
             .exists(),
         "manual work accepts no captured replacement delivery"
+    );
+}
+
+#[tokio::test]
+async fn outside_settlement_restores_and_dispatches_after_a_replacement_was_edited() {
+    use outside_completion_git as git;
+    use prefrontal_core::consult::ConsultStore;
+
+    let rt = runtime();
+    let campaign = "ct_outside_completion";
+    let branch = "campaign/outside-completion";
+    let (slice, replacement, _, delivery) =
+        outside_completion_fixture(&rt, false, &[&[], &[1], &[2], &[3], &[2]], 2);
+    let id = |role: &str| format!("wi:{campaign}:1:{role}");
+    let item = |role: &str| rt.store.get_item(&id(role)).unwrap().unwrap();
+    let repo = rt.store.settlement_context(&replacement).unwrap().repo_path;
+    git(
+        &repo,
+        &["merge", "--no-ff", "-m", "merge the replacement", &delivery],
+    );
+    let landing = git(&repo, &["rev-parse", "HEAD"]);
+    std::fs::write(
+        Path::new(&repo).join("outside.txt"),
+        "corrected after the replacement merged\n",
+    )
+    .unwrap();
+    git(&repo, &["commit", "-am", "fix a delivered file"]);
+    let merged = git(&repo, &["rev-parse", "HEAD"]);
+    git(&repo, &["branch", "-f", branch, &merged]);
+
+    let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+    conn.execute(
+        "UPDATE work_items SET status='done', merged_ref=?2 WHERE campaign_id=?1 AND campaign_role IN ('s1','s1v')",
+        rusqlite::params![campaign, landing],
+    ).unwrap();
+    conn.execute(
+        "UPDATE campaign SET spec_rounds_used=1,spec_document_json=?2 WHERE campaign_id=?1",
+        rusqlite::params![campaign, json!({"schema":1,"sections":{"intent":"Complete the chain of slices.","acceptance":"Each slice lands its own change."}}).to_string()],
+    ).unwrap();
+    drop(conn);
+    rt.store.cancel_campaign_item(&id("s5")).unwrap();
+    rt.store.cancel_campaign_item(&slice).unwrap();
+    assert_eq!(item("s3").status, WorkItemStatus::Cancelled);
+    assert_eq!(item("s4").status, WorkItemStatus::Cancelled);
+    assert_eq!(
+        rt.store
+            .get_consult(campaign)
+            .unwrap()
+            .unwrap()
+            .phase
+            .token(),
+        "dispatch"
+    );
+
+    let params = json!({"id":slice,"idempotencyKey":"outside-after-edit","merged_ref":merged,
+        "replaced_by":replacement,"notes":"The replacement implements this slice.","evaluatorSessionId":"parent"});
+    let refused = rt.work_settle_op(params.clone()).await.unwrap_err();
+    assert_eq!(refused.code, "replacement_not_integrated");
+    assert!(refused.message.contains("outside.txt"), "{refused:?}");
+    assert!(
+        refused
+            .message
+            .contains(&format!("Settle {replacement} first")),
+        "{refused:?}"
+    );
+    assert!(
+        refused.message.contains("Or leave out replaced_by"),
+        "{refused:?}"
+    );
+
+    let source = rt
+        .work_settle_op(
+            json!({"id":replacement,"idempotencyKey":"settle-replacement-landing",
+        "merged_ref":landing,"workQuality":90,"evaluatorSessionId":"parent"}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(source["resolvedMergedRef"], landing);
+    let settled = rt.work_settle_op(params.clone()).await.unwrap();
+    assert_eq!(settled["resolvedMergedRef"], merged);
+    assert_eq!(settled["provenanceRef"], delivery);
+    assert_eq!(
+        settled["restoredItemIds"],
+        json!([id("s3"), id("s3v"), id("s4"), id("s4v")])
+    );
+    assert_eq!(item("s3").status, WorkItemStatus::Open);
+    assert_eq!(item("s4").status, WorkItemStatus::Open);
+    assert_eq!(item("s5").status, WorkItemStatus::Cancelled);
+    let snapshot = rt.store.get_consult_snapshot(campaign).unwrap().unwrap();
+    assert_eq!(snapshot.consult.phase.token(), "dispatch");
+    rt.campaign
+        .spec_drive_dispatch_seam(rt.owned_campaign_ports(), &snapshot)
+        .await
+        .unwrap();
+    assert_eq!(
+        rt.store.list_dispatch_attempts(&id("s3"), 1).unwrap().len(),
+        1
+    );
+    assert!(rt
+        .store
+        .list_dispatch_attempts(&id("s4"), 1)
+        .unwrap()
+        .is_empty());
+
+    let before_replay = [item("s2"), item("s3"), item("s4"), item("s5")];
+    let replay = rt.work_settle_op(params).await.unwrap();
+    assert_eq!(replay["operationId"], settled["operationId"]);
+    assert!(replay.get("restoredItemIds").is_none());
+    assert_eq!(
+        before_replay,
+        [item("s2"), item("s3"), item("s4"), item("s5")]
     );
 }
 
