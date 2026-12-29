@@ -22,6 +22,8 @@ pub enum AskPresenceTarget {
     /// The round of a card that the decision is for. A decision for an earlier
     /// round than the card's newest one comes too late and isn't recorded.
     CardRound(u32),
+    /// An ask's review notice already has a committed presence decision.
+    ReviewNotice(i64),
 }
 
 const ASK_OWNER: &str = "SELECT COALESCE(q.head_agent_id, (
@@ -74,6 +76,38 @@ pub(crate) fn install_triggers(conn: &Connection) -> rusqlite::Result<()> {
         END;
     "#
     ))
+}
+
+fn record_delivery_in(
+    conn: &Connection,
+    kind: &str,
+    item: &str,
+    agent: &str,
+    deliver: &str,
+    now_ms: i64,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO push_presence_delivery(kind,item_id,agent_id,deliver,decided_at_ms)
+         VALUES (?1,?2,?3,?4,?5) ON CONFLICT(kind,item_id) DO UPDATE SET
+         agent_id=excluded.agent_id,deliver=excluded.deliver,decided_at_ms=excluded.decided_at_ms",
+        params![kind, item, agent, deliver, now_ms],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn record_ask_delivery_in(
+    conn: &Connection,
+    item: &str,
+    agent: &str,
+    deliver: &str,
+    now_ms: i64,
+) -> rusqlite::Result<()> {
+    record_delivery_in(conn, "ask", item, agent, deliver, now_ms)?;
+    conn.execute(
+        "UPDATE ask_requests SET deliver=?2 WHERE request_id=?1 AND deliver IS NOT ?2",
+        params![item, deliver],
+    )?;
+    Ok(())
 }
 
 impl AlfonsoCoreStore {
@@ -147,14 +181,8 @@ impl AlfonsoCoreStore {
                     return Ok(());
                 }
             }
-            tx.execute(
-                "INSERT INTO push_presence_delivery(kind,item_id,agent_id,deliver,decided_at_ms)
-                 VALUES (?1,?2,?3,?4,?5) ON CONFLICT(kind,item_id) DO UPDATE SET
-                 agent_id=excluded.agent_id,deliver=excluded.deliver,decided_at_ms=excluded.decided_at_ms",
-                params![kind, item, agent, deliver, now_ms],
-            )?;
             if kind == "ask" {
-                tx.execute("UPDATE ask_requests SET deliver=?2 WHERE request_id=?1 AND deliver IS NOT ?2", params![item,deliver])?;
+                record_ask_delivery_in(&tx, item, agent, deliver, now_ms)?;
                 match ask_target {
                     Some(AskPresenceTarget::ThreadEntry(index)) => {
                         let path = format!("$[{index}].deliver");
@@ -176,8 +204,10 @@ impl AlfonsoCoreStore {
                             params![item, revision, deliver],
                         )?;
                     }
-                    Some(AskPresenceTarget::CardRound(_)) | None => {}
+                    Some(AskPresenceTarget::CardRound(_) | AskPresenceTarget::ReviewNotice(_)) | None => {}
                 }
+            } else {
+                record_delivery_in(&tx, kind, item, agent, deliver, now_ms)?;
             }
             tx.commit_input()
         })

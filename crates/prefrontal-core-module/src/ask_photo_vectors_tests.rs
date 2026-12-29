@@ -624,6 +624,12 @@ async fn ask_attachments_vectors_real_handler_atomic_retry_and_refusals() {
     assert_eq!(reply["result"]["review"], "rv_photo_vector", "{reply}");
     assert_dimensions(&reply["result"]["request"]["answerAttachments"][0], 6, 3);
     assert_eq!(
+        reply["result"]["request"]["reviews"],
+        json!([{
+            "id":"rv_photo_vector", "openNotes":1, "agentReplies":0, "lastRoundAtMs":1000
+        }])
+    );
+    assert_eq!(
         reply["result"]["clientNoteIds"],
         json!({"c1":"n1"}),
         "{reply}"

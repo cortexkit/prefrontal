@@ -53,6 +53,8 @@ fn batched_ask_projection_matches_keyed_reads_and_seeks_associations() {
                         row["review"] = json!(crate::reviews::review_id_for_ask(conn, "form")
                             .unwrap()
                             .unwrap());
+                        row["reviews"] =
+                            json!([{"id":"review-form", "openNotes":0, "agentReplies":0}]);
                     }
                     row
                 })
@@ -100,6 +102,52 @@ fn batched_ask_projection_matches_keyed_reads_and_seeks_associations() {
                         && entry.contains("(request_id=?)")),
                 "{artifact_plan:?}"
             );
+            let review_plan = plan(&review_news::summaries_sql())?;
+            assert!(
+                review_plan
+                    .iter()
+                    .any(|entry| entry.starts_with("SEARCH r USING INDEX review_by_linked_ask")),
+                "{review_plan:?}"
+            );
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn ask_review_news_projection_caps_reviews_and_reads_older_attachment_links() {
+    let store = migrated_store();
+    store.with_conn(|conn| conn.execute_batch(
+        "BEGIN;
+          INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,question,asked_at)
+              VALUES ('ask','user','session','Continue?',1);
+          WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<11)
+          INSERT INTO review(review_id,agent_id,opened_by_kind,subject_kind,subject_json,
+              attachment_source_json,created_at_ms,updated_at_ms)
+          SELECT 'review-' || i,'head','user','artifact',
+              json_object('artifact','previous-' || i,'askRevision',1,'ask',CASE WHEN i%2=0 THEN 'ask' END),
+              CASE WHEN i%2=1 THEN '{\"ask\":\"ask\"}' END,i,20-i FROM n;
+          COMMIT;"
+    )).unwrap();
+    store
+        .with_read(|conn| {
+            let ask = crate::ask::ask_by_id_in(conn, "ask")?.unwrap();
+            let row = ask_wire_projection_in(conn, &ask, false)?;
+            let ids = row["reviews"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|review| review["id"].as_str().unwrap())
+                .collect::<Vec<_>>();
+            assert_eq!(
+                ids,
+                (2..=11)
+                    .rev()
+                    .map(|i| format!("review-{i}"))
+                    .collect::<Vec<_>>()
+            );
+            assert_eq!(row["reviews"][0]["artifact"], "previous-11");
+            assert_eq!(row["reviews"][0]["askRevision"], 1);
             Ok(())
         })
         .unwrap();
