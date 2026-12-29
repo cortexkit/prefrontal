@@ -36,6 +36,8 @@ impl LaneBackend for RefuseThenRoute {
             return Err(cause);
         }
         Ok(RouteChoice {
+            spend: Default::default(),
+            decision_expires_at_ms: None,
             runner: None,
             account_route: None,
             service_tier: None,

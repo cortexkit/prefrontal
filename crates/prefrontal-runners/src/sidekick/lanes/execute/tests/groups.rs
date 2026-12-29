@@ -49,6 +49,8 @@ impl LaneBackend for ScriptBackend {
             return Err("no scripted route left".into());
         }
         Ok(RouteChoice {
+            spend: Default::default(),
+            decision_expires_at_ms: None,
             runner: None,
             account_route: None,
             service_tier: None,

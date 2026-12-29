@@ -679,6 +679,8 @@ impl LaneSession for MapScriptSession {
 impl LaneBackend for MapScriptBackend {
     async fn select_route(&self, _slot: Slot, _: Vec<String>) -> Result<RouteChoice, String> {
         Ok(RouteChoice {
+            spend: Default::default(),
+            decision_expires_at_ms: None,
             runner: None,
             account_route: None,
             service_tier: None,
