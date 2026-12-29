@@ -9,7 +9,9 @@
               "code": "chat_program_too_old",
               "group": "update",
               "values": {
-                "program": "broca"
+                "program": {
+                  "id": "broca"
+                }
               }
             }
           ],
@@ -23,7 +25,9 @@
               "code": "chat_program_too_old",
               "group": "update",
               "values": {
-                "program": "broca"
+                "program": {
+                  "id": "broca"
+                }
               }
             }
           ],

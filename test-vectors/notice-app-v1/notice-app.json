@@ -375,7 +375,7 @@
     {
       "reply": {
         "result": {
-          "muteId": 1,
+          "muteId": 2,
           "prefix": "exec",
           "prefixLabel": "stuck work",
           "senderId": "system",
@@ -398,7 +398,7 @@
         "result": {
           "mutes": [
             {
-              "muteId": 1,
+              "muteId": 2,
               "prefix": "exec",
               "prefixLabel": "stuck work",
               "senderId": "system",
