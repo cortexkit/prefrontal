@@ -249,6 +249,8 @@ pub(crate) async fn serve(
         | WorkUnsettled
         | AgentFacts
         | ProjectResolve
+        | ProjectFolderCheck
+        | ProjectFolderHold
         | SessionNotice
         | SessionUserCommand
         | SessionUserCommandStatus

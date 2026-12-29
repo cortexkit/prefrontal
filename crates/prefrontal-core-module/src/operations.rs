@@ -371,6 +371,8 @@ operations! {
     WorkUnsettled => work::WORK_UNSETTLED,
     AgentFacts => agent::AGENT_FACTS,
     ProjectResolve => other::PROJECT_RESOLVE,
+    ProjectFolderCheck => other::PROJECT_FOLDER_CHECK,
+    ProjectFolderHold => other::PROJECT_FOLDER_HOLD,
     RestoreHere => other::RESTORE_HERE,
     SessionNotice => session::SESSION_NOTICE,
     ManagerLaunch => manager::MANAGER_LAUNCH,

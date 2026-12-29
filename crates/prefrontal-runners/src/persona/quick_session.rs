@@ -151,7 +151,18 @@ pub fn reserve(
     row.persona_templates_json = revision.template_bundle_json();
     if !store
         .reserve_quick_session(row, &runner_ref(row))
-        .map_err(store_unavailable)?
+        .map_err(|error| {
+            if error.refusal() == Some(prefrontal_core_store::StoreRefusal::ProjectFolderChanging) {
+                let mut refusal = ErrorBody::new(
+                    "project_folder_changing",
+                    prefrontal_core::causes::refusals::projects::PROJECT_FOLDER_CHANGING_TEXT,
+                );
+                refusal.detail = Some(serde_json::json!({"group":"wait","retryable":true}));
+                refusal
+            } else {
+                store_unavailable(error)
+            }
+        })?
     {
         return Err(store_unavailable("quick session identity already reserved"));
     }

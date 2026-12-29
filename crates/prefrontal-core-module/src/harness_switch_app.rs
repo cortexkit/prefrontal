@@ -105,6 +105,7 @@ impl Refusal {
             "operator_carrier_required" => "Only the person, from the desktop or the paired phone, can move a Fonso to another harness.",
             "same_harness" => "This Fonso already runs on that harness.",
             "store_unavailable" => "Prefrontal couldn't read its records just now. Try again in a moment.",
+            "project_folder_changing" => "The folder of this Fonso's project is being moved right now. Try again in a minute.",
             "switch_in_progress" => "A move to another harness is already running for this Fonso.",
             "switch_notice_required" => "The app has to show first what this move changes. Update the app, then start the move again.",
             "switch_not_cancellable" => "The move is past the point where it can be cancelled; it finishes or stops on its own.",
@@ -398,9 +399,20 @@ impl AppSwitchOps<'_> {
             harness: target,
             model: &selection,
         };
-        match open_switch(self.store, &new, history, prefrontal_base::clock::now_ms())
-            .map_err(store_error)?
-        {
+        match open_switch(self.store, &new, history, prefrontal_base::clock::now_ms()).map_err(
+            |error| {
+                if error.refusal()
+                    == Some(prefrontal_core_store::StoreRefusal::ProjectFolderChanging)
+                {
+                    Refusal(
+                        "project_folder_changing",
+                        Some(json!({"group":"wait","retryable":true})),
+                    )
+                } else {
+                    store_error(error)
+                }
+            },
+        )? {
             StartSwitch::Held | StartSwitch::Sealing => Ok(self.started(&id)),
             StartSwitch::DependsOnParts => Err(with_fonso("switch_depends_on_parts")),
             StartSwitch::AlreadyHeld(id) => Ok(self.started(&id)),

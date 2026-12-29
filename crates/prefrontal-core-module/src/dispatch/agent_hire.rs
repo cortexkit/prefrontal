@@ -192,6 +192,7 @@ impl HireChecks for LiveChecks<'_> {
         .map(|_| ())
         .map_err(|error| match manager_error(error).code {
             "project_identity_unavailable" => HireCheckFailure::Unavailable,
+            "project_folder_changing" => HireCheckFailure::Refused("project_folder_changing"),
             _ if !std::path::Path::new(root).is_dir() => {
                 HireCheckFailure::Refused("folder_missing")
             }

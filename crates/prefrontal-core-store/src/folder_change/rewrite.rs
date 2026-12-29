@@ -4,11 +4,12 @@ mod seek;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use rusqlite::{params, Connection, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 
 use crate::{board_generations, AlfonsoCoreStore, CoreStoreError};
 
+pub(super) use self::seek::below;
 use self::seek::{Key, Seek};
 use super::{by_id, replace_root, FolderChange, FolderChangeOutcome};
 
@@ -18,7 +19,7 @@ const TIME_BUDGET: Duration = Duration::from_millis(70);
 
 /// A registry binding and on-disk token checked by the caller, not by the store.
 /// Pass the same values on every resumed step, or `None` if the destination has no binding.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct FolderChangeBinding {
     pub incarnation_token: String,
     pub common_dir: String,
@@ -260,6 +261,45 @@ fn json_error(error: serde_json::Error) -> rusqlite::Error {
 }
 
 impl AlfonsoCoreStore {
+    /// Record the new folder, repository token and registration epoch before changing the first chat.
+    pub fn begin_project_folder_follow(
+        &self,
+        id: i64,
+        target: &str,
+        binding: Option<&FolderChangeBinding>,
+    ) -> Result<(), CoreStoreError> {
+        self.with_conn(|conn| {
+            super::validate_root(target)?;
+            let binding = binding.map(serde_json::to_string).transpose().map_err(json_error)?;
+            let updated = conn.execute(
+                "UPDATE folder_change SET to_root=?2,binding_json=?3 WHERE id=?1
+                    AND confirmed_at_ms IS NOT NULL AND ended_at_ms IS NULL AND releasing=0 AND to_root IS NULL",
+                params![id, target, binding],
+            )?;
+            if updated != 1 { return Err(crate::StoreRefusal::IdempotencyConflict.error()); }
+            Ok(())
+        })
+    }
+
+    pub fn project_folder_rewrite_binding(
+        &self,
+        id: i64,
+    ) -> Result<Option<FolderChangeBinding>, CoreStoreError> {
+        self.with_read(|conn| {
+            let binding = conn
+                .query_row(
+                    "SELECT binding_json FROM folder_change WHERE id=?1",
+                    [id],
+                    |r| r.get::<_, Option<String>>(0),
+                )
+                .optional()?
+                .flatten();
+            binding
+                .map(|raw| serde_json::from_str(&raw).map_err(json_error))
+                .transpose()
+        })
+    }
+
     /// One writer transaction. The cursor counts inspected rows, not just changed
     /// rows, so a project with a large unrelated history cannot monopolize it.
     pub fn rewrite_project_folder_step(
