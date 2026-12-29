@@ -4066,6 +4066,9 @@ impl LanesEngine {
 
 #[path = "sidekick_lanes_runtime/map_submit.rs"]
 mod map_submit;
+#[path = "sidekick_lanes_runtime/role_wait.rs"]
+pub(super) mod role_wait;
+use role_wait::role_wait;
 #[path = "sidekick_lanes_runtime/termination.rs"]
 pub(super) mod termination;
 use termination::StopOnDrop;
@@ -4115,6 +4118,7 @@ impl SidekickEngine for LanesEngine {
                     &self.runtime.store,
                     backend.shared.initiating_agent.as_deref(),
                     &_pin,
+                    role_wait(self.recovering_detached),
                 );
                 let admitted = if let Some(request) = backend.shared.module_request() {
                     tokio::select! {
