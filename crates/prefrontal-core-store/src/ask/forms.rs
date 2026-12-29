@@ -120,24 +120,18 @@ pub(super) fn write_form_conn(conn: &Connection, id: &str, form: &AskForm) -> ru
     Ok(())
 }
 
-pub(super) fn add_form_projection_conn(
-    conn: &Connection,
-    id: &str,
-    projection: &mut Value,
-) -> rusqlite::Result<()> {
-    if let Some(form) = get_form_conn(conn, id)? {
-        let object = projection
-            .as_object_mut()
-            .ok_or_else(|| json_err("ask projection is not an object"))?;
-        object.insert("answerKind".into(), json!("form"));
-        object.insert("question".into(), json!(form.title));
-        object.insert("title".into(), json!(form.title));
-        object.insert("revision".into(), json!(form.revision));
-        object.insert("round".into(), json!(form.round));
-        object.insert("rounds".into(), json!(form.rounds));
-        object.remove("options");
-        object.remove("defaultDecision");
-    }
+pub(super) fn add_form_projection(form: &AskForm, projection: &mut Value) -> rusqlite::Result<()> {
+    let object = projection
+        .as_object_mut()
+        .ok_or_else(|| json_err("ask projection is not an object"))?;
+    object.insert("answerKind".into(), json!("form"));
+    object.insert("question".into(), json!(form.title));
+    object.insert("title".into(), json!(form.title));
+    object.insert("revision".into(), json!(form.revision));
+    object.insert("round".into(), json!(form.round));
+    object.insert("rounds".into(), json!(form.rounds));
+    object.remove("options");
+    object.remove("defaultDecision");
     Ok(())
 }
 

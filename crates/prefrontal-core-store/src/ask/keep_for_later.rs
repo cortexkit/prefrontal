@@ -4,10 +4,13 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::stored_policy::{Kept, StoredPolicy};
 use super::{
     err, refuse, AskRefusal, AskStoreError, AskWriteError, ASK_NOT_FOUND, ASK_NOT_OPEN,
     ASK_NOT_USER_ASK,
+};
+use super::{
+    stored_policy::{Kept, StoredPolicy},
+    veto_timer::resting_since,
 };
 use crate::AlfonsoCoreStore;
 
@@ -119,8 +122,10 @@ impl AlfonsoCoreStore {
                         notice_to_post = Some(note);
                     }
                     if !was_kept {
-                        stands_still.countdown =
-                            policy.take_deadline().map(|deadline| (at_ms, deadline));
+                        if let Some(deadline) = policy.take_deadline() {
+                            let from = resting_since(&tx, id)?.map_or(at_ms, |since| since.min(at_ms));
+                            stands_still.countdown = Some((from, deadline));
+                        }
                     }
                     // The schema deletes the mark when the question closes; the copy stays.
                     stands_still.note = note.map(str::to_owned);
@@ -135,8 +140,11 @@ impl AlfonsoCoreStore {
                     if was_kept {
                         if let Some((from, deadline)) = stands_still.countdown {
                             let left = (clock.left)(from, deadline);
+                            // If the person still needs a reply, leave the balance relative
+                            // to when they began waiting. The reply resumes from that time.
+                            let from = resting_since(&tx, id)?.unwrap_or(at_ms);
                             policy.set_deadline((clock.end)(
-                                at_ms,
+                                from,
                                 left.max(MIN_COUNTDOWN_AFTER_KEEPING_MS),
                             ));
                         }
@@ -176,7 +184,8 @@ impl AlfonsoCoreStore {
                 let mut policy = stored.clone();
                 let mut kept = policy.kept();
                 if let Some(deadline) = policy.take_deadline() {
-                    kept.countdown = Some((at_ms, deadline));
+                    let from = resting_since(&tx, &id)?.map_or(at_ms, |since| since.min(at_ms));
+                    kept.countdown = Some((from, deadline));
                 }
                 kept.note = note;
                 policy.set_kept(kept)?;

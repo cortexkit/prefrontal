@@ -48,6 +48,89 @@ fn a_waiting_default_keeps_the_time_it_had_left_on_the_other_clock() {
 }
 
 #[test]
+fn sleep_during_export_moves_a_frozen_deadline_only_on_local_thaw() {
+    use crate::agent_move::chat_switches::tests::End;
+    use crate::CountdownClock;
+    use prefrontal_core::ask::store::AskStore;
+
+    const MINUTE: i64 = 60_000;
+    let from = 1_000;
+    let original = from + 30 * MINUTE;
+    let woke = from + 60 * MINUTE;
+    for abort in [true, false] {
+        let a = first_computer();
+        for (id, session, agent) in [("moving", "ses_a", "head"), ("local", "ses_b", "other")] {
+            let policy = json!({"mode":"veto_window","waitUntil":original,"effectiveAutonomy":0.5});
+            a.sql(&format!(
+                "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,asker_agent_id,question,
+                   default_decision,asked_at,silence_policy_json)
+                 VALUES('{id}','user','{session}','{agent}','Send it?','Send it',10,'{policy}');"
+            ));
+        }
+        a.export(FIRST_CUT);
+        let store = &a.store;
+        let deadline = |id| {
+            store
+                .get(id)
+                .unwrap()
+                .unwrap()
+                .silence_policy
+                .unwrap()
+                .wait_until
+                .unwrap()
+        };
+        let pass = |until| {
+            let sleeps = store
+                .sleeps_to_take_off_countdowns(&[(from, until)])
+                .unwrap();
+            if sleeps.is_empty() {
+                return false;
+            }
+            let moved: Vec<_> = store
+                .running_user_countdowns()
+                .unwrap()
+                .into_iter()
+                .filter_map(|c| Some((c.clone(), c.without(&sleeps, &CountdownClock::PLAIN)?)))
+                .collect();
+            store.move_user_countdowns(&moved, until, until).unwrap();
+            true
+        };
+        // A brief wake splits the sleep across two timer passes.
+        assert!(pass(woke - 10 * MINUTE));
+        assert!(pass(woke));
+        let expected = woke + 30 * MINUTE;
+        assert_eq!(deadline("moving"), original);
+        assert_eq!(deadline("local"), expected);
+        if abort {
+            assert!(store
+                .abort_agent_move(
+                    "head",
+                    FIRST_CUT,
+                    &json!([]),
+                    &json!({}),
+                    &json!({}),
+                    woke,
+                    None
+                )
+                .unwrap());
+            assert!(!pass(woke));
+            assert_eq!(deadline("moving"), expected);
+            assert_eq!(deadline("local"), expected);
+            assert!(store
+                .proceed_elapsed_veto("moving", expected - 1, None)
+                .unwrap()
+                .is_none());
+        } else {
+            a.release(FIRST_CUT, End::Moved, woke);
+            assert!(store.get("moving").unwrap().is_none());
+        }
+        assert!(a
+            .list("SELECT request_id FROM ask_frozen_countdown")
+            .is_empty());
+    }
+}
+
+#[test]
 fn a_clock_that_is_behind_takes_no_time_away() {
     let mut row: Row = [
         "answered_at",

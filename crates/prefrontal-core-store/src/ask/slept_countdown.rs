@@ -13,7 +13,9 @@ use super::{
     },
     CountdownClock,
 };
-use crate::{startup_indexes::USER_VETO_DEADLINE, AlfonsoCoreStore};
+use crate::{
+    startup_indexes::USER_VETO_DEADLINE, AlfonsoCoreStore, CoreStoreErrorKind, StoreRefusal,
+};
 
 /// Up to when the sleeps are already taken off the stored deadlines, in `module_config`.
 const TAKEN_OFF_UNTIL_KEY: &str = "ask_countdowns_without_sleep_until";
@@ -26,6 +28,7 @@ const SHORTEST_SLEEP_MS: i64 = 2 * 60_000;
 pub struct RunningCountdown {
     pub request_id: String,
     pub deadline: i64,
+    revision: i64,
     started: i64,
     resting_since: Option<i64>,
 }
@@ -66,6 +69,47 @@ fn taken_off_until(conn: &Connection) -> rusqlite::Result<i64> {
     Ok(stored.and_then(|at| at.parse().ok()).unwrap_or_default())
 }
 
+fn deferred_deadline(
+    conn: &Connection,
+    id: &str,
+    revision: i64,
+    original_deadline: i64,
+) -> rusqlite::Result<Option<i64>> {
+    conn.prepare_cached(
+        "SELECT adjusted_deadline FROM ask_frozen_countdown
+        WHERE request_id=?1 AND revision=?2 AND original_deadline=?3",
+    )?
+    .query_row(params![id, revision, original_deadline], |row| row.get(0))
+    .optional()
+}
+
+/// Apply the accumulated sleep time after the source lets these questions be written again.
+/// A successful departure drops the deferred credit when it deletes the freeze.
+pub(crate) fn settle_frozen_countdowns(conn: &Connection, cut: &str) -> rusqlite::Result<()> {
+    let credits = conn
+        .prepare_cached(&format!(
+            "SELECT a.request_id, c.original_deadline, c.adjusted_deadline
+         FROM ask_frozen_countdown c JOIN ask_requests a USING(request_id)
+         WHERE c.cut_id=?1 AND a.revision=c.revision AND ({UNSETTLED_SQL})"
+        ))?
+        .query_map([cut], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, original, adjusted) in credits {
+        let mut policy = StoredPolicy::read(conn, &id)?;
+        if policy.take_deadline() == Some(original) {
+            policy.set_deadline(adjusted);
+            policy.write(conn, &id)?;
+        }
+    }
+    Ok(())
+}
+
 impl AlfonsoCoreStore {
     /// The part of `sleeps` that no stored deadline accounts for yet.
     pub fn sleeps_to_take_off_countdowns(
@@ -100,8 +144,13 @@ impl AlfonsoCoreStore {
                 let Some(deadline) = StoredPolicy::read(conn, &request_id)?.take_deadline() else {
                     continue;
                 };
+                let revision = conn
+                    .prepare_cached("SELECT revision FROM ask_requests WHERE request_id=?1")?
+                    .query_row([&request_id], |row| row.get(0))?;
                 running.push(RunningCountdown {
-                    deadline,
+                    deadline: deferred_deadline(conn, &request_id, revision, deadline)?
+                        .unwrap_or(deadline),
+                    revision,
                     started: countdown_started(conn, &request_id)?,
                     resting_since: resting_since(conn, &request_id)?,
                     request_id,
@@ -122,24 +171,55 @@ impl AlfonsoCoreStore {
     ) -> Result<(), AskStoreError> {
         self.with_conn(|conn| {
             let tx = crate::board_generations::transaction(conn)?;
+            if woke <= taken_off_until(&tx)? {
+                return Ok(());
+            }
             for (countdown, deadline) in moved {
                 let id = &countdown.request_id;
-                // A question that is moving, or has moved, belongs to the other computer.
-                if crate::agent_move::ask_write(&tx, id).is_err() {
-                    continue;
-                }
-                let open: bool = tx.query_row(
-                    &format!("SELECT {UNSETTLED_SQL} FROM ask_requests a WHERE a.request_id=?1"),
+                let frozen = match crate::agent_move::ask_write(&tx, id) {
+                    Ok(()) => false,
+                    Err(error) => match CoreStoreErrorKind::of_driver_error(&error) {
+                        CoreStoreErrorKind::Refused(StoreRefusal::AgentMoveReleased) => continue,
+                        CoreStoreErrorKind::Refused(StoreRefusal::AgentMoveFrozen) => true,
+                        _ => return Err(error),
+                    },
+                };
+                let current: Option<(bool, i64)> = tx.query_row(
+                    &format!("SELECT ({UNSETTLED_SQL}), revision FROM ask_requests a WHERE a.request_id=?1"),
                     [id],
-                    |row| row.get(0),
-                )?;
-                let mut policy = StoredPolicy::read(&tx, id)?;
-                // Whoever changed the deadline meanwhile counted it from a time after the sleep.
-                if !open || policy.take_deadline() != Some(countdown.deadline) {
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                ).optional()?;
+                if current != Some((true, countdown.revision)) {
                     continue;
                 }
-                policy.set_deadline(*deadline);
-                policy.write(&tx, id)?;
+                let mut policy = StoredPolicy::read(&tx, id)?;
+                let Some(original) = policy.take_deadline() else {
+                    continue;
+                };
+                // Whoever changed the deadline meanwhile counted it from a time after the sleep.
+                let current = if frozen {
+                    deferred_deadline(&tx, id, countdown.revision, original)?.unwrap_or(original)
+                } else {
+                    original
+                };
+                if current != countdown.deadline {
+                    continue;
+                }
+                if frozen {
+                    tx.execute(
+                        "INSERT INTO ask_frozen_countdown
+                         SELECT ?1, f.cut_id, ?2, ?3, ?4
+                         FROM agent_move_member m JOIN agent_move_freeze f USING(cut_id)
+                         WHERE m.table_name='ask_requests' AND m.row_key=json_array(?1)
+                         ON CONFLICT(request_id) DO UPDATE SET cut_id=excluded.cut_id,
+                            revision=excluded.revision, original_deadline=excluded.original_deadline,
+                            adjusted_deadline=excluded.adjusted_deadline",
+                        params![id, countdown.revision, original, deadline],
+                    )?;
+                } else {
+                    policy.set_deadline(*deadline);
+                    policy.write(&tx, id)?;
+                }
             }
             tx.execute(
                 "INSERT INTO module_config (key, value_json, updated_at) VALUES (?1, ?2, ?3)
@@ -237,6 +317,7 @@ mod tests {
     fn short_absences_stop_a_countdown_but_never_renew_it() {
         let countdown = |minutes: i64| RunningCountdown {
             request_id: "question".into(),
+            revision: 1,
             deadline: T + minutes * MINUTE,
             started: T,
             resting_since: None,

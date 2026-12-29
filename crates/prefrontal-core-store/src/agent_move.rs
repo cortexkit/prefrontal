@@ -934,7 +934,10 @@ impl AlfonsoCoreStore {
         confirmed_scope: Option<&MoveScopeStamp>,
     ) -> Result<bool, CoreStoreError> {
         self.with_conn(|c| {
-            let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
+            let tx = crate::board_generations::transaction_with_behavior(
+                c,
+                TransactionBehavior::Immediate,
+            )?;
             let source = active_cut(&tx, agent)?;
             let draining = crate::catalog_use::freezing_cut(&tx, agent)?;
             if release::released(&tx, cut)?
@@ -979,6 +982,7 @@ fn clear_source_staging(
     )?;
     c.execute("DELETE FROM agent_move_member WHERE cut_id=?1", [cut])?;
     waiting_messages::forget(c, cut)?;
+    crate::ask::slept_countdown::settle_frozen_countdowns(c, cut)?;
     if c.execute("DELETE FROM agent_move_freeze WHERE cut_id=?1", [cut])? != 0 {
         clear_move_claim(c, agent, now)?;
     }
