@@ -8,6 +8,7 @@ impl ManagerRuntime {
         &self,
         scheduler: &InboxScheduler,
         broca: &BrocaWorkerAdapter,
+        started_at: i64,
         pass_deadline: Option<Result<Option<i64>, String>>,
         mut next_due: Option<i64>,
         subphase: impl Fn(&str) -> String,
@@ -25,8 +26,11 @@ impl ManagerRuntime {
             with_store_label(subphase("worker_receipt_clock"), || {
                 broca.next_action_at(now)
             }),
+            // The end of a hold that passed while this pass waited for a
+            // receipt was still ahead when the pass chose what goes out. It
+            // needs one more pass, which starts after it.
             self.store
-                .inbox_scheduler_next_action_at(now)
+                .inbox_scheduler_next_action_at(started_at)
                 .map_err(Into::into),
         ] {
             match deadline {

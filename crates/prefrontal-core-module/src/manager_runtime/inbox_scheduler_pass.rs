@@ -23,6 +23,7 @@ impl ManagerRuntime {
                 }
             }
         }
+        let started_at = now_ms();
         let mut parking = ClearOnFailure {
             state: self.inbox.scheduler_state(),
             succeeded: false,
@@ -213,8 +214,14 @@ impl ManagerRuntime {
             Ok(at) => next_due = next_due.into_iter().chain(at).min(),
             Err(_) => failed = true,
         }
-        let (next_due, clock_failed) =
-            self.inbox_pass_clocks(&scheduler, &broca, pass_deadline, next_due, subphase);
+        let (next_due, clock_failed) = self.inbox_pass_clocks(
+            &scheduler,
+            &broca,
+            started_at,
+            pass_deadline,
+            next_due,
+            subphase,
+        );
         failed |= clock_failed;
         parking.succeeded = !failed;
         (rows, next_due, failed)
