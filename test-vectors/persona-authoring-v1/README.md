@@ -58,6 +58,15 @@ file's `vocabularies` map. Set `PERSONA_EDITOR_CONTRACT_VECTORS_OUTPUT` and run
 `persona_editor_contract_samples_match_real_handlers` to regenerate the file.
 Run it without the variable to compare with the committed vectors.
 
+`folder-skills.json` records the skills portion of the Add list and the Fonso's
+page, along with saving, reading and refusing to publish a private persona
+that names folders. An Add row with `local: true` gives the skill name to write
+in the entry as `pin.skill`; don't use the row's `id` for that. Add the chosen
+`need` and, for a nonmandatory entry, `delivery`. No package requirement is
+needed. The recorder replaces the Add list's per-home row ids. Set
+`PERSONA_FOLDER_SKILL_VECTORS_OUTPUT` and run
+`persona_folder_skill_samples_match_real_handlers` to regenerate the file.
+
 `save-for-agent.json` records `persona.save_for_agent`, which saves a private
 persona and gives it to one Fonso in one step. It takes the members of
 `persona.save`, `agent_id`, and `apply` (`now`, or `next_refresh` when absent).
@@ -141,4 +150,4 @@ lists the file with its digest, so an approval covers exactly these notes.
   package from its second release on.
 
 After running the recorders, refresh the checksum manifest in the output
-directory with `sha256sum editor-contract.json preview.json publish.json save-for-agent.json save-ops.json > SHA256SUMS`.
+directory with `sha256sum editor-contract.json folder-skills.json preview.json publish.json save-for-agent.json save-ops.json > SHA256SUMS`.

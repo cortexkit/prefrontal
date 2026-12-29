@@ -8,6 +8,7 @@ use super::{DELETE, LIST, READ, SAVE};
 use crate::{RouteBindRequest, RouteHandle, RouteTarget};
 
 mod editor_contract;
+mod folder_skills;
 mod installed_catalog;
 mod preview;
 mod publish;

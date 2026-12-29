@@ -13,10 +13,22 @@ fn active_package(rig: &Rig, prompt: &str) -> LocalPersonaBytes {
 #[tokio::test]
 async fn move_import_preserves_private_bytes_and_uses_destination_lineage() {
     use prefrontal_base::agent_hire::persona::{resolve_private, Package};
+    use prefrontal_base::persona::manifest::PersonaSkill;
+    use prefrontal_base::persona::private;
 
     for reuse in [false, true] {
         let (source, target) = two_stores();
-        let moving = active_package(&source, "The imported prompt.\n");
+        let mut layer = crate::persona_selection_test_support::private_persona_layer(
+            "The imported prompt.\n",
+            None,
+        );
+        layer.body["skills"] = json!([{"skill":"release-notes", "need":"mandatory"}]);
+        let moving = private::compile(
+            &layer,
+            &Default::default(),
+            &prefrontal_base::catalog_blob::BlobCache::for_database(&source.dir.join("store.db")),
+        )
+        .unwrap();
         source
             .store
             .import_local_persona_pin_for_test(AGENT, &moving)
@@ -89,6 +101,16 @@ async fn move_import_preserves_private_bytes_and_uses_destination_lineage() {
         let (resolved, package) = resolve_private(&target.store, &selector).unwrap();
         assert_eq!(resolved.digest, moving.digest);
         assert_eq!(package.prompt, "The imported prompt.\n");
+        // Render the imported persona without recompiling its body. The
+        // previous version used this same reader for an already-pinned persona.
+        let revision = private::revision(&package).unwrap();
+        let skills: Vec<PersonaSkill> =
+            serde_json::from_value(revision.payload.manifest["skill_settings"].clone()).unwrap();
+        assert_eq!(skills[0].skill, "release-notes");
+        assert_eq!(
+            revision.templates.render(&json!({})).unwrap(),
+            "The imported prompt."
+        );
         assert!(target.store.open_persona_releases().unwrap().is_empty());
     }
 }

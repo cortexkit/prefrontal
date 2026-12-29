@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use prefrontal_ground::skill_inventory::is_folder_skill_name;
 use serde_json::{Map, Value};
 
 use crate::catalog_blob::valid_digest;
@@ -16,6 +17,27 @@ type BodyResult<T> = Result<T, String>;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn catalog_persona_cannot_bind_a_folder_skill() {
+        let body = json!({"prompt":"prompt.md", "capabilities":[], "flows":[],
+            "skills":[{"skill":"notes", "need":"mandatory"}]});
+        let requires = BTreeMap::from([("notes".to_owned(), "^1".to_owned())]);
+        assert_eq!(
+            install_persona(&body, &requires).err().as_deref(),
+            Some("body.skills[].skill")
+        );
+    }
+
+    #[test]
+    fn role_cannot_declare_a_folder_skill() {
+        let mut body =
+            json!({"prompt":"prompt.md", "implements":"example/review@1", "capabilities":[]});
+        assert!(role(&body, &BTreeMap::new()).is_ok());
+        body["skills"] = json!([{"skill":"notes", "need":"mandatory"}]);
+        assert_eq!(role(&body, &BTreeMap::new()).unwrap_err(), "body.skills");
+    }
 
     #[test]
     fn github_skill_persona_reference_vectors() {
@@ -60,24 +82,42 @@ pub(super) fn install_persona(
     body: &Value,
     requires: &BTreeMap<String, String>,
 ) -> BodyResult<Lists> {
+    persona_with_package_bindings(body, requires, false)
+}
+
+pub(super) fn private_persona(
+    body: &Value,
+    requires: &BTreeMap<String, String>,
+) -> BodyResult<Lists> {
+    persona_with_package_bindings(body, requires, true)
+}
+
+fn persona_with_package_bindings(
+    body: &Value,
+    requires: &BTreeMap<String, String>,
+    allow_folders: bool,
+) -> BodyResult<Lists> {
     persona_with_binding(
         body,
         &|name| mapped_id(name).is_ok() && requires.contains_key(name),
         &|name| mapped_id(name).is_ok(),
+        allow_folders,
     )
 }
 
 pub(super) fn persona_with_refs(
     body: &Value,
     is_bound: &impl Fn(&str) -> bool,
+    allow_folders: bool,
 ) -> BodyResult<Lists> {
-    persona_with_binding(body, is_bound, is_bound)
+    persona_with_binding(body, is_bound, is_bound, allow_folders)
 }
 
 fn persona_with_binding(
     body: &Value,
     is_bound: &impl Fn(&str) -> bool,
     name_only: &impl Fn(&str) -> bool,
+    allow_folders: bool,
 ) -> BodyResult<Lists> {
     let body = object(
         body,
@@ -145,7 +185,7 @@ fn persona_with_binding(
     Ok(Lists {
         capabilities: capabilities(member(body, "capabilities"))?,
         flows: flows(member(body, "flows"), name_only)?,
-        skills: skills(member(body, "skills"), is_bound)?,
+        skills: skills(member(body, "skills"), is_bound, allow_folders)?,
         options: body
             .get("options")
             .map(options)
@@ -362,6 +402,7 @@ fn flows(
 fn skills(
     value: &Value,
     is_bound: &impl Fn(&str) -> bool,
+    allow_folders: bool,
 ) -> BodyResult<Vec<PersonaSkill<Option<SkillDelivery>>>> {
     let mut seen = BTreeSet::new();
     array(value, "body.skills")?
@@ -373,7 +414,9 @@ fn skills(
                 &["skill", "need", "delivery", "commit", "content_sha256"],
             )?;
             let name = string_matching(member(item, "skill"), "body.skills[].skill", |name| {
-                split_name(name).is_some() || is_bound(name)
+                split_name(name).is_some()
+                    || is_bound(name)
+                    || (allow_folders && is_folder_skill_name(name))
             })?;
             for (key, field, valid) in [
                 (

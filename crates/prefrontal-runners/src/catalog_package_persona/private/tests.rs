@@ -42,6 +42,67 @@ fn baseless_uses_private_role_and_checks_own_prompt() {
 }
 
 #[test]
+fn folder_skill_entries_do_not_become_package_dependencies() {
+    let cache = BlobCache::new(std::path::PathBuf::new());
+    let installed = InstalledPackages::default();
+    let mut input = layer();
+    input.body["skills"] = json!([
+        {"skill":"no-such-folder", "need":"mandatory"},
+        {"skill":"notes", "need":"recommended", "delivery":"pinned"},
+        {"skill":"checklists", "need":"optional", "delivery":"search"}
+    ]);
+    let package = compile(&input, &installed, &cache)
+        .unwrap()
+        .checked_package()
+        .unwrap();
+    assert_eq!(package.body["skills"], input.body["skills"]);
+    assert_eq!(package.closure["requires"], json!({}));
+    assert!(local::revision(&package).unwrap().payload.skills.is_empty());
+    assert_eq!(
+        resolved_dependencies(&package).unwrap(),
+        Some(ResolvedDependencies::default())
+    );
+    verify_dependencies(&package, &installed).unwrap();
+
+    input.requires = Some(BTreeMap::from([("notes".into(), "1.0.0".into())]));
+    let error = compile(&input, &installed, &cache).unwrap_err();
+    assert_eq!(error.detail.unwrap()["field"], "requires.packages");
+}
+
+#[test]
+fn folder_skill_entries_do_not_accept_paths_or_reserved_keys() {
+    let cache = BlobCache::new(std::path::PathBuf::new());
+    let installed = InstalledPackages::default();
+    let mut input = layer();
+    for invalid_id in [
+        ".",
+        "..",
+        "notes/",
+        "a/b",
+        " notes",
+        "notes@example",
+        "github:notes",
+        "skill/v1/fake",
+        "tool-plugin-notes-v1",
+    ] {
+        input.body["skills"] = json!([{"skill":invalid_id, "need":"mandatory"}]);
+        let error = compile(&input, &installed, &cache).unwrap_err();
+        assert_eq!(
+            error.detail.unwrap()["field"],
+            "body.skills[].skill",
+            "{invalid_id}"
+        );
+    }
+    input.body["skills"] =
+        json!([{"skill":"notes", "need":"mandatory", "content_sha256":"a".repeat(64)}]);
+    let error = compile(&input, &installed, &cache).unwrap_err();
+    assert_eq!(
+        error.detail.unwrap()["field"],
+        "body.skills[].content_sha256"
+    );
+}
+
+#[test]
 fn composing_on_a_legacy_alias_requires_the_catalog_parent() {
     let cache = BlobCache::new(std::path::PathBuf::new());
     let installed = InstalledPackages::default();

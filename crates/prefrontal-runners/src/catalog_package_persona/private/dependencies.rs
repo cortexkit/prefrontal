@@ -7,7 +7,7 @@ use super::super::{
     local::Closure,
     package::{cached_persona_package, Package},
 };
-use super::{delegates_unsupported, invalid, refusal};
+use super::{delegates_unsupported, invalid, is_folder_skill_name, refusal};
 use crate::catalog_blob::BlobCache;
 use crate::catalog_consumer::InstalledFlows;
 use crate::catalog_generation::{CatalogPin, PackageKind};
@@ -382,6 +382,10 @@ pub(super) fn resolve(
     if direct
         .values()
         .any(|version| semver::Version::parse(version).is_err())
+        || lists
+            .skills
+            .iter()
+            .any(|skill| is_folder_skill_name(&skill.skill) && direct.contains_key(&skill.skill))
     {
         return Err(invalid("requires.packages"));
     }
@@ -417,7 +421,9 @@ pub(super) fn resolve(
             lists
                 .skills
                 .iter()
-                .filter(|skill| !skill.skill.starts_with("github:"))
+                .filter(|skill| {
+                    !skill.skill.starts_with("github:") && !is_folder_skill_name(&skill.skill)
+                })
                 .map(|skill| (skill.skill.as_str(), PackageKind::Skill)),
         );
     for (name, kind) in refs {

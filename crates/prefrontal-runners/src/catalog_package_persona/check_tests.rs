@@ -443,6 +443,23 @@ async fn persona_checks_each_pin_before_the_next() {
 }
 
 #[tokio::test]
+async fn install_review_refuses_a_persona_folder_skill() {
+    let name = "@example/persona-notes";
+    assert_refusal(
+        &[persona_with(
+            name,
+            json!({"skills": [{"skill": "notes", "need": "mandatory"}]}),
+            b"Keep notes.",
+        )],
+        name,
+        "manifest_invalid",
+        json!({"field": "body.skills[].skill"}),
+        false,
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn persona_base_walk_precedes_head_and_depth_checks() {
     let a = "@t/a";
     let b = "@t/b";

@@ -50,6 +50,17 @@ pub fn is_plugin_guide_key(key: &str) -> bool {
         })
 }
 
+/// A folder that a private persona can name by its bare knowhow id, even when it is absent.
+pub fn is_folder_skill_name(name: &str) -> bool {
+    name.trim() == name
+        && !name.contains(['@', '\0'])
+        && !name.starts_with("github:")
+        && !name.starts_with(crate::catalog_github_skill::STAGED_PREFIX)
+        && !is_row_id_key(name)
+        && !is_plugin_guide_key(name)
+        && matches!(Path::new(name).components().next(), Some(Component::Normal(part)) if part == name)
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
 #[serde(transparent)]
 pub struct GithubReference(String);

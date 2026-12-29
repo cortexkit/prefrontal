@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use prefrontal_core_store::local_persona::{digest, local_name, LocalPersona, LocalPersonaBytes};
+use prefrontal_ground::skill_inventory::is_folder_skill_name;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
@@ -138,6 +139,16 @@ pub(super) fn compose_layer(
             .flatten()
             .filter_map(|item| item.get(key).and_then(Value::as_str))
         {
+            if authoring && key == "skill" && is_folder_skill_name(id) {
+                if input
+                    .requires
+                    .as_ref()
+                    .is_some_and(|pins| pins.contains_key(id))
+                {
+                    return Err(refused("requires.packages"));
+                }
+                continue;
+            }
             if id.starts_with('@') {
                 return Err(refused(format!(
                     "A composed persona can add only built-in skills and automations, and {id} is a catalog package. Use a catalog persona that includes it, or leave it out."
@@ -164,7 +175,8 @@ pub(super) fn compose_layer(
     if manifest_bytes.len() > MANIFEST_BYTES_LIMIT {
         return Err(refused("manifest size"));
     }
-    let lists = body::persona_with_refs(&body, &|id| requires.contains_key(id)).map_err(refused)?;
+    let lists = body::persona_with_refs(&body, &|id| requires.contains_key(id), authoring)
+        .map_err(refused)?;
     let flows: Vec<_> = lists
         .flows
         .iter()

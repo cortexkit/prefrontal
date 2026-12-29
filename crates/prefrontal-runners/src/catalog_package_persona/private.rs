@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use prefrontal_core_store::local_persona::{digest, local_name, LocalPersona, LocalPersonaBytes};
+use prefrontal_ground::skill_inventory::is_folder_skill_name;
 use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
 
@@ -158,7 +159,7 @@ fn build(
     cache: &BlobCache,
 ) -> Result<(LocalPersona, BTreeMap<String, OptionProvenance>), ErrorBody> {
     let role = name.replace(':', ".");
-    let lists = body::install_persona(&input.body, &body_bindings(input))
+    let lists = body::private_persona(&input.body, &body_bindings(input))
         .map_err(|field| invalid(&field))?;
     let mut resolved = ResolvedDependencies::default();
     let requires = resolve(
@@ -238,6 +239,7 @@ fn build(
     let skills = manifest
         .skill_settings
         .iter()
+        .filter(|skill| !is_folder_skill_name(&skill.skill))
         .filter(|skill| {
             skill.default_delivery == SkillDelivery::Pinned || skill.need == PersonaNeed::Mandatory
         })

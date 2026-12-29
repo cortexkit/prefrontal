@@ -517,9 +517,9 @@ impl ManagerRuntime {
         Ok(reply)
     }
 
-    /// What a new persona may name on this computer: every tool, and each
-    /// installed catalog flow and skill with the pin its entry needs. The own
-    /// lists hold what it inherits from `extends`, and `other` holds the rest.
+    /// What a new persona may name on this computer: tools, installed catalog
+    /// flows and skills, and home skill folders. The own lists hold what it
+    /// inherits from `extends`, and `other` holds the rest.
     pub async fn read_new_persona_configuration(
         &self,
         extends: Option<&str>,
@@ -540,6 +540,13 @@ impl ManagerRuntime {
         let mut reply = inventory.read(&lists, &[]);
         inventory::add_pins(&mut reply, &installed);
         inventory::add_pins(&mut reply["other"], &installed);
+        let cache =
+            prefrontal_base::catalog_blob::BlobCache::for_database(&self.core_ctx.sqlite_path);
+        let local = skills::local_sources(None, Some(&cache));
+        let folders = local.home_folders();
+        let resolved =
+            skills::resolve_local(None, local, Vec::new(), &PersonaLists::default(), &[]);
+        skills::view::offer_home_folders(&mut reply, &resolved, &folders);
         reply["options"] = options::read(&lists.options, None, None);
         Ok(reply)
     }
@@ -617,6 +624,7 @@ impl ManagerRuntime {
         let root = self.skill_project_folder(&agent, binding.as_ref()).await;
         let skills::ResolvedSkills {
             inventory: resolved,
+            home_folders,
             plugins,
             ..
         } = self
@@ -636,7 +644,9 @@ impl ManagerRuntime {
                     &installed,
                 )?);
         let mut reply = inventory.read_without_skills(lists, &choices);
-        skills::view::legacy(&mut reply, &resolved);
+        let home_folders =
+            matches!(configured.source, persona::Source::Local).then_some(&home_folders);
+        skills::view::legacy(&mut reply, &resolved, home_folders);
         reply["skillInventory"] = skills::view::inventory(
             &resolved,
             applied_selection.as_ref(),

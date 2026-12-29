@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use prefrontal_base::catalog_blob::BlobCache;
@@ -61,6 +61,32 @@ pub(super) struct LocalSources {
     // Files carry verified metadata and private routing paths, never bodies.
     pub files: Vec<FileSkill>,
     pub unavailable: BTreeSet<UnavailableSource>,
+}
+
+pub(super) type HomeFolders = BTreeMap<String, PathBuf>;
+
+impl LocalSources {
+    pub(super) fn home_folders(&self) -> HomeFolders {
+        let mut seen = BTreeSet::new();
+        let mut folders = BTreeMap::new();
+        // Discovery puts Agent Skills first. A placed package or GitHub skill
+        // occupies its folder name but is offered under its installed identity.
+        for file in &self.files {
+            let FileScope::Shared { root } = &file.scope else {
+                continue;
+            };
+            if let Some(name) = file
+                .relative_folder
+                .to_str()
+                .filter(|name| skill_inventory::is_folder_skill_name(name))
+            {
+                if seen.insert(name) && matches!(file.marker, MarkerVerdict::Unmarked) {
+                    folders.insert(name.to_owned(), root.clone());
+                }
+            }
+        }
+        folders
+    }
 }
 
 fn marker_verdict(root: &Path, cache: Option<&BlobCache>) -> Option<MarkerVerdict> {
@@ -377,6 +403,7 @@ impl UnreadPlugins {
 
 pub(super) struct ResolvedSkills {
     pub inventory: Inventory,
+    pub home_folders: HomeFolders,
     /// `None` when the plugins changed while they were listed, so what is
     /// missing from the inventory proves nothing.
     pub unread_plugins: Option<UnreadPlugins>,
@@ -510,6 +537,7 @@ impl ManagerRuntime {
         } else {
             PluginListing::Unavailable
         };
+        let home_folders = local.home_folders();
         let mut inventory = resolve(
             Some(agent),
             local,
@@ -527,6 +555,7 @@ impl ManagerRuntime {
         );
         let resolved = ResolvedSkills {
             inventory,
+            home_folders,
             catalog_guides,
             unread_plugins,
             plugins,

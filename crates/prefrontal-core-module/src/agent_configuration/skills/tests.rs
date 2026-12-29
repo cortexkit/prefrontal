@@ -70,6 +70,133 @@ fn policy(id: &str, need: PersonaNeed, default_delivery: SkillDelivery) -> Perso
     }
 }
 
+#[test]
+fn private_persona_folder_skills_follow_the_live_files() {
+    use prefrontal_base::knowhow::{read_resolved_file, ResolvedSearch};
+    use prefrontal_base::persona::private;
+
+    let root = ScratchDir::new("private-persona-folder-skills");
+    let home = root.path().join("home");
+    let project = root.path().join("project");
+    let write = |root: &Path, dir: &str, id: &str, title: &str, body: &str| {
+        let folder = root.join(dir).join(id);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("SKILL.md"),
+            format!("---\nname: {id}\ntitle: {title}\ndescription: A notes skill\n---\n{body}\n"),
+        )
+        .unwrap();
+        folder
+    };
+    let pinned = write(&home, SKILL_DIRS[0], "notes", "Home Notes", "Home body");
+    write(&home, SKILL_DIRS[1], "notes", "Older Notes", "Older body");
+    write(
+        &home,
+        SKILL_DIRS[0],
+        "research",
+        "Research",
+        "Searchable body",
+    );
+    write(
+        &project,
+        SKILL_DIRS[0],
+        "brief",
+        "Brief",
+        "Project-only body",
+    );
+    let cache = BlobCache::new(root.path().join("blobs"));
+    let package = private::compile(
+        &private::AuthoredLayer {
+            slug: "notes".into(),
+            title: "Notes".into(),
+            summary: "Keep notes.".into(),
+            prompt: "Keep a record of the work.".into(),
+            requires: None,
+            body: json!({"prompt":"prompt.md", "capabilities":[], "flows":[], "skills":[
+                {"skill":"notes", "need":"recommended", "delivery":"pinned"},
+                {"skill":"research", "need":"optional", "delivery":"search"},
+                {"skill":"brief", "need":"mandatory"},
+            ]}),
+        },
+        &InstalledPackages::default(),
+        &cache,
+    )
+    .unwrap()
+    .checked_package()
+    .unwrap();
+    let lists = persona::from_revision(&private::revision(&package).unwrap().payload).unwrap();
+
+    let discover_now = || discover(Some(&project), Some(&home), Some(&cache));
+    let home_offers = discover_now().home_folders();
+    assert_eq!(
+        home_offers.get("notes"),
+        Some(&pinned.parent().unwrap().canonicalize().unwrap())
+    );
+    assert!(!home_offers.contains_key("brief"));
+    let inventory = || resolve_local(None, discover_now(), vec![], &lists, &[]);
+    let pins = |resolved: &Inventory| {
+        model::Inventory::default()
+            .head_selection_using_skills(&lists, &[], Some(resolved))
+            .unwrap()
+            .pinned_skills
+    };
+    let at_home = inventory();
+    assert_eq!(
+        pins(&at_home),
+        BTreeMap::from([
+            ("brief".to_owned(), "Brief".to_owned()),
+            ("notes".to_owned(), "Home Notes".to_owned())
+        ])
+    );
+    assert!(
+        matches!(at_home.lookup("research"), Lookup::Visible(row) if row.view.effective == Some(Delivery::Search))
+    );
+    assert!(
+        ResolvedSearch::new(&at_home, &BTreeSet::new(), "research", vec![])
+            .has_exact_id_hit("research")
+    );
+
+    let project_notes = write(
+        &project,
+        SKILL_DIRS[0],
+        "notes",
+        "Project Notes",
+        "Project body",
+    );
+    let with_project = inventory();
+    assert_eq!(pins(&with_project)["notes"], "Project Notes");
+    let Lookup::Visible(row) = with_project.lookup("notes") else {
+        panic!("project skill is not visible")
+    };
+    assert!(read_resolved_file(row).unwrap().ends_with("Project body\n"));
+
+    let gone = project_notes.with_file_name("moved-notes");
+    fs::rename(&project_notes, &gone).unwrap();
+    fs::remove_dir_all(&pinned).unwrap();
+    fs::remove_dir_all(home.join(SKILL_DIRS[1]).join("notes")).unwrap();
+    let missing = inventory();
+    assert!(!pins(&missing).contains_key("notes"));
+    assert!(missing
+        .rows()
+        .any(|row| missing.reference_for(row) == "notes"
+            && row.view.reason_code == Some(ReasonCode::NotInstalled)));
+
+    fs::rename(gone, project_notes).unwrap();
+    write(
+        &project,
+        SKILL_DIRS[0],
+        "notes",
+        "New Project Notes",
+        "Updated body",
+    );
+    let returned = inventory();
+    assert_eq!(pins(&returned)["notes"], "New Project Notes");
+    let Lookup::Visible(row) = returned.lookup("notes") else {
+        panic!("restored skill is not visible")
+    };
+    assert!(read_resolved_file(row).unwrap().ends_with("Updated body\n"));
+}
+
 #[cfg(unix)]
 #[test]
 fn recommends_two_verified_folders_and_renders_only_permitted_pins() {

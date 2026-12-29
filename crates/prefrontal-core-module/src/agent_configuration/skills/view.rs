@@ -1,9 +1,12 @@
 use prefrontal_base::fetch_plan::head_selection::HeadSelection;
 use prefrontal_base::persona::manifest::PersonaNeed;
 use prefrontal_base::skill_inventory::{
-    Delivery, Inventory, LegacyKey, Location, ReasonCode, SkillRow, Source, SourceKind, PIN_LIMIT,
+    Delivery, FileScope, Inventory, LegacyKey, Location, ReasonCode, SkillRow, Source, SourceKind,
+    PIN_LIMIT,
 };
 use serde_json::{json, Value};
+
+use super::HomeFolders;
 
 pub(in crate::agent_configuration) fn inventory(
     skills: &Inventory,
@@ -169,7 +172,69 @@ fn pin_state(
     }
 }
 
-pub(in crate::agent_configuration) fn legacy(reply: &mut Value, skills: &Inventory) {
+fn legacy_row(id: &str, row: &SkillRow) -> Value {
+    let view = &row.view;
+    let mut item = json!({
+        "id": id,
+        "title": view.title,
+        "need": view.persona_need.unwrap_or(PersonaNeed::Optional),
+        "locked": row.mandatory(),
+        "checked": row.visible(),
+        "delivery": view.effective,
+        "deliveries": view.allowed,
+    });
+    match view.reason_code {
+        Some(ReasonCode::PinLimit) => item["over_limit"] = json!(true),
+        Some(ReasonCode::NotInstalled) => item["not_installed"] = json!(true),
+        _ => {}
+    }
+    item
+}
+
+fn nameable_home_folder<'a>(row: &'a SkillRow, folders: &HomeFolders) -> Option<&'a str> {
+    let Location::File {
+        scope: FileScope::Shared { root },
+        ..
+    } = row.location.as_ref()?
+    else {
+        return None;
+    };
+    let name = row.file_alias.as_deref()?;
+    (folders.get(name) == Some(root)).then_some(name)
+}
+
+fn add_folder_pin(item: &mut Value, row: &SkillRow, name: &str) {
+    item["local"] = json!(true);
+    item["summary"] = json!(row.view.description);
+    item["pin"] = json!({"skill": name});
+}
+
+pub(in crate::agent_configuration) fn offer_home_folders(
+    reply: &mut Value,
+    skills: &Inventory,
+    folders: &HomeFolders,
+) {
+    let mut local = skills
+        .rows()
+        .filter_map(|row| {
+            let name = nameable_home_folder(row, folders)?;
+            let mut item = legacy_row(row.view.id.as_str(), row);
+            add_folder_pin(&mut item, row, name);
+            Some(item)
+        })
+        .collect::<Vec<_>>();
+    sort_rows(&mut local);
+    reply["other"]["skills"]
+        .as_array_mut()
+        .expect("configuration skills")
+        .extend(local);
+}
+
+pub(in crate::agent_configuration) fn legacy(
+    reply: &mut Value,
+    skills: &Inventory,
+    home_folders: Option<&HomeFolders>,
+) {
     let mut persona = Vec::new();
     let mut other = Vec::new();
     for row in skills.rows() {
@@ -190,19 +255,9 @@ pub(in crate::agent_configuration) fn legacy(reply: &mut Value, skills: &Invento
                 _ => None,
             })
             .unwrap_or_else(|| skills.reference_for(row));
-        let mut legacy = json!({
-            "id": id,
-            "title": view.title,
-            "need": view.persona_need.unwrap_or(PersonaNeed::Optional),
-            "locked": row.mandatory(),
-            "checked": row.visible(),
-            "delivery": view.effective,
-            "deliveries": view.allowed,
-        });
-        match view.reason_code {
-            Some(ReasonCode::PinLimit) => legacy["over_limit"] = json!(true),
-            Some(ReasonCode::NotInstalled) => legacy["not_installed"] = json!(true),
-            _ => {}
+        let mut legacy = legacy_row(id, row);
+        if let Some(name) = home_folders.and_then(|folders| nameable_home_folder(row, folders)) {
+            add_folder_pin(&mut legacy, row, name);
         }
         if view.persona_need.is_some() || row.location.is_none() {
             &mut persona

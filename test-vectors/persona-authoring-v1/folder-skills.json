@@ -1,0 +1,242 @@
+{
+  "samples": {
+    "add-list": {
+      "reply": {
+        "result": {
+          "other": {
+            "skills": [
+              {
+                "checked": true,
+                "deliveries": [
+                  "off",
+                  "search",
+                  "pinned"
+                ],
+                "delivery": "search",
+                "id": "skill/v1/0000000000000000000000000000000000000000000000000000000000000001",
+                "local": true,
+                "locked": false,
+                "need": "optional",
+                "pin": {
+                  "skill": "checklists"
+                },
+                "summary": "Keep track of reviews.",
+                "title": "Checklists"
+              },
+              {
+                "checked": true,
+                "deliveries": [
+                  "off",
+                  "search",
+                  "pinned"
+                ],
+                "delivery": "search",
+                "id": "skill/v1/0000000000000000000000000000000000000000000000000000000000000002",
+                "local": true,
+                "locked": false,
+                "need": "optional",
+                "pin": {
+                  "skill": "release-notes"
+                },
+                "summary": "Draft release notes.",
+                "title": "Release Notes"
+              }
+            ]
+          },
+          "skills": []
+        }
+      },
+      "request": {
+        "method": "agent.configuration",
+        "params": {
+          "newPersona": true
+        }
+      }
+    },
+    "page-after": {
+      "reply": {
+        "result": {
+          "other": {
+            "skills": [
+              {
+                "checked": true,
+                "deliveries": [
+                  "off",
+                  "search",
+                  "pinned"
+                ],
+                "delivery": "search",
+                "id": "checklists",
+                "local": true,
+                "locked": false,
+                "need": "optional",
+                "pin": {
+                  "skill": "checklists"
+                },
+                "summary": "Keep track of reviews.",
+                "title": "Checklists"
+              }
+            ]
+          },
+          "skills": [
+            {
+              "checked": false,
+              "deliveries": [],
+              "delivery": null,
+              "id": "never-here",
+              "locked": false,
+              "need": "optional",
+              "not_installed": true,
+              "title": "Never here"
+            },
+            {
+              "checked": true,
+              "deliveries": [
+                "off",
+                "search",
+                "pinned"
+              ],
+              "delivery": "pinned",
+              "id": "release-notes",
+              "local": true,
+              "locked": false,
+              "need": "recommended",
+              "pin": {
+                "skill": "release-notes"
+              },
+              "summary": "Draft release notes.",
+              "title": "Release Notes"
+            }
+          ]
+        }
+      },
+      "request": {
+        "method": "agent.configuration",
+        "params": {
+          "agentId": "agent_sample_notes"
+        }
+      }
+    },
+    "publish-refused": {
+      "reply": {
+        "code": "release_local_skills",
+        "detail": {
+          "skills": [
+            "release-notes",
+            "never-here"
+          ]
+        },
+        "message": "TODO_HEAD_TEXT"
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "digest": "ebea633001da48737c0bb48558d8779d7c5a92d66e3bea7c85e9eee6337bb295",
+          "license": "MIT",
+          "request_key": "release-folders",
+          "scope": "fixture",
+          "source": "https://example.test/personas"
+        }
+      }
+    },
+    "read": {
+      "reply": {
+        "result": {
+          "body": {
+            "capabilities": [],
+            "flows": [],
+            "options": [],
+            "prompt": "prompt.md",
+            "skills": [
+              {
+                "delivery": "pinned",
+                "need": "recommended",
+                "skill": "release-notes"
+              },
+              {
+                "need": "mandatory",
+                "skill": "never-here"
+              }
+            ]
+          },
+          "created_at_ms": 0,
+          "digest": "ebea633001da48737c0bb48558d8779d7c5a92d66e3bea7c85e9eee6337bb295",
+          "edited_from": null,
+          "extends": null,
+          "forked_from": null,
+          "latest": true,
+          "lineage": "<lineage>",
+          "message_tool_snapshot": {},
+          "name": "local:persona-folder-skills",
+          "prompt": "Write release notes.\n",
+          "requires": {
+            "packages": {}
+          },
+          "summary": "Triage requests.",
+          "title": "Triage",
+          "updated_at_ms": 0,
+          "used_by": {
+            "agents": [
+              {
+                "agent_id": "agent_sample_notes",
+                "name": "agent_sample_notes",
+                "version": 1
+              }
+            ],
+            "slots": []
+          },
+          "version": 1
+        }
+      },
+      "request": {
+        "method": "persona.read",
+        "params": {
+          "digest": "ebea633001da48737c0bb48558d8779d7c5a92d66e3bea7c85e9eee6337bb295"
+        }
+      }
+    },
+    "save": {
+      "reply": {
+        "result": {
+          "agent": {
+            "agent_id": "agent_sample_notes",
+            "persona": {
+              "package": "local:persona-folder-skills",
+              "version": "ebea633001da48737c0bb48558d8779d7c5a92d66e3bea7c85e9eee6337bb295"
+            },
+            "plan_sent": false
+          },
+          "digest": "ebea633001da48737c0bb48558d8779d7c5a92d66e3bea7c85e9eee6337bb295",
+          "name": "local:persona-folder-skills",
+          "version": 1
+        }
+      },
+      "request": {
+        "method": "persona.save_for_agent",
+        "params": {
+          "agent_id": "agent_sample_notes",
+          "capabilities": [],
+          "flows": [],
+          "options": [],
+          "prompt": "Write release notes.\n",
+          "request_key": "save-folders",
+          "skills": [
+            {
+              "delivery": "pinned",
+              "need": "recommended",
+              "skill": "release-notes"
+            },
+            {
+              "need": "mandatory",
+              "skill": "never-here"
+            }
+          ],
+          "slug": "folder-skills",
+          "summary": "Triage requests.",
+          "title": "Triage"
+        }
+      }
+    }
+  },
+  "schema": "persona-authoring-v1"
+}

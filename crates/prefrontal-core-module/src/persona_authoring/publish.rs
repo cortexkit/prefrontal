@@ -96,7 +96,20 @@ fn begin(
                 key,
                 &params_digest,
                 target(),
-                |row| manifest::name(params, &checked_package(row)?),
+                |row| {
+                    let package = checked_package(row)?;
+                    let folders: Vec<_> = package.body["skills"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|entry| entry["skill"].as_str())
+                        .filter(|name| prefrontal_base::skill_inventory::is_folder_skill_name(name))
+                        .collect();
+                    if !folders.is_empty() {
+                        return Err(refusal("release_local_skills", "TODO_HEAD_TEXT", json!({"skills": folders})));
+                    }
+                    manifest::name(params, &package)
+                },
                 |row, name, baseline| {
                     let package = checked_package(row)?;
                     if matches!(package.body["extends"].as_str(), Some("base" | "swe-head")) {

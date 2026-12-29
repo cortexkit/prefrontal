@@ -86,7 +86,7 @@ impl ManagerRuntime {
         .unwrap_or_default();
         let packages = skills::packages(&installed, &lists);
         let resolved = skills::resolve_local(None, local, packages, &lists, &[]);
-        skills::view::legacy(&mut reply, &resolved);
+        skills::view::legacy(&mut reply, &resolved, None);
 
         changes
             .iter()

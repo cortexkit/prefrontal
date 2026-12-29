@@ -269,6 +269,8 @@ A skill is a folder with a `SKILL.md`. Prefrontal reads the folders again for ea
 
 The front matter needs `name` (or `title`) and `description` (or `oneliner`), and may have `keywords`. Other files, such as `scripts/` and `references/`, may be beside it. (`crates/prefrontal-ground/src/knowhow.rs`)
 
+A private persona can name a skill folder by its bare `knowhow` id, without a package requirement or a digest. The editor offers home folders in Add; you can also enter a project folder's name by hand. A pinned or mandatory entry adds the usual `knowhow` pointer to the plan, while a search entry is available through `knowhow` without a plan pointer. The name travels with the persona, but the file stays on this computer and is read as needed. If the folder is missing, its row shows that it isn't installed and the persona still works. A persona that names a folder this way can't be published to the Catalog.
+
 ## Phone notifications
 
 Prefrontal asks Callosum for the paired phones before every notification (`callosum.push_targets_read`), encrypts the content for each phone, and gives it to Callosum to send (`callosum.push_submit`). It holds no key of the push service. If the phones can't be read, nothing is sent. A phone without a route is skipped. After a temporary failure Prefrontal waits at least 60 seconds before the next notification to that phone, and it doesn't repeat a notification that may have arrived. (`crates/prefrontal-ground/src/push_sender.rs`, `crates/prefrontal-ground/src/callosum_consumer.rs`)
