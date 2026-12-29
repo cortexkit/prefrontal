@@ -27,6 +27,7 @@ use prefrontal_core_store::inbox::OverdueRunnerQueueOwner;
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::Arc;
 
 pub const OP: &str = "diagnostics.findings";
@@ -1040,6 +1041,26 @@ pub fn attach_tool_call_latency(
 }
 
 #[cfg(test)]
+mod refused_settings_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_project_whose_settings_file_could_exist_is_named() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = paths::project_config_path(folder.path());
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        assert!(!can_have_settings_file("pj-maple", Some(folder.path())));
+        std::fs::write(&file, "{}").unwrap();
+        assert!(can_have_settings_file("pj-maple", Some(folder.path())));
+        assert!(can_have_settings_file("pj-maple", None));
+        assert!(!can_have_settings_file(
+            "pj-implicit1-0000000000000000",
+            None
+        ));
+    }
+}
+
+#[cfg(test)]
 mod tool_latency_tests {
     use super::*;
 
@@ -1151,6 +1172,15 @@ pub fn refused_user_settings(settings: &AppliedSettings, now: i64) -> Option<Val
     ))
 }
 
+/// A folder without a registered project gets an id made from its path. When its path isn't
+/// known here either, there is no file that anybody could correct.
+fn can_have_settings_file(project: &str, root: Option<&Path>) -> bool {
+    match root {
+        Some(root) => paths::project_config_path(root).exists(),
+        None => !prefrontal_ground::projects_consumer::has_implicit_project_id_spelling(project),
+    }
+}
+
 /// Projects whose settings file the service refused.
 pub fn refused_project_settings(settings: &AppliedSettings, now: i64) -> Vec<Value> {
     let user = settings.refused_user();
@@ -1166,12 +1196,7 @@ pub fn refused_project_settings(settings: &AppliedSettings, now: i64) -> Vec<Val
         })
         // The service also refuses the view of a folder that isn't a registered
         // project. Without a settings file nothing is lost there.
-        .filter(|refused| {
-            refused
-                .root
-                .as_deref()
-                .is_none_or(|root| paths::project_config_path(root).exists())
-        })
+        .filter(|refused| can_have_settings_file(&refused.project, refused.root.as_deref()))
         .map(|refused| {
             let path = refused.root.as_deref().map_or_else(
                 || refused.project.clone(),
