@@ -142,3 +142,46 @@ impl LazyRoutingCooldownRecorder {
         cortexkit_role_routing::wire::read_reply(&reply).map_err(|error| error.to_string())
     }
 }
+
+#[cfg(test)]
+mod recorded_tests {
+    use super::PinnableModelsPage;
+    use cortexkit_role_routing::wire::read_reply;
+    use serde_json::Value;
+
+    fn reply(frame: &str) -> Vec<u8> {
+        serde_json::to_vec(&serde_json::from_str::<Value>(frame).unwrap()["reply"]).unwrap()
+    }
+
+    /// Frames recorded by AI Model Routing's own handler.
+    #[test]
+    fn routings_recorded_pages_and_refusal_are_read() {
+        let first: PinnableModelsPage = read_reply(&reply(include_str!(
+            "../../../test-vectors/striatum-pinnable-models-v1/first-page.json"
+        )))
+        .unwrap();
+        let model = &first.models[0].fields;
+        assert!(model.pinnable && model.cause.is_none());
+        assert_eq!(model.variants, ["low"]);
+        assert_eq!(model.default_variant.as_deref(), Some("low"));
+        assert_eq!(model.billing.as_deref(), Some("subscription"));
+        assert!(first.next_cursor.is_some());
+
+        let last: PinnableModelsPage = read_reply(&reply(include_str!(
+            "../../../test-vectors/striatum-pinnable-models-v1/last-page.json"
+        )))
+        .unwrap();
+        let blocked = &last.models[0].fields;
+        assert!(!blocked.pinnable);
+        assert_eq!(
+            blocked.cause.as_ref().unwrap().sentence(),
+            "pin_unavailable"
+        );
+        assert!(last.next_cursor.is_none());
+
+        let refused = read_reply::<PinnableModelsPage>(&reply(include_str!(
+            "../../../test-vectors/striatum-pinnable-models-v1/wrong-query-cursor.json"
+        )));
+        assert!(refused.is_err());
+    }
+}

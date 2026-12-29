@@ -125,6 +125,9 @@ enum Node {
     File(PathBuf, u64),
 }
 
+/// The folders in which Fonsos without a project folder work.
+const AGENT_FILES: &str = "prefrontal/agent-files";
+
 fn destination(id: &str) -> Option<(&'static str, bool)> {
     Some(match id {
         "prefrontal/store" => ("store.db", true),
@@ -132,6 +135,7 @@ fn destination(id: &str) -> Option<(&'static str, bool)> {
         "prefrontal/artifact-cas" => ("artifacts", false),
         "prefrontal/attachments" => ("attachments", false),
         "prefrontal/sidekick-answers" => ("sidekick-answers", false),
+        AGENT_FILES => ("agents", false),
         _ => return None,
     })
 }

@@ -743,3 +743,24 @@ fn unreadable_store_requires_the_unreadable_row_and_is_saved_byte_for_byte() {
     );
     assert_eq!(fs::read(&store).unwrap(), damaged);
 }
+
+#[test]
+fn the_files_of_a_fonso_without_a_project_come_back_to_its_folder() {
+    let rig = Rig::new();
+    let work = rig
+        .handoff
+        .join("files-entry/agent_example/workspace/notes");
+    fs::create_dir_all(&work).unwrap();
+    fs::write(work.join("plan.md"), b"milk, eggs").unwrap();
+    let entries = [entry("prefrontal/agent-files", "files-entry", "agents")];
+    let input = rig.input(&entries);
+    place(&input, &rig.put_to_rest(input.run), &Progress::default()).unwrap();
+    assert_eq!(
+        fs::read(
+            rig.data
+                .join("agents/agent_example/workspace/notes/plan.md")
+        )
+        .unwrap(),
+        b"milk, eggs"
+    );
+}

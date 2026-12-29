@@ -67,6 +67,13 @@
       "capture": "after_databases"
     },
     {
+      "entry_id": "prefrontal/agent-files",
+      "class": "portable",
+      "mechanism": "filetree",
+      "path": "agents",
+      "filled_by_people": true
+    },
+    {
       "entry_id": "prefrontal/boot-strikes",
       "class": "excluded",
       "mechanism": "filetree",

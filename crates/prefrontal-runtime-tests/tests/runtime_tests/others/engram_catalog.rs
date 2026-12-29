@@ -74,6 +74,13 @@ const EXPECTED_CATALOG: &str = r#"{
       "capture": "after_databases"
     },
     {
+      "entry_id": "prefrontal-core/agent-files",
+      "class": "portable",
+      "mechanism": "filetree",
+      "path": "agents",
+      "filled_by_people": true
+    },
+    {
       "entry_id": "prefrontal-core/boot-strikes",
       "class": "excluded",
       "mechanism": "filetree",
