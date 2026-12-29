@@ -4,6 +4,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use crate::runner_session_release::{insert_placed_release_intent, reason};
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
+/// How long the chat of an agent stays when its end isn't certain. See [`end_is_uncertain`].
+pub(crate) const UNCERTAIN_END_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+
 /// The session of an ended agent that this computer still has.
 struct EndedSession {
     harness: String,
@@ -87,6 +90,50 @@ pub(super) fn end(tx: &rusqlite::Transaction<'_>, agent: &str, now: i64) -> rusq
         params![agent, now],
     )?;
     crate::restored::forget_head_folder(tx, agent)?;
+    if end_is_uncertain(tx, agent)? {
+        hold_releases(tx, agent, now)?;
+    }
+    Ok(())
+}
+
+/// Whether the registry may have ended an agent that nobody wanted to end. The runner deletes a
+/// released chat for good, and a registry that starts over after its computer was replaced, or is
+/// used again, can report agents as ended that are only missing from it. An end that was asked for
+/// on this computer has its request here.
+fn end_is_uncertain(conn: &Connection, agent: &str) -> rusqlite::Result<bool> {
+    if crate::replaced_computer::read(conn)?.is_none() {
+        return Ok(false);
+    }
+    conn.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM agent_identity_relay
+          WHERE op='agent.dispose' AND json_extract(frozen_body_json,'$.agent_id')=?1)",
+        [agent],
+        |row| row.get(0),
+    )
+}
+
+/// Ask the runners for none of the releases that this agent's end recorded before the time is
+/// over. A release looks for a new owner of its session right before it's made, so a chat that an
+/// agent has again by then stays.
+fn hold_releases(tx: &rusqlite::Transaction<'_>, agent: &str, now: i64) -> rusqlite::Result<()> {
+    let until = now.saturating_add(UNCERTAIN_END_MS);
+    let sessions = tx.execute(
+        "UPDATE runner_session_release SET next_attempt_at_ms=?2
+          WHERE requested_at_ms=?1 AND next_attempt_at_ms=?1 AND finished_at_ms IS NULL
+            AND run_id='' AND reason IN ('agent_terminal','left_session','hidden_copy')",
+        params![now, until],
+    )?;
+    let parts = tx.execute(
+        "UPDATE runner_history_part_release SET next_attempt_at_ms=?2
+          WHERE agent_id=?1 AND finished_at_ms IS NULL AND next_attempt_at_ms<?2",
+        params![agent, until],
+    )?;
+    if sessions + parts > 0 {
+        tracing::warn!(
+            agent_id = agent,
+            "a Fonso was reported as ended on a computer that was replaced before, and nobody asked for it here: its chat stays for seven days"
+        );
+    }
     Ok(())
 }
 
