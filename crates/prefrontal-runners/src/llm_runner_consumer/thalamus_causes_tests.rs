@@ -67,10 +67,15 @@ async fn snapshot(status: &Value) -> Value {
 #[tokio::test]
 async fn causes_change_nothing_that_a_reader_decides() {
     let mut read = [0; 4];
-    for set in ["thalamus-causes-v1", "thalamus-causes-waits-v1"] {
+    for set in [
+        "thalamus-causes-v1",
+        "thalamus-causes-waits-v1",
+        "thalamus-effort-unavailable-v1",
+    ] {
         for (name, case) in recorded(set) {
             let plain = without_causes(&case);
-            assert_ne!(plain, case, "{name}");
+            // The one case in which the program gave no reason.
+            assert_eq!(plain == case, name == "missing", "{name}");
             if let Some(refusal) = case.get("session.send") {
                 read[0] += 1;
                 let decided = |value: &Value| {
@@ -125,5 +130,17 @@ async fn causes_change_nothing_that_a_reader_decides() {
             }
         }
     }
-    assert_eq!(read, [4, 14, 8, 8]);
+    assert_eq!(read, [4, 16, 8, 10]);
+}
+
+/// The program may have begun the turn before it rejected the effort, so sending the message again
+/// could deliver it twice.
+#[test]
+fn a_rejected_effort_is_never_sent_again() {
+    for (name, case) in recorded("thalamus-effort-unavailable-v1") {
+        assert!(
+            run_status_prewrite_refusal(&case["run.status"]).is_none(),
+            "{name}"
+        );
+    }
 }
