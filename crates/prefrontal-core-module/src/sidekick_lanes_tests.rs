@@ -1,4 +1,7 @@
 use super::*;
+
+#[path = "sidekick_lanes_runtime/spend_retry_tests.rs"]
+mod spend_retry_tests;
 use crate::sidekick::lanes::{LaneRequest, Task};
 pub(crate) use crate::test_runtime::sidekick_lanes::{lane_catalog_preflighter, LaneCatalogPort};
 use crate::test_runtime::sidekick_lanes::{
@@ -142,6 +145,8 @@ async fn every_review_group_and_retry_binds_a_distinct_session_to_its_task_posit
                     attempt,
                 },
                 &RouteChoice {
+                    spend: Default::default(),
+                    decision_expires_at_ms: None,
                     runner: None,
                     account_route: None,
                     service_tier: None,
@@ -240,6 +245,8 @@ impl LaneBackend for RetryBackend {
         let model = format!("route-{}", selections.len());
         selections.push((slot, excluded));
         Ok(RouteChoice {
+            spend: Default::default(),
+            decision_expires_at_ms: None,
             runner: None,
             account_route: None,
             service_tier: None,
@@ -2159,6 +2166,8 @@ fn review_task() -> Task {
 }
 fn test_route(decision: Option<&str>) -> RouteChoice {
     RouteChoice {
+        spend: Default::default(),
+        decision_expires_at_ms: None,
         runner: None,
         account_route: None,
         service_tier: None,
@@ -2825,6 +2834,7 @@ async fn kimi_limit_sidekick_samples_settle_neutrally_for_each_lane_and_holder()
                     runner_wait_receipt: None,
                     provider_retry_route: None,
                     silent_run_route: None,
+                    spend: None,
                     catalog: None,
                     admission: Some(
                         crate::llm_runner_consumer::admission_reports_tests::admission(
@@ -2949,6 +2959,7 @@ async fn check_admission_reports_sidekick_settlement(compact_before_report: bool
             runner_wait_receipt: None,
             provider_retry_route: None,
             silent_run_route: None,
+            spend: None,
             catalog: None,
             admission: recorded.then(|| {
                 crate::llm_runner_consumer::admission_reports_tests::admission(

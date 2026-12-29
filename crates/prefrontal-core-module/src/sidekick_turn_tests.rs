@@ -397,6 +397,8 @@ impl LaneBackend for TurnRetryBackend {
         });
         selections.push(excluded);
         Ok(RouteChoice {
+            spend: Default::default(),
+            decision_expires_at_ms: None,
             model: ResearchModel {
                 provider: "openai".into(),
                 model: model.into(),
@@ -1204,6 +1206,8 @@ impl LaneBackend for PreparingSidekick {
         self.selections
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Ok(RouteChoice {
+            spend: Default::default(),
+            decision_expires_at_ms: None,
             model: ResearchModel {
                 provider: "openai".into(),
                 model: "gpt-5".into(),
@@ -1732,6 +1736,8 @@ async fn probe_with_decision(
             },
             attempt: 1,
             route: RouteChoice {
+                spend: Default::default(),
+                decision_expires_at_ms: None,
                 runner: thalamus_drain
                     .as_ref()
                     .map(|_| crate::routing_wire::RunnerModel {
@@ -1860,6 +1866,8 @@ async fn sidekick_permanent_open_refusal_reports_launch_failed_without_usage_wai
         shared: probe.shared.clone(),
     };
     let choice = RouteChoice {
+        spend: Default::default(),
+        decision_expires_at_ms: None,
         model: ResearchModel {
             provider: "openai".into(),
             model: "gpt-6-luna".into(),

@@ -104,6 +104,8 @@ impl LaneBackend for Handle {
         let route = route.to_string();
         selections.push(excluded);
         Ok(RouteChoice {
+            spend: Default::default(),
+            decision_expires_at_ms: None,
             runner: self.0.runners.get(&route).map(|module| {
                 let mut runner =
                     crate::routing_wire::RunnerModel::broca(provider(&route), &route, None);
