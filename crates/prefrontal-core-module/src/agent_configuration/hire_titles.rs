@@ -45,7 +45,14 @@ impl ManagerRuntime {
         .unwrap_or_default();
 
         let Ok(mut inventory) = self
-            .configuration_inventory(None, None, root, &lists, &installed, false)
+            .configuration_inventory(
+                None,
+                None,
+                root,
+                &lists,
+                &installed,
+                super::inventory::ToolInventory::Standard,
+            )
             .await
         else {
             return vec![None; changes.len()];

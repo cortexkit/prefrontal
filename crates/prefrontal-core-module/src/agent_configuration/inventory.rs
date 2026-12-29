@@ -23,7 +23,8 @@ use prefrontal_base::flow_relay::FlowScopeDirectory;
 use prefrontal_base::persona::manifest::CatalogTier;
 use prefrontal_base::persona_flows_ops::{confirmed_binding, is_bare_template, PersonaFlowCopy};
 use prefrontal_base::runner_head_tools::{
-    is_cerebellum_head_tool, is_plexus_head_search, CEREBELLUM_HEAD_PROVIDER, PLEXUS_HEAD_PROVIDER,
+    is_cerebellum_head_tool, is_plexus_head_search, ABILITY_USE, CEREBELLUM_HEAD_PROVIDER,
+    CEREBELLUM_HEAD_TOOLS, PLEXUS_HEAD_PROVIDER, PLEXUS_HEAD_SEARCH,
 };
 use prefrontal_core_store::agent_configuration::{AgentConfigurationItem, ConfigurationItemKind};
 use prefrontal_core_store::agent_registry::{AgentRole, AgentRow};
@@ -35,7 +36,8 @@ use serde_json::{json, Map, Value};
 use subc_protocol::ErrorBody;
 
 use super::model::{
-    Candidate, CatalogFlowText, CatalogSkills, FlowInfo, FlowRuns, Inventory, State, Tool,
+    AppliedCapabilities, Candidate, CatalogFlowText, CatalogSkills, FlowInfo, FlowRuns, Inventory,
+    State, Tool,
 };
 use super::{store_refusal, ManagerRuntime, PersonaLists};
 
@@ -49,6 +51,20 @@ struct InventoryProviders<'a, P, Q> {
 }
 
 const LEGACY_WEB_SEARCH: &str = "plexus:web.search/v1";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ToolInventory {
+    Standard,
+    AppliedDefaults,
+    Configured,
+    Grandfathered { applied_defaults: bool },
+}
+
+impl ToolInventory {
+    fn offers_runner_tools(self) -> bool {
+        matches!(self, Self::Configured | Self::Grandfathered { .. })
+    }
+}
 
 impl Inventory {
     pub(super) fn add_installed_catalog_flows(
@@ -244,7 +260,7 @@ impl ManagerRuntime {
         initial_root: Option<&str>,
         lists: &PersonaLists,
         installed: &InstalledPackages,
-        use_applied_defaults: bool,
+        tool_inventory: ToolInventory,
     ) -> Result<Inventory, ErrorBody> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(mut inventory) = super::test_support::inventory(lists) {
@@ -272,7 +288,7 @@ impl ManagerRuntime {
                 initial_root,
                 lists,
                 installed,
-                use_applied_defaults,
+                tool_inventory,
                 InventoryProviders {
                     modules: catalog.as_deref().ok(),
                     shared: &preflighter,
@@ -291,7 +307,7 @@ impl ManagerRuntime {
         initial_root: Option<&str>,
         lists: &PersonaLists,
         installed: &InstalledPackages,
-        use_applied_defaults: bool,
+        tool_inventory: ToolInventory,
         providers: InventoryProviders<'_, P, Q>,
     ) -> Result<Inventory, ErrorBody> {
         let modules = providers.modules.unwrap_or_default();
@@ -323,6 +339,8 @@ impl ManagerRuntime {
                     .map_err(store_refusal)
             })
             .transpose()?;
+        let legacy_without_plan =
+            matches!(tool_inventory, ToolInventory::Grandfathered { .. }) && plan.is_none();
         let plan_items: Vec<_> = plan
             .iter()
             .flat_map(|plan| plan["tool_items"].as_array().into_iter().flatten())
@@ -392,6 +410,7 @@ impl ManagerRuntime {
         let mut catalogues = futures_util::stream::FuturesUnordered::new();
         for module in names {
             let scoped_head = providers.scoped_head;
+            let runner_provider = matches!(module, CEREBELLUM_HEAD_PROVIDER | PLEXUS_HEAD_PROVIDER);
             let program_catalog = selection
                 .as_ref()
                 .and_then(|selection| selection.runner_provider_request(module));
@@ -414,12 +433,30 @@ impl ManagerRuntime {
                             .await;
                     return (module, manifest, state, can_defer);
                 }
-                if matches!(module, CEREBELLUM_HEAD_PROVIDER | PLEXUS_HEAD_PROVIDER) {
+                let configured_runner = runner_provider && tool_inventory.offers_runner_tools();
+                let daemon_unready = modules.iter().any(|entry| {
+                    entry["module_id"] == module && entry["ready"] == Value::Bool(false)
+                });
+                // A cached catalog describes the tools, not whether the provider is running.
+                let can_fetch_runner = !configured_runner
+                    || !daemon_unready && missing_tool_provider_claim(modules, module).is_none();
+                let mut offer = None;
+                if runner_provider {
+                    let request = program_catalog.cloned().or_else(|| {
+                        planned.map(if configured_runner {
+                            CatalogPreset::from_wire_item
+                        } else {
+                            CatalogPreset::from_plan_item
+                        })
+                    });
+                    let request = if configured_runner {
+                        offer = Some(runner_inventory_request(module, request));
+                        offer.as_ref()
+                    } else {
+                        request.as_ref()
+                    };
                     if let (Some(scoped), Some(root)) = (scoped_head, root) {
-                        if let Some(request) = program_catalog
-                            .cloned()
-                            .or_else(|| planned.map(CatalogPreset::from_plan_item))
-                        {
+                        if let Some(request) = request.filter(|_| can_fetch_runner) {
                             if let Some(manifest) = inventory_preset(
                                 scoped,
                                 module,
@@ -459,8 +496,28 @@ impl ManagerRuntime {
                 let selection_params =
                     inventory_selection_params(preflighter, modules, module, head_params);
                 let params = planned.and_then(|item| item["params"].as_object());
-                let fetched = if let (Some(root), Some(Discovery::Confirmed)) = (root, discovered) {
-                    if let Some(planned) = planned.filter(|_| params.is_some()) {
+                let fetched = if let (Some(root), Some(Discovery::Confirmed), true) =
+                    (root, discovered, can_fetch_runner)
+                {
+                    if legacy_without_plan && module == AFT_PROVIDER {
+                        inventory_preset(
+                            preflighter,
+                            module,
+                            root,
+                            head.aft_preset(),
+                            aft_head_params,
+                        )
+                        .await
+                    } else if let Some(offer) = offer.as_ref().filter(|_| scoped_head.is_none()) {
+                        inventory_preset(
+                            preflighter,
+                            module,
+                            root,
+                            offer.preset.as_deref().unwrap_or_default(),
+                            &offer.params,
+                        )
+                        .await
+                    } else if let Some(planned) = planned.filter(|_| params.is_some()) {
                         planned_manifest(preflighter, modules, module, root, planned).await
                     } else {
                         match preflighter.manifest(module, root, "", empty, false).await {
@@ -537,9 +594,6 @@ impl ManagerRuntime {
                         can_defer(preflighter, module),
                     );
                 }
-                let daemon_unready = modules.iter().any(|entry| {
-                    entry["module_id"] == module && entry["ready"] == Value::Bool(false)
-                });
                 let state = unavailable_state(
                     discovered,
                     daemon_unready,
@@ -556,9 +610,14 @@ impl ManagerRuntime {
                     ))
                 };
                 let planned = planned.map(CatalogPreset::from_plan_item);
-                let cached = planned
+                let cached = offer
                     .as_ref()
                     .and_then(|item| last(item.preset.as_deref().unwrap_or_default(), &item.params))
+                    .or_else(|| {
+                        planned.as_ref().and_then(|item| {
+                            last(item.preset.as_deref().unwrap_or_default(), &item.params)
+                        })
+                    })
                     .or_else(|| last(head.role_preset(), head_params))
                     .or_else(|| last("", empty))
                     .filter(|manifest| !manifest.tools.is_empty());
@@ -579,11 +638,33 @@ impl ManagerRuntime {
                     && state == State::Served
                     && !can_defer
                     && !prefrontal_core::is_self(module)
+                    && !(tool_inventory.offers_runner_tools()
+                        && matches!(module, CEREBELLUM_HEAD_PROVIDER | PLEXUS_HEAD_PROVIDER))
                     && !plan_items.iter().any(|(provider, _)| *provider == module)
                 {
                     inventory.all_or_nothing.insert(module.to_owned());
                 }
                 add_catalogue(&mut inventory, module, &manifest, state, can_defer);
+                if legacy_without_plan
+                    && state == State::Served
+                    && matches!(
+                        module,
+                        AFT_PROVIDER | CEREBELLUM_HEAD_PROVIDER | PLEXUS_HEAD_PROVIDER
+                    )
+                    && !(module == AFT_PROVIDER
+                        && manifest.tools.iter().any(|tool| {
+                            lists
+                                .capabilities
+                                .iter()
+                                .any(|entry| tool.capabilities.contains(&entry.capability))
+                        }))
+                {
+                    record_direct_grants(
+                        &mut inventory.grandfathered_capabilities,
+                        module,
+                        &manifest.clone().for_classic(modules, module),
+                    );
+                }
             } else if let Some(role) = preflighter.cache.role_description(module) {
                 for tag in role.tool_capabilities {
                     if lists.capabilities.iter().any(|item| item.capability == tag) {
@@ -615,7 +696,14 @@ impl ManagerRuntime {
             }
         }
         inventory.capability_guides = preflighter.cache.inventory_guides();
-        if use_applied_defaults && !lists.embedded_capability_defaults.is_empty() {
+        if matches!(
+            tool_inventory,
+            ToolInventory::AppliedDefaults
+                | ToolInventory::Grandfathered {
+                    applied_defaults: true
+                }
+        ) && !lists.embedded_capability_defaults.is_empty()
+        {
             if let Some(plan) = &plan {
                 record_applied_capabilities(&mut inventory, plan, lists);
             }
@@ -809,6 +897,50 @@ async fn inventory_preset<P: PreflightPort>(
     Some(manifest)
 }
 
+fn runner_inventory_request(module: &str, applied: Option<CatalogPreset>) -> CatalogPreset {
+    let mut request = applied.unwrap_or_else(|| CatalogPreset {
+        preset: (module == PLEXUS_HEAD_PROVIDER).then(|| SessionKind::Head.role_preset().into()),
+        params: Map::new(),
+    });
+    // Reuse a complete applied request. Otherwise widen only the inventory fetch,
+    // so an unchecked tool can appear beside a checked tool from the same provider.
+    let covers = |key: &str, names: &[&str]| {
+        request
+            .params
+            .get(key)
+            .and_then(Value::as_array)
+            .is_some_and(|values| names.iter().all(|name| values.iter().any(|v| v == *name)))
+    };
+    if module == CEREBELLUM_HEAD_PROVIDER {
+        if !covers("direct", CEREBELLUM_HEAD_TOOLS) {
+            let mut direct: BTreeSet<_> = request
+                .params
+                .get("direct")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            direct.extend(CEREBELLUM_HEAD_TOOLS.iter().copied());
+            request.params.insert("direct".into(), json!(direct));
+            request.params.entry("tools").or_insert_with(|| {
+                json!(CEREBELLUM_HEAD_TOOLS
+                    .iter()
+                    .copied()
+                    .chain([ABILITY_USE])
+                    .collect::<Vec<_>>())
+            });
+        }
+    } else {
+        let tags = PLEXUS_HEAD_SEARCH.map(|(_, tag)| tag);
+        if !covers("capabilities", &tags) {
+            request.params.insert("capabilities".into(), json!(tags));
+            prefrontal_base::fetch_plan::preflight::remove_tools_param(&mut request.params);
+        }
+    }
+    request
+}
+
 fn inventory_selection_params<P: PreflightPort>(
     preflighter: &Preflighter<P>,
     modules: &[Value],
@@ -970,6 +1102,7 @@ pub(super) fn project_applied_head_tools(
     inventory: &mut Inventory,
     plan: &Value,
     choices: &mut [AgentConfigurationItem],
+    tool_inventory: ToolInventory,
 ) {
     if !plan["composition"]["providers"].is_array() {
         return;
@@ -993,14 +1126,17 @@ pub(super) fn project_applied_head_tools(
             })
         })
         .collect();
-    // Take membership from the applied plan and restore the modes seen in
-    // discovery. Without a catalog mode, offer Direct only.
+    // Keep the applied owner and the modes seen in discovery. For configurable
+    // runner tools, keep the Cerebellum and Plexus offers so the person can select them.
     for (tag, providers) in &mut inventory.capabilities {
         providers.retain(|module, candidate| {
             let count = candidate.tools.len();
-            candidate
-                .tools
-                .retain(|tool| !cutover_tool(module, tag, &tool.name));
+            candidate.tools.retain(|tool| {
+                !cutover_tool(module, tag, &tool.name)
+                    || tool_inventory.offers_runner_tools()
+                        && super::plan::runner_capability_group(tag).is_some()
+                        && runner_served_tool(module, tag, &tool.name)
+            });
             if count > 0 && candidate.tools.is_empty() {
                 if inventory.preferred.get(tag) == Some(module) {
                     inventory.preferred.remove(tag);
@@ -1019,6 +1155,9 @@ pub(super) fn project_applied_head_tools(
         let Some(mut manifest) = applied_page_manifest(inventory, module, provider) else {
             continue;
         };
+        if matches!(tool_inventory, ToolInventory::Grandfathered { .. }) {
+            record_direct_grants(&mut inventory.grandfathered_capabilities, module, &manifest);
+        }
         manifest.tools.retain(|tool| {
             cutover_tool(module, "", &tool.name)
                 || tool
@@ -1065,7 +1204,15 @@ pub(super) fn project_applied_head_tools(
             }
             let providers = inventory.capabilities.entry(tag.clone()).or_default();
             if let Some(previous) = providers.remove(&module) {
-                candidate.tools.extend(previous.tools);
+                for tool in previous.tools {
+                    if !candidate
+                        .tools
+                        .iter()
+                        .any(|admitted| admitted.name == tool.name)
+                    {
+                        candidate.tools.push(tool);
+                    }
+                }
                 candidate.guide = previous.guide;
             }
             providers.insert(module.clone(), candidate);
@@ -1079,6 +1226,19 @@ pub(super) fn project_applied_head_tools(
                 choice.served_by = Some(module.clone());
             }
             inventory.preferred.insert(tag.clone(), module);
+        }
+    }
+}
+
+fn record_direct_grants(applied: &mut AppliedCapabilities, module: &str, manifest: &Manifest) {
+    for tool in &manifest.tools {
+        for tag in capability::groups(&page_tags(tool)) {
+            applied
+                .entry(tag.to_owned())
+                .or_default()
+                .entry(module.to_owned())
+                .or_default()
+                .insert(tool.name.clone());
         }
     }
 }
@@ -1100,16 +1260,7 @@ pub(super) fn record_applied_capabilities(
         let Some(manifest) = applied_page_manifest(inventory, module, provider) else {
             continue;
         };
-        for tool in &manifest.tools {
-            for tag in capability::groups(&page_tags(tool)) {
-                applied
-                    .entry(tag.to_owned())
-                    .or_default()
-                    .entry(module.to_owned())
-                    .or_default()
-                    .insert(tool.name.clone());
-            }
-        }
+        record_direct_grants(&mut applied, module, &manifest);
         if prefrontal_core::is_self(module) {
             // External capabilities can be served through core's runner-only
             // catalog. Include those rows without exposing core's own helpers.
