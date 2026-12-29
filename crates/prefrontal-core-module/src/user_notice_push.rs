@@ -81,7 +81,7 @@ pub fn plaintext(
         let mut value = json!({"kind":"notice","noticeId":row.id,"title":row.title,
                 "sender":{"kind":row.sender_kind,"name":name(row),"id":row.sender_id},"severity":row.delivered_severity,"eventAtMs":now});
         if let Some(body) = &row.body {
-            value["body"] = json!(prefrontal_ground::display_tags::plain(body));
+            value["body"] = json!(prefrontal_base::display_tags::plain(body));
         }
         if let Some(words) = row.person_words() {
             value["words"] = words;
