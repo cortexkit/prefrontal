@@ -2606,6 +2606,10 @@ impl CampaignService {
             ),
             &mechanical,
         );
+        let prompt = match partition_review_paragraph(ports.store().as_ref(), &snapshot.consult)? {
+            Some(part) => format!("{part}\n\n{prompt}"),
+            None => prompt,
+        };
         // A model the person pinned for the aggregator wins over the model it
         // would otherwise inherit from the first panel member, because the
         // aggregator writes the caller's verdict. When routing refuses the pin

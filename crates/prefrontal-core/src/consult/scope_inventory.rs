@@ -15,9 +15,9 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use super::splitter::{
-    ChangedFileEdge, MonolithicAssessmentV1, MustLink, MustLinkReason, PartitionFileInput,
-    PartitionFileStatus, PartitionPlanningDecision, PartitionScope, PartitionTunables, PathFamily,
-    SplitterInput,
+    ChangedFileEdge, MonolithicAssessmentV1, MustLink, MustLinkReason, PartitionBackground,
+    PartitionFileInput, PartitionFileStatus, PartitionPlanningDecision, PartitionScope,
+    PartitionTunables, PathFamily, SplitterInput,
 };
 
 /// Default soft threshold fraction of the class package budget that triggers a split.
@@ -37,17 +37,19 @@ pub struct NamedScopeFile {
 }
 
 /// Build a splitter input over the files `base_sha..head_sha` changes, with
-/// their real statuses. A file is sized at `head_sha`; a deleted file, which has
-/// no size there, is sized at `base_sha` because the reviewer reads what was
-/// removed. Every changed file is in scope, lockfiles and CI files included:
-/// the range is what the consult asked about.
+/// their real statuses. Ordinarily they count whole (deleted files at base).
+/// With explicit includes, attachments count at their frozen sizes and other
+/// changes count at their patch sizes, capped at the whole-file size. Unchanged
+/// attachments are returned separately because every part receives them.
 pub fn build_splitter_input_for_git_range(
     root: &Path,
     base_sha: &str,
     head_sha: &str,
+    attachments: &[NamedScopeFile],
+    use_patch_sizes: bool,
     max_estimated_input_tokens: u64,
     max_partitions: usize,
-) -> Result<SplitterInput, String> {
+) -> Result<(SplitterInput, PartitionBackground), String> {
     let changes = git_range_changes(root, base_sha, head_sha)?;
     let sizes = git_blob_sizes(
         root,
@@ -56,17 +58,36 @@ pub fn build_splitter_input_for_git_range(
             .map(|change| change.sized_blob.clone())
             .collect::<Vec<_>>(),
     )?;
-    let files = changes
-        .iter()
-        .map(|change| PartitionFileInput {
+    let mut remaining = BTreeMap::new();
+    for file in attachments {
+        remaining.entry(file.path.as_str()).or_insert(file);
+    }
+    let mut files = Vec::with_capacity(changes.len());
+    for change in &changes {
+        let attachment = remaining.remove(change.path.as_str());
+        let whole_bytes = sizes.get(&change.sized_blob).copied().unwrap_or(0);
+        let (bytes, identity) = match (use_patch_sizes, attachment) {
+            (true, Some(file)) => (file.bytes, file.content_identity.clone()),
+            (true, None) => (
+                whole_bytes.min(git_patch_bytes(root, base_sha, head_sha, change)?),
+                format!("blob:{}", change.sized_blob),
+            ),
+            (false, _) => (whole_bytes, format!("blob:{}", change.sized_blob)),
+        };
+        files.push(PartitionFileInput {
             path: change.path.clone(),
             status: change.status,
-            estimated_input_tokens: estimate_tokens_from_bytes(
-                sizes.get(&change.sized_blob).copied().unwrap_or(0),
-            ),
-            content_identity: format!("blob:{}", change.sized_blob),
-        })
-        .collect::<Vec<_>>();
+            estimated_input_tokens: estimate_tokens_from_bytes(bytes),
+            content_identity: identity,
+        });
+    }
+    let background = PartitionBackground {
+        files: remaining.keys().map(|path| (*path).to_string()).collect(),
+        estimated_input_tokens: remaining
+            .values()
+            .map(|file| estimate_tokens_from_bytes(file.bytes))
+            .sum(),
+    };
     let import_sources = changes
         .iter()
         .filter(|change| change.status != PartitionFileStatus::Deleted)
@@ -82,7 +103,7 @@ pub fn build_splitter_input_for_git_range(
     let changed_file_edges = import_edges(&files, |path| {
         blob_of.get(path).and_then(|blob| texts.get(*blob)).cloned()
     });
-    Ok(splitter_input(
+    let input = splitter_input(
         PartitionScope::GitRange {
             base_sha: base_sha.to_string(),
             head_sha: head_sha.to_string(),
@@ -91,7 +112,8 @@ pub fn build_splitter_input_for_git_range(
         changed_file_edges,
         max_estimated_input_tokens,
         max_partitions,
-    ))
+    );
+    Ok((input, background))
 }
 
 /// Build a splitter input over the files a consult names (`evidence.include`
@@ -190,6 +212,7 @@ fn splitter_input(
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct RangeChange {
     path: String,
+    previous_path: Option<String>,
     status: PartitionFileStatus,
     /// The blob the file is sized from: its content at head, or at base for a
     /// deleted file.
@@ -243,11 +266,14 @@ fn parse_raw_diff(output: &[u8]) -> Result<Vec<RangeChange>, String> {
         let mut path = fields
             .next()
             .ok_or_else(|| format!("git diff --raw record {header:?} has no path"))?;
-        if matches!(letter, 'R' | 'C') {
-            path = fields
+        let previous_path = if matches!(letter, 'R' | 'C') {
+            let destination = fields
                 .next()
                 .ok_or_else(|| format!("git diff --raw rename {header:?} has no new path"))?;
-        }
+            Some(std::mem::replace(&mut path, destination))
+        } else {
+            None
+        };
         let status = match letter {
             'A' | 'C' => PartitionFileStatus::Added,
             'D' => PartitionFileStatus::Deleted,
@@ -263,12 +289,38 @@ fn parse_raw_diff(output: &[u8]) -> Result<Vec<RangeChange>, String> {
             path.clone(),
             RangeChange {
                 path,
+                previous_path,
                 status,
                 sized_blob: sized_blob.to_string(),
             },
         );
     }
     Ok(changes.into_values().collect())
+}
+
+fn git_patch_bytes(
+    root: &Path,
+    base: &str,
+    head: &str,
+    change: &RangeChange,
+) -> Result<u64, String> {
+    let mut args = vec![
+        "--literal-pathspecs",
+        "diff",
+        "--patch",
+        "--unified=3",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "-M",
+        base,
+        head,
+        "--",
+        &change.path,
+    ];
+    // Both names are needed for Git to emit a rename instead of an addition.
+    args.extend(change.previous_path.as_deref());
+    Ok(run_git(root, &args, None)?.len() as u64)
 }
 
 /// Each blob's size in bytes. A blob git does not have (a submodule commit)

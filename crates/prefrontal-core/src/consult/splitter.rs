@@ -77,6 +77,12 @@ pub struct SplitterInput {
     pub tunables: PartitionTunables,
 }
 
+#[derive(Debug, Default)]
+pub struct PartitionBackground {
+    pub files: Vec<String>,
+    pub estimated_input_tokens: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SplitterBasis {
@@ -143,6 +149,10 @@ pub struct PartitionPlanV1 {
     pub sentinels: Vec<PartitionSentinelV1>,
     pub partitions: Vec<PartitionSpecV1>,
     pub interactions: Vec<PartitionInteractionV1>,
+    /// Frozen attachments shared by all parts. Absent on plans whose children
+    /// inherit the entire manifest, including plans written before this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_files: Option<Vec<String>>,
     pub plan_digest: String,
 }
 
@@ -157,6 +167,8 @@ impl PartitionPlanV1 {
             sentinels: &'a [PartitionSentinelV1],
             partitions: &'a [PartitionSpecV1],
             interactions: &'a [PartitionInteractionV1],
+            #[serde(skip_serializing_if = "Option::is_none")]
+            background_files: &'a Option<Vec<String>>,
         }
         let value = serde_json::to_value(DigestView {
             schema_version: self.schema_version,
@@ -166,6 +178,7 @@ impl PartitionPlanV1 {
             sentinels: &self.sentinels,
             partitions: &self.partitions,
             interactions: &self.interactions,
+            background_files: &self.background_files,
         })
         .expect("partition plan serialization cannot fail");
         digest_value(&value)
@@ -387,7 +400,22 @@ impl DisjointSet {
 }
 
 pub fn split_partition_scope(input: &SplitterInput) -> Result<SplitterDecision, String> {
+    split_partition_scope_with_background(input, None)
+}
+
+pub fn split_partition_scope_with_background(
+    input: &SplitterInput,
+    background: Option<PartitionBackground>,
+) -> Result<SplitterDecision, String> {
     validate_input(input)?;
+    let background_tokens = background.as_ref().map_or(0, |b| b.estimated_input_tokens);
+    let hard_token_limit = input
+        .tunables
+        .max_estimated_input_tokens
+        .saturating_sub(background_tokens);
+    if hard_token_limit == 0 {
+        return Err("shared background leaves no room for a partition".into());
+    }
     let files = input
         .files
         .iter()
@@ -405,7 +433,7 @@ pub fn split_partition_scope(input: &SplitterInput) -> Result<SplitterDecision, 
         SplitterDecision::Monolithic(MonolithicAssessmentV1 {
             schema_version: 1,
             reason,
-            estimated_input_tokens,
+            estimated_input_tokens: estimated_input_tokens + background_tokens,
             threshold_input_tokens: threshold_tokens,
             graph_coverage,
             scope: Some(canonical_scope(&input.scope)),
@@ -417,9 +445,9 @@ pub fn split_partition_scope(input: &SplitterInput) -> Result<SplitterDecision, 
         return Ok(monolithic(MonolithicReasonV1::EmptyScope, 0, coverage));
     }
 
-    let exceeds_hard_cap = files.len() > input.tunables.max_files_per_partition
-        || total_tokens > input.tunables.max_estimated_input_tokens;
-    if total_tokens <= threshold_tokens && !exceeds_hard_cap {
+    let exceeds_hard_cap =
+        files.len() > input.tunables.max_files_per_partition || total_tokens > hard_token_limit;
+    if total_tokens.saturating_add(background_tokens) <= threshold_tokens && !exceeds_hard_cap {
         return Ok(monolithic(
             MonolithicReasonV1::BelowThreshold,
             total_tokens,
@@ -462,7 +490,7 @@ pub fn split_partition_scope(input: &SplitterInput) -> Result<SplitterDecision, 
 
     for group in &groups {
         if group.paths.len() > input.tunables.max_files_per_partition
-            || group.estimated_input_tokens > input.tunables.max_estimated_input_tokens
+            || group.estimated_input_tokens > hard_token_limit
         {
             return Err(format!(
                 "must-link closure rooted at {} exceeds a partition cap",
@@ -482,7 +510,7 @@ pub fn split_partition_scope(input: &SplitterInput) -> Result<SplitterDecision, 
     // No grouping can fit more than all partitions hold together.
     let partitions = input.tunables.max_partitions;
     if files.len().div_ceil(input.tunables.max_files_per_partition) > partitions
-        || total_tokens.div_ceil(input.tunables.max_estimated_input_tokens) > partitions as u64
+        || total_tokens.div_ceil(hard_token_limit) > partitions as u64
     {
         return Err(NO_FIT.into());
     }
@@ -494,8 +522,9 @@ pub fn split_partition_scope(input: &SplitterInput) -> Result<SplitterDecision, 
     };
     let edge_weights = edge_weights(input, &files, basis);
     let soft_token_limit = threshold_tokens
+        .saturating_sub(background_tokens)
         .max(1)
-        .min(input.tunables.max_estimated_input_tokens);
+        .min(hard_token_limit);
 
     let mut merger = Merger::new(groups, &edge_weights);
     merger.merge(
@@ -508,7 +537,7 @@ pub fn split_partition_scope(input: &SplitterInput) -> Result<SplitterDecision, 
     if partition_capped {
         merger.merge(
             input.tunables.max_files_per_partition,
-            input.tunables.max_estimated_input_tokens,
+            hard_token_limit,
             true,
             input.tunables.max_partitions,
         );
@@ -540,7 +569,7 @@ pub fn split_partition_scope(input: &SplitterInput) -> Result<SplitterDecision, 
             partition_id,
             generation: 0,
             fence_digest: digest_value(&fence_value),
-            estimated_input_tokens: group.estimated_input_tokens,
+            estimated_input_tokens: group.estimated_input_tokens + background_tokens,
             what_changed: file_fence
                 .iter()
                 .map(|path| FileChangeSummaryV1 {
@@ -599,6 +628,11 @@ pub fn split_partition_scope(input: &SplitterInput) -> Result<SplitterDecision, 
         sentinels,
         partitions,
         interactions,
+        background_files: background.map(|mut background| {
+            background.files.sort();
+            background.files.dedup();
+            background.files
+        }),
         plan_digest: String::new(),
     };
     plan.plan_digest = plan.canonical_digest();
