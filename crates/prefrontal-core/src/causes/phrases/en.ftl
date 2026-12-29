@@ -155,7 +155,7 @@ fonso_files_stayed_more = They are in { $folder }. Copy the ones that it needs t
 fonso_files_left_more = { $count ->
         [1] Left out: { $files }.
        *[other] { $count } files were left out: { $files }.
-    } You find everything in { $folder }.
+    } All the files are still in { $folder }.
 
 # A Fonso was archived, but all or some of the files that it made for itself aren't in the archive.
 fonso_files_not_archived = { $how ->
@@ -164,7 +164,7 @@ fonso_files_not_archived = { $how ->
     }
 
 # The text below the title of `fonso_files_not_archived` when none of the files are in it.
-fonso_files_not_archived_more = They are still in { $folder }. Nothing deletes them there.
+fonso_files_not_archived_more = The files are still in { $folder }. Archiving doesn’t delete them.
 
 # A Fonso arrived on this computer, but some of the files that it made for itself couldn't be written here, for example because this system doesn't allow their names.
 fonso_files_not_written = { $computer ->
@@ -177,7 +177,7 @@ fonso_files_not_written = { $computer ->
 fonso_files_not_written_more = { $count ->
         [1] Left out: { $files }.
        *[other] { $count } files were left out: { $files }.
-    } Everything is still on the computer that { $fonso } came from.
+    } All the files are still on the computer that { $fonso } came from.
 
 # A Fonso moved with the files that it made for itself, but some of them stayed on the old computer.
 fonso_files_stayed_some = { $computer ->

@@ -127,17 +127,17 @@ impl OwnNotice for FonsoFilesNotCarried {
         });
         let more = match (left_out, folder) {
             (Some((count, files, text)), Some(folder)) => Line::new(
-                format!("{text} You find everything in {folder}."),
+                format!("{text} All the files are still in {folder}."),
                 p::fonso_files_left_more(count, &files, &folder),
             ),
             (Some((count, files, text)), None) => Line::new(
-                format!("{text} Everything is still on the computer that {name} came from."),
+                format!("{text} All the files are still on the computer that {name} came from."),
                 p::fonso_files_not_written_more(count, &files, &self.fonso),
             ),
             (None, folder) => {
                 let folder = folder.unwrap_or_default();
                 Line::new(
-                    format!("They are still in {folder}. Nothing deletes them there."),
+                    format!("The files are still in {folder}. Archiving doesn’t delete them."),
                     p::fonso_files_not_archived_more(&folder),
                 )
             }
