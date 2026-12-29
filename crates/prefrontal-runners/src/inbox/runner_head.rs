@@ -151,6 +151,7 @@ pub struct RunnerHeadQueueState {
         std::collections::HashMap<String, crate::llm_runner_consumer::RunnerSendWait>,
     >,
     unstamped_returns: std::sync::Mutex<std::collections::BTreeSet<String>>,
+    unsent_deferrals: std::sync::Mutex<std::collections::BTreeSet<String>>,
     probe_observations: std::sync::Mutex<std::collections::HashMap<String, QueueProbeObservation>>,
     catalog_repeats: std::sync::Mutex<std::collections::HashMap<String, CatalogRepeat>>,
     /// Who works on a head's open sends. Followers share a head: the store
@@ -171,6 +172,7 @@ impl RunnerHeadQueueState {
             (waits.len(), names + waits.capacity() * each)
         });
         report.collection("inbox.unstamped_returns", &self.unstamped_returns);
+        report.collection("inbox.unsent_deferrals", &self.unsent_deferrals);
         report.collection("inbox.probe_observations", &self.probe_observations);
         report.collection("inbox.catalog_repeats", &self.catalog_repeats);
     }
@@ -921,7 +923,8 @@ impl RunnerHeadAdapter {
                     .inbox_runner_head_has_unreturned_attempts(sends)?,
             },
             _ => false,
-        } || !self.unstamped().is_empty();
+        } || !self.unstamped().is_empty()
+            || !self.queue_state.unsent_deferrals.lock().unwrap().is_empty();
         let queued = self.store.inbox_runner_head_queued_ids()?;
         let retry = (orphaned || !self.store.inbox_expired_runner_receipts(now)?.is_empty())
             .then_some(now.saturating_add(QUEUED_PROBE_INTERVAL_MS));
@@ -976,7 +979,7 @@ impl RunnerHeadAdapter {
     ) {
         let pause_refresh = self.request_stale_pause_refreshes(now);
         let follow = QueuedFollow::Scheduler(std::time::Instant::now());
-        self.retry_return_stamps(now);
+        self.retry_send_cleanup(now);
         let sends = self.store.inbox_runner_head_queued_sends();
         let heads = sends
             .as_ref()
@@ -1069,7 +1072,7 @@ impl RunnerHeadAdapter {
         keep: impl Fn(&str) -> bool,
         follow: QueuedFollow,
     ) -> Result<(), prefrontal_core_store::CoreStoreError> {
-        self.retry_return_stamps(now);
+        self.retry_send_cleanup(now);
         self.reconcile_returned_sends(
             now,
             self.store.inbox_runner_head_queued_sends()?,
@@ -1079,7 +1082,17 @@ impl RunnerHeadAdapter {
         .await
     }
 
-    fn retry_return_stamps(&self, now: i64) {
+    fn retry_send_cleanup(&self, now: i64) {
+        let unsent = self.queue_state.unsent_deferrals.lock().unwrap().clone();
+        for id in unsent {
+            if self.store.inbox_head_catalog_defer_unsent(&id, now).is_ok() {
+                self.queue_state
+                    .unsent_deferrals
+                    .lock()
+                    .unwrap()
+                    .remove(&id);
+            }
+        }
         // A returned send whose stamp could not be written is invisible to the
         // queue query below; retry the stamp so it joins the follow-up.
         let unstamped = self.unstamped().iter().cloned().collect::<Vec<_>>();
@@ -1505,6 +1518,13 @@ impl RunnerHeadAdapter {
         };
         if let Some(wait) = sleep_send_wait(&status) {
             self.queue_state.observe_send_wait(id, Some(wait), now);
+            // Sleep suspends delivery, not the validity of the queued notice.
+            if let Some(submission) = status["submission_id"].as_str() {
+                if self.store.inbox_runner_head_queue_state(id)? == Some(false) {
+                    self.retract_queued(head, submission, send_id, id, now, false)
+                        .await?;
+                }
+            }
             self.store.inbox_report_progress(id, now)?;
             return Ok(());
         }
@@ -2424,6 +2444,22 @@ impl RunnerHeadAdapter {
         }
     }
 
+    fn defer_before_dispatch(&self, attempt: &InboxAttempt) {
+        let id = &attempt.attempt_id;
+        if let Err(error) = self
+            .store
+            .inbox_head_catalog_defer_unsent(id, self.receipt_now())
+        {
+            tracing::warn!(attempt_id = id, %error, "head send deferral could not be recorded");
+            self.queue_state
+                .unsent_deferrals
+                .lock()
+                .unwrap()
+                .insert(id.clone());
+            self.store.inbox_changed_for(&attempt.target);
+        }
+    }
+
     pub async fn deliver(&self, attempt: InboxAttempt) {
         if attempt.body_cleared {
             tracing::warn!(attempt_id = %attempt.attempt_id, code = prefrontal_core_store::relay_record::RESULT_NO_LONGER_HELD, "runner head refuses a cleared result");
@@ -2445,17 +2481,13 @@ impl RunnerHeadAdapter {
             Ok(true) => {}
             Ok(false) => {
                 if self.catalog.is_some() {
-                    if let Err(error) = self
-                        .store
-                        .inbox_head_catalog_defer_unsent(&attempt.attempt_id, self.receipt_now())
-                    {
-                        tracing::warn!(attempt_id = %attempt.attempt_id, %error, "head send deferral could not be recorded");
-                    }
+                    self.defer_before_dispatch(&attempt);
                 }
                 return;
             }
             Err(error) => {
                 tracing::warn!(attempt_id = %attempt.attempt_id, %error, "head send eligibility could not be checked");
+                self.defer_before_dispatch(&attempt);
                 return;
             }
         }
@@ -2489,6 +2521,13 @@ impl RunnerHeadAdapter {
         {
             return;
         }
+        if reply
+            .as_ref()
+            .is_err_and(|error| error.code == "runner_head_catalog_dispatch_deferred")
+        {
+            self.defer_before_dispatch(&attempt);
+            return;
+        }
         // Taken only now: a harness switch must be able to wait for this call
         // to return without holding up its reply.
         let _following = self.queue_state.session_users(&agent_id).read_owned().await;
@@ -2508,10 +2547,6 @@ impl RunnerHeadAdapter {
         }
         if self.catalog.is_some() {
             let handled = (|| match &reply {
-                Err(error) if error.code == "runner_head_catalog_dispatch_deferred" => {
-                    self.store.inbox_head_catalog_defer_unsent(id, now)?;
-                    Ok(true)
-                }
                 Err(error) => {
                     self.catalog_direct_error(&attempt, error, catalog_send_error, false, now)
                 }
@@ -2541,6 +2576,7 @@ impl RunnerHeadAdapter {
                 Ok(false) => {}
                 Err(error) => {
                     tracing::error!(attempt_id = id, %error, "head catalog reply could not be recorded");
+                    self.stamp_for_followup(id, now).await;
                     return;
                 }
             }
@@ -2554,6 +2590,7 @@ impl RunnerHeadAdapter {
                     .await
                 {
                     tracing::error!(attempt_id = id, %error, "could not record the outcome of a send that failed without a delivery receipt");
+                    self.stamp_for_followup(id, now).await;
                 }
                 return;
             }
@@ -2573,6 +2610,7 @@ impl RunnerHeadAdapter {
                     .await
                 {
                     tracing::error!(attempt_id = id, %error, "runner head restart wait could not be followed");
+                    self.stamp_for_followup(id, now).await;
                 }
                 return;
             }
@@ -2584,6 +2622,7 @@ impl RunnerHeadAdapter {
                         .await
                     {
                         tracing::error!(attempt_id = id, %error, "runner head queued receipt could not be recorded");
+                        self.stamp_for_followup(id, now).await;
                     }
                     return;
                 }
@@ -2604,6 +2643,7 @@ impl RunnerHeadAdapter {
                 );
                 if let Err(error) = self.store.inbox_runner_head_spending_refusal(id, now) {
                     tracing::error!(attempt_id = id, %error, "runner head spending refusal could not be recorded");
+                    self.stamp_for_followup(id, now).await;
                 }
                 return;
             }
@@ -2675,6 +2715,9 @@ impl RunnerHeadAdapter {
         };
         if let Err(error) = recorded {
             tracing::error!(attempt_id = id, %error, "runner head receipt could not be recorded");
+            // The call may already have landed. Follow the same send instead
+            // of returning its members to a new attempt on a local error.
+            self.stamp_for_followup(id, now).await;
         }
     }
 }

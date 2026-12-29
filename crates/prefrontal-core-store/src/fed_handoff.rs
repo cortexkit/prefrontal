@@ -1326,6 +1326,11 @@ impl AlfonsoCoreStore {
                              }
                          } else if tx.execute("INSERT INTO fed_handoff_received(delivery_id) VALUES(?1) ON CONFLICT DO NOTHING", [&frame.delivery_id])? != 0 {
                               if let Some(messages) = &frame.peer_messages {
+                                  // A new peer must stay with its sender until the destination
+                                  // can take custody. It isn't in this head's frozen snapshot.
+                                  if crate::agent_move::frozen(&tx, &frame.agent_id)? {
+                                      return Ok(Receive::Delay);
+                                  }
                                   land_peer_messages(&tx, frame, messages, now)?;
                               } else if let Some(message) = &frame.chat_message {
                                   let item_id = inbox::chat::insert(

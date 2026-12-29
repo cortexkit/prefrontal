@@ -379,6 +379,7 @@ struct ScriptedPort {
     operations: Mutex<Vec<&'static str>>,
     head_response: Mutex<Result<Value, String>>,
     head_failures: Mutex<usize>,
+    stall_head: std::sync::atomic::AtomicBool,
     baseline_response: Mutex<Option<Value>>,
     results: Mutex<Vec<String>>,
     result_failures: Mutex<usize>,
@@ -437,6 +438,9 @@ impl RunnerHeadObservationPort for ScriptedPort {
 
     async fn head(&self) -> Result<observation_port::HeadReading, String> {
         self.operations.lock().unwrap().push("head");
+        if self.stall_head.load(std::sync::atomic::Ordering::Relaxed) {
+            std::future::pending::<()>().await;
+        }
         let mut failures = self.head_failures.lock().unwrap();
         if *failures > 0 {
             *failures -= 1;
@@ -541,6 +545,7 @@ fn port() -> (Arc<ScriptedPort>, mpsc::UnboundedReceiver<Opened>) {
             opened,
             operations: Mutex::default(),
             head_failures: Mutex::default(),
+            stall_head: Default::default(),
             head_response: Mutex::new(Ok(json!({"history_version":0,"incarnation":"runner-one"}))),
             baseline_response: Mutex::new(None),
             results: Mutex::new(vec![]),

@@ -323,7 +323,7 @@ impl AlfonsoCoreStore {
             let Some(attempt) = super::attempt::get_attempt(c, attempt_id)? else {
                 return Ok(false);
             };
-            can_dispatch(c, &attempt, enabled, now)
+            can_dispatch(c, &attempt, enabled, now, &self.head_availability)
         })
     }
 
@@ -553,6 +553,7 @@ pub(super) fn can_dispatch(
     attempt: &InboxAttempt,
     enabled: bool,
     now: i64,
+    availability: &crate::head_availability::Availability,
 ) -> rusqlite::Result<bool> {
     let Some(scope) = HeadCatalogScope::of_attempt(attempt) else {
         return Ok(true);
@@ -596,25 +597,44 @@ pub(super) fn can_dispatch(
         if !enabled || !lifecycle::release_eligible(c, &scope, kind, now)? {
             return Ok(false);
         }
-        return members_sendable(c, &attempt.attempt_id, now);
+        return members_sendable(c, &attempt.attempt_id, now, Some(availability));
     }
     Ok(related.is_none())
 }
+
+const SENDABLE_MEMBERS: &str = "SELECT coalesce(i.attempt_id=?1 AND i.state='in_flight',0),
+            i.expires_at_ms IS NOT NULL AND i.expires_at_ms<=?2, i.family, i.item_id
+            FROM inbox_attempt_member m JOIN inbox_item i USING(item_id)
+            WHERE m.attempt_id=?1 AND m.kept=1";
 
 /// Whether the attempt still owns every item it would send, and none has expired.
 pub(super) fn members_sendable(
     c: &Connection,
     attempt_id: &str,
     now: i64,
+    availability: Option<&crate::head_availability::Availability>,
 ) -> rusqlite::Result<bool> {
-    c.query_row(
-        "SELECT count(*)>0 AND count(*)=coalesce(sum(i.attempt_id=?1 AND i.state='in_flight'
-            AND (i.expires_at_ms IS NULL OR i.expires_at_ms>?2)),0)
-            FROM inbox_attempt_member m JOIN inbox_item i USING(item_id)
-            WHERE m.attempt_id=?1 AND m.kept=1",
-        params![attempt_id, now],
-        |r| r.get(0),
-    )
+    let mut statement = c.prepare_cached(SENDABLE_MEMBERS)?;
+    let mut rows = statement.query(params![attempt_id, now])?;
+    let mut present = false;
+    while let Some(row) = rows.next()? {
+        present = true;
+        if !row.get::<_, bool>(0)? {
+            return Ok(false);
+        }
+        if row.get::<_, bool>(1)? {
+            if availability.is_none() || row.get::<_, String>(2)? != super::adopt_c::PEER_MESSAGE {
+                return Ok(false);
+            }
+            let Some(item) = super::load_item(c, &row.get::<_, String>(3)?)? else {
+                return Ok(false);
+            };
+            if super::dnd::expiry_passed(c, &item, now, availability)? {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(present)
 }
 
 /// Whether an item this hold covers is still waiting or in delivery. A hold

@@ -586,14 +586,16 @@ impl ReleaseDriver {
             },
             now_ms,
         };
-        let wake = members.iter().any(|item| {
-            item.state == cortexkit_role_agent_inbox::read::ItemState::Pending
+        let mut wake = false;
+        for item in &members {
+            if item.state == cortexkit_role_agent_inbox::read::ItemState::Pending
                 && item.notice.attention == Attention::Wake
-                && item
-                    .notice
-                    .expires_at_ms
-                    .is_none_or(|at| i128::from(at) > i128::from(now_ms))
-        });
+                && !self.store.inbox_expired_for_selection(item, now_ms)?
+            {
+                wake = true;
+                break;
+            }
+        }
         Ok(Ok((request, wake)))
     }
 
@@ -812,16 +814,11 @@ impl ReleaseDriver {
                 DeliveryOutcome::Refused
             });
         };
-        if !self
+        let Some(sending) = self
             .store
-            .inbox_mark_sending_with_account_check(attempt_id, now_ms, checked)?
-        {
+            .inbox_start_sending(attempt_id, now_ms, checked)?
+        else {
             return Ok(DeliveryOutcome::Refused);
-        }
-        let Some(sending) = self.store.inbox_attempt(attempt_id)? else {
-            return Err(InboxError(format!(
-                "attempt {attempt_id} vanished after sending"
-            )));
         };
         adapter.send(&sending);
         Ok(DeliveryOutcome::Sent {

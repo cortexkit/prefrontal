@@ -376,14 +376,11 @@ impl FollowUpLauncher {
                 BytesReply::Refused => return Ok(DeliveryOutcome::Refused),
             }
         }
-        if !self.store.inbox_mark_sending(&attempt.attempt_id, now_ms)? {
+        let Some(sending) = self
+            .store
+            .inbox_start_sending(&attempt.attempt_id, now_ms, None)?
+        else {
             return Ok(DeliveryOutcome::Refused);
-        }
-        let Some(sending) = self.store.inbox_attempt(&attempt.attempt_id)? else {
-            return Err(InboxError(format!(
-                "attempt {} vanished after sending",
-                attempt.attempt_id
-            )));
         };
         self.broca.send(&sending);
         Ok(DeliveryOutcome::Sent {

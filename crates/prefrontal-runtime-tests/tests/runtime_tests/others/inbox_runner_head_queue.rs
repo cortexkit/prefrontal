@@ -2956,6 +2956,43 @@ async fn stale_worker_queue_retracts_answered_or_settled_ordinary_question() {
 }
 
 #[tokio::test]
+async fn sleep_pending_question_retracts_only_after_it_is_answered() {
+    let f = Fixture::new(true);
+    let input: RecordAskInput = serde_json::from_value(json!({
+        "requestID":"ask", "recipientKind":"parent_session", "askerSessionID":"worker-session",
+        "taskID":"worker", "parentSessionID":"session", "question":"Sample text", "askedAt":1
+    }))
+    .unwrap();
+    AskStore::record(f.store.as_ref(), &input).unwrap();
+    let wake = f
+        .store
+        .inbox_pending_items(&InboxTarget::Head("head".into()))
+        .unwrap()
+        .into_iter()
+        .find(|item| item.family == "ask_wake")
+        .unwrap()
+        .item_id;
+
+    let attempt = f.freeze(&[wake.clone()]);
+    f.adapter.deliver(attempt.clone()).await;
+    *f.sender.status.lock().unwrap() = json!({
+        "state":"pending", "submission_id":"submission", "run_id":"run",
+        "send_awaits":{"party":"person", "reason":"agent_asleep", "since_ms":5}
+    });
+    f.adapter.reconcile_queued(7).await.unwrap();
+    assert!(f.sender.retracted.lock().unwrap().is_empty());
+    assert_eq!(f.item(&wake).state, ItemState::InFlight);
+
+    f.answer();
+    f.adapter
+        .reconcile_queued_where(8, |agent| agent == "head")
+        .await
+        .unwrap();
+    assert_eq!(*f.sender.retracted.lock().unwrap(), vec![attempt.send_id]);
+    assert_eq!(f.item(&wake).state, ItemState::Retired);
+}
+
+#[tokio::test]
 async fn stale_room_queue_skips_posts_at_or_below_served_cursor() {
     let f = Fixture::new(true);
     f.channel();
@@ -4118,6 +4155,61 @@ async fn a_failed_send_return_stamp_still_applies_the_reply() {
         .unwrap();
     f.adapter.deliver(attempt).await;
     assert_eq!(f.item(&item).state, ItemState::Landed);
+}
+
+#[tokio::test]
+async fn committed_sending_does_not_need_a_reader_to_reach_the_adapter() {
+    static DENIED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let f = Fixture::new(true);
+    f.notice("reader-unavailable");
+    let scheduler = f.scheduler();
+    let claim = scheduler
+        .claim_target(&InboxTarget::Head("head".into()), false, 10)
+        .unwrap()
+        .unwrap();
+    f.store
+        .deny_sql_table_read_in_readers("inbox_attempt", &DENIED);
+    let outcome = scheduler.deliver(claim, 10);
+    f.store.clear_sql_fault();
+    let DeliveryOutcome::Sent { attempt_id } = outcome.unwrap() else {
+        panic!("the adapter must get the sending attempt without a reader");
+    };
+    assert_eq!(
+        f.store
+            .inbox_attempt(&attempt_id)
+            .unwrap()
+            .unwrap()
+            .send_returned_at_ms,
+        Some(10)
+    );
+}
+
+#[tokio::test]
+async fn a_failed_landing_write_keeps_the_same_send_under_live_reconciliation() {
+    let f = Fixture::new(true);
+    let adapter = f
+        .adapter
+        .clone()
+        .with_recovered_sends(Some(Arc::from(Vec::<String>::new())));
+    let item = f.notice("landing-write-fails");
+    let attempt = f.freeze_unreturned(&[item.clone()]);
+    let landed = json!({"state":"active", "delivered":{"as":"turn", "ref":"run"}});
+    *f.sender.send_reply.lock().unwrap() = landed.clone();
+    f.conn
+        .execute_batch(
+            "CREATE TRIGGER refuse_landing BEFORE UPDATE OF state ON inbox_item
+        WHEN NEW.state='landed' BEGIN SELECT RAISE(ABORT,'landing refused'); END;",
+        )
+        .unwrap();
+    adapter.deliver(attempt.clone()).await;
+    assert_eq!(f.item(&item).state, ItemState::InFlight);
+    f.conn.execute_batch("DROP TRIGGER refuse_landing").unwrap();
+    *f.sender.status.lock().unwrap() = landed;
+    adapter.recover_unreturned(40_000).await.unwrap();
+    adapter.reconcile_queued(40_000).await.unwrap();
+    assert_eq!(f.item(&item).state, ItemState::Landed);
+    assert_eq!(*f.sender.status_ids.lock().unwrap(), [attempt.send_id]);
+    assert_eq!(f.sender.sends.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
