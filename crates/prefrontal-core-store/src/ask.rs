@@ -80,7 +80,8 @@ pub mod supervisor;
 pub(crate) mod thread;
 mod veto_timer;
 pub use list::{
-    AskListKey, AskListPage, AskListRow, AskListScope, ASK_LIST_EXCERPT_CHARS, ASK_LIST_LIMIT,
+    AskListFilter, AskListKey, AskListPage, AskListRow, AskListScope, AskListTo,
+    ASK_LIST_EXCERPT_CHARS, ASK_LIST_LIMIT,
 };
 pub(crate) use retention::resolve_finished_campaign_asks_tx;
 pub use retention::PRUNE_RESOLVED_ASKS_SQL;
@@ -3218,6 +3219,50 @@ impl AlfonsoCoreStore {
         at: i64,
         expected_revision: Option<i64>,
     ) -> Result<ResolveUserAskResult, AskStoreError> {
+        self.resolve_user_ask_with_keep_guard(
+            id,
+            asker_session_id,
+            caller_head_agent,
+            operator_authenticated,
+            resolution,
+            at,
+            expected_revision,
+            false,
+        )
+    }
+
+    pub fn dismiss_user_ask_from_tool(
+        &self,
+        id: &str,
+        asker_session_id: &str,
+        caller_head_agent: Option<&str>,
+        resolution: Option<&str>,
+        at: i64,
+    ) -> Result<ResolveUserAskResult, AskStoreError> {
+        self.resolve_user_ask_with_keep_guard(
+            id,
+            asker_session_id,
+            caller_head_agent,
+            false,
+            resolution,
+            at,
+            None,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn resolve_user_ask_with_keep_guard(
+        &self,
+        id: &str,
+        asker_session_id: &str,
+        caller_head_agent: Option<&str>,
+        operator_authenticated: bool,
+        resolution: Option<&str>,
+        at: i64,
+        expected_revision: Option<i64>,
+        protect_kept_by_user: bool,
+    ) -> Result<ResolveUserAskResult, AskStoreError> {
         self.with_conn(|c| {
             let tx=crate::board_generations::transaction(c)?;
             let c=&tx;
@@ -3244,6 +3289,13 @@ impl AlfonsoCoreStore {
             let open = existing.canceled_at.is_none() && existing.auto_proceeded_at.is_none();
             if open && ask_revision_mismatch_conn(c, id, expected_revision)? {
                 return Ok(ResolveUserAskResult::RevisionConflict(existing));
+            }
+            if open && protect_kept_by_user && c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM ask_kept_for_later WHERE request_id=?1 AND by='person')",
+                [id],
+                |row| row.get::<_, bool>(0),
+            )? {
+                return Ok(ResolveUserAskResult::KeptByUser);
             }
             let changes = c.execute(
                 "UPDATE ask_requests SET canceled_at = ?1, resolution_at = ?1, resolution = 'dismissed', answer = COALESCE(?2, answer), operator_dismissed = ?5

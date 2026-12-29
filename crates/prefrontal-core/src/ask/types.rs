@@ -338,4 +338,5 @@ pub enum ResolveUserAskResult {
     RevisionConflict(AskRequest),
     AlreadyAnswered(AskRequest),
     AlreadyResolved,
+    KeptByUser,
 }

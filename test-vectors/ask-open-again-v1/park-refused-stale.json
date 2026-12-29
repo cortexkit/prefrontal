@@ -12,7 +12,7 @@
       ],
       "revision": 2
     },
-    "message": "TODO_HEAD_TEXT: Say the question changed and the person should read the latest revision."
+    "message": "This question has changed since you read it. Read it again, then decide."
   },
   "request": {
     "method": "ask.keep_for_later",

@@ -5,7 +5,9 @@
       "id": "ask-open-again-asker",
       "previous": {
         "at_ms": 20000,
-        "outcome": "dismissed"
+        "outcome": "dismissed",
+        "reopened_at_ms": "<served-at>",
+        "reopened_by": "person"
       },
       "revision": 2
     }

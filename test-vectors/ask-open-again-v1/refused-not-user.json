@@ -11,7 +11,7 @@
         }
       ]
     },
-    "message": "TODO_HEAD_TEXT: Say only questions for the person can be reopened."
+    "message": "Only a question to the person can be opened again."
   },
   "request": {
     "method": "ask.reopen",

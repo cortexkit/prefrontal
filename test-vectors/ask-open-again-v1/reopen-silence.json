@@ -6,7 +6,9 @@
       "previous": {
         "answer": "Keep the existing name",
         "at_ms": 20000,
-        "outcome": "default"
+        "outcome": "default",
+        "reopened_at_ms": "<served-at>",
+        "reopened_by": "person"
       },
       "revision": 2
     }
