@@ -61,6 +61,13 @@ fn hydration_payload_weight(path: &Path) -> (u64, Vec<(u64, PathBuf)>) {
     super::hydration_payload_weight(&hydration_test_root(), path)
 }
 
+/// Removing a checkout can be refused for good reasons, so a failed test names the one it got.
+#[track_caller]
+fn assert_removed(worktree: &TaskWorktree, delete_branch: bool) {
+    let removal = remove_task_worktree(worktree, delete_branch);
+    assert!(removal.removed, "{:?}", removal.error);
+}
+
 #[test]
 fn retry_index_lock_clears_dead_owner() {
     let root = unique_tmp("retry-dead-lock");
@@ -4472,7 +4479,7 @@ fn preservation_hydration_existing_purge_roots_do_not_block_reclaim() {
         !root.join("node_modules").exists(),
         "terminal purge evicts dependencies after source preservation"
     );
-    assert!(remove_task_worktree(&worktree, true).removed);
+    assert_removed(&worktree, true);
     assert!(!root.exists());
 }
 
@@ -10481,7 +10488,7 @@ fn hydrate_skips_bulk_working_state_and_nested_worktrees() {
         "config, active rule, rule sentinel only"
     );
     assert!(hydration_exclude_text(&wt).len() < 512);
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -10504,7 +10511,7 @@ fn hydrate_never_copies_partial_node_stores_or_package_manager_cache_roots() {
     assert!(wt.hydration_errors.is_empty(), "{:?}", wt.hydration_errors);
     assert!(wt.hydrated_paths.is_empty());
     assert!(!Path::new(&wt.path).join("node_modules").exists());
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -10539,7 +10546,7 @@ fn hydrate_reports_missing_node_inputs_once_without_inventing_completeness() {
     assert_eq!(wt.hydration_errors, vec![expected]);
     assert!(wt.hydrated_paths.is_empty());
     assert!(!Path::new(&wt.path).join("node_modules").exists());
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -10641,7 +10648,7 @@ fn hydrate_notice_distinguishes_allowed_and_ungranted_external_files() {
     let skips = hydrate_task_context(&mut wt, Some(&brief), None).unwrap();
     assert!(skips.is_empty(), "{skips:?}");
     assert!(wt.hydrated_paths.is_empty(), "{:?}", wt.hydrated_paths);
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -10722,7 +10729,7 @@ fn hydrate_brief_skips_frozen_paths_without_reporting_them_missing() {
         assert!(!Path::new(&wt.path).join(path).exists(), "copied {path}");
     }
     assert!(Path::new(&wt.path).join(ordinary_sibling).is_file());
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -10800,7 +10807,7 @@ fn hydrate_brief_named_report_copies_only_that_file_and_preserves_siblings() {
         error.contains("worktree_hydration_nested_worktree"),
         "{error}"
     );
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -10841,7 +10848,7 @@ fn hydrate_follow_up_refreshes_launch_copy_but_preserves_edits_during_copy() {
         std::fs::read_to_string(Path::new(&wt.path).join(doc)).unwrap(),
         "worker revision"
     );
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -10863,7 +10870,7 @@ fn follow_up_hydration_cancel_keeps_first_copy_without_copying_later_files() {
     );
     assert_eq!(std::fs::read_to_string(first_copy).unwrap(), "parent input");
     assert!(!Path::new(&wt.path).join(later).exists());
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -10957,7 +10964,7 @@ fn hydrate_brief_named_internal_docs_copies_only_named_files() {
         !status.contains(".cortexkit/internal-docs/"),
         "hydrated internal documents must not be delivery dirt: {status}"
     );
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -10985,7 +10992,7 @@ fn hydration_attachment_destinations_resolve_aliases_and_are_durable() {
         hydration_attached_inputs(&wt.repo_root, Some(&recorded)),
         expected
     );
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11008,7 +11015,7 @@ fn hydrate_brief_backticked_path_with_spaces() {
         b"image bytes"
     );
     assert!(is_git_ignored(&wt.path, path).unwrap());
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11038,7 +11045,7 @@ fn hydrate_brief_plain_paths_copy_exact_spaced_and_unspaced_names() {
         std::fs::read(Path::new(&wt.path).join(details)).unwrap(),
         b"details bytes"
     );
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11063,7 +11070,7 @@ fn hydrate_brief_short_file_does_not_consume_the_next_citation() {
         b"second citation"
     );
     assert!(!checkout.join(longer).exists());
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11084,7 +11091,7 @@ fn hydrate_brief_truncated_path_with_spaces_reports_prefix() {
         hydrate_task_context(&mut wt, Some(&brief), None).unwrap();
         assert!(!Path::new(&wt.path).join(path).exists());
     }
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11106,7 +11113,7 @@ fn hydrate_brief_copies_a_document_named_in_bold_text() {
         std::fs::read(Path::new(&wt.path).join(design)).unwrap(),
         b"design"
     );
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11123,7 +11130,7 @@ fn launch_notice_lists_a_named_folder_that_does_not_exist() {
         notice,
         "Copied into the worker's checkout: 1 file (6 B).\nNamed in the brief but not found, so not copied:\n- .cortexkit/internal-docs/gone-1223/"
     );
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11160,7 +11167,7 @@ fn hydrate_brief_ambiguous_spaced_name_does_not_copy_a_directory_or_bare_suffix(
             "unexpected copy: {path}"
         );
     }
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11196,7 +11203,7 @@ fn hydrate_brief_review_shorthand_copies_siblings_and_names_unmatched_tokens() {
             "input"
         );
     }
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11225,7 +11232,7 @@ fn hydrate_brief_notice_names_unresolved_tokens_but_not_tracked_paths() {
         notice,
         "Copied into the worker's checkout: 2 files (10 B).\nNamed in the brief but not found, so not copied:\n- -smoke-3.sh\n- -smoke-4.sh\n- python3 src/gone.py\n- src/staged.json"
     );
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11268,7 +11275,7 @@ fn hydrate_brief_range_notice_counts_uncopied_internal_doc_siblings() {
     for path in &parts {
         assert!(Path::new(&wt.path).join(path).is_file(), "{path}");
     }
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11297,7 +11304,7 @@ fn hydrate_brief_sibling_count_excludes_attachments() {
     );
     assert!(!notice.contains(&attached), "{notice}");
     assert!(!notice.contains(&named), "{notice}");
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11370,7 +11377,7 @@ fn hydrate_brief_internal_doc_omission_list_is_bounded_and_largest_first() {
     assert!(error.contains("Total: 100 entries (4.82 MiB)"));
     assert!(error.contains(LAUNCH_INPUT_TOTAL_LIMIT));
     assert!(error.len() < 11 * 1024);
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11397,7 +11404,7 @@ fn hydrate_brief_skips_an_oversized_named_internal_doc_by_name() {
         "{notice}"
     );
     assert!(!Path::new(&wt.path).join(path).exists());
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11486,7 +11493,7 @@ fn hydrate_brief_named_internal_docs_directories_copy_recursively() {
         !status.contains(".cortexkit/"),
         "hydrated directories must not be delivery dirt: {status}"
     );
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11512,7 +11519,7 @@ fn hydrate_brief_output_path_under_existing_docs_directory_is_listed_not_copied(
     assert!(!Path::new(&wt.path).join(&output).exists());
     assert!(!Path::new(&wt.path).join(&sibling).exists());
 
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11550,7 +11557,7 @@ fn hydrate_brief_named_directory_copies_files_over_the_settle_cap() {
         notice.starts_with("Copied into the worker's checkout: 2 files"),
         "{notice}"
     );
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11582,7 +11589,7 @@ fn hydrate_brief_with_only_omissions_shows_three_paths_and_the_rest_count() {
     let ends = notice.contains("and 1 more.") && notice.ends_with(remedy);
     assert!(!notice.contains(&paths[3]) && ends, "{notice}");
 
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11648,7 +11655,7 @@ fn hydrate_brief_carries_named_file_bare_siblings_and_named_folder() {
         !Path::new(&wt.path).join(&unmentioned).exists(),
         "a neighbour the brief does not mention must not be copied"
     );
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11707,7 +11714,7 @@ fn hydrate_brief_refuses_an_over_cap_named_folder_by_name() {
             .join(format!("{at_cap}/{index:02}.md"))
             .is_file());
     }
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11745,7 +11752,7 @@ fn hydrate_brief_resolves_relative_names_in_an_over_cap_named_folder() {
     assert!(!Path::new(&wt.path)
         .join(format!("{designs}/old/00.md"))
         .exists());
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11796,7 +11803,7 @@ fn hydrate_brief_bare_name_outside_named_folders_is_not_carried() {
             "{path} must not be copied"
         );
     }
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11826,7 +11833,7 @@ fn hydrate_exclude_size_stays_tiny_for_ten_thousand_dependency_files() {
     assert!(read_worktree_dirty_status(&wt.path)
         .unwrap()
         .contains("?? cache/authored.txt"));
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -11925,7 +11932,7 @@ fn hydrate_directory_excludes_allow_repository_cortexkit_negations() {
         "{status}"
     );
 
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -12007,7 +12014,7 @@ fn hydrate_resume_many_legacy_copies_keeps_authored_files_visible() {
         .len(),
         manifest.files.len() + authored.len()
     );
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -12051,7 +12058,7 @@ fn hydrate_resume_collapses_1050_legacy_prompt_files_without_primary_inputs() {
         1050
     );
     assert!(read_worktree_dirty_status(&wt.path).unwrap().is_empty());
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -12096,7 +12103,7 @@ fn hydrate_mixed_context_keeps_literal_rules_and_modified_files_visible() {
         "{status}"
     );
     assert!(!status.contains("pristine.md"), "{status}");
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -12117,7 +12124,7 @@ fn hydrate_exclude_preserves_over_budget_user_rules_without_failing_resume() {
     ensure_hydration_excludes(&wt.path).unwrap();
     assert!(hydration_exclude_text(&wt).starts_with(&prefix));
     assert!(read_worktree_dirty_status(&wt.path).unwrap().is_empty());
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -12154,7 +12161,7 @@ fn hydrate_prepare_rewrites_an_oversized_legacy_exclude() {
         "retry must replace, not append"
     );
     assert!(read_worktree_dirty_status(&wt.path).unwrap().is_empty());
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -12232,7 +12239,7 @@ fn hydrate_exclude_over_cap_falls_back_and_records_hidden_authored_files() {
         .unwrap()
         .contains(&authored));
     assert!(!exclude.with_extension("tmp").exists());
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -12270,7 +12277,7 @@ fn hydrate_replaces_an_inherited_oversized_generated_excludes_file() {
     assert!(compact.len() < 128);
     assert!(compact.starts_with("operator-rule.tmp\n"));
     assert!(compact.contains("\n/cache/*\n"));
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -12311,7 +12318,7 @@ fn hydrate_revival_does_not_read_unchanged_leaf_contents() {
     HYDRATION_FINGERPRINT_IO.with(|io| assert_eq!(io.borrow().content_bytes, 0));
     HYDRATION_FINGERPRINT_IO.with(|io| assert_eq!(io.borrow().content_reads, 0));
     std::fs::set_permissions(destination, std::fs::Permissions::from_mode(0o644)).unwrap();
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -12431,7 +12438,7 @@ fn hydrate_selected_directory_snapshots_each_destination_directory_once() {
     let (_, errors) = hydrate_worktree(&wt.repo_root, &wt.path, &config);
     assert!(errors.is_empty(), "{errors:?}");
     assert!(!destination.join("not-copied.md").exists());
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -12591,7 +12598,7 @@ fn hydrate_unignored_tree_is_clean_with_worktree_local_leaf_excludes() {
         ],
     )
     .unwrap();
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
@@ -12631,7 +12638,7 @@ fn hydrate_leaf_excludes_leave_worker_created_files_untracked_and_reclaimable() 
         WorktreeDirtyClassification::Authored,
         "reclaim must still preserve edits to an ignored hydrated leaf"
     );
-    assert!(remove_task_worktree(&wt, true).removed);
+    assert_removed(&wt, true);
     let _ = std::fs::remove_dir_all(root);
 }
 
