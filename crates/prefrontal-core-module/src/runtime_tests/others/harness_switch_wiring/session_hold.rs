@@ -241,18 +241,21 @@ async fn session_hold_boot_roster_retries_without_another_change() {
         .store
         .mark_live_runner_head_holds_unknown()
         .unwrap();
+    // The roster names the hold table only inside a subquery, which this fault
+    // lets pass, so the fault takes a table that the roster joins directly.
     rig.state
         .store
-        .deny_sql_table_read("runner_head_session_hold", &DENIED);
+        .deny_sql_table_read("agent_move_freeze", &DENIED);
     let (_catalog, changes) = tokio::sync::watch::channel(ready(true));
     let watch = prefrontal_core_module::runner_head_runtime::spawn_session_hold_reconcile_for_test(
         rig.state.manager.clone(),
         changes,
     );
     rig.wait("the boot roster read failed", || {
-        DENIED.load(Ordering::SeqCst) != 0
+        format!("{:?}", rig.logs.entries()).contains("Reading wanted runner session holds failed")
     })
     .await;
+    assert_ne!(DENIED.load(Ordering::SeqCst), 0);
     assert!(on(&runner));
     rig.state.store.clear_sql_fault();
     rig.wait("the roster retry lets the queued submission start", || {
