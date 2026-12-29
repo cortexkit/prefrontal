@@ -506,6 +506,9 @@ fn validate_ask_arguments(args: &Value) -> Result<(), ErrorBody> {
     if args.get("after").is_some() && args["action"] != "list" {
         return Err(invalid_argument("after works only with ask list."));
     }
+    if args.get("limit").is_some() && args["action"] != "list" {
+        return Err(invalid_argument("limit works only with ask list."));
+    }
     if args.get("offset").is_some() && args["action"] != "read" && args["action"] != "list" {
         return Err(invalid_argument("offset works only with ask read or list."));
     }
@@ -817,6 +820,16 @@ async fn list_asks(
         })
         .transpose()?;
     let list_state = args["state"].as_str().unwrap_or("open");
+    let limit = match args.get("limit") {
+        None => None,
+        Some(value) => Some(
+            value
+                .as_u64()
+                .and_then(|limit| usize::try_from(limit).ok())
+                .filter(|limit| (1..=prefrontal_core_store::ASK_LIST_LIMIT).contains(limit))
+                .ok_or_else(|| invalid_argument("limit takes a number from 1 to 25."))?,
+        ),
+    };
     let session = &route.session;
     let owner = crate::ask_route_identity::ask_owner_on_route("ask.list", Some(route), state).await;
     let scope = match owner.as_deref() {
@@ -825,6 +838,10 @@ async fn list_asks(
     };
     let mut page = dispatch::list_head_asks(&state.store, scope, list_state, after.as_ref())
         .map_err(|error| ErrorBody::new(error.code, error.message))?;
+    if let Some(limit) = limit.filter(|limit| *limit < page.rows.len()) {
+        page.rows.truncate(limit);
+        page.has_more = true;
+    }
     for ask in page.rows.iter_mut().map(|row| &mut row.summary) {
         // The other actions take a question's id as `id`. A program passes on what it
         // reads here, so the list names it the same way.
@@ -870,7 +887,11 @@ async fn list_asks(
         let next = (!rows.is_empty() && (rows.len() < asks.len() || page.has_more)).then(|| {
             let key = &page.rows[rows.len() - 1].key;
             let after = URL_SAFE_NO_PAD.encode(json!([key.asked_at, key.request_id]).to_string());
-            json!({"action": "list", "state": list_state, "after": after})
+            let mut next = json!({"action": "list", "state": list_state, "after": after});
+            if let Some(limit) = limit {
+                next["limit"] = json!(limit);
+            }
+            next
         });
         let mut structured =
             program.then(|| json!({"state": list_state, "asks": rows, "total": total}));
@@ -1164,7 +1185,9 @@ async fn ask_inner(
                 state,
                 route,
                 crate::operations::Op::AskGet,
-                json!({"requestID": id, "callerSession": session, "callerHarness": route.harness}),
+                // Its list shows the questions that its workers asked it, so it reads them, too.
+                json!({"requestID": id, "callerSession": session, "callerHarness": route.harness,
+                    "callerIsHead": true}),
             )
             .await?;
             if request.is_null() {

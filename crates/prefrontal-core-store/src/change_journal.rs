@@ -66,6 +66,7 @@ pub enum JournalOp {
 /// attachment time when the round's snapshot_artifact_id names that file.
 const PENDING_ASK_INPUTS: &[&str] = &[
     "ask_requests",
+    "ask_previous_outcome",
     "ask_kept_for_later",
     "ask_artifact",
     "ask_artifact_replacement",
@@ -127,6 +128,7 @@ pub(crate) const ROOM_LIST_KEYED_INPUTS: &[&str] = &[
 /// narrower list instead.
 const PENDING_ASK_TOKEN_INPUTS: &[&str] = &[
     "ask_requests",
+    "ask_previous_outcome",
     "ask_kept_for_later",
     "ask_artifact",
     "ask_artifact_replacement",
@@ -1526,7 +1528,7 @@ thread_local! {
 
 /// One change token per pending ask (the same set
 /// `pending_asks_for_any_user_filter` reads), from a single query over the
-/// rows keyed to that ask: the ask row, its keep-for-later mark, its attachment
+/// rows keyed to that ask: the ask row, its keep-for-later mark, what had closed it before, its attachment
 /// and replacement rows, the review it was filed with and that review's
 /// rounds, whether it is a parked permission ask, and its hire proposal. These
 /// are the `PENDING_ASK_TOKEN_INPUTS` (plus `hire_decisions`); any column of
@@ -1534,6 +1536,9 @@ thread_local! {
 const ASK_TOKEN_SELECT: &str = "SELECT a.request_id, a.*,
             (SELECT quote(k.at_ms) || quote(k.note) || quote(k.by) FROM ask_kept_for_later k
               WHERE k.request_id = a.request_id) AS kept,
+            (SELECT quote(o.outcome) || quote(o.answer) || quote(o.at_ms) || quote(o.note)
+                  || quote(o.revision) FROM ask_previous_outcome o
+              WHERE o.request_id = a.request_id) AS previous,
             (SELECT group_concat(quote(x.artifact_id) || quote(x.ordinal) || quote(x.is_current)
                   || quote(x.current_ordinal) || quote(x.added_revision), ',' ORDER BY x.ordinal)
                FROM ask_artifact x WHERE x.request_id = a.request_id) AS artifacts,

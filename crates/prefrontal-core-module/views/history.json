@@ -6103,7 +6103,7 @@
   },
   {
     "tool": "ask",
-    "schema_digest": "16b2a037e97021899e9b60c10edddc7284e82161eebcd00f3dd9ad10a78f0c96",
+    "schema_digest": "19ce4ca6237b86a6cb7fb9c277ca9c33309e3458126b48f50aba0b994ca435cc",
     "semantics": 1,
     "input_schema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -6224,6 +6224,12 @@
         "keep_others": {
           "description": "update: change only the questions you send, matched by id, and keep the others",
           "type": "boolean"
+        },
+        "limit": {
+          "description": "list: at most this many questions, 1 to 25 (default 25)",
+          "maximum": 25,
+          "minimum": 1,
+          "type": "integer"
         },
         "material_damage": {
           "description": "true for credentials, money, deletion or production changes; these never proceed on silence",
