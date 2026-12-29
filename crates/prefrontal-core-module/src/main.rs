@@ -6215,12 +6215,9 @@ mod ask_form_legacy_vector_tests {
         assert!(reply.get("delivery").is_none());
     }
 
-    /// Fields ask replies gained after the legacy files were frozen. Each is
-    /// additive: a reader that predates it ignores it. The oracle compares
-    /// every other byte, so a change to any frozen field still fails.
-    /// `askerAgentID` names the agent that asked; `deliver` says where a user
-    /// ask alerts the user; `answerPhotos` says whether its answer accepts photos;
-    /// `reopenable` says that the person can open the closed ask again.
+    /// Fields that ask replies gained after the legacy files were frozen. A reader that
+    /// predates them ignores them. The oracle compares every other byte, so a change to
+    /// any frozen field still fails.
     const FIELDS_ADDED_AFTER_FREEZE: &[&str] =
         &["askerAgentID", "deliver", "answerPhotos", "reopenable"];
 
