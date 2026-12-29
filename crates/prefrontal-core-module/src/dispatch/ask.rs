@@ -2908,7 +2908,7 @@ pub(crate) fn update_user_ask(
     if stored_form.is_none() && sends_form {
         return Ok(ask_refusal_reply(
             "answer_kind_change",
-            format!("Ask {request_id} has one question. It cannot become a form."),
+            format!("Ask {request_id} has one question, and an open one can't become a form. To put several questions together, file the form, then dismiss the old asks with a resolution that names its id."),
         ));
     }
     let form_expected_revision = match stored_form.as_ref() {
