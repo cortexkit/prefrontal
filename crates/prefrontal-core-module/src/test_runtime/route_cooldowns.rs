@@ -161,6 +161,7 @@ impl RouteCooldownRecorder for FakeRouteCooldownRecorder {
         mut record: Value,
         slot: u64,
         _exclude: Vec<String>,
+        _cost: Option<cortexkit_role_routing::cost::Cost>,
     ) -> crate::peer_presence::BoxFuture<'a, Result<(Option<PanelMember>, Value), String>> {
         Box::pin(async move {
             self.panel_replace_calls.lock().unwrap().push(slot);

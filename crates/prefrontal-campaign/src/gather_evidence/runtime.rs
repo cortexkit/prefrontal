@@ -2426,6 +2426,7 @@ impl CampaignService {
             .ctx
             .route_cooldown_recorder
             .select_route(RouteSelectInput {
+                cost: None,
                 project_root: Some(snapshot.consult.caller_directory.clone()),
                 tier_consumer: None,
                 service_tier: None,
@@ -2583,6 +2584,7 @@ impl CampaignService {
             .ctx
             .route_cooldown_recorder
             .select_route(RouteSelectInput {
+                cost: None,
                 project_root: Some(snapshot.consult.caller_directory.clone()),
                 tier_consumer: None,
                 service_tier: None,

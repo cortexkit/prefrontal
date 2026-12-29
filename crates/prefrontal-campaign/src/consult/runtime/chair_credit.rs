@@ -25,6 +25,7 @@ pub(super) fn synthesizer_route_input(
     let mut exclude_route_keys = routes(&consult.exclude_route_keys_json, "excluded route keys")?;
     exclude_route_keys.extend_from_slice(exclude);
     Ok(RouteSelectInput {
+        cost: None,
         project_root: Some(consult.caller_directory.clone()),
         tier_consumer: Some("synthesizer".into()),
         service_tier: None,

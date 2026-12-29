@@ -2,7 +2,9 @@
 
 use serde_json::{json, Value};
 
-use crate::llm_runner_consumer::{build_send_payload, LlmRunnerConsumerError};
+use crate::llm_runner_consumer::{
+    build_send_payload_with_spend_limit, spend_limit::OnSpendLimit, LlmRunnerConsumerError,
+};
 use crate::persona::role::RoleMaterial;
 
 /// Per-round or per-retry text assembled by a producer module.
@@ -34,6 +36,7 @@ pub struct RoleSendParameters {
     cache: Option<Value>,
     tool_choice: Option<Value>,
     one_shot: Option<bool>,
+    on_spend_limit: Option<OnSpendLimit>,
     tool_declarations: Value,
 }
 
@@ -48,6 +51,7 @@ impl RoleSendParameters {
             cache: None,
             tool_choice: None,
             one_shot: None,
+            on_spend_limit: None,
             tool_declarations: Value::Array(Vec::new()),
         }
     }
@@ -79,6 +83,11 @@ impl RoleSendParameters {
 
     pub fn with_tool_declarations(mut self, tool_declarations: Value) -> Self {
         self.tool_declarations = tool_declarations;
+        self
+    }
+
+    pub fn with_on_spend_limit(mut self, value: Option<OnSpendLimit>) -> Self {
+        self.on_spend_limit = value;
         self
     }
 
@@ -130,6 +139,13 @@ pub fn build_role_send_payload(
     dynamic_message: DynamicMessage,
     parameters: RoleSendParameters,
 ) -> Result<String, LlmRunnerConsumerError> {
+    let on_spend_limit = parameters.on_spend_limit;
     let (payload, tool_declarations) = parameters.into_payload(fixed_prefix, dynamic_message);
-    build_send_payload(session, send_id, payload, tool_declarations)
+    build_send_payload_with_spend_limit(
+        session,
+        send_id,
+        payload,
+        tool_declarations,
+        on_spend_limit,
+    )
 }

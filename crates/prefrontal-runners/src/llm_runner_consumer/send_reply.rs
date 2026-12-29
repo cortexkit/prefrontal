@@ -233,6 +233,7 @@ pub struct LlmRunnerSendCorrelation {
     // Only the wire state, with no contradictory delivery member, is proof.
     pub(super) explicit_not_delivered: bool,
     pub(super) malformed: bool,
+    pub(super) spend_limit_detail: Option<Value>,
 }
 
 impl LlmRunnerSendCorrelation {
@@ -246,6 +247,10 @@ impl LlmRunnerSendCorrelation {
             delivered_ref: value["delivered"]["ref"].as_str().map(str::to_owned),
             explicit_not_delivered: value["state"] == "not_delivered"
                 && value["delivered"].is_null(),
+            spend_limit_detail: (value["state"] == "not_delivered"
+                && value["reason"] == cortexkit_role_llm_runner::send::REASON_SPEND_LIMIT_REACHED)
+                .then(|| value.get("detail").cloned())
+                .flatten(),
             malformed: ["send_id", "session_id", "submission_id", "run_id"]
                 .iter()
                 .filter_map(|key| value.get(*key))
