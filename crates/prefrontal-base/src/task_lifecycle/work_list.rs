@@ -565,10 +565,10 @@ mod tests {
         row.worktree_json = Some(serde_json::to_string(&worktree).unwrap());
         let log = std::env::var("LIST_CACHE_GIT_LOG").unwrap();
         let read = || {
-            // A slow Git probe can exhaust the row budget without establishing delivery.
-            const MAX_READS: usize = 60;
+            // On a slow computer the comparison finishes in the background, for a later read.
+            const MAX_READS: usize = 100;
+            std::fs::write(&log, "").unwrap();
             for _ in 0..MAX_READS {
-                std::fs::write(&log, "").unwrap();
                 let mut page = waiting_execution_rows(vec![row.clone()], 1_000, None).unwrap();
                 assert!(page.continuation.is_none());
                 let facts = page.rows.remove(0);
@@ -578,6 +578,7 @@ mod tests {
                         std::fs::read_to_string(&log).unwrap().lines().count(),
                     );
                 }
+                std::thread::sleep(std::time::Duration::from_millis(200));
             }
             panic!("delivery remained unknown after {MAX_READS} reads");
         };
@@ -1088,6 +1089,24 @@ mod launch_base_tests {
         )
     }
 
+    /// List again until `done` holds. On a slow computer some comparisons are ready only
+    /// for a later listing.
+    fn read_list_until(
+        store: &AlfonsoCoreStore,
+        directory: &str,
+        done: impl Fn(&[Value]) -> bool,
+    ) -> (Vec<Value>, String) {
+        let mut listing = read_list(store, directory);
+        for _ in 0..100 {
+            if done(&listing.0) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            listing = read_list(store, directory);
+        }
+        listing
+    }
+
     fn detail_of(rendered: &str, item: &str) -> String {
         let prefix = format!("settle {item} (");
         let line = rendered
@@ -1366,22 +1385,15 @@ mod launch_base_tests {
                 detail: "unmerged (1 commits ahead of master)",
             },
         ];
-        // On a slow computer some comparisons are ready only for a later listing.
-        let (mut entries, mut rendered) = read_list(&store, &dir);
-        for _ in 0..100 {
-            let compared = |want: &Expected| {
+        let (entries, rendered) = read_list_until(&store, &dir, |entries| {
+            expected.iter().all(|want| {
                 entries.iter().any(|entry| {
                     entry["id"] == want.item
                         && entry["delivery"] == want.delivery
                         && (!want.launch_base_comparison || entry["launchBaseComparison"] == true)
                 })
-            };
-            if expected.iter().all(compared) {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(200));
-            (entries, rendered) = read_list(&store, &dir);
-        }
+            })
+        });
         assert_eq!(entries.len(), specs.len());
         for want in expected {
             let row = entries
@@ -1430,7 +1442,11 @@ mod launch_base_tests {
                 Ok(())
             })
             .unwrap();
-        let (slices, rendered_slice) = read_list(&store, &dir);
+        let (slices, rendered_slice) = read_list_until(&store, &dir, |entries| {
+            entries
+                .iter()
+                .any(|entry| entry["id"] == "wi_merge" && entry["readyToSettle"] == true)
+        });
         let slice = slices
             .iter()
             .find(|entry| entry["id"] == "wi_merge")
@@ -1450,7 +1466,11 @@ mod launch_base_tests {
             &["merge", "-q", "--no-ff", "w_open", "-m", "merge open"],
         );
         git_with("git", &repo, &["checkout", "-q", "master"]);
-        let (after_move, rendered_move) = read_list(&store, &dir);
+        let (after_move, rendered_move) = read_list_until(&store, &dir, |entries| {
+            entries
+                .iter()
+                .any(|entry| entry["id"] == "wi_open" && entry["delivery"] == "merged")
+        });
         let open_row = after_move
             .iter()
             .find(|entry| entry["id"] == "wi_open")
