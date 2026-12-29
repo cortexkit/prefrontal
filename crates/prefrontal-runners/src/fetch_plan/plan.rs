@@ -226,6 +226,9 @@ pub struct PlanSpec {
     /// the apps show an old reply by the plan it was written under. Only head
     /// composition sets it, through [`head_reply_method`].
     pub reply_method: Option<cortexkit_role_llm_runner::reply_method::ReplyMethod>,
+    /// What the runner tells the model once when a person's message got no answer through
+    /// `say` (llm-runner §9.42). Only head composition sets it, through [`head_answer_check`].
+    pub answer_check: Option<cortexkit_role_llm_runner::answer_check::AnswerCheck>,
 }
 
 impl PlanSpec {
@@ -388,6 +391,9 @@ pub struct RunnerCapabilities {
     /// The runner accepts the display-only `reply_method` plan member and stamps it on
     /// each reply (llm-runner §9.28). A runner without the group refuses it.
     pub declares_reply_method: bool,
+    /// The runner reminds the model once when a person's message got no answer through the
+    /// tool that the plan names (llm-runner §9.42). A runner without the group refuses it.
+    pub declares_answer_check: bool,
     /// The runner takes a grant to replace a person's message, and hooks that
     /// only read ([`super::module_hooks::PRE_USER_REPLACE`]).
     pub declares_pre_user_replace: bool,
@@ -487,19 +493,45 @@ pub fn say_turn_end_word(spec: &PlanSpec) -> Option<String> {
 }
 
 /// The `reply_method` a head plan carries on a runner that declares the group: `text` for a
-/// head without core's `say`, whose closing text is its answer.
+/// head without core's `say`, whose closing text is its answer, and `say` for one that has it.
 ///
-/// A head that has `say` gets none. Some models (GLM-5.3 among them) have the tool and still
-/// answer with plain text, and the app reader takes every text of a reply stamped `say` for a
-/// work note, so the person sees no answer. For a reply without a stamp it shows the last text
-/// of a turn that called no `say`, which is right for both kinds of models. `say` can be named
-/// once the published reader shows such a text under that stamp, too; the apps go by it alone.
+/// `say` needs [`head_answer_check`] beside it. Some models (GLM-5.3 among them) have the tool
+/// and still answer with plain text, and the app reader takes every text of a reply stamped
+/// `say` for a work note, so without the runner's reminder the person would see no answer. On a
+/// runner that can't remind, such a head gets no stamp, and the last text of its turn shows.
 pub fn head_reply_method(
     spec: &PlanSpec,
 ) -> Option<cortexkit_role_llm_runner::reply_method::ReplyMethod> {
     use cortexkit_role_llm_runner::reply_method::ReplyMethod;
-    (spec.runner_capabilities.declares_reply_method && !offers_say(spec))
-        .then_some(ReplyMethod::Text)
+    if !spec.runner_capabilities.declares_reply_method {
+        None
+    } else if !offers_say(spec) {
+        Some(ReplyMethod::Text)
+    } else {
+        spec.answer_check.is_some().then_some(ReplyMethod::Say)
+    }
+}
+
+/// What the runner tells a head's model that ended a turn without answering the person.
+const ANSWER_REMINDER: &str = "The user wrote to you in this turn and hasn't got an answer: only `say` reaches them, your other text doesn't. Send your answer with `say` now. If a question you filed already answers them, just end your turn.";
+
+/// The `answer_check` a head plan carries: core's `say`, on a runner that can remind the model
+/// and that stamps how each reply reached the person.
+pub fn head_answer_check(
+    spec: &PlanSpec,
+) -> Option<cortexkit_role_llm_runner::answer_check::AnswerCheck> {
+    let able = &spec.runner_capabilities;
+    (able.declares_answer_check
+        && able.declares_reply_method
+        && able.declares_call_yield
+        && offers_say(spec))
+    .then(|| {
+        cortexkit_role_llm_runner::answer_check::AnswerCheck::new(
+            crate::say::tool::NAME,
+            ANSWER_REMINDER,
+        )
+        .expect("the reminder is within the contract's limits")
+    })
 }
 
 fn offers_say(spec: &PlanSpec) -> bool {
@@ -897,6 +929,9 @@ pub fn build_plan(spec: &PlanSpec) -> Result<FetchPlan, PlanError> {
     if let Some(method) = spec.reply_method {
         value[cortexkit_role_llm_runner::reply_method::PLAN_REPLY_METHOD] = json!(method);
     }
+    if let Some(check) = &spec.answer_check {
+        value[cortexkit_role_llm_runner::answer_check::PLAN_ANSWER_CHECK] = json!(check);
+    }
     if !spec.fork_callers.is_empty() {
         if !spec.runner_capabilities.declares_fork_answer {
             return Err(PlanError::Mode3Field("plan.fork_callers"));
@@ -952,6 +987,9 @@ pub fn build_plan(spec: &PlanSpec) -> Result<FetchPlan, PlanError> {
     if spec.runner_capabilities.declares_reply_method {
         declared.push(cortexkit_role_llm_runner::capabilities::REPLY_METHOD);
     }
+    if spec.runner_capabilities.declares_answer_check {
+        declared.push(cortexkit_role_llm_runner::capabilities::ANSWER_CHECK);
+    }
     let object = value.as_object().expect("plan object");
     cortexkit_role_llm_runner::call_yield::check_plan_for_owner(
         object,
@@ -978,6 +1016,8 @@ pub fn build_plan(spec: &PlanSpec) -> Result<FetchPlan, PlanError> {
     cortexkit_role_llm_runner::turn_end_word::check_plan(object, &declared)
         .map_err(PlanError::Mode3Field)?;
     cortexkit_role_llm_runner::reply_method::check_plan(object, &declared)
+        .map_err(PlanError::Mode3Field)?;
+    cortexkit_role_llm_runner::answer_check::check_plan(object, &declared)
         .map_err(PlanError::Mode3Field)?;
     value["step_transform_items"] = Value::Array(
         spec.step_transform_items
@@ -1383,16 +1423,35 @@ mod turn_end_word_tests {
     }
 
     #[test]
-    fn a_head_with_say_leaves_the_reply_method_unsaid() {
-        // A model that answers with plain text although it has `say` would look silent.
+    fn a_head_with_say_names_it_only_where_the_runner_reminds_a_silent_model() {
         let mut spec = head_spec(&["ask", "say"], true);
         spec.runner_capabilities.declares_reply_method = true;
-        spec.reply_method = head_reply_method(&spec);
-        assert!(build_plan(&spec)
-            .unwrap()
-            .value
-            .get("reply_method")
-            .is_none());
+        spec.runner_capabilities.declares_call_yield = true;
+        let compose = |spec: &mut PlanSpec| {
+            spec.answer_check = head_answer_check(spec);
+            spec.reply_method = head_reply_method(spec);
+            build_plan(spec).unwrap()
+        };
+        // A model that answers with plain text although it has `say` would look silent.
+        let silent = compose(&mut spec);
+        assert!(silent.value.get("reply_method").is_none());
+        assert!(silent.value.get("answer_check").is_none());
+
+        spec.runner_capabilities.declares_answer_check = true;
+        let reminded = compose(&mut spec);
+        assert_eq!(reminded.value["reply_method"], json!("say"));
+        assert_eq!(
+            reminded.value["answer_check"],
+            json!({"tool": "say", "text": ANSWER_REMINDER})
+        );
+        // Neither member is part of what the model sees at first.
+        assert_eq!(reminded.composition_digest, silent.composition_digest);
+
+        let mut without_say = head_spec(&["ask"], true);
+        without_say.runner_capabilities = spec.runner_capabilities.clone();
+        let text = compose(&mut without_say);
+        assert_eq!(text.value["reply_method"], json!("text"));
+        assert!(text.value.get("answer_check").is_none());
     }
 
     #[test]
