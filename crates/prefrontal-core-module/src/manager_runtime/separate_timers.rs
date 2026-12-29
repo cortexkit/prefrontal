@@ -29,6 +29,9 @@ impl ManagerRuntime {
 
     /// Start the timers that run beside the drains. They stop with `children`.
     pub(super) fn start_beside_drains(self: &Arc<Self>, children: &mut tokio::task::JoinSet<()>) {
+        children.spawn(prefrontal_base::bus::room_hub::run_fanout(Arc::clone(
+            &self.store,
+        )));
         children.spawn(Arc::clone(self).serve_drain_owner_safety());
         children.spawn(Arc::clone(self).serve_user_deadlines());
         children.spawn(Arc::clone(self).serve_awake_clock(now_ms));
