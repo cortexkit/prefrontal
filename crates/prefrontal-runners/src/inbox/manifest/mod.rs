@@ -696,6 +696,11 @@ pub const EXCLUDED_ROWS: &[FamilyRow] = &[
             // Read which operation a runner refusal came from, to decide whether a
             // refused send is final or waits for its release deadline; they send nothing.
             site(
+                "crates/prefrontal-runners/src/llm_runner_consumer/mod.rs",
+                "LlmRunnerConsumerError::is_final_send_unknown",
+                "OP_SESSION_SEND",
+            ),
+            site(
                 "crates/prefrontal-runners/src/llm_runner_consumer/refused_send.rs",
                 "terminal_send_refusal",
                 "OP_SESSION_SEND",
@@ -828,12 +833,12 @@ pub const EXCLUDED_ROWS: &[FamilyRow] = &[
                 "OP_SESSION_SEND",
             ),
             site(
-                "crates/prefrontal-runners/src/llm_runner_consumer/mod.rs",
+                "crates/prefrontal-runners/src/llm_runner_consumer/send_confirmation.rs",
                 "LlmRunnerEffectExecutor::resend_recorded_send",
                 "OP_SESSION_SEND",
             ),
             site(
-                "crates/prefrontal-runners/src/llm_runner_consumer/mod.rs",
+                "crates/prefrontal-runners/src/llm_runner_consumer/send_confirmation.rs",
                 "LlmRunnerEffectExecutor::resend_recorded_send",
                 "send_for_run",
             ),
