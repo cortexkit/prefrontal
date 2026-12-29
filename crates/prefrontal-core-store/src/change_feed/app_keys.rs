@@ -12,6 +12,7 @@ const MAX_APP_IDS: usize = 256;
 pub(crate) struct AppIds {
     pub(crate) entities: BTreeSet<String>,
     pub(crate) reviews: BTreeSet<String>,
+    pub(crate) keeps: BTreeSet<String>,
     pub(crate) all: bool,
 }
 
@@ -51,6 +52,9 @@ impl AppIds {
             }
             for id in &other.reviews {
                 self.add(id, true);
+            }
+            if !self.all {
+                self.keeps.extend(other.keeps.iter().cloned());
             }
         }
     }
@@ -141,6 +145,9 @@ impl AppCapture {
                 ValueRef::Text(id) => {
                     if let Ok(id) = std::str::from_utf8(id) {
                         ids.add(id, indirect);
+                        if !ids.all && table == "ask_kept_for_later" {
+                            ids.keeps.insert(id.to_owned());
+                        }
                         continue;
                     }
                 }

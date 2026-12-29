@@ -141,6 +141,11 @@ fn journal_app_history_matches_full_enumeration() {
     for store in stores {
         seed(store);
     }
+    // Both evaluators learn which questions were kept for later or cleared. The reference
+    // still enumerates every row rather than using the IDs to choose which rows to read.
+    let _capture_keeps = reference
+        .change_feed()
+        .capture_app_ids(JournalOp::PendingAsks);
     let ops = [JournalOp::PendingAsks, JournalOp::RoomList];
     let new_watches = || {
         ops.map(|op| {
@@ -403,4 +408,32 @@ fn journal_app_history_matches_full_enumeration() {
             "full pass after hidden writes"
         );
     }
+}
+
+#[test]
+fn a_keep_without_a_captured_key_requires_resync() {
+    let store = Arc::new(crate::app_read_pages_tests::migrated_store());
+    let watch = store.watch_journal_manually_full_enumeration(JournalOp::PendingAsks);
+    change(
+        &store,
+        "INSERT INTO ask_requests(request_id,recipient_kind,asker_session_id,question,asked_at)
+        VALUES ('first','user','seat','First',1)",
+    );
+    let before = watch.evaluate_now(|evaluation| evaluation.label()).unwrap();
+    change(
+        &store,
+        "INSERT INTO ask_kept_for_later(request_id,at_ms) VALUES('first',2)",
+    );
+    change(
+        &store,
+        "DELETE FROM ask_kept_for_later WHERE request_id='first'",
+    );
+    watch
+        .evaluate_now(|evaluation| {
+            assert!(matches!(
+                evaluation.replay(before + 1),
+                JournalReplay::Resync(ResyncReason::Wildcard)
+            ));
+        })
+        .unwrap();
 }
