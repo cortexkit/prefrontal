@@ -1660,6 +1660,12 @@ impl WorkService {
             {
                 execution["routeSwitches"] = Value::Array(switches);
             }
+            if let Some(notice) = progress
+                .as_ref()
+                .and_then(|progress| progress.get("spendMoveNotice"))
+            {
+                execution["spendMoveNotice"] = notice.clone();
+            }
             if let Some(task) = task.as_ref() {
                 if crate::llm_runner_consumer::first_send_probe::first_send_unconfirmed(task) {
                     execution["firstSendPending"] = json!(true);

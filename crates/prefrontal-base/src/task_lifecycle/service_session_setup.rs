@@ -467,6 +467,12 @@ impl WorkService {
             )
         })
         .await;
+        if let Ok(Some(fresh)) = self.ctx.store.get_task(task_id) {
+            if self.queue_spend_refused_send(&fresh, now_ms()) {
+                self.first_send_plans.remove(task_id);
+                return InitialPromptOutcome::Durable;
+            }
+        }
         if let Some(base) = plan_base {
             // Broca refused the plan as stale: preflight again and retry once, under a new send
             // id (the refused one wrote nothing, but its effect row is settled). That is a retry
