@@ -464,7 +464,7 @@
   {
     "path": "test-vectors/hire-persona-v1/samples.json",
     "category": "execution-id",
-    "sha256": "aeda4d73c10067937181b9770e2afa9dd86108a489555368cbef15df06cdecc3",
+    "sha256": "ab9ae9706533a146c3627d26675f92deada51d4709591dc20a999263192dfeb5",
     "reason": "The catalog-hire samples replay Entorhinal's published catalog-hire vectors, which use its synthetic agent ids (agent_5f…); prefrontal keeps those ids so the two sample sets line up."
   },
   {
@@ -548,7 +548,7 @@
   {
     "path": "test-vectors/hire-app-v1/samples.json",
     "category": "execution-id",
-    "sha256": "ee3aff87b6331ed739dda6aa935bc4a5e660f9327feb57f6f9e4be1726baf34a",
+    "sha256": "5bb4d9315329881a5d45c184c70b15cd96efe53fc673ad2b29c7e00314474fe2",
     "reason": "The catalog-hire samples replay Entorhinal's published catalog-review vectors, which use its synthetic agent ids (agent_5f…); prefrontal keeps those ids so the two sample sets line up."
   },
   {
