@@ -146,7 +146,7 @@ async fn owner_session(runtime: &ManagerRuntime, owner: &str) -> Result<(), Stri
         store: &runtime.store,
         owner,
     };
-    let read = |after| {
+    let read = |after: Option<String>| {
         let (consumer, route, options) = (&consumer, &route, options.clone());
         async move {
             let resumes = after.is_some();
