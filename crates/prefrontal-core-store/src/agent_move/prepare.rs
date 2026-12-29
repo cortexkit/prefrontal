@@ -36,10 +36,11 @@ impl AlfonsoCoreStore {
         self.with_read(|c| load(c, cut))
     }
 
-    pub fn move_prepare_spool_names(&self) -> Result<Vec<String>, CoreStoreError> {
+    pub fn live_move_spool_names(&self) -> Result<Vec<String>, CoreStoreError> {
         self.with_read(|c| {
             let mut rows = c.prepare(
-                "SELECT spool_name FROM agent_move_prepare_checkpoint WHERE spool_name IS NOT NULL",
+                "SELECT spool_name FROM agent_move_prepare_checkpoint WHERE spool_name IS NOT NULL
+                 UNION ALL SELECT staged_name FROM agent_move_incoming WHERE phase='staged'",
             )?;
             let names = rows.query_map([], |r| r.get(0))?.collect();
             names

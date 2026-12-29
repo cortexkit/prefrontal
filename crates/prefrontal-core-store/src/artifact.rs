@@ -270,7 +270,7 @@ pub(crate) fn artifact_in_connection(
         .optional()
 }
 
-fn add_blob_reference(
+pub(crate) fn add_blob_reference(
     connection: &Connection,
     digest: &str,
     byte_count: i64,
@@ -289,7 +289,7 @@ fn add_blob_reference(
     Ok(())
 }
 
-fn cache_blob_sha256_in(
+pub(crate) fn cache_blob_sha256_in(
     connection: &Connection,
     digest: &str,
     sha256: &str,
@@ -685,50 +685,70 @@ impl AlfonsoCoreStore {
         offset: i64,
         byte_count: i64,
     ) -> Result<ArtifactRecord, CoreStoreError> {
-        if offset < 0 || byte_count <= 0 {
+        let record = self
+            .artifact(artifact_id)?
+            .ok_or_else(|| invariant("artifact missing"))?;
+        self.record_flushed_artifact_chunk(record, offset, byte_count, 0)
+    }
+
+    /// The caller holds the stream lock and has compared `verified_prefix`
+    /// bytes at this offset before flushing the rest. Compare the ledger too,
+    /// so a stale snapshot cannot drop a concurrent write or race a seal.
+    pub fn record_flushed_artifact_chunk(
+        &self,
+        mut record: ArtifactRecord,
+        offset: i64,
+        byte_count: i64,
+        verified_prefix: i64,
+    ) -> Result<ArtifactRecord, CoreStoreError> {
+        if offset < 0 || byte_count <= 0 || record.kind != ArtifactKind::File || record.sealed {
             return Err(invariant("staging chunk extent is invalid"));
         }
+        let encode = |chunks: &[ArtifactChunk]| {
+            serde_json::to_string(chunks).map_err(|error| CoreStoreError::new(error.to_string()))
+        };
+        let previous = encode(&record.staging_chunks)?;
+        match record
+            .staging_chunks
+            .binary_search_by_key(&offset, |chunk| chunk.offset)
+        {
+            Ok(index) if record.staging_chunks[index].byte_count == byte_count => {}
+            Ok(index)
+                if record.staging_chunks[index].byte_count == verified_prefix
+                    && verified_prefix < byte_count =>
+            {
+                record.staging_chunks[index].byte_count = byte_count;
+            }
+            Err(index) if verified_prefix == 0 => record
+                .staging_chunks
+                .insert(index, ArtifactChunk { offset, byte_count }),
+            _ => return Err(invariant("staging chunk extent is invalid")),
+        }
+        // Only the contiguous prefix is readable. Sparse-file holes are not data.
+        let mut contiguous = 0_i64;
+        for chunk in &record.staging_chunks {
+            if chunk.offset != contiguous {
+                break;
+            }
+            contiguous = contiguous
+                .checked_add(chunk.byte_count)
+                .ok_or_else(|| invariant("staging chunk extent is invalid"))?;
+        }
+        record.byte_count = Some(contiguous);
+        let encoded = encode(&record.staging_chunks)?;
         self.with_conn(|connection| {
             let transaction = crate::board_generations::transaction(connection)?;
-            crate::agent_move::artifact_write(&transaction, artifact_id)?;
-            let mut record = artifact_in_connection(&transaction, artifact_id)?
-                .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-            if record.kind != ArtifactKind::File || record.sealed {
+            crate::agent_move::artifact_write(&transaction, &record.artifact_id)?;
+            if transaction.execute(
+                "UPDATE artifact SET staging_chunks_json=?2,byte_count=?3
+                 WHERE artifact_id=?1 AND kind='file' AND sealed=0 AND staging_chunks_json=?4",
+                params![record.artifact_id, encoded, contiguous, previous],
+            )? != 1
+            {
                 return Err(rusqlite::Error::InvalidQuery);
             }
-            match record
-                .staging_chunks
-                .binary_search_by_key(&offset, |chunk| chunk.offset)
-            {
-                Ok(index) if record.staging_chunks[index].byte_count == byte_count => {}
-                Ok(_) => return Err(rusqlite::Error::InvalidQuery),
-                Err(index) => record
-                    .staging_chunks
-                    .insert(index, ArtifactChunk { offset, byte_count }),
-            }
-            // `byte_count` is the readable contiguous prefix, not sparse-file
-            // extent. Out-of-order chunks still count toward staging usage below,
-            // but reads never mistake filesystem-created holes for landed bytes.
-            let mut contiguous = 0_i64;
-            for chunk in &record.staging_chunks {
-                if chunk.offset != contiguous {
-                    break;
-                }
-                contiguous = contiguous
-                    .checked_add(chunk.byte_count)
-                    .ok_or(rusqlite::Error::InvalidQuery)?;
-            }
-            let encoded = serde_json::to_string(&record.staging_chunks)
-                .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-            transaction.execute(
-                "UPDATE artifact SET staging_chunks_json=?2,byte_count=?3
-                 WHERE artifact_id=?1 AND kind='file' AND sealed=0",
-                params![artifact_id, encoded, contiguous],
-            )?;
-            let updated = artifact_in_connection(&transaction, artifact_id)?
-                .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
             transaction.commit_input()?;
-            Ok(updated)
+            Ok(record)
         })
     }
 

@@ -532,6 +532,40 @@ async fn a_refused_import_stops_before_the_commit_and_the_chat_works_on() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_unclassified_import_reply_still_cleans_up_the_staged_chat_after_restart() {
+    for (failure, code) in [
+        (
+            CallFailure::UnreadableReply,
+            SwitchStopCode::OwnerReplyUnreadable,
+        ),
+        (
+            CallFailure::OwnerRefused {
+                code: "unknown".into(),
+                message: "unknown".into(),
+            },
+            SwitchStopCode::OwnerRefused,
+        ),
+    ] {
+        let rig = Rig::new();
+        rig.switch(ID, "claude-code").await;
+        let import = rig
+            .world
+            .state()
+            .calls
+            .iter()
+            .position(|call| call == "import")
+            .unwrap();
+        let rig = Rig::new();
+        rig.world.state().lost_import = Some(failure);
+        rig.world.state().stop = Some((import + 2, Stop::BeforeTheOwnerActed));
+        rig.switch(ID, "claude-code").await;
+        rig.assert_stopped_at(FIRST, code);
+        assert!(rig.world.state().stop.is_none());
+        assert_eq!(rig.world.state().chats.len(), 1);
+    }
+}
+
 /// A driver that dies around a notice starts again and still tells each of them
 /// once. `World` refuses a second text under the same key.
 #[tokio::test(start_paused = true)]

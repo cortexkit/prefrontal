@@ -182,8 +182,7 @@ pub(super) async fn build_artifact(
         session: key.session.clone(),
         plan: owner.and_then(|(_, _, session)| session.plan),
     };
-    let mut created = Vec::new();
-    let (bundle, reused) = seal_page(store, &key, &page, now_ms, &mut created)?;
+    let (bundle, reused) = seal_page(store, &key, &page, now_ms)?;
     Ok(page.reply(&bundle, reused))
 }
 
@@ -309,8 +308,7 @@ impl Source<'_> {
             session: self.key.session.clone(),
             plan: self.session.plan.clone(),
         };
-        let mut created = Vec::new();
-        let (bundle, reused) = seal_page(self.store, self.key, &page, now_ms, &mut created)?;
+        let (bundle, reused) = seal_page(self.store, self.key, &page, now_ms)?;
         Ok(Ok(page.reply(&bundle, reused)))
     }
 }

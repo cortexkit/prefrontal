@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent_move::FORMAT_V3;
-use crate::{dev_descriptor, open_cut_migrated_for_tests, open_migrated_for_tests, ScratchDir};
+use crate::{dev_descriptor, open_cut_migrated_for_tests, ScratchDir};
 use serde_json::json;
 
 const BINDING_FRAME: &[u8] = br#"{"table":"runner_head_binding","row":{
@@ -37,11 +37,35 @@ pub(super) fn header() -> MoveHeader {
 
 #[test]
 fn legacy_v3_configuration_rows_fit_the_migrated_schema() {
+    let dir = ScratchDir::new("legacy-v3-config");
+    let open = |name| {
+        open_cut_migrated_for_tests(&dev_descriptor(
+            name,
+            dir.join(format!("{name}.sqlite")).to_string_lossy(),
+        ))
+        .unwrap()
+    };
+    let origin = open("legacy-origin");
+    let binding = origin
+        .with_conn(|conn| {
+            conn.execute_batch(
+                "INSERT INTO runner_head_binding(agent_id,runner_module,harness,native_session,
+                    project_root,model_json,plan_json,plan_identity,created_at_ms,updated_at_ms)
+                 VALUES ('head','runner','broca','session','/origin','{}','{}','plan',1,1);",
+            )?;
+            let values = membership::project(
+                conn,
+                membership::table("runner_head_binding")?,
+                r#"["head"]"#,
+            )?;
+            membership::encode_row("runner_head_binding", values)
+        })
+        .unwrap();
     let mut header = header();
     header.counts.insert("agent_configuration".into(), 1);
     header.counts.insert("agent_configuration_item".into(), 1);
     let content = MoveContent::decode(&header, [
-        BINDING_FRAME,
+        binding.as_slice(),
         br#"{"table":"agent_configuration","row":{"agent_id":"head","persona_id":"@example/persona",
              "persona_version":"1.0.0","revision":1,"updated_at_ms":1,"updated_by":"person"}}"#,
         br#"{"table":"agent_configuration_item","row":{"agent_id":"head","kind":"skill",
@@ -53,22 +77,16 @@ fn legacy_v3_configuration_rows_fit_the_migrated_schema() {
         Some(&json!(0))
     );
 
-    let dir = ScratchDir::new("legacy-v3-config");
-    let db = open_migrated_for_tests(&dev_descriptor(
-        "legacy-v3-config",
-        dir.join("db.sqlite").to_string_lossy(),
-    ))
-    .unwrap();
+    let db = open("legacy-destination");
     db.with_conn(|conn| {
         let tx = conn.unchecked_transaction()?;
-        for row in &content.rows[1..] {
-            let mut columns = wire_columns(&tx, row.table)?;
-            if row.table.name == "agent_configuration" {
-                assert!(columns.remove("options_json"));
-            }
-            assert_eq!(row.values.keys().cloned().collect::<BTreeSet<_>>(), columns);
-            row.insert(&tx, &row.values)?;
-        }
+        assert!(content.check_import_collisions(&tx, false, &[])?.is_none());
+        let plan = MoveBindingPlan {
+            project_root: "/destination",
+            plan_json: "{}",
+            plan_identity: "plan",
+        };
+        content.apply(&tx, &plan, 5)?.unwrap();
         tx.commit()
     })
     .unwrap();

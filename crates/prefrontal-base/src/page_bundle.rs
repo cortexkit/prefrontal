@@ -936,7 +936,6 @@ fn seal_page(
     key: &EntryKey,
     page: &Page,
     now_ms: i64,
-    created: &mut Vec<String>,
 ) -> Result<(String, bool), ErrorBody> {
     let digest = page.digest();
     if let Some(existing) = store
@@ -945,19 +944,7 @@ fn seal_page(
     {
         return Ok((existing, true));
     }
-    match store_artifacts(store, key, page, &digest, now_ms, created) {
-        Ok(PageBundleRecorded::Created) => Ok((created[created.len() - 1].clone(), false)),
-        Ok(PageBundleRecorded::Existing(existing)) => {
-            discard(store, created);
-            created.clear();
-            Ok((existing, true))
-        }
-        Err(error) => {
-            discard(store, created);
-            created.clear();
-            Err(error)
-        }
-    }
+    store_artifacts(store, key, page, &digest, now_ms)
 }
 
 async fn seal(
@@ -1008,8 +995,7 @@ async fn seal(
         session: request.session.clone(),
         plan: session.plan.clone(),
     };
-    let mut created = Vec::new();
-    let (bundle, reused) = seal_page(store, &key, &page, now_ms, &mut created)?;
+    let (bundle, reused) = seal_page(store, &key, &page, now_ms)?;
     Ok(page.reply(&bundle, reused))
 }
 
@@ -1576,8 +1562,7 @@ fn build_ask(
         session: page.session.clone(),
         entry: format!("ask:{ask_id}/{entry_id}"),
     };
-    let mut created = Vec::new();
-    let (bundle, reused) = seal_page(store, &key, &page, now_ms, &mut created)?;
+    let (bundle, reused) = seal_page(store, &key, &page, now_ms)?;
     Ok(page.reply(&bundle, reused))
 }
 
@@ -1617,55 +1602,33 @@ fn ask_entry_path(part: &AskPart) -> String {
     }
 }
 
-fn discard(store: &AlfonsoCoreStore, created: &[String]) {
-    if created.is_empty() {
-        return;
-    }
-    if let Err(error) = store.page_bundle_discard_artifacts(created) {
-        eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: unused page bundle artifacts kept: {error}");
-    }
-    if let Err(error) = crate::artifacts_v2::collect_unreferenced_blobs(store) {
-        eprintln!(
-            "[{PREFRONTAL_MODULE_ID}] WARN: page bundle blob collection failed: {}",
-            error.message
-        );
-    }
-}
-
-/// Seal each file and then the manifest, pushing every artifact id it creates
-/// to `created` (the manifest last) so a failure can delete them.
+/// Publish bytes before the store makes any of the bundle's artifacts visible.
 fn store_artifacts(
     store: &AlfonsoCoreStore,
     key: &EntryKey,
     page: &Page,
     digest: &str,
     now_ms: i64,
-    created: &mut Vec<String>,
-) -> Result<PageBundleRecorded, ErrorBody> {
+) -> Result<(String, bool), ErrorBody> {
     let artifact_error =
         |error: crate::artifacts_v2::ArtifactOpError| refusal(error.code, error.message);
     let mut manifest_files = BTreeMap::new();
     let mut files = Vec::with_capacity(page.files.len());
+    let mut artifacts = Vec::with_capacity(page.files.len() + 1);
     for (file, bytes) in &page.files {
         let mime = if file.mime.trim().is_empty() {
             "application/octet-stream"
         } else {
             file.mime.as_str()
         };
-        let artifact = crate::artifacts_v2::store_core_file(
-            store,
-            &page.agent_id,
-            file_name(&file.path),
-            mime,
-            bytes,
-        )
-        .map_err(artifact_error)?;
-        created.push(artifact.clone());
+        let artifact =
+            crate::artifacts_v2::page_bundle_artifact(file_name(&file.path), mime, bytes);
         manifest_files.insert(
             file.path.clone(),
-            json!({"artifact": artifact, "sha256": file.sha256, "size": file.size, "mime": mime}),
+            json!({"artifact": artifact.artifact_id, "sha256": file.sha256, "size": file.size, "mime": mime}),
         );
-        files.push((file.path.clone(), artifact));
+        files.push((file.path.clone(), artifact.artifact_id.clone()));
+        artifacts.push(artifact);
     }
     let network = crate::entorhinal_sessions::network_for_plan(page.plan.as_ref());
     let manifest = json!({
@@ -1681,27 +1644,43 @@ fn store_artifacts(
         "created_at_ms": now_ms,
     });
     let bytes = serde_json::to_vec(&manifest).map_err(store_error)?;
-    let bundle = crate::artifacts_v2::store_core_file(
-        store,
-        &page.agent_id,
-        file_name(&page.entry),
-        MANIFEST_MIME,
-        &bytes,
-    )
-    .map_err(artifact_error)?;
-    created.push(bundle.clone());
+    let bundle =
+        crate::artifacts_v2::page_bundle_artifact(file_name(&page.entry), MANIFEST_MIME, &bytes);
+    let bundle_id = bundle.artifact_id.clone();
+    artifacts.push(bundle);
+    let root = crate::artifacts_v2::artifact_store_location();
+    let _guard = crate::artifacts_v2::blob_lifecycle_lock(&root).map_err(artifact_error)?;
     store
-        .page_bundle_record(&NewPageBundle {
-            bundle_id: bundle,
-            harness: key.harness.clone(),
-            session: key.session.clone(),
-            entry: key.entry.clone(),
-            agent_id: page.agent_id.clone(),
-            file_set_digest: digest.to_string(),
-            created_at_ms: now_ms,
-            files,
-        })
-        .map_err(store_error)
+        .queue_page_bundle_blobs(&artifacts)
+        .map_err(store_error)?;
+    for (artifact, bytes) in artifacts.iter().zip(
+        page.files
+            .iter()
+            .map(|(_, bytes)| bytes.as_slice())
+            .chain(std::iter::once(bytes.as_slice())),
+    ) {
+        crate::artifacts_v2::publish_page_bundle_blob(&root, artifact, bytes)
+            .map_err(artifact_error)?;
+    }
+    let recorded = store
+        .page_bundle_record(
+            &NewPageBundle {
+                bundle_id: bundle_id.clone(),
+                harness: key.harness.clone(),
+                session: key.session.clone(),
+                entry: key.entry.clone(),
+                agent_id: page.agent_id.clone(),
+                file_set_digest: digest.to_string(),
+                created_at_ms: now_ms,
+                files,
+            },
+            &artifacts,
+        )
+        .map_err(store_error)?;
+    Ok(match recorded {
+        PageBundleRecorded::Created => (bundle_id, false),
+        PageBundleRecorded::Existing(existing) => (existing, true),
+    })
 }
 
 /// Delete bundles the phone has not asked for in [`RETENTION_MS`], with their

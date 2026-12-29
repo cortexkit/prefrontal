@@ -2388,55 +2388,100 @@ impl ManagerTaskStore for AlfonsoCoreStore {
         fill_attempt_token: &str,
         now: i64,
     ) -> Result<ReservedWorktreePoolSlot, ManagerStoreError> {
-        self.with_conn(|c| {
-            let tx = crate::board_generations::transaction(c)?;
-            tx.execute(
+        // Verbatim Windows paths do not interpret a slash as a separator.
+        // Keep the existing spelling for all other stored ownership keys.
+        let slot_path = |ordinal: i64| {
+            if cfg!(windows) && path_prefix.starts_with(r"\\?\") {
+                format!(r"{path_prefix}\pool-{ordinal}")
+            } else {
+                format!("{path_prefix}/pool-{ordinal}")
+            }
+        };
+        loop {
+            let saved = self
+                .with_read(|c| {
+                    c.query_row(
+                        "SELECT next_slot_ordinal FROM manager_pool_repo WHERE repo_root = ?1",
+                        params![repo_root],
+                        |row| row.get::<_, i64>(0),
+                    )
+                    .optional()
+                })
+                .map_err(err)?
+                .unwrap_or(0);
+            let mut ordinal = saved;
+            // After a restore, workers may still use the directories whose
+            // ordinals the restored store has not yet allocated.
+            let (path, next) = loop {
+                let path = slot_path(ordinal);
+                let next = ordinal
+                    .checked_add(1)
+                    .ok_or_else(|| err(rusqlite::Error::InvalidQuery))?;
+                match std::fs::symlink_metadata(&path) {
+                    Ok(_) => ordinal = next,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        // Windows can return NotFound for a child of a regular file.
+                        match std::fs::metadata(path_prefix) {
+                            Ok(meta) if !meta.is_dir() => {
+                                return Err(err(std::io::Error::from(
+                                    std::io::ErrorKind::NotADirectory,
+                                )));
+                            }
+                            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                                return Err(err(error));
+                            }
+                            _ => break (path, next),
+                        }
+                    }
+                    Err(error) => return Err(err(error)),
+                }
+            };
+            let reserved = self
+                .with_conn(|c| {
+                    let tx = crate::board_generations::transaction(c)?;
+                    tx.execute(
                 "INSERT OR IGNORE INTO manager_pool_repo (repo_root, updated_at) VALUES (?1, ?2)",
                 params![repo_root, now],
             )?;
-            let mut ordinal: i64 = tx.query_row(
-                "SELECT next_slot_ordinal FROM manager_pool_repo WHERE repo_root = ?1",
-                params![repo_root],
-                |row| row.get(0),
-            )?;
-            // Verbatim Windows paths do not interpret a slash as a separator.
-            // Keep the existing spelling for all other stored ownership keys.
-            let slot_path = |ordinal: i64| {
-                if cfg!(windows) && path_prefix.starts_with(r"\\?\") {
-                    format!(r"{path_prefix}\pool-{ordinal}")
-                } else {
-                    format!("{path_prefix}/pool-{ordinal}")
-                }
-            };
-            // A store that was put back from a backup counts slots again whose folders a worker may
-            // use by now.
-            while std::fs::symlink_metadata(slot_path(ordinal)).is_ok() {
-                ordinal += 1;
-            }
-            tx.execute(
-                "UPDATE manager_pool_repo SET next_slot_ordinal = ?2, updated_at = ?3 WHERE repo_root = ?1",
-                params![repo_root, ordinal + 1, now],
-            )?;
-            let path = slot_path(ordinal);
-            let branch = format!("{branch_prefix}{ordinal}");
-            tx.execute(
-                "INSERT INTO worktree_pool
+                    if tx.execute(
+                        "UPDATE manager_pool_repo SET next_slot_ordinal = ?2, updated_at = ?3
+                 WHERE repo_root = ?1 AND next_slot_ordinal = ?4",
+                        params![repo_root, next, now, saved],
+                    )? == 0
+                    {
+                        return Ok(None);
+                    }
+                    let branch = format!("{branch_prefix}{ordinal}");
+                    tx.execute(
+                        "INSERT INTO worktree_pool
                     (repo_root, path, branch, state, fill_attempt_token, created_at, row_version,
                      project_id, execution_binding_json)
                  VALUES (?1, ?2, ?3, 'reserved', ?4, ?5, 1, ?6, ?7)",
-                params![repo_root, path, branch, fill_attempt_token, now, project_id, execution_binding_json],
-            )?;
-            let pool_id = tx.last_insert_rowid();
-            tx.commit()?;
-            Ok(ReservedWorktreePoolSlot {
-                pool_id,
-                path,
-                branch,
-                fill_attempt_token: fill_attempt_token.to_string(),
-                row_version: 1,
-            })
-        })
-        .map_err(err)
+                        params![
+                            repo_root,
+                            path,
+                            branch,
+                            fill_attempt_token,
+                            now,
+                            project_id,
+                            execution_binding_json
+                        ],
+                    )?;
+                    let pool_id = tx.last_insert_rowid();
+                    tx.commit()?;
+                    Ok(Some(ReservedWorktreePoolSlot {
+                        pool_id,
+                        path,
+                        branch,
+                        fill_attempt_token: fill_attempt_token.to_string(),
+                        row_version: 1,
+                    }))
+                })
+                .map_err(err)?;
+            if let Some(reserved) = reserved {
+                return Ok(reserved);
+            }
+        }
     }
 
     fn get_worktree_pool_slot(
