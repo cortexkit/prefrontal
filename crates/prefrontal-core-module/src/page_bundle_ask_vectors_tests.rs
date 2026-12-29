@@ -57,7 +57,30 @@ async fn ask_page_bundle_vectors_match_real_serving_handler() {
         .unwrap()
         .artifact_id;
     replacements.push((link.clone(), "<link-artifact>".into()));
-    let huge = vec![b' '; 2_097_153];
+    // The size on record decides, so the refusal needs no page of that size.
+    let huge = state
+        .store
+        .create_artifact(&prefrontal_core_store::CreateArtifact {
+            owner_agent_id: head.clone(),
+            project_id: None,
+            title: "large.html".into(),
+            mime: "text/html".into(),
+            kind: prefrontal_core_store::ArtifactKind::File,
+            sealed: true,
+            digest: Some("0".repeat(64)),
+            byte_count: prefrontal_base::page_bundle::limits()["entry_max_bytes"]
+                .as_i64()
+                .map(|limit| limit + 1),
+            url: None,
+            staged_from: None,
+            source_path: None,
+            declared_size: None,
+            created_at: 1000,
+            sealed_at: Some(1000),
+        })
+        .unwrap()
+        .artifact_id;
+    replacements.push((huge.clone(), "<large-artifact>".into()));
     for (name, asker, parts, artifacts, selector, expected) in [
         (
             "refused-entry-not-byte-backed",
@@ -180,13 +203,9 @@ async fn ask_page_bundle_vectors_match_real_serving_handler() {
         (
             "refused-entry-too-large",
             &head_route.session,
-            vec![ReportPart {
-                title: "report.html",
-                mime: "text/html",
-                bytes: &huge,
-            }],
             vec![],
-            "0",
+            vec![huge.clone()],
+            huge.as_str(),
             Some("entry_too_large"),
         ),
         (

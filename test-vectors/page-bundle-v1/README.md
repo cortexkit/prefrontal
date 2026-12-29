@@ -32,8 +32,9 @@ attested operator route (a `fed-phone:<fingerprint>` harness on the reserved
 Core resolves the session from its own records, picks the one module whose
 catalog provides `page-collect/v1` (with a fetch plan, the module serving the
 plan's `code.read/v1` tool), and calls `page.collect` with these limits:
-`entry_max_bytes` 2097152, `max_files` 64, `max_file_bytes` 8388608,
-`max_total_bytes` 20971520, `import_depth` 1, `deadline_ms` 5000.
+`entry_max_bytes`, `max_file_bytes` and `max_total_bytes` 67108864 (64 MB),
+`max_files` 64, `import_depth` 1, `deadline_ms` 15000. A provider with lower
+limits of its own applies those.
 AFT names the entry and every file relative to the entry's folder, so a
 request for `site/index.html` seals a manifest whose `entry` is `index.html`.
 Each `omitted[].reason` is copied into the manifest as the string AFT sent;

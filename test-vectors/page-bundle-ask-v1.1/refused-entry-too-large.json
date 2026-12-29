@@ -2,10 +2,13 @@
   "ask_get_excerpt": {
     "attachments": [
       {
-        "byteCount": 2097153,
-        "index": 0,
+        "artifactId": "<large-artifact>",
+        "attachedAtMs": 1000,
+        "byteCount": 67108865,
+        "kind": "file",
         "mime": "text/html",
-        "title": "report.html"
+        "sealed": true,
+        "title": "large.html"
       }
     ],
     "requestID": "<ask:refused-entry-too-large>"
@@ -15,12 +18,12 @@
     "detail": {
       "ask": "<ask:refused-entry-too-large>"
     },
-    "message": "page.bundle: attachment 0 is 2097153 bytes; the limit is 2097152"
+    "message": "page.bundle: attachment <large-artifact> is 67108865 bytes; the limit is 67108864"
   },
   "request": {
     "method": "page.bundle",
     "params": {
-      "artifact": "0",
+      "artifact": "<large-artifact>",
       "ask": "<ask:refused-entry-too-large>"
     }
   },
