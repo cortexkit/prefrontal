@@ -273,6 +273,24 @@ impl CampaignService {
             effective_prompt_params["variant"] = json!(policy.variant);
         }
         let prompt_params = &effective_prompt_params;
+        let on_spend_limit = (prompt_params[super::spend_recovery::REFUSE_SPEND] == true)
+            .then_some(prefrontal_base::llm_runner_consumer::spend_limit::OnSpendLimit::Refuse);
+        let restricted = prompt_params[super::spend_recovery::RESTRICTED_SEAT] == true;
+        let registry_context_json = if restricted || on_spend_limit.is_some() {
+            let mut context: Value = registry_context_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok())
+                .unwrap_or_else(|| json!({}));
+            if restricted {
+                context[super::spend_recovery::RESTRICTED_SEAT] = json!(true);
+            }
+            if let Some(expires_at) = prompt_params.get("expires_at_ms") {
+                context["spendDecisionExpiresAtMs"] = expires_at.clone();
+            }
+            Some(context.to_string())
+        } else {
+            registry_context_json
+        };
         let attempt_id = consult_attempt_id(
             consult.consult_id.as_str(),
             phase,
@@ -335,6 +353,7 @@ impl CampaignService {
             if let Some(cache) = cache {
                 parameters = parameters.with_cache(cache);
             }
+            parameters = parameters.with_on_spend_limit(on_spend_limit);
             prefrontal_base::provider::role_send::build_role_send_payload(
                 &session_id,
                 &send_id,
@@ -353,8 +372,14 @@ impl CampaignService {
             if let Some(cache) = cache {
                 payload["cache"] = cache;
             }
-            build_send_payload(&session_id, &send_id, payload, tools)
-                .map_err(|error| ManagerOpError::executor(error.to_string()))?
+            prefrontal_base::llm_runner_consumer::build_send_payload_with_spend_limit(
+                &session_id,
+                &send_id,
+                payload,
+                tools,
+                on_spend_limit,
+            )
+            .map_err(|error| ManagerOpError::executor(error.to_string()))?
         };
         if let Some(policy) = short_call {
             let mut payload: Value = serde_json::from_str(&send_payload_json)
@@ -1536,6 +1561,13 @@ impl CampaignService {
         selected: Option<SelectedSuccessorRoute<'_>>,
     ) -> Result<Option<LlmAttemptRecord>, ManagerOpError> {
         let attempt_n = predecessor.attempt_n + 1;
+        let spend_wait = selected.is_none() && super::spend_recovery::was_refused(predecessor);
+        let continue_at_spend_limit =
+            spend_wait && super::spend_recovery::delivered_before_refusal(predecessor);
+        let readmit_spend_wait = spend_wait
+            && repository_session::context(predecessor)["spendDecisionExpiresAtMs"]
+                .as_i64()
+                .is_none_or(|expires| expires <= now_ms());
         if predecessor
             .error_json
             .as_deref()
@@ -1552,17 +1584,65 @@ impl CampaignService {
             &predecessor.subject_key,
             attempt_n,
         );
-        let session_id = format!("consult-{}", attempt_id.replace(':', "-"));
+        let session_id = if continue_at_spend_limit {
+            predecessor.session_id.clone()
+        } else {
+            format!("consult-{}", attempt_id.replace(':', "-"))
+        };
         let send_id = format!("send-{attempt_id}");
         let mut payload: Value = serde_json::from_str(frozen_payload)
             .map_err(|error| ManagerOpError::corrupt(format!("frozen payload: {error}")))?;
         let context = carry_block::strip(&mut payload, predecessor)?;
         payload["session_class"] = json!(Self::session_class_for_consult(consult.kind).as_str());
-        let predecessor_context = seat_retry_in_fresh_session(predecessor, &mut payload, context);
+        let predecessor_context = if continue_at_spend_limit {
+            // Tell the model to continue the reply using its own saved progress.
+            payload = crate::consult::harvest::same_session_payload(
+                &payload.to_string(),
+                "TODO_HEAD_TEXT",
+            )
+            .map_err(ManagerOpError::corrupt)?;
+            payload
+                .as_object_mut()
+                .expect("frozen send is an object")
+                .remove(
+                    prefrontal_base::llm_runner_consumer::service_items::SEAT_FRESH_SESSION_KEY,
+                );
+            let mut context: Value = context
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok())
+                .unwrap_or_else(|| json!({}));
+            repository_session::inherit_session(&mut context, predecessor);
+            Some(context.to_string())
+        } else {
+            seat_retry_in_fresh_session(predecessor, &mut payload, context)
+        };
+        if readmit_spend_wait {
+            let fields = payload.as_object_mut().expect("frozen send is an object");
+            fields.remove("route_decision_id");
+            fields.remove("account_route");
+        }
         payload["send_id"] = json!(send_id);
         prefrontal_base::llm_runner_consumer::send_policy::remove_model_limits(&mut payload);
         if let Some(selected) = selected {
             let (provider, model) = split_route_key(selected.route_key)?;
+            let spend_field =
+                prefrontal_base::llm_runner_consumer::spend_limit::ON_SPEND_LIMIT_FIELD;
+            if selected.prompt_params[super::spend_recovery::REFUSE_SPEND] == true {
+                payload[spend_field] = json!("refuse");
+            } else {
+                payload
+                    .as_object_mut()
+                    .expect("frozen send is an object")
+                    .remove(spend_field);
+            }
+            if selected.prompt_params[super::spend_recovery::RESTRICTED_SEAT] == true {
+                prefrontal_base::llm_runner_consumer::attach_routing_send(
+                    &mut payload,
+                    selected.decision_id,
+                    &provider,
+                    &model,
+                );
+            }
             payload
                 .as_object_mut()
                 .expect("frozen send is an object")
@@ -1686,7 +1766,7 @@ impl CampaignService {
             ));
         }
         let carry_recorded_items = selected.is_none();
-        let predecessor_context = if carry_recorded_items {
+        let predecessor_context = if carry_recorded_items && !continue_at_spend_limit {
             carry_block::append(
                 ports.store(),
                 &mut payload,
@@ -1714,13 +1794,50 @@ impl CampaignService {
                 )
             })
             .or(predecessor_context);
-        let registry_context_json = repository_session::mark_new(
-            consult.kind,
-            predecessor.phase,
-            &predecessor.subject_key,
-            &payload,
-            registry_context_json,
-        )?;
+        let registry_context_json = if continue_at_spend_limit {
+            registry_context_json
+        } else {
+            repository_session::mark_new(
+                consult.kind,
+                predecessor.phase,
+                &predecessor.subject_key,
+                &payload,
+                registry_context_json,
+            )?
+        };
+        let registry_context_json = if spend_wait {
+            let mut context: Value = registry_context_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok())
+                .unwrap_or_else(|| json!({}));
+            context["spendWaitPredecessor"] = json!(predecessor.attempt_id);
+            let fields = context
+                .as_object_mut()
+                .expect("frozen send context is an object");
+            fields.remove("brocaSend");
+            if readmit_spend_wait {
+                fields.remove("decisionId");
+                fields.remove("decisionID");
+            }
+            Some(context.to_string())
+        } else if selected.is_some_and(|route| {
+            route.prompt_params[super::spend_recovery::RESTRICTED_SEAT] == true
+        }) {
+            let mut context: Value = registry_context_json
+                .as_deref()
+                .and_then(|raw| serde_json::from_str(raw).ok())
+                .unwrap_or_else(|| json!({}));
+            context[super::spend_recovery::RESTRICTED_SEAT] = json!(true);
+            if let Some(fields) = context.as_object_mut() {
+                fields.remove("brocaSend");
+            }
+            if let Some(variant) = selected.and_then(|route| route.prompt_params.get("variant")) {
+                context["spendVariant"] = variant.clone();
+            }
+            Some(context.to_string())
+        } else {
+            registry_context_json
+        };
         let input = PrepareLlmAttemptInput {
             attempt_id,
             consult_id: consult.consult_id.clone(),
@@ -2634,6 +2751,25 @@ impl CampaignService {
                     }
                 };
                 let consumer = &opened;
+                if repository_session::context(&attempt_for_send)
+                    [super::spend_recovery::RESTRICTED_SEAT]
+                    == true
+                    && !consumer
+                        .mode3_feature_advertised(
+                            cortexkit_role_llm_runner::capabilities::DECISION_ACCOUNTS_ONLY,
+                        )
+                        .await
+                {
+                    // Say the run needs a runner that can honor the cost restriction.
+                    self.defer_blocked_prepared_send(
+                        ports.as_ref(),
+                        attempt,
+                        "restricted_decision_runner_unavailable",
+                        "TODO_HEAD_TEXT".to_owned(),
+                        now,
+                    );
+                    return;
+                }
                 match self
                     .prepare_first_send_scope(
                         ports.as_ref(),
@@ -2963,6 +3099,26 @@ impl CampaignService {
                     }
                 }
                 let status = status.ok();
+                let spend_wait_retry = match (consumer.as_deref(), status.as_ref()) {
+                    (Some(consumer), Some(status)) => match Box::pin(self.poll_consult_spend_wait(
+                        ports.as_ref(),
+                        &root,
+                        consumer,
+                        attempt,
+                        status,
+                        now,
+                    ))
+                    .await
+                    {
+                        Ok(wait) if wait.stopped => return,
+                        Ok(wait) => wait.until,
+                        Err(error) => {
+                            tracing::warn!(attempt = %attempt.attempt_id, error = %error.message, "could not revisit the seat waiting at its spending limit");
+                            None
+                        }
+                    },
+                    _ => None,
+                };
                 if let Some(wait) = status
                     .as_ref()
                     .and_then(|status| status.error.as_ref())
@@ -2994,6 +3150,9 @@ impl CampaignService {
                             1_000
                         };
                         let mut next = now.saturating_add(interval);
+                        if let Some(retry) = spend_wait_retry {
+                            next = next.min(retry);
+                        }
                         if let Some(boundary) = runner_wait
                             .then(|| status.runner_wait_next_check_at(now))
                             .flatten()

@@ -4263,6 +4263,7 @@ impl LlmRunnerConsumer {
         self.note_opened_send(project_root, session, &reply.response);
         self.resolve_send_evidence(project_root, session, send_id, &reply.response)
             .await;
+        self.record_spend_refusal_receipt(session, send_id, &reply)?;
         if !matches!(
             reply.response,
             LlmRunnerSendResponse::Pending { .. } | LlmRunnerSendResponse::Paused { .. }

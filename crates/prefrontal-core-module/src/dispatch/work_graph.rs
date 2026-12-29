@@ -375,6 +375,9 @@ fn campaign_view_for_id(
         .map_err(|e| store_err(e.to_string()))?;
     let consult_snapshot = ConsultStore::get_consult_snapshot(store.as_ref(), &campaign_id)
         .map_err(|e| store_err(e.to_string()))?;
+    let spend_switches = store
+        .consult_spend_switches(&campaign_id)
+        .map_err(|e| store_err(e.to_string()))?;
     let open_attempts = consult_snapshot
         .as_ref()
         .map(|snapshot| prefrontal_campaign::spec::spec_open_attempt_rows(&snapshot.attempts))
@@ -418,6 +421,9 @@ fn campaign_view_for_id(
                 },
                 "rows": [],
             });
+            if !spend_switches.is_empty() {
+                view["campaign"]["spendSwitches"] = json!(spend_switches);
+            }
             if let Some(size) = fold_size.as_deref() {
                 view["campaign"]["foldSizeLine"] = json!(size);
             }
@@ -662,6 +668,9 @@ fn campaign_view_for_id(
         }
     }
     let mut view = json!({ "campaign": campaign, "rows": rows });
+    if !spend_switches.is_empty() {
+        view["campaign"]["spendSwitches"] = json!(spend_switches);
+    }
     if let Some(snapshot) = consult_snapshot
         .as_ref()
         .filter(|s| s.consult.kind == prefrontal_core::consult::types::ConsultKind::Spec)

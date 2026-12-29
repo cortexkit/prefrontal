@@ -1053,6 +1053,13 @@ impl CampaignService {
                 return Handled;
             }
             if attempt.state == LlmAttemptState::Sent {
+                if matches!(&response,
+                    Ok(prefrontal_base::llm_runner_consumer::LlmRunnerSendResponse::NotDelivered { reason })
+                        if reason == cortexkit_role_llm_runner::send::REASON_SPEND_LIMIT_REACHED)
+                    && self.settle_consult_spend_refusal(ports.as_ref(), attempt, now)
+                {
+                    return Handled;
+                }
                 if let Some(wait) = response
                     .as_ref()
                     .ok()
@@ -1457,6 +1464,40 @@ impl CampaignService {
                 eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: could not persist interrupted consult run end: {error}");
             }
         };
+        use prefrontal_base::llm_runner_consumer::spend_limit::SpendLimitEvidence;
+        if !has_submitted_reply
+            && attempt.state == LlmAttemptState::Sent
+            && run_state.is_some_and(|state| {
+                matches!(
+                    SpendLimitEvidence::from_run_end(state, provider_error.as_ref()),
+                    SpendLimitEvidence::MaySwitch(_) | SpendLimitEvidence::CannotSwitch(_),
+                )
+            })
+            && crate::consult::runtime::spend_recovery::opted_in(ports.as_ref(), attempt)
+        {
+            if let Some(error) = crate::consult::runtime::spend_recovery::spend_error(
+                provider_error
+                    .as_ref()
+                    .and_then(|error| error.get("detail")),
+                !status_without_step,
+            ) {
+                record_interrupted_end();
+                let result = ports.store().reject_llm_attempt_reply(
+                    &attempt.attempt_id,
+                    &error.to_string(),
+                    None,
+                    now,
+                );
+                if attempt_write_applied(
+                    &attempt.attempt_id,
+                    "record spending limit at run end",
+                    result,
+                ) {
+                    self.kick_consult(ports.as_ref(), attempt.consult_id.clone());
+                }
+                return Handled;
+            }
+        }
         // A send that carried a reply contract is answered by the value Broca validated
         // (`structured_output.value`, the input of the run's submit_result call in a seat's
         // tool loop) when it reports one; otherwise the run's final text is decoded.

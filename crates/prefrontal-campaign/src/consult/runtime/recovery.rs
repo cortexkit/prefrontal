@@ -1935,6 +1935,12 @@ pub fn consult_route_outcome_for_terminal(
         .as_ref()
         .and_then(|error| error.get("code"))
         .and_then(Value::as_str);
+    if error
+        .as_ref()
+        .is_some_and(|error| error[super::spend_recovery::SPEND_REFUSAL].is_object())
+    {
+        return Some((RouteOutcome::Interrupted, label));
+    }
     if error.as_ref().is_some_and(
         prefrontal_base::llm_runner_consumer::provider_message::is_runner_resume_refusal,
     ) || code.is_some_and(prefrontal_base::routing_wait::account_refusal_code)

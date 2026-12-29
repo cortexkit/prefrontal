@@ -356,12 +356,14 @@ impl LlmRunnerConsumer {
         result: &Result<Vec<u8>, CallError>,
     ) -> Result<(), CallError> {
         if let Ok(bytes) = result {
-            if let Ok(response) = self
-                .decode_live_reply::<LlmRunnerSendResponse>(OP_SESSION_SEND, bytes)
+            if let Ok(reply) = self
+                .decode_live_reply::<LlmRunnerSendReply>(OP_SESSION_SEND, bytes)
                 .await
             {
-                self.resolve_send_evidence(root, session, send_id, &response)
+                self.resolve_send_evidence(root, session, send_id, &reply.response)
                     .await;
+                self.record_spend_refusal_receipt(session, send_id, &reply)
+                    .map_err(|error| CallError::NotSent(Box::new(error)))?;
             }
         }
         if !may_have_accepted {
@@ -379,6 +381,32 @@ impl LlmRunnerConsumer {
                     Some(refusal),
                 );
             }
+        }
+        Ok(())
+    }
+
+    /// Keep a terminal spending receipt in the same journal as direct refusals.
+    /// Consult recovery otherwise keeps only the receipt's state and reason.
+    pub(super) fn record_spend_refusal_receipt(
+        &self,
+        session: &str,
+        send_id: &str,
+        reply: &LlmRunnerSendReply,
+    ) -> Result<(), LlmRunnerConsumerError> {
+        if matches!(
+            super::spend_limit::SpendLimitEvidence::from_receipt(reply),
+            super::spend_limit::SpendLimitEvidence::NoLimit
+        ) {
+            return Ok(());
+        }
+        if let Some(store) = self.worker_store.as_ref() {
+            let refusal = json!({
+                "code": cortexkit_role_llm_runner::errors::SPEND_LIMIT_REACHED,
+                "detail": reply.correlation.spend_limit_detail,
+            });
+            store
+                .record_attempt_broca_refusal(session, send_id, Some(&refusal.to_string()))
+                .map_err(|error| msg(error.to_string()))?;
         }
         Ok(())
     }
