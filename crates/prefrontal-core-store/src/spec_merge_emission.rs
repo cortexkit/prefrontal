@@ -96,9 +96,9 @@ impl std::fmt::Display for SpecMergeEmissionError {
 impl std::error::Error for SpecMergeEmissionError {}
 
 /// Subject key of the aggregator pass that applies a refire's chair rulings to the
-/// assembled draft before round 0's panel reads it. It shares the aggregator prefix
-/// so emit_section treats it as an aggregator leg, but it is prepared in the fanout
-/// phase at round 0 and never records a spec round.
+/// assembled draft before round 0's panel reads it. The pass can emit sections,
+/// but it never records a spec round. Mint-only refires run it in merge instead
+/// of fanout because they have no panel yet.
 pub const SPEC_RULING_APPLICATION_SUBJECT: &str = "spec-aggregator-ruling-application";
 
 /// Durable outcome of the ruling application pass for one campaign.
@@ -192,7 +192,8 @@ fn validate_merge_leg(
     // attempt is only dispatched when its phase matches the consult's), so it is
     // the one aggregator leg admitted outside the merge phase. A mint-only refire
     // runs the same pass in merge, before its generation leg.
-    let round_merge = phase == "merge" && subject_key.starts_with("spec-aggregator");
+    let round_merge =
+        phase == "merge" && subject_key == prefrontal_core::consult::SPEC_AGGREGATOR_SUBJECT;
     let ruling_application =
         matches!(phase, "fanout" | "merge") && subject_key == SPEC_RULING_APPLICATION_SUBJECT;
     if !round_merge && !ruling_application {

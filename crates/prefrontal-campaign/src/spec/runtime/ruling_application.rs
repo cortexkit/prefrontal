@@ -827,9 +827,7 @@ impl CampaignService {
             Some(reason),
             &json!({}),
         )?;
-        let report_path = consult_output_directory(&snapshot.consult.caller_directory, id)
-            .join(format!("consult-{id}"))
-            .join("owner-loop-round-0.md");
+        let report_path = Self::owner_loop_round_report_path(&snapshot.consult, 0);
         // Only the shrink guard refuses text the owner may have ruled out on
         // purpose, so only its park offers the candidate itself. The guard still
         // refuses first; the owner decides after reading what would be removed.
@@ -889,7 +887,7 @@ impl CampaignService {
         if report.len() + sections.len() <= crate::spec::slice_reports::REPORT_LIMIT {
             report.push_str(&sections);
         } else {
-            let fold_path = report_path.with_file_name("owner-loop-round-0-fold-sections.md");
+            let fold_path = owner_loop_fold_sections_path(&report_path);
             let mut sections = sections;
             sections.push_str("\n# Readable stored fold\n");
             for (section, body) in &document.sections {

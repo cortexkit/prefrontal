@@ -1937,13 +1937,14 @@ impl CampaignStore for AlfonsoCoreStore {
             let aggregator_changed = tx.execute(
                 "UPDATE llm_attempt SET state='replied',result_ref='spec_round',settled_at=?1,next_action_at=?1
                  WHERE attempt_id=?2 AND consult_id=?3 AND phase='merge' AND round=?4
-                   AND phase_epoch=?5 AND state IN ('sent','canceling')",
+                    AND phase_epoch=?5 AND subject_key=?6 AND state IN ('sent','canceling')",
                 params![
                     input.now,
                     input.aggregator_attempt_id,
                     input.campaign_id,
                     input.round,
-                    input.expected_phase_epoch
+                    input.expected_phase_epoch,
+                    prefrontal_core::consult::SPEC_AGGREGATOR_SUBJECT,
                 ],
             )?;
             if aggregator_changed != 1 {
@@ -2015,9 +2016,11 @@ impl CampaignStore for AlfonsoCoreStore {
             }
             if input.next_phase == CampaignPhase::Synthesize {
                 tx.execute(
-                    "INSERT OR IGNORE INTO synthesis_result
+                    "INSERT INTO synthesis_result
                      (consult_id,attempt_id,result_json,mechanical,created_at)
-                     VALUES (?1,?2,?3,0,?4)",
+                     VALUES (?1,?2,?3,0,?4)
+                     ON CONFLICT(consult_id) DO UPDATE SET attempt_id=excluded.attempt_id,
+                       result_json=excluded.result_json,mechanical=excluded.mechanical,created_at=excluded.created_at",
                     params![
                         input.campaign_id,
                         input.aggregator_attempt_id,
@@ -2025,6 +2028,11 @@ impl CampaignStore for AlfonsoCoreStore {
                         input.now
                     ],
                 )?;
+            } else {
+                // A zero-round candidate can still be present on a recovered
+                // campaign. It must not be used as the synthesis result if
+                // this review is parked for an owner decision.
+                tx.execute("DELETE FROM synthesis_result WHERE consult_id=?1", [&input.campaign_id])?;
             }
             if continue_round {
                 let panel = input.next_panel.as_ref().expect("checked next panel");
@@ -3249,9 +3257,9 @@ impl AlfonsoCoreStore {
             let attempt_id: String = tx.query_row(
                 "SELECT attempt_id FROM llm_attempt
                  WHERE consult_id=?1 AND phase='merge' AND round=?2
-                   AND state='replied' AND result_ref='spec_round'
+                    AND state='replied' AND result_ref='spec_round' AND subject_key=?3
                  ORDER BY attempt_n DESC LIMIT 1",
-                params![campaign_id, decision_round],
+                 params![campaign_id, decision_round, prefrontal_core::consult::SPEC_AGGREGATOR_SUBJECT],
                 |row| row.get(0),
             )?;
             tx.execute(
