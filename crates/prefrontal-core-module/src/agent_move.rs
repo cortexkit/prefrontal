@@ -29,7 +29,9 @@ use cortexkit_role_agent_data::{
     EmptyReply, Op,
 };
 use prefrontal_core_store::{
-    agent_move::{DelegatedWork, MoveAdvanced, MoveRelease, MoveScopeStamp, PrepareSource},
+    agent_move::{
+        DelegatedWork, MoveAdvanced, MoveRelease, MoveScopeStamp, PrepareSource, FORMAT_V5,
+    },
     AlfonsoCoreStore,
 };
 use serde_json::{json, Value};
@@ -374,25 +376,10 @@ pub async fn handle_with_scope_sync(
                 request,
                 now,
                 scope_sync,
-                source_prepare::WRITE_PRIVATE_FILES,
             )
             .await
         }
     }
-}
-
-/// Exercise the negotiated writer before it is enabled in the public release.
-#[cfg(feature = "test-support")]
-pub async fn prepare_with_private_files_for_test(
-    store: Arc<AlfonsoCoreStore>,
-    door: &dyn MoveDoor,
-    root: &Path,
-    params: &Value,
-    now: i64,
-    scope_sync: &dyn MoveScopeSync,
-) -> Result<Value, ErrorBody> {
-    let request = Request::decode("agent_data.prepare", params)?;
-    change(store, door, None, root, request, now, scope_sync, true).await
 }
 
 /// Entorhinal publishes `formats` in its hub record so a computer can tell
@@ -483,7 +470,6 @@ async fn change(
     request: Request,
     now: i64,
     scope_sync: &dyn MoveScopeSync,
-    private_writer: bool,
 ) -> Result<Value, ErrorBody> {
     let op = request.op();
     let cut = request.cut_id().expect("a state change has a cut").as_str();
@@ -536,7 +522,7 @@ async fn change(
             let Request::Prepare(prepare_request) = &request else {
                 unreachable!()
             };
-            let carry_files = source_prepare::write_private_files(private_writer, prepare_request);
+            let carry_files = prepare_request.receiver_can_read(FORMAT_V5);
             prepare(
                 store,
                 door,

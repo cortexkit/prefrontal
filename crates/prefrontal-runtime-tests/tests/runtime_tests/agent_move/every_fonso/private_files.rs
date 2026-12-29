@@ -1,5 +1,4 @@
 use super::*;
-use crate::agent_move::prepare_with_private_files_for_test;
 use std::path::{Path, PathBuf};
 
 const PICTURE: &[u8] = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff,\x00\x00\x00\x00\x01\x00\x01\x00\x00\x02\x02D\x01\x00;";
@@ -76,16 +75,7 @@ fn receiver(rig: &Rig) -> Receiver {
 }
 
 async fn prepare(rig: &Rig, door: &Door, params: &Value) -> Value {
-    prepare_with_private_files_for_test(
-        rig.store.clone(),
-        door,
-        &rig.dir.join("files"),
-        params,
-        30,
-        &source_scope::ScopeAck { holds: true },
-    )
-    .await
-    .unwrap()
+    rig.call(door, "agent_data.prepare", params).await.unwrap()
 }
 
 async fn pack(rig: &Rig, cut: &str) -> Door {

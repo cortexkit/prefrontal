@@ -21,16 +21,6 @@ use super::{
     invalid_state, private_files, session_ref, stream, unavailable, value, REF_KIND, STREAM,
 };
 
-// Ship the reader before enabling the writer, including for self-archives.
-pub(super) const WRITE_PRIVATE_FILES: bool = false;
-
-pub(super) fn write_private_files(
-    enabled: bool,
-    request: &cortexkit_role_agent_data::request::CutRequest,
-) -> bool {
-    enabled && request.receiver_can_read(FORMAT_V5)
-}
-
 type CutLocks = Mutex<HashMap<(PathBuf, String), Weak<tokio::sync::Mutex<()>>>>;
 
 pub(super) async fn lock(root: &Path, cut: &str) -> tokio::sync::OwnedMutexGuard<()> {
