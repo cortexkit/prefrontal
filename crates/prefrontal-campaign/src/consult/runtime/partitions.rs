@@ -32,8 +32,19 @@ pub(super) fn partition_review_paragraph(
         })?;
     let part_count = plan.partitions.len();
     let background_files = plan.background_files.unwrap_or_default();
+    let list =
+        |files: &[String]| -> String { files.iter().map(|file| format!("\n- `{file}`")).collect() };
+    let shared = if background_files.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\nEvery part also has these files as background:{}",
+            list(&background_files)
+        )
+    };
     Ok(Some(format!(
-        "TODO_HEAD_TEXT: part {partition_id} of {part_count}; files: {files:?}; background: {background_files:?}"
+        "This review is split into {part_count} parts, each with its own reviewers. You have part {partition_id}. Its files:{}{shared}\nJudge the files of your part. Read any other file when you need it to understand them, but leave its faults to the part that has it. Do report a fault that only shows where your files and another file meet, and name both files.",
+        list(&files)
     )))
 }
 
