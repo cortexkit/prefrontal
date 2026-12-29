@@ -2002,12 +2002,12 @@
     {
       "code": "work_waits_for_paid_choice",
       "as": "title",
-      "about": "Work waits for a decision about using a pay-per-use plan."
+      "about": "The only model that could do the waiting work needs a key that is paid per use, and the person hasn't said yet whether Fonsos may use it."
     },
     {
       "code": "work_waits_for_paid_choice_more",
       "as": "sentence",
-      "about": "The text below the title of `work_waits_for_paid_choice`.",
+      "about": "The text below the title of `work_waits_for_paid_choice`. The page is in Alfonso; use its name there.",
       "values": [
         {
           "name": "plans",
