@@ -55,6 +55,7 @@ pub use prefrontal_runners::awaited_work_state;
 pub use prefrontal_runners::board_notices;
 pub mod broca_ask;
 pub use prefrontal_ground::build_budget;
+pub use prefrontal_ground::display_tags;
 pub use prefrontal_ground::head_directory;
 pub use prefrontal_ground::provider_consent_decision;
 pub use prefrontal_ground::route_open;

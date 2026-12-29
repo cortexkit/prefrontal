@@ -38,7 +38,7 @@ async fn say_notice_app_real_handler_samples() {
     };
     let now = now_ms();
     let key = Some("release:review");
-    let plain = prefrontal_ground::display_tags::plain;
+    let plain = prefrontal_base::display_tags::plain;
     let content = |text: &str, level: &str, key: Option<&str>| UserNoticeContent {
         words_json: None,
         title: plain(text),
