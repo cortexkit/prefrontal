@@ -308,6 +308,7 @@ pub struct SummarizerRead {
 pub enum WrapUpStatus {
     Running,
     Waiting { until_ms: Option<i64> },
+    SpendLimit { until_ms: Option<i64> },
     Finished { through_message_id: Option<String> },
     Stopped,
 }

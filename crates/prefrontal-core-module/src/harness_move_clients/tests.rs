@@ -647,6 +647,45 @@ fn magic_context_wrapup_decodes_refusals_and_preserves_progress() {
 }
 
 #[test]
+fn magic_context_summarizer_distinguishes_spending_limits_from_missing_totals() {
+    let sample = |name| {
+        let recorded: Value =
+            serde_json::from_slice(&sample_bytes("mc-app-read-summarizer-spend-limit-v2", name))
+                .unwrap();
+        recorded["response"]["result"].clone()
+    };
+    for (name, expected) in [
+        ("reached.session-data.reply.json", 1_800_032_400_000),
+        ("no-reset.session-data.reply.json", 1_800_003_600_000),
+    ] {
+        let read = mc::decode_summarizer_read(WireReply::Result(sample(name))).unwrap();
+        assert!(
+            matches!(read.status, WrapUpStatus::SpendLimit { until_ms: Some(at) } if at == expected)
+        );
+    }
+    let mut no_time = sample("no-reset.session-data.reply.json");
+    no_time["row"]["summarizer"]
+        .as_object_mut()
+        .unwrap()
+        .remove("until_ms");
+    let read = mc::decode_summarizer_read(WireReply::Result(no_time)).unwrap();
+    assert!(matches!(
+        read.status,
+        WrapUpStatus::SpendLimit { until_ms: None }
+    ));
+    let read = mc::decode_summarizer_read(WireReply::Result(sample(
+        "totals-unsynced.session-data.reply.json",
+    )))
+    .unwrap();
+    assert!(matches!(
+        read.status,
+        WrapUpStatus::Waiting {
+            until_ms: Some(1_800_000_300_000)
+        }
+    ));
+}
+
+#[test]
 fn magic_context_move_check_and_run_owner_answers() {
     let running = r#"{"result":{"state":"running","retry_after_ms":17}}"#;
     assert_eq!(

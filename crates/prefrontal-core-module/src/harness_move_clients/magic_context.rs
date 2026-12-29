@@ -231,6 +231,15 @@ pub(super) fn decode_summarizer_read(reply: WireReply) -> CallResult<SummarizerR
         Some(_) => return Err(CallFailure::UnreadableReply),
         None => match progress["state"].as_str() {
             Some("idle" | "running") => WrapUpStatus::Running,
+            // A cause such as `totals_unsynced` means the provider couldn't
+            // check the limit, not that it confirmed the money ran out.
+            Some("waiting") if progress["on"] == "spend_limit" && progress["cause"].is_null() => {
+                WrapUpStatus::SpendLimit {
+                    until_ms: progress["until_ms"]
+                        .as_u64()
+                        .and_then(|ms| i64::try_from(ms).ok()),
+                }
+            }
             Some("waiting" | "paused") => WrapUpStatus::Waiting {
                 until_ms: progress["until_ms"].as_i64(),
             },

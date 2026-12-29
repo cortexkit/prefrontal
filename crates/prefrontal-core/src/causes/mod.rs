@@ -248,6 +248,7 @@ pub const LIST: StaticCauseList = StaticCauseList::new(
         switch::SWITCH_PART_SILENT,
         switch::SWITCH_SAVING_STALLED,
         switch::SWITCH_STOPPED,
+        switch::SWITCH_SUMMARY_SPEND_LIMIT,
         switch::SWITCH_SUMMARY_STALLED,
         switch::SWITCH_TURN_PAUSED,
         switch::SWITCH_TURN_TOO_LONG,
