@@ -12,6 +12,11 @@
     },
     {
       "module": "prefrontal",
+      "op": "available_models",
+      "tool": "available_models"
+    },
+    {
+      "module": "prefrontal",
       "op": "board",
       "tool": "board"
     },
