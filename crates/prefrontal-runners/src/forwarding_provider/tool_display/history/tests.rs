@@ -35,7 +35,7 @@ const OTHER_PUBLISHED_PINS: &[&str] = &[
     "tp1:ask:9de1cd9fe6983522685b17060de8ec70f227eafd3cbdb4237191f498f3a673fc:1",
     "tp1:ask:7a2244dbcff350adf2dabad9f354f7cba5b9e5633477317c448810a0dc4526cb:1",
     "tp1:ask:7d8adebdc4c5b8305bb17b2ab3cae9b38b0ba521729139ddc549c7c499fc7c5d:1",
-    "tp1:ask:19ce4ca6237b86a6cb7fb9c277ca9c33309e3458126b48f50aba0b994ca435cc:1",
+    "tp1:ask:8b330659c1bb6e39ce337544ea1a1e409240202c7c5a780f858e3ceb35cf87d7:1",
     "tp1:peer_send:86e79372ef12077dc820fbe672dd9b944d79bfbe49dd35df8887d74e8d32dcfa:1",
     "tp1:room:a4f504bc99cfb94cfaf9d92dd031a3dc059de7808a977be04f5886baa5332a0b:1",
     "tp1:room:51b9069a4695e361c45f20d8fbfc952e03ba00aebcb59d860255bd2d90869ef0:1",

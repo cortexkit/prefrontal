@@ -1137,7 +1137,7 @@ fn resolve_result_to_json(
         ResolveUserAskResult::KeptByUser => json!({
             "ok": false,
             "code": "ask_kept_by_user",
-            "error": "TODO_HEAD_TEXT: The user kept this question for later, so you can't dismiss it.",
+            "error": "The user parked this question, so only the user closes it. Append to it why it's settled or no longer needed; they see that when they come back to it.",
         }),
     })
 }
