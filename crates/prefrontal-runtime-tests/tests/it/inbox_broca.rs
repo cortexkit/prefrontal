@@ -833,6 +833,36 @@ async fn other_send_errors_stay_in_flight_until_the_poll_resolves_them() {
     }
 }
 
+/// Model Runner held an account for one second, and the worker's message waited
+/// a whole minute, because only silence led to a look at the send.
+#[tokio::test]
+async fn a_send_refused_for_now_is_checked_at_once_and_goes_out_again_after_its_backoff() {
+    for (code, checked_at_once) in [
+        ("account_selection_refused", true),
+        ("module_warming", false),
+        ("internal", false),
+    ] {
+        let f = Fixture::new();
+        f.wire.answer_follow(Ok(LlmRunnerSendFollow::UnknownSend));
+        let id = f.deliver("w", Err(module_error(code)), 10).await;
+        assert_eq!(
+            f.wire.follows().len(),
+            usize::from(checked_at_once),
+            "{code}"
+        );
+        if !checked_at_once {
+            assert_eq!(f.state(&id), ItemState::InFlight, "{code}");
+            continue;
+        }
+        assert_eq!(f.state(&id), ItemState::Pending, "{code}");
+        assert_eq!(f.block_kind(&id).as_deref(), Some("backoff"), "{code}");
+        f.wire.answer_send(Ok(golden(TURN_GOLDEN, "run-R")));
+        f.step(10_010).await;
+        assert_eq!(f.state(&id), ItemState::Landed, "{code}");
+        assert_eq!(f.wire.sends().len(), 2, "{code}");
+    }
+}
+
 #[tokio::test]
 async fn ten_minutes_without_a_report_is_unconfirmed_and_a_late_receipt_lands() {
     let f = Fixture::new();

@@ -214,6 +214,14 @@ fn send_retracted(error: &LlmRunnerConsumerError) -> bool {
     matches!(error, LlmRunnerConsumerError::Module { code, .. } if refusal_rule::send_retracted(code))
 }
 
+/// Whether the runner itself refused the send for now, for example because no
+/// account is free. If it also has no record of the send, nothing was delivered.
+fn refused_for_now(error: &LlmRunnerConsumerError) -> bool {
+    matches!(error, LlmRunnerConsumerError::Module { method, code, .. }
+        if refusal_rule::retryable_refusal_code(code)
+            && !refusal_rule::daemon_route_refusal(method, code))
+}
+
 fn refusal_code(reason: &str) -> &str {
     reason.split([':', ' ']).next().unwrap_or(reason)
 }
@@ -335,7 +343,7 @@ pub fn follow_verdict(
 /// One attempt the adapter is following.
 #[derive(Clone, Copy, Debug, Default)]
 struct Followed {
-    /// Recovered at start: follow it on the next tick without waiting for the
+    /// Recovered at start or refused for now: follow it without waiting for the
     /// silence threshold.
     due_now: bool,
     unconfirmed: bool,
@@ -741,6 +749,7 @@ impl BrocaWorkerAdapter {
             self.apply(&attempt, BrocaVerdict::NoAnswer, now_ms)?;
             return Ok(true);
         };
+        let check_now = reply.as_ref().err().is_some_and(refused_for_now);
         let verdict = match reply {
             Ok(reply) => {
                 if self.catalog_reply(&attempt, &reply, now_ms)? {
@@ -817,6 +826,13 @@ impl BrocaWorkerAdapter {
             }
         };
         self.apply(&attempt, verdict, now_ms)?;
+        if check_now {
+            // The refusal is an answer, not silence: this pass asks for the send's
+            // state, so the items can be sent again as soon as their backoff ends.
+            if let Some(followed) = self.state().followed.get_mut(attempt_id) {
+                followed.due_now = true;
+            }
+        }
         Ok(true)
     }
 
