@@ -3471,11 +3471,12 @@ impl ManagerTaskStore for AlfonsoCoreStore {
     ) -> Result<WorktreeCasOutcome, ManagerStoreError> {
         self.with_conn(|c| {
             let worktree_json = preserve_worktree_identity(c, background_task_id, worktree_json)?;
+            // A claim updates the checkout version but does not mean work moved or caches were removed.
+            // If all output has to be retained, the next idle sweep can try it again.
             let changed = c.execute(
                 "UPDATE manager_task
                  SET worktree_json = ?2,
-                     worktree_version = worktree_version + 1,
-                     time_updated = ?3
+                     worktree_version = worktree_version + 1
                  WHERE background_task_id = ?1
                     AND worktree_version = ?4
                      AND started_at IS ?8

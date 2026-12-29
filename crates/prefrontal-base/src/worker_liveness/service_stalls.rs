@@ -674,7 +674,7 @@ impl WorkService {
             return false;
         }
         if let Some(check) = self
-            .refresh_mason_nudge_contract(ports, task, session_id)
+            .refresh_mason_nudge_contract_at(ports, task, session_id, now)
             .await
         {
             if !matches!(

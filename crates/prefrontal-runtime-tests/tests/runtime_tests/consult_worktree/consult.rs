@@ -14776,6 +14776,7 @@ async fn oversized_frozen_package_refuses_at_intake_with_largest_ceiling_and_fil
 async fn seed_oversized_post_gather_package(
 ) -> (Arc<ManagerRuntime>, Arc<FakeRouteCooldownRecorder>, String) {
     let (runtime, routing) = runtime_with_seated_panel(&[("p/largest", Some(200_000))]);
+    runtime.campaign.consult.use_manual_drives_for_test();
     set_adequate_size_test_models(&routing, 200_000.0);
     let repo = prepare_evidence_test_repo(&runtime, "large")
         .canonicalize()
@@ -14809,6 +14810,15 @@ async fn seed_oversized_post_gather_package(
         comparison: None,
     };
     seed_frozen_include_evidence(runtime.store.as_ref(), id, &frozen).unwrap();
+    let rows = runtime.store.list_consult_evidence(id, None).unwrap();
+    assert!(
+        rows.iter().any(|row| matches!(
+            evidence_record_to_unit(row).unwrap().payload,
+            prefrontal_core::evidence::types::EvidencePayload::Include(include)
+                if include.path == "gathered.md" && include.text.len() == 270_000
+        )),
+        "the retained package must contain the oversized gathered text"
+    );
     let connection = rusqlite::Connection::open(&runtime.core_ctx.sqlite_path).unwrap();
     connection
         .execute(
@@ -14840,7 +14850,7 @@ async fn oversized_post_gather_package_refuses_before_fanout_on_the_first_drive(
         .expect("post-gather seating measures the package");
     assert!(
         tokens > 60_000,
-        "measured package must exceed the seat's limit: {tokens} tokens"
+        "measured package must exceed the seat's limit: {tokens} tokens, refusal: {reason}, routing calls: {calls:?}"
     );
     drop(calls);
     assert!(reason.contains(&format!("The evidence package is {},{:03} tokens; none of the 1 panel seats can read that much.", tokens / 1_000, tokens % 1_000)), "{reason}");
@@ -14873,10 +14883,14 @@ async fn athena_panel_request_refusal_on_frozen_replay_ends_before_fanout() {
         .drive_consult(runtime.owned_campaign_ports(), &id)
         .await;
 
+    let calls = routing.panel_select_calls.lock().unwrap();
     assert_eq!(
-        routing.panel_select_calls.lock().unwrap().len(),
-        selections + 1
+        calls.len(),
+        selections + 1,
+        "replayed calls: {:?}",
+        &calls[selections..]
     );
+    drop(calls);
     let snapshot = runtime.store.get_consult_snapshot(&id).unwrap().unwrap();
     assert_eq!(snapshot.consult.phase, LifecyclePhase::Failed);
     assert_eq!(snapshot.consult.terminal_reason.as_deref(), Some(message));
