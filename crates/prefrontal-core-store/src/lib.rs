@@ -304,7 +304,8 @@ pub use ask::LIST_BOARD_ASKS_SQL;
 pub use ask::{AppAskCursor, AppAskScope, APP_ASK_PAGE_SIZE};
 pub use ask::{AskCompletionCall, AskCompletionOrigin, AskToolCompletion};
 pub use ask::{
-    AskListKey, AskListPage, AskListRow, AskListScope, ASK_LIST_EXCERPT_CHARS, ASK_LIST_LIMIT,
+    AskListFilter, AskListKey, AskListPage, AskListRow, AskListScope, AskListTo,
+    ASK_LIST_EXCERPT_CHARS, ASK_LIST_LIMIT,
 };
 pub use consult_pause::{ConsultPause, ConsultPauseAttempt};
 pub use effects::{

@@ -2,7 +2,7 @@
   "frame": "error",
   "reply": {
     "code": "ask_not_closed",
-    "message": "TODO_HEAD_TEXT: Say the question is already open."
+    "message": "This question is open already."
   },
   "request": {
     "method": "ask.reopen",

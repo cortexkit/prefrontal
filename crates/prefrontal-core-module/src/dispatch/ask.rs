@@ -1134,6 +1134,11 @@ fn resolve_result_to_json(
         ResolveUserAskResult::AlreadyResolved => {
             json!({ "ok": false, "code": "already_resolved" })
         }
+        ResolveUserAskResult::KeptByUser => json!({
+            "ok": false,
+            "code": "ask_kept_by_user",
+            "error": "TODO_HEAD_TEXT: The user kept this question for later, so you can't dismiss it.",
+        }),
     })
 }
 
@@ -2729,6 +2734,30 @@ pub(crate) fn resolve_user_ask_checked(
     // before the ask is read, so a malformed request changes nothing.
     let expected_revision = required_expected_revision(&params)?;
     resolve_user_ask_at(&params, store, caller_head_agent, Some(expected_revision))
+}
+
+pub(crate) fn dismiss_user_ask_from_tool(
+    params: Value,
+    store: &SharedStore,
+    route: AskRoute<'_>,
+) -> Result<Value, OpError> {
+    let id = string_param(&params, "requestID")?;
+    let session = string_param(&params, "askerSessionID")?;
+    let resolution = opt_string(&params, "resolution");
+    let at = timestamp_param(&params, "at");
+    let result = store
+        .dismiss_user_ask_from_tool(
+            &id,
+            &session,
+            route.ask.caller_head_agent,
+            resolution.as_deref(),
+            at,
+        )
+        .map_err(|error| store_err(error.to_string()))?;
+    if let ResolveUserAskResult::Ok(ask) = &result {
+        record_head_user_ask_answered(store, ask, Some("dismissed"));
+    }
+    resolve_result_to_json(store, result)
 }
 
 pub(crate) fn update_user_ask(

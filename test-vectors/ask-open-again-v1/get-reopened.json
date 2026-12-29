@@ -14,7 +14,9 @@
         "answer": "Settings",
         "at_ms": 20000,
         "note": "I tapped the wrong option.",
-        "outcome": "answered"
+        "outcome": "answered",
+        "reopened_at_ms": "<served-at>",
+        "reopened_by": "person"
       },
       "purpose": "general",
       "question": "Which name should we ship?",

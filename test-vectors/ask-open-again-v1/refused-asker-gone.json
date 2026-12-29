@@ -5,7 +5,7 @@
     "detail": {
       "reason": "asker_gone"
     },
-    "message": "TODO_HEAD_TEXT: Say the question cannot be reopened."
+    "message": "This question can't be opened again, because something has already happened on its answer or nobody is there any more who asked it."
   },
   "request": {
     "method": "ask.reopen",

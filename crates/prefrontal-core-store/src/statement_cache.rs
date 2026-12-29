@@ -22,6 +22,7 @@ pub(crate) const STATEMENT_CACHE_CAPACITY: usize = 256;
 pub(crate) fn configure_statement_cache(conn: &Connection) -> rusqlite::Result<()> {
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_QPSG, true)?;
     conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE_CAPACITY);
+    crate::ask::list::register_search_function(conn)?;
     crate::connection_memory::register(conn)
 }
 
