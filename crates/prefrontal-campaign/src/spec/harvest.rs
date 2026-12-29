@@ -665,6 +665,13 @@ impl CampaignService {
         run_state: Option<LlmRunnerLineageRunState>,
         now: i64,
     ) -> bool {
+        if !crate::spec::is_spec_aggregator_merge(
+            ConsultKind::Spec,
+            attempt.phase,
+            &attempt.subject_key,
+        ) {
+            return false;
+        }
         // Rejections here fall into the cancellation ladder, whose terminal
         // error reads "no_output" unless the attempt records the real reason.
         let reject = |code: &str, detail: String| {
