@@ -52,8 +52,12 @@ fn select<'a>(
         "say"
     };
     candidates.retain(|candidate| {
+        let name = candidate.name();
+        let grant = crate::fetch_plan::head_tool_groups::grant_tool(name);
         (message_tools_by_tag || candidate.name() != unselected_message_tool)
-            && !omitted.iter().any(|name| *name == candidate.name())
+            && !omitted
+                .iter()
+                .any(|omitted| *omitted == name || *omitted == grant)
             && (meetings || !runner_head_tools::MEETING_TOOLS.contains(&candidate.name()))
     });
     let admitted = crate::persona::tool_surface::tool_surface(

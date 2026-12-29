@@ -1,0 +1,23 @@
+{
+  "arguments": {"query": "gemini 4 neon", "cursor": "opaque:2+=/"},
+  "routing_result": {
+    "catalog_version": "17",
+    "consumer": "prefrontal.mason",
+    "models": [
+      {"provider": "example", "model": "gemini-4-neon", "pinnable": true, "variants": [], "service_tiers": [], "billing": "future_value"},
+      {"provider": "example", "model": "gemini-4-neon-test", "pinnable": false, "variants": [], "service_tiers": [], "cause": {"code": "future_cause", "detail": {}}}
+    ]
+  },
+  "reply": {
+    "content": [{"type": "text", "text": "2 models match \"gemini 4 neon\". Pin one with work(action=\"run\", model=\"provider/model:variant\", …).\nexample/gemini-4-neon\nexample/gemini-4-neon-test · can't be pinned: future_cause"}],
+    "isError": false,
+    "structuredContent": {
+      "catalog_version": "17",
+      "consumer": "prefrontal.mason",
+      "models": [
+        {"provider": "example", "model": "gemini-4-neon", "pinnable": true, "variants": [], "service_tiers": [], "billing": "future_value", "pin": "example/gemini-4-neon"},
+        {"provider": "example", "model": "gemini-4-neon-test", "pinnable": false, "variants": [], "service_tiers": [], "cause": {"code": "future_cause", "detail": {}}}
+      ]
+    }
+  }
+}
