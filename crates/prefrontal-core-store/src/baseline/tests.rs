@@ -1196,6 +1196,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("replaced_computer", 1),
             ("room_hub", 20),
             ("room_hub", 21),
+            ("room_hub_mention_coverage", 1),
             ("runner_head", 28),
             ("runner_head", 29),
             ("runner_head_move_wait", 1),

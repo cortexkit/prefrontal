@@ -749,7 +749,10 @@ impl JournalWriter {
         // writer thread moves wakes from one to the other, so no wake is ever
         // in neither place for a reader of the state.
         let wake = if self.op == JournalOp::RoomList {
-            self.warm_rooms_and_take_wake(store)?
+            match self.warm_rooms_and_take_wake(store) {
+                Ok(wake) => wake,
+                Err(error) => return self.finish_evaluation(Err(error), None),
+            }
         } else {
             self.take_evaluation_wake()
         };
@@ -803,6 +806,14 @@ impl JournalWriter {
             Err(error) => Err(error),
             Ok(()) => outcome.expect("evaluation recorded an outcome"),
         };
+        self.finish_evaluation(outcome, Some(wake))
+    }
+
+    fn finish_evaluation<T>(
+        &self,
+        outcome: Result<T, CoreStoreError>,
+        wake: Option<ChangeWake>,
+    ) -> Result<T, CoreStoreError> {
         let mut state = self.lock();
         let now = Instant::now();
         state.last_evaluation = Some(now);
@@ -811,7 +822,9 @@ impl JournalWriter {
             Err(_) => {
                 // The changes stay owed: keep their wake and retry later
                 // even if no further commit arrives.
-                state.pending.merge(wake);
+                if let Some(wake) = wake {
+                    state.pending.merge(wake);
+                }
                 state.dirty = true;
                 state.retry_at = Some(now + self.config.retry_after);
             }

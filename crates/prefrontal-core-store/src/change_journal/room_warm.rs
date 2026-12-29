@@ -29,10 +29,11 @@ impl JournalWriter {
                 None
             }
         };
+        let mut budget = crate::rooms::ROOM_MENTION_WARMUP_CHUNKS;
         if let Some(ids) = ids {
-            store.warm_named_room_person_mentions(&ids)?;
+            store.warm_named_room_person_mentions(&ids, &mut budget)?;
             // Both the warming writes and any concurrent writes are visible
-            // now. Wakes for rooms not warmed above need the whole-store path.
+            // now. New wakes for other rooms need the whole-store path.
             if let Ok(_writer) = store.write_ledger_gate.try_lock() {
                 let mut state = self.lock();
                 state.collect_wakes(&self.subscription);
@@ -44,8 +45,7 @@ impl JournalWriter {
                 }
             }
         }
-        store.warm_room_person_mentions(None)?;
-        store.warm_room_person_mentions(Some(RoomKind::Board))?;
+        store.warm_all_room_person_mentions(&mut budget)?;
         Ok(self.take_evaluation_wake())
     }
 }
@@ -54,6 +54,83 @@ impl JournalWriter {
 mod tests {
     use super::*;
     use prefrontal_core::rooms::{CreateRoomInput, RoomIdentity};
+
+    #[test]
+    fn room_list_retries_failed_warmup_and_keeps_its_wake() {
+        let scratch = crate::ScratchDir::new("room-list-retry");
+        let path = scratch.join("store.db");
+        let store = Arc::new(
+            crate::open_migrated_for_tests(&crate::dev_descriptor(
+                "room-list-retry",
+                path.to_string_lossy(),
+            ))
+            .unwrap()
+            .with_test_scratch(scratch),
+        );
+        let watch = store.watch_journal_manually(JournalOp::RoomList);
+        watch.evaluate_now(|_| ()).unwrap();
+        let raw = rusqlite::Connection::open(path).unwrap();
+        raw.execute_batch(
+            "CREATE TRIGGER reject_mention_warmup BEFORE INSERT ON room_person_mention_state
+             BEGIN SELECT RAISE(ABORT, 'warmup failed'); END;",
+        )
+        .unwrap();
+        let mut input = CreateRoomInput::meeting("cold channel", vec![]);
+        input.mode = RoomKind::Channel;
+        store
+            .create_room(&RoomIdentity::new("opencode", "seat"), &input)
+            .unwrap();
+
+        let before = Instant::now();
+        assert!(watch.evaluate_now(|_| ()).is_err());
+        {
+            let mut state = watch.writer.lock();
+            assert!(state.dirty);
+            assert!(state.retry_at.unwrap() >= before + watch.writer.config.retry_after);
+            state.collect_wakes(&watch.writer.subscription);
+            assert!(state.pending.tables.contains("rooms"));
+        }
+
+        // Remove the failure outside the store so there is no new feed wake.
+        raw.execute_batch("DROP TRIGGER reject_mention_warmup;")
+            .unwrap();
+        assert!(watch.writer.subscription.peek().is_none());
+        watch.evaluate_now(|_| ()).unwrap();
+        let state = watch.writer.lock();
+        assert!(!state.dirty);
+        assert!(state.retry_at.is_none());
+    }
+
+    #[test]
+    fn cold_room_list_journal_does_not_warm_in_runtime_read_only_mode() {
+        let scratch = crate::ScratchDir::new("room-list-read-only");
+        let store = Arc::new(
+            crate::open_migrated_for_tests(&crate::dev_descriptor(
+                "room-list-read-only",
+                scratch.join("store.db").to_string_lossy(),
+            ))
+            .unwrap()
+            .with_test_scratch(scratch),
+        );
+        let mut input = CreateRoomInput::meeting("cold channel", vec![]);
+        input.mode = RoomKind::Channel;
+        store
+            .create_room(&RoomIdentity::new("opencode", "seat"), &input)
+            .unwrap();
+        store.enter_read_only().unwrap();
+        let watch = store.watch_journal_manually(JournalOp::RoomList);
+        watch.evaluate_now(|_| ()).unwrap();
+        let states: i64 = store
+            .with_read(|conn| {
+                conn.query_row(
+                    "SELECT COUNT(*) FROM room_person_mention_state",
+                    [],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap();
+        assert_eq!(states, 0);
+    }
 
     #[test]
     fn room_list_warms_named_mentions_before_taking_the_wake() {
