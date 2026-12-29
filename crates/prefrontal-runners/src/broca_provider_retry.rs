@@ -58,6 +58,8 @@ pub struct BrocaProviderRetryTurn {
     pub run_id: String,
     pub error: BrocaProviderError,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner_causes: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub credential_id: Option<BrocaRetryCredentialId>,
     pub retry_at: i64,
     pub routing_deadline: i64,

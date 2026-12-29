@@ -7,6 +7,8 @@ use subc_client_rs::test_support::ModuleHarness;
 mod persona_pending;
 #[path = "agent_details_vectors_tests/private_persona_switch.rs"]
 mod private_persona_switch;
+#[path = "agent_details_vectors_tests/runner_failure.rs"]
+mod runner_failure;
 
 pub(crate) use prefrontal_core_module::persona_selection_test_support::publish_picker_catalog;
 
@@ -1860,6 +1862,10 @@ async fn work_row_vectors_match_real_handler() {
         assert_eq!(reply["result"]["failure"].is_string(), says_why, "{name}");
         vectors.insert(format!("{name}.json"), json!({"request":{"method":WORK_ROW_OP,"params":params},"route":{"principal":"direct","harness":"ckdesk"},"reply":reply}));
     }
+    vectors.insert(
+        "worker-failed-effort-unavailable.json".into(),
+        runner_failure::capture(&state.manager, &state.store, &mut module, desktop).await,
+    );
     // Routing chose no model because of the project's own list of providers.
     for (name, recorded) in [
         (

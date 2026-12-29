@@ -761,7 +761,8 @@ pub fn mason_obsolete_account_progress(
         .filter(|run| state.status_run_id().is_some_and(|latest| latest != *run))
     {
         effects.push(format!("account-reprobe-{}-{run}", task.background_task_id));
-        let quota = progress.as_object_mut()?.remove("brocaQuotaExhausted")?;
+        let mut quota = progress.as_object_mut()?.remove("brocaQuotaExhausted")?;
+        quota.as_object_mut()?.remove("runnerCauses");
         // Only a fresh terminal account error may consult this history to
         // recognize repeated admission onto the same exhausted credential.
         progress["brocaAccountQuotaHistory"] = quota;
