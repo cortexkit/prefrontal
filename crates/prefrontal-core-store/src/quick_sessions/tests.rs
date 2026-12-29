@@ -234,7 +234,7 @@ fn a_sessions_task_has_only_characters_that_its_reader_takes() {
         ("@acme/persona-notes", "acme.persona-notes"),
         ("local:persona-quick-helper", "local.persona-quick-helper"),
         (
-            "local:persona-quick-helper@sha256:0a1b",
+            concat!("local:persona-quick-helper", "@sha256:0a1b"),
             "local.persona-quick-helper",
         ),
     ] {
