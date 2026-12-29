@@ -305,24 +305,29 @@ impl FillJob {
             match self.request(provider.embed(&inputs)).await {
                 Some(Ok(vectors)) => {
                     for (attempt, vector) in batch.into_iter().zip(vectors) {
+                        let piece = attempt.piece.clone();
+                        let bytes = attempt.bytes;
+                        let Ok(hash) =
+                            tokio::task::spawn_blocking(move || piece.validated_hash(bytes)).await
+                        else {
+                            return;
+                        };
                         let mut state = self.state.lock().unwrap();
                         if !self.is_current(&state) {
                             return;
                         }
+                        let Some(hash) = hash else { continue };
                         // Hold the identity lock through the write so a reply
                         // cannot commit after another search changes identity.
-                        match attempt
-                            .piece
-                            .save_prefix_if_current(&store, attempt.bytes, &vector)
-                        {
-                            Ok(true) if attempt.bytes < attempt.piece.text().len() => {
+                        match attempt.piece.save_validated_vector(&store, &hash, &vector) {
+                            Ok(()) if attempt.bytes < attempt.piece.text().len() => {
                                 state.remember(
                                     &identity,
                                     attempt.piece.version(),
                                     Adaptation::CutAt(attempt.bytes),
                                 );
                             }
-                            Ok(_) => (),
+                            Ok(()) => (),
                             Err(_) => {
                                 warn_fill_unavailable("cache_write", "vector_store_write_failed");
                                 return;

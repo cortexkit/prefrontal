@@ -279,7 +279,8 @@ impl ReceiverOp<'_> {
         let dir = self.artifact_root.join(".agent-moves");
         prefrontal_base::private_state::create_private_dir(&dir).map_err(unavailable)?;
         let mut file = tempfile::Builder::new()
-            .prefix("cut-")
+            .prefix(prefrontal_core_store::agent_move::CUT_SPOOL_PREFIX)
+            .rand_bytes(prefrontal_core_store::agent_move::CUT_SPOOL_RANDOM_LEN)
             .tempfile_in(&dir)
             .map_err(unavailable)?;
         file.write_all(&bytes).map_err(unavailable)?;

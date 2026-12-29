@@ -1,7 +1,9 @@
 //! Asynchronous, finite recovery for attachment-owned spool rows.
 
 use prefrontal_core::MODULE_ID as PREFRONTAL_MODULE_ID;
+use std::collections::VecDeque;
 use std::num::NonZeroUsize;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use prefrontal_core_store::{AlfonsoCoreStore, AttachmentUploadRecord};
@@ -36,6 +38,12 @@ pub struct AttachmentsRecoveryDriver {
     store: Arc<AlfonsoCoreStore>,
     now: i64,
     report: AttachmentGcReport,
+}
+
+#[derive(Default)]
+pub(super) struct PinSweep {
+    folder: PathBuf,
+    candidates: VecDeque<String>,
 }
 
 impl Attachments {
@@ -165,8 +173,8 @@ impl Attachments {
         })
     }
 
-    /// Unlink delivery pins nothing can read any more, spending at most
-    /// `budget` removals. Returns how many were removed and whether releasable
+    /// Unlink delivery pins nothing can read any more, checking at most
+    /// `budget` candidates. Returns how many were processed and whether releasable
     /// pins remain beyond the budget.
     ///
     /// Delivery makes a hard link under `delivery-pinned/` so the host can read
@@ -183,50 +191,39 @@ impl Attachments {
         budget: usize,
     ) -> (usize, bool) {
         let pinned_folder = spool.join(super::queries::DELIVERY_PINNED_DIRECTORY);
-        let entries = match std::fs::read_dir(&pinned_folder) {
-            Ok(entries) => entries,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return (0, false),
-            Err(error) => {
-                eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] WARN: attachment pin sweep cannot list {}: {error}",
-                    pinned_folder.display()
-                );
-                return (0, false);
-            }
-        };
-        // Only names the module could have minted are considered; anything else
-        // in the folder is not ours to delete.
-        let pin_ids: Vec<String> = entries
-            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-            .filter(|name| super::queries::is_attachment_id(name))
-            .collect();
         let expired_cutoff = now.saturating_sub(EXPIRED_ROW_RETENTION_MS);
-        let releasable = match store.releasable_attachment_pins(&pin_ids, expired_cutoff) {
-            Ok(releasable) => releasable,
-            Err(error) => {
-                eprintln!(
-                    "[{PREFRONTAL_MODULE_ID}] WARN: attachment pin sweep query failed: {error}"
-                );
-                return (0, false);
+        // Continue a discovery pass across budgeted laps. A failed unlink is
+        // tried on the next discovery pass rather than ahead of every later pin.
+        let (batch, more) = {
+            let mut sweep = self.pin_sweep.lock().unwrap();
+            if sweep.folder != pinned_folder || sweep.candidates.is_empty() {
+                *sweep = PinSweep {
+                    candidates: discover_delivery_pins(store, &pinned_folder, expired_cutoff)
+                        .into(),
+                    folder: pinned_folder.clone(),
+                };
             }
+            let count = budget.min(sweep.candidates.len());
+            let batch: Vec<_> = sweep.candidates.drain(..count).collect();
+            let more = !sweep.candidates.is_empty();
+            if !more {
+                *sweep = PinSweep::default();
+            }
+            (batch, more)
         };
-
-        if releasable.is_empty() || budget == 0 {
-            return (0, !releasable.is_empty());
+        if batch.is_empty() {
+            return (0, more);
         }
-        self.with_upload_mutations(&releasable, || {
-            let current = match store.attachment_pins_releasable_now(&releasable, expired_cutoff) {
+        self.with_upload_mutations(&batch, || {
+            let current = match store.attachment_pins_releasable_now(&batch, expired_cutoff) {
                 Ok(ids) => ids.into_iter().collect::<std::collections::HashSet<_>>(),
                 Err(error) => {
                     eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: attachment pin release failed: {error}");
-                    return (0, false);
+                    return (0, more);
                 }
             };
             let mut released = 0;
-            for attachment_id in &releasable {
-                if released == budget {
-                    return (released, true);
-                }
+            for attachment_id in &batch {
                 if current.contains(attachment_id) {
                     if let Err(error) = std::fs::remove_file(pinned_folder.join(attachment_id)) {
                         if error.kind() != std::io::ErrorKind::NotFound {
@@ -238,8 +235,38 @@ impl Attachments {
                 // Rechecked candidates that no longer qualify still spend budget.
                 released += 1;
             }
-            (released, false)
+            (released, more)
         })
+    }
+}
+
+fn discover_delivery_pins(store: &dyn AttachmentsStore, folder: &Path, cutoff: i64) -> Vec<String> {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(error) => {
+            eprintln!(
+                "[{PREFRONTAL_MODULE_ID}] WARN: attachment pin sweep cannot list {}: {error}",
+                folder.display()
+            );
+            return Vec::new();
+        }
+    };
+    // Only names the module could have minted belong to the spool collector.
+    let ids: Vec<_> = entries
+        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        .filter(|name| super::queries::is_attachment_id(name))
+        .collect();
+    match store.releasable_attachment_pins(&ids, cutoff) {
+        Ok(mut ids) => {
+            ids.sort_unstable();
+            ids.dedup();
+            ids
+        }
+        Err(error) => {
+            eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: attachment pin sweep query failed: {error}");
+            Vec::new()
+        }
     }
 }
 

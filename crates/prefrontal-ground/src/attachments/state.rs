@@ -13,6 +13,7 @@ type UploadLockMap = Mutex<HashMap<String, Arc<Mutex<()>>>>;
 #[derive(Clone, Default)]
 pub struct Attachments {
     upload_locks: Arc<UploadLockMap>,
+    pub(super) pin_sweep: Arc<Mutex<super::recovery::PinSweep>>,
 }
 
 /// One caller's share of an upload lock. Dropping it removes the map entry when

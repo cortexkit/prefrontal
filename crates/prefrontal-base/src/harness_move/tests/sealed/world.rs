@@ -133,6 +133,7 @@ pub struct State {
     pub freeze_refusal: Option<&'static str>,
     pub edit_list: Option<fn(&mut Vec<SealedPart>)>,
     pub import_refusal: Option<&'static str>,
+    pub lost_import: Option<CallFailure>,
     /// The old session has a compaction provider, so an import answers a list.
     pub lists: bool,
     pub checks: VecDeque<MoveCheck>,
@@ -432,7 +433,7 @@ impl SealedRunner for World {
         &self,
         request: &SealedImportRequest,
     ) -> CallResult<Answer<SealedImport, Refused>> {
-        Ok(self
+        let answer = self
             .call("import", |state| {
                 if let Some(code) = state.import_refusal {
                     return Answer::Refused(Refused {
@@ -470,7 +471,8 @@ impl SealedRunner for World {
                 });
                 Answer::Accepted(import)
             })
-            .await)
+            .await;
+        self.state().lost_import.take().map_or(Ok(answer), Err)
     }
 
     async fn abort_sealed(
@@ -1090,6 +1092,7 @@ impl Rig {
                 freeze_refusal: None,
                 edit_list: None,
                 import_refusal: None,
+                lost_import: None,
                 lists: true,
                 checks: VecDeque::new(),
                 plans_compaction: true,

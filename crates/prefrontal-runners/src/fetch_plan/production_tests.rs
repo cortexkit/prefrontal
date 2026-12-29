@@ -3441,27 +3441,41 @@ fn search_items_preserve_a_presetless_catalog_request() {
 /// the subc client's cached route. Only the last of them may close it: closing
 /// it after the first request ended the other's request with "route closed by
 /// close_handle", and the plan that needed it failed to compose.
-#[test]
-fn a_shared_preflight_route_is_closed_only_by_its_last_user() {
+#[tokio::test]
+async fn a_shared_preflight_route_is_closed_only_by_its_last_user() {
     let users = super::RouteUsers::default();
     let route = (7, 1);
-    users.acquire(route);
-    users.acquire(route);
+    let closed = std::cell::RefCell::new(Vec::new());
+    let open = |key| {
+        let closed = &closed;
+        users.acquire(key, move |_: bool| {
+            closed.borrow_mut().push(key);
+            None
+        })
+    };
+    let live = open(route);
+    let mut pending = Box::pin(async {
+        let _cancelled = open(route);
+        std::future::pending::<()>().await;
+    });
     assert!(
-        !users.release(route),
-        "the first user must leave the route open"
+        std::future::poll_fn(|cx| std::task::Poll::Ready(
+            std::future::Future::poll(pending.as_mut(), cx).is_pending()
+        ))
+        .await
     );
-    assert!(users.release(route), "the last user closes it");
-    users.acquire(route);
+    drop(pending);
     assert!(
-        users.release(route),
-        "a route reopened on the same channel starts counting afresh"
+        closed.borrow().is_empty(),
+        "another user still has the route"
     );
-    users.acquire((8, 1));
-    users.acquire((7, 2));
-    assert!(
-        users.release((8, 1)) && users.release((7, 2)),
-        "routes count separately"
+    assert!(live.finish(false).is_none());
+    assert_eq!(*closed.borrow(), [route]);
+    drop(open(route));
+    assert_eq!(
+        *closed.borrow(),
+        [route, route],
+        "a cancelled last user also closes"
     );
 }
 

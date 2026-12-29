@@ -482,6 +482,40 @@ async fn synapse_provider_failures_leave_the_whole_batch_retryable() {
 }
 
 #[tokio::test]
+async fn opt_out_does_not_wait_for_skill_file_revalidation() {
+    let mut f = Fixture::new();
+    f.write_skill(0, "skill-a", "body");
+    let (reading, wait_until_reading) = tokio::sync::oneshot::channel();
+    let (release_read, wait_to_read) = std::sync::mpsc::channel();
+    crate::knowhow::cache::pause_next_revalidation(move || {
+        reading.send(()).unwrap();
+        wait_to_read.recv_timeout(Duration::from_secs(5)).unwrap();
+    });
+    let (_, fill) = f.search("lane-a", 100);
+    assert!(f.next().await.success());
+    tokio::time::timeout(Duration::from_secs(5), wait_until_reading)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let stop = tokio::task::spawn_blocking(move || {
+        f.off();
+        f
+    });
+    let stopped = tokio::time::timeout(Duration::from_secs(1), stop).await;
+    release_read.send(()).unwrap();
+    let f = stopped
+        .expect("opt-out must finish while file I/O is paused")
+        .unwrap();
+    fill.unwrap().await.unwrap();
+    assert!(f
+        .store
+        .knowhow_list_pieces(&f.sources[0].directory)
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
 async fn switch_identity_or_off_cancels_a_paused_batch_and_prevents_any_further_request() {
     for switch_off in [false, true] {
         let mut f = Fixture::new();
