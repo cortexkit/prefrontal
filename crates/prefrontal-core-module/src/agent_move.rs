@@ -487,13 +487,12 @@ async fn change(
 ) -> Result<Value, ErrorBody> {
     let op = request.op();
     let cut = request.cut_id().expect("a state change has a cut").as_str();
-    let _cut = if matches!(
-        op,
-        Op::Prepare | Op::Import | Op::Activate | Op::Abort | Op::Release
-    ) {
-        Some(source_prepare::lock(root, cut).await)
-    } else {
-        None
+    let _cut = match op {
+        Op::Prepare => Some(source_prepare::lock_prepare(root, cut).await),
+        Op::Import | Op::Activate | Op::Abort | Op::Release => {
+            Some(source_prepare::lock(root, cut).await)
+        }
+        _ => None,
     };
     let refs = request.refs().expect("a state change has refs");
     // Idempotency compares the whole request, `sourceCutId` included.

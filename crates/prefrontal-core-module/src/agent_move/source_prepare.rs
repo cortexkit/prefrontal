@@ -31,12 +31,23 @@ pub(super) fn write_private_files(
     enabled && request.receiver_can_read(FORMAT_V5)
 }
 
-type PrepareLocks = HashMap<(PathBuf, String), Weak<tokio::sync::Mutex<()>>>;
+type CutLocks = Mutex<HashMap<(PathBuf, String), Weak<tokio::sync::Mutex<()>>>>;
 
 pub(super) async fn lock(root: &Path, cut: &str) -> tokio::sync::OwnedMutexGuard<()> {
-    static LOCKS: LazyLock<Mutex<PrepareLocks>> = LazyLock::new(Mutex::default);
+    static LOCKS: LazyLock<CutLocks> = LazyLock::new(Mutex::default);
+    lock_cut(&LOCKS, root, cut).await
+}
+
+pub(super) async fn lock_prepare(root: &Path, cut: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    // Serialize duplicate uploads without making abort wait for a remote reply.
+    // The store rechecks the cut before saving or finishing prepare.
+    static LOCKS: LazyLock<CutLocks> = LazyLock::new(Mutex::default);
+    lock_cut(&LOCKS, root, cut).await
+}
+
+async fn lock_cut(locks: &CutLocks, root: &Path, cut: &str) -> tokio::sync::OwnedMutexGuard<()> {
     let lock = {
-        let mut locks = LOCKS.lock().expect("prepare lock map poisoned");
+        let mut locks = locks.lock().expect("move lock map poisoned");
         locks.retain(|_, lock| lock.strong_count() > 0);
         let entry = locks.entry((root.to_owned(), cut.to_owned())).or_default();
         entry.upgrade().unwrap_or_else(|| {

@@ -899,6 +899,12 @@ pub const EXCLUDED_ROWS: &[FamilyRow] = &[
                 "LlmRunnerEffectExecutor::inbox_send",
                 "OP_SESSION_SEND",
             ),
+            // Classifies a reply to the worker inbox adapter's send; it does not send anything.
+            site(
+                "crates/prefrontal-runners/src/llm_runner_consumer/send_evidence.rs",
+                "LlmRunnerEffectExecutor::worker_inbox_send_result",
+                "OP_SESSION_SEND",
+            ),
             // Tells whether a runner refused a send for a changed spending setting; it sends nothing.
             site(
                 "crates/prefrontal-runners/src/llm_runner_consumer/refusal_rule.rs",

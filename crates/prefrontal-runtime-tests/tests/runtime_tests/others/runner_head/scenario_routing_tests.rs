@@ -50,6 +50,11 @@ impl RoutingLink for Routing {
                         .with_auth(RunnerAuth {pool: Some("anthropic-platform".into()), credential_id: None}),
                     200_000, 32_000, (crate::clock::now_ms() + 600_000) as u64, "Pinned",
                 ).with_pin_outcome(PinOutcome::Pinned);
+                let answer = if call["params"]["settings"]["project_id"].is_string() {
+                    answer.with_project_settings(ProjectSettings::None)
+                } else {
+                    answer
+                };
                 cortexkit_role_routing::wire::reply_body(&answer).unwrap()
             }
             "route.report" => {
