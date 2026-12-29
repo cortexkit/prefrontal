@@ -242,6 +242,7 @@ pub(super) const TABLES: &[(Class, &[&str])] = &[
         &[
             "agent_move_cut",
             "agent_move_freeze",
+            "ask_frozen_countdown",
             "agent_move_member",
             "agent_move_reply",
             "agent_move_incoming",
