@@ -48,6 +48,12 @@ has the part's own words, which are often technical: show them only on request.
   was undone.
 - `status-stuck-step-refused.json`: refused after the point of no return.
 
+A chat that is too large for the new model needs a summary first, and a spending limit can keep that
+from being written. The move then stops at once with the known code `wrap_up_failed` and the cause
+`switch_summary_spend_limit`. Its optional value `resets` is the time when the limit starts anew.
+
+- `status-aborted-spend-limit.json`: stopped by the limit. Nothing moved.
+
 ## `agent.switch_harness`
 
 - `start-invalid-params.json`: a harness that doesn't exist. The v1 file of this
