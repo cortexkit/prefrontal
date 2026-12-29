@@ -1040,9 +1040,9 @@ fn require_cost_group(cost: Option<Cost>, description: &RoleDescribe) -> Result<
 #[path = "routing_refusal_summary.rs"]
 mod refusal_summary;
 pub use refusal_summary::{
-    no_route_cause, policy_routing_refusal_summary, routing_refusal_summary,
-    stored_routing_refusal_summary, PROVIDER_POLICY_REFUSAL_NO_ROUTE, ROUTING_LAUNCH_REFUSED,
-    ROUTING_REFUSAL_STORAGE_NOTICE,
+    launch_wait_paid_plans, launch_wait_sentence, no_route_cause, policy_routing_refusal_summary,
+    routing_refusal_summary, stored_routing_refusal_summary, PROVIDER_POLICY_REFUSAL_NO_ROUTE,
+    ROUTING_LAUNCH_REFUSED, ROUTING_REFUSAL_STORAGE_NOTICE,
 };
 
 /// Assert that prompt-cache affinity survives the public selection boundary.

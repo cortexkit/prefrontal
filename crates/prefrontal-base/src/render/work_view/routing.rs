@@ -12,40 +12,44 @@ fn demand(execution: &Value, metric: &str) -> String {
     requirement(execution, metric).map_or_else(|| "unknown".into(), |value| value.to_string())
 }
 
-fn model(execution: &Value, with_provider: bool) -> String {
-    let Some(model) = execution
+fn model(execution: &Value, with_provider: bool) -> Option<String> {
+    let model = execution
         .get("model")
         .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    else {
-        return "unknown".into();
-    };
+        .filter(|s| !s.is_empty())?;
     let model = if with_provider {
         model
     } else {
         model.split_once('/').map_or(model, |(_, model)| model)
     };
-    match execution
-        .get("variant")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
-        Some(variant) => format!("{model}:{variant}"),
-        None => model.into(),
-    }
+    Some(
+        match execution
+            .get("variant")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            Some(variant) => format!("{model}:{variant}"),
+            None => model.into(),
+        },
+    )
 }
 
 pub(super) fn show_line(execution: &Value, first: Option<&Value>) -> String {
-    let mut segments = vec![
-        format!("routing: iq {}", demand(execution, "iq")),
-        format!("eq {}", demand(execution, "eq")),
-        model(execution, true),
-    ];
-    if execution
-        .pointer("/routing/modelPin")
-        .or_else(|| execution.get("modelPin"))
-        .and_then(Value::as_str)
-        .is_some_and(|pin| !pin.is_empty())
+    let selected = model(execution, true);
+    let has_selection = selected.is_some() || execution["routingDecision"].is_object();
+    let mut segments: Vec<_> = ["iq", "eq"]
+        .into_iter()
+        .filter_map(|metric| {
+            requirement(execution, metric).map(|value| format!("{metric} {value}"))
+        })
+        .chain(selected)
+        .collect();
+    if has_selection
+        && execution
+            .pointer("/routing/modelPin")
+            .or_else(|| execution.get("modelPin"))
+            .and_then(Value::as_str)
+            .is_some_and(|pin| !pin.is_empty())
     {
         segments.push("pinned".into());
     } else {
@@ -53,24 +57,23 @@ pub(super) fn show_line(execution: &Value, first: Option<&Value>) -> String {
             .pointer("/routingDecision/alsoAdequate")
             .and_then(Value::as_array)
             .and_then(|routes| routes.iter().map(Value::as_str).collect::<Option<Vec<_>>>());
-        match adequate {
-            Some(routes) if routes.is_empty() => {}
-            Some(routes) => segments.push(format!(
+        if let Some(routes) = adequate.filter(|routes| !routes.is_empty()) {
+            segments.push(format!(
                 "also adequate: {}",
                 routes.into_iter().take(4).collect::<Vec<_>>().join(", ")
-            )),
-            None => segments.push("also adequate: unknown".into()),
+            ));
         }
     }
     // Routing records the revision as "sha256:<hex>"; show the first eight hex digits.
-    let policy = execution
+    if let Some(policy) = execution
         .pointer("/routingDecision/policyRevision")
         .and_then(Value::as_str)
         .map(|hash| hash.strip_prefix("sha256:").unwrap_or(hash))
         .filter(|hash| hash.len() >= 8 && hash.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .map(|hash| &hash[..8])
-        .unwrap_or("unknown");
-    segments.push(format!("policy {policy}"));
+    {
+        segments.push(format!("policy {policy}"));
+    }
     if let Some(first) = first.filter(|first| {
         ["iq", "eq"].iter().any(|metric| {
             requirement(first, metric)
@@ -78,10 +81,19 @@ pub(super) fn show_line(execution: &Value, first: Option<&Value>) -> String {
                 .is_some_and(|(a, b)| a != b)
         })
     }) {
-        segments.push(format!("first launch iq {}", demand(first, "iq")));
-        segments.push(format!("eq {}", demand(first, "eq")));
+        let mut previous = ["iq", "eq"].into_iter().filter_map(|metric| {
+            requirement(first, metric).map(|value| format!("{metric} {value}"))
+        });
+        if let Some(segment) = previous.next() {
+            segments.push(format!("first launch {segment}"));
+            segments.extend(previous);
+        }
     }
-    segments.join(" · ")
+    if segments.is_empty() {
+        String::new()
+    } else {
+        format!("routing: {}", segments.join(" · "))
+    }
 }
 
 /// A row with no execution yet (an undispatched slice) gets no suffix: there is
@@ -96,7 +108,7 @@ pub(super) fn list_suffix(execution: Option<&Value>) -> String {
     format!(
         " · iq {} · {}",
         demand(execution, "iq"),
-        model(execution, false)
+        model(execution, false).unwrap_or_else(|| "unknown".into())
     )
 }
 
@@ -108,13 +120,34 @@ pub(super) fn queue_line(execution: &Value) -> Option<String> {
         .and_then(Value::as_str)
         .map(|owner| format!("; owner {owner}"))
         .unwrap_or_default();
-    Some(format!(
-        "queued since {}Z on {}, position {}; no session yet{}",
-        since.format("%H:%M"),
-        queue.get("model")?.as_str()?,
-        queue.get("position")?.as_u64()?,
-        owner,
-    ))
+    let mut line = format!("queued since {}Z", since.format("%H:%M"));
+    if let Some(model) = queue["model"].as_str().filter(|model| !model.is_empty()) {
+        if let Some(position) = queue["position"].as_u64() {
+            line.push_str(&format!(" on {model}, position {position}"));
+        }
+    }
+    line.push_str("; no session yet");
+    line.push_str(&owner);
+    if let Some(reason) = queue["reason"].as_str() {
+        let plans = queue["paidPlans"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>();
+        let why = prefrontal_runners::routing_cooldown::launch_wait_sentence(reason, &plans);
+        line.push_str(&format!("; {why}"));
+    }
+    if let Some(next) = queue["nextTryAt"]
+        .as_i64()
+        .and_then(chrono::DateTime::from_timestamp_millis)
+    {
+        line.push_str(&format!(
+            "; next try at {}",
+            next.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+        ));
+    }
+    Some(line)
 }
 
 pub(super) fn latest(row: &Map<String, Value>) -> Option<&Value> {
@@ -173,18 +206,18 @@ mod tests {
     }
 
     #[test]
-    fn show_routing_missing_facts_are_unknown_not_defaults() {
-        assert_eq!(
-            show_line(&json!({}), None),
-            "routing: iq unknown · eq unknown · unknown · also adequate: unknown · policy unknown"
-        );
+    fn show_routing_omits_missing_facts_instead_of_guessing() {
+        assert_eq!(show_line(&json!({}), None), "");
         let mut execution = execution();
         execution["routing"]["requirements"]
             .as_object_mut()
             .unwrap()
             .remove("eq");
         execution["routingDecision"] = json!({"policyRevision":"not-a-hash"});
-        assert_eq!(show_line(&execution, None), "routing: iq 80 · eq unknown · openai/gpt-6.1-sol:xhigh · also adequate: unknown · policy unknown");
+        assert_eq!(
+            show_line(&execution, None),
+            "routing: iq 80 · openai/gpt-6.1-sol:xhigh"
+        );
     }
 
     #[test]

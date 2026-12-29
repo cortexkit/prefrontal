@@ -64,7 +64,7 @@ pub const READY_WAIT: Duration = Duration::from_secs(10);
 const DRIFT_EVENTS_KEPT: usize = 20;
 
 /// The fields of an agent's row, in the order the arrays below use.
-const FIELDS: [&str; 25] = [
+const FIELDS: [&str; 26] = [
     "residence",
     "board",
     "work",
@@ -90,18 +90,19 @@ const FIELDS: [&str; 25] = [
     "waitingModulesKnown",
     "status",
     "last_turn_failed",
+    "waitingCounts",
 ];
 /// Fields a full row carries even when absent (as null); the others are
 /// omitted when absent. A patch carries a field that became absent as null.
 const ALWAYS_PRESENT: [bool; FIELDS.len()] = [
     true, false, false, false, false, true, false, false, false, false, true, false, false, false,
-    false, false, false, false, false, false, false, false, true, false, false,
+    false, false, false, false, false, false, false, false, true, false, false, false,
 ];
 /// Activity comes from memory, and project information includes filesystem
 /// config. Neither is a store-only value the drift check can compare.
 const STORE_FIELDS: [bool; FIELDS.len()] = [
     true, true, true, true, true, false, false, true, true, true, true, false, true, true, true,
-    true, true, true, true, true, true, true, true, true, true,
+    true, true, true, true, true, true, true, true, true, true, true,
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -269,6 +270,7 @@ struct Inputs {
     project: Value,
     board: FleetBoardPart,
     work: BTreeMap<String, i64>,
+    waiting_counts: BTreeMap<String, i64>,
     asks: FleetAsksPart,
     dnd: Vec<prefrontal_core_store::FleetDndLayer>,
     notices: i64,
@@ -285,6 +287,7 @@ impl Inputs {
             agent,
             board: FleetBoardPart::default(),
             work: BTreeMap::new(),
+            waiting_counts: BTreeMap::new(),
             asks: FleetAsksPart::default(),
             dnd: Vec::new(),
             notices: 0,
@@ -409,6 +412,11 @@ impl Inputs {
                 .as_ref()
                 .map_or(Value::Null, crate::agent_hire::start_status::app_value),
             self.last_turn_failed.clone(),
+            if available(FleetGroup::Work) && !self.waiting_counts.is_empty() {
+                json!(self.waiting_counts)
+            } else {
+                Value::Null
+            },
         ]
     }
 }
@@ -464,6 +472,7 @@ impl FleetView {
                     + agent.held_bytes(meter)
                     + row.project.held_bytes(meter)
                     + row.work.held_bytes(meter)
+                    + row.waiting_counts.held_bytes(meter)
                     + row.switch.held_bytes(meter)
                     + row.plan.held_bytes(meter)
             });
@@ -699,9 +708,9 @@ impl FleetView {
     }
 
     /// The groups a commit to `tables` may have changed. Task commits that only
-    /// move progress or clocks are frequent and leave the work counts as they
-    /// were: when `manager_task` is the only work input that changed and its
-    /// task-state token still matches the held counts, work is not read again.
+    /// move ordinary progress or clocks are frequent and leave the work counts
+    /// as they were. A routing hold starting or ending advances the token too.
+    /// When the token still matches and no other work input changed, work is not read again.
     async fn groups_to_read(&self, tables: &BTreeSet<String>) -> BTreeSet<FleetGroup> {
         let mut groups = FleetGroup::touched_by(tables.iter().map(String::as_str));
         let work_inputs = FleetGroup::Work.input_tables();
@@ -913,6 +922,7 @@ impl FleetView {
                 reused_boards,
                 board_stamp,
                 work,
+                waiting_counts,
                 asks,
                 dnd,
                 notices,
@@ -960,6 +970,12 @@ impl FleetView {
                 }
                 if let Some(work) = &work {
                     entry.work = work.get(&entry.agent.agent_id).cloned().unwrap_or_default();
+                }
+                if let Some(waiting) = &waiting_counts {
+                    entry.waiting_counts = waiting
+                        .get(&entry.agent.agent_id)
+                        .cloned()
+                        .unwrap_or_default();
                 }
                 if let Some(asks) = &asks {
                     entry.asks = asks.get(&entry.agent.agent_id).cloned().unwrap_or_default();

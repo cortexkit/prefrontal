@@ -16,6 +16,8 @@ pub struct QuotaWait {
 /// Raw durable evidence. Core interprets refusal codes with its routing helpers.
 #[derive(Default)]
 pub struct QuotaWaitInputs {
+    /// One selection refusal per pending launch that needs a paid plan decision.
+    pub paid_launches: Vec<Option<String>>,
     /// Consult id, kind, wait JSON, phase timestamp, scheduled routing action.
     pub consults: Vec<(String, String, String, i64, Option<i64>)>,
     pub attempts: Vec<(String, String)>,
@@ -40,6 +42,14 @@ fn key(scope: &str) -> String {
     SystemNoticePrefix::QuotaWait.key(blake3::hash(scope.as_bytes()).to_hex().as_str())
 }
 
+const PAID_LAUNCH_WAIT_SQL: &str = concat!(
+    include_str!("../../routing_launch_wait_candidates.sql"),
+    "SELECT CASE WHEN json_type(t.progress_json,'$.masonAccountLaunchWait.params._routing_launch_error')='text'
+       THEN json_extract(t.progress_json,'$.masonAccountLaunchWait.params._routing_launch_error') END
+     FROM routing_launch_waits w CROSS JOIN manager_task t USING(background_task_id)
+     WHERE w.reason='paid_choice'"
+);
+
 impl AlfonsoCoreStore {
     pub fn quota_wait_inputs(
         &self,
@@ -47,6 +57,8 @@ impl AlfonsoCoreStore {
     ) -> Result<QuotaWaitInputs, CoreStoreError> {
         self.with_read(|conn| {
             let mut inputs = QuotaWaitInputs::default();
+            let mut q = conn.prepare_cached(PAID_LAUNCH_WAIT_SQL)?;
+            inputs.paid_launches = q.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
             let mut q = conn.prepare("SELECT consult_id,consult_kind,routing_wait_json,updated_at,routing_retry_at
                 FROM consult WHERE phase NOT IN ('done','failed','superseded') AND routing_wait_json IS NOT NULL")?;
             inputs.consults = q.query_map([], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?)))?.collect::<rusqlite::Result<_>>()?;
@@ -67,6 +79,50 @@ impl AlfonsoCoreStore {
                 AND json_extract(t.progress_json,'$.masonAccountPauseAt')=p.paused_at")?;
             inputs.pauses = q.query_map([], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
             Ok(inputs)
+        })
+    }
+
+    pub fn reconcile_paid_choice_notice(
+        &self,
+        plans: Option<&BTreeSet<String>>,
+        now: i64,
+    ) -> Result<(), CoreStoreError> {
+        let key = SystemNoticePrefix::PaidChoice.key("work");
+        let notice = plans.map(|plans| {
+            WorkWaitsForPaidChoice {
+                plans: (!plans.is_empty()).then(|| Names::new(plans, plans.len())),
+            }
+            .content()
+        });
+        let Some(filled) = notice else {
+            return self.with_conn(|conn| close_condition(conn, &key, now));
+        };
+        self.with_conn(|conn| {
+            let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+            match get_by_key_conn(&tx, "system", "system", &key)?
+                .filter(|row| row.resolved_at.is_none())
+            {
+                Some(mut row) => {
+                    // Keep the condition open if the person dismisses it; only
+                    // the plan list changes when another wait starts or ends.
+                    if row.title != filled.title
+                        || row.body != filled.body
+                        || row.words_json != filled.words_json
+                    {
+                        row.title = filled.title;
+                        row.body = filled.body;
+                        row.words_json = filled.words_json;
+                        row.updated_at = now;
+                        row.update_count += 1;
+                        save_conn(&tx, &row)?;
+                    }
+                }
+                None => {
+                    reconcile_conn(&tx, &key, None, true, &filled, now)?;
+                }
+            }
+            tx.commit()?;
+            Ok(())
         })
     }
 

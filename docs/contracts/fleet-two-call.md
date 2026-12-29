@@ -225,6 +225,7 @@ CoreRow   = {
           lanes: {laneId: string, title: string, pending: integer, active: integer,
                   blocked: integer, done: integer, onUser: integer}[], truncated: boolean},
   work: {masons: integer, sidekicks: integer, consults: integer, campaigns: integer},
+  waitingCounts?: {mason?: integer, sidekick?: integer},
   latestActivityMs?: integer,
   pendingAskCount?: integer,
   activity: "busy" | "idle" | "unknown",
@@ -243,6 +244,11 @@ CoreRow   = {
 
 A row can also carry `switch`, `supervisorAgentId`, `seat`, `plan`, `workspace`,
 `reports_to` and `waitingModules`.
+
+`waitingCounts` counts delegated launches held by Routing before a session
+starts. It uses the work kind keys of `agent.details`, not the plural keys of
+`work`. A full row omits it when no launch waits; a watch patch clears a
+previous count with `waitingCounts: null`.
 
 `status` is there while a hired agent's chat hasn't started; `agent.details`
 serves the same object. `waiting` means that its persona hasn't arrived yet.
