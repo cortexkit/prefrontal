@@ -634,14 +634,18 @@ pub(super) fn decline(
             "this item no longer waits on anyone, so there is nothing to decline",
         );
     }
-    let Some((wait, peer)) = item
-        .wait
-        .as_ref()
-        .and_then(|wait| Some((wait, wait.reference.as_deref()?.strip_prefix("peer:")?)))
-    else {
+    // A wait on an item of another board is a wait on the agent who owns that item.
+    let Some((wait, peer)) = item.wait.as_ref().and_then(|wait| {
+        let reference = wait.reference.as_deref()?;
+        let peer = reference.strip_prefix("peer:").or_else(|| {
+            let (agent, _) = reference.strip_prefix("item:")?.split_once('/')?;
+            (agent != waiting_agent).then_some(agent)
+        })?;
+        Some((wait, peer))
+    }) else {
         return sql_bail(
             RoomStoreErrorCode::NotAPeerWait,
-            "only peer waits can be declined; other waits belong to their owner",
+            "only a wait on an agent, or on an item of that agent's board, can be declined",
         );
     };
     let waited_on = match resolve_board_peer_id(conn, peer) {
@@ -653,7 +657,7 @@ pub(super) fn decline(
     let Some(caller_agent) = caller_agent.filter(|agent| Some(agent) == waited_on.as_ref()) else {
         return sql_bail(
             RoomStoreErrorCode::NotWaitedOn,
-            "this peer wait does not name you",
+            "this wait does not name you or an item of your board",
         );
     };
     if crate::residence_session::local_board_residence(conn, &caller_agent)?
@@ -664,7 +668,7 @@ pub(super) fn decline(
     {
         return sql_bail(
             RoomStoreErrorCode::NotWaitedOn,
-            "this peer wait does not name you",
+            "this wait does not name you or an item of your board",
         );
     }
     require_board_writable(conn, waiting_agent)?;

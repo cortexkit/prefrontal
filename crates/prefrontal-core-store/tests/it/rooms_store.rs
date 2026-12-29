@@ -9801,13 +9801,32 @@ fn board_peer_decline_refuses_not_waited_on() {
 }
 
 #[test]
-fn board_peer_decline_refuses_item_wait_and_missing_item() {
+fn board_decline_covers_a_wait_on_the_callers_item_and_refuses_other_waits() {
     let (_dir, _db, store) = fresh_store("board-peer-decline-item");
     let (owner, peer, peer_id, mut input) = board_decline_fixture(&store);
     lane_update(&store, &peer, serde_json::json!({"title":"Work","status":"active","items":[{"text":"commitment","state":"active"}]}), 2_000).unwrap();
     store.board_owner_update(&owner, &BoardUpdateInput {
         ops: vec![serde_json::json!({"op":"item","lane":"Waiting","item":"ship","state":"blocked","wait":{"ref":format!("item:{peer_id}/{}",only_lane(&store, &peer, 2_000).items[0].id)}})], now: Some(3_000),
     }).unwrap();
+    let other = id("decline-item-other");
+    register_board_peer(&store, "Other", "decline-item-other", &other.session_id);
+    let refused = store.board_owner_update(&other, &input).unwrap();
+    assert_eq!(refused.results[0]["refused"]["code"], "not_waited_on");
+    let declined = store.board_owner_update(&peer, &input).unwrap();
+    assert_eq!(declined.refused_count, 0, "{:?}", declined.results);
+    let lane = only_lane(&store, &owner, 4_000);
+    let wait = lane.items[0].wait.as_ref().unwrap();
+    assert_eq!(wait.declined_by.as_deref(), Some(peer_id.as_str()));
+    assert_eq!(wait.ref_state, BoardLaneRefState::Terminal);
+    store
+        .board_owner_update(
+            &owner,
+            &BoardUpdateInput {
+                ops: vec![serde_json::json!({"op":"item","lane":"Waiting","item":"ship","state":"blocked","wait":{"ref":"external:a parcel"},"eta":"1970-01-01T01:00:00Z"})],
+                now: Some(5_000),
+            },
+        )
+        .unwrap();
     let not_a_peer_wait = store.board_owner_update(&peer, &input).unwrap();
     assert_eq!(not_a_peer_wait.refused_count, 1);
     assert_eq!(
