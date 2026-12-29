@@ -75,7 +75,9 @@ impl From<crate::fetch_plan::production::ComposeError> for MasonPlanUnavailable 
         use crate::fetch_plan::preflight::PreflightError;
         use crate::fetch_plan::production::ComposeError;
         match &error {
-            ComposeError::NoRepositoryProvider => Self::Failed {
+            // The code tools leave the catalog for some seconds whenever their module or the
+            // service restarts, and the catalog doesn't tell that from a missing module.
+            ComposeError::NoRepositoryProvider => Self::Transient {
                 cause: format!("no_repository_provider: {error}"),
             },
             ComposeError::PersonaCapabilityUnserved { .. } => Self::Failed {

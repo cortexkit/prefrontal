@@ -68549,8 +68549,6 @@ async fn broca_mason_plan_unavailable_terminates_by_name_and_sends_nothing() {
     use crate::fetch_plan::preflight::PreflightError;
     use crate::fetch_plan::production::ComposeError;
     let cases: Vec<(&str, MasonComposition, &str)> = vec![
-            ("no_provider", Err(ComposeError::NoRepositoryProvider.into()),
-                "plan_unavailable: no_repository_provider: no tool-provider/v1 provider offers code.read/v1 on this daemon"),
             ("unadvertised", Err(MasonPlanUnavailable::plans_unadvertised()),
                 "plan_unavailable: plans_unadvertised: Broca's role.describe does not declare the plans group"),
             ("refused_catalog", refused_mason_composition(false).await,
@@ -68959,6 +68957,51 @@ async fn broca_mason_preflight_timeout_retries_up_to_the_bound_then_terminates_b
             plan_failure(launch_scripted_mason(&rt, &task).await),
             format!("plan_unavailable: preflight_timeout: aft preflight tool.catalog: core's wait deadline elapsed after 3000 ms (send status unknown) and no earlier answer is cached (after {bound} attempts)")
         );
+    assert_only_planned_sends(&rt, &task, &[]);
+    assert_scripts_spent(&rt);
+}
+
+fn no_code_tools() -> MasonComposition {
+    Err(crate::fetch_plan::production::ComposeError::NoRepositoryProvider.into())
+}
+
+#[tokio::test]
+async fn a_worker_waits_for_the_code_tools_to_come_back() {
+    let (rt, task) = scripted_mason(
+        "bg_code_tools_return",
+        vec![no_code_tools(), Ok(mason_plan_spec())],
+        vec![mason_send_ok()],
+    );
+    assert!(matches!(
+        launch_scripted_mason(&rt, &task).await,
+        InitialPromptOutcome::RetryLater
+    ));
+    assert_only_planned_sends(&rt, &task, &[]);
+    assert!(matches!(
+        launch_scripted_mason(&rt, &task).await,
+        InitialPromptOutcome::Durable
+    ));
+    assert_scripts_spent(&rt);
+}
+
+#[tokio::test]
+async fn a_worker_without_any_code_tools_ends_by_name_after_the_bound() {
+    let bound = BROCA_MASON_PLAN_TRANSIENT_ATTEMPTS as usize;
+    let (rt, task) = scripted_mason(
+        "bg_code_tools_missing",
+        (0..bound).map(|_| no_code_tools()).collect(),
+        vec![],
+    );
+    for _ in 1..bound {
+        assert!(matches!(
+            launch_scripted_mason(&rt, &task).await,
+            InitialPromptOutcome::RetryLater
+        ));
+    }
+    assert_eq!(
+        plan_failure(launch_scripted_mason(&rt, &task).await),
+        format!("plan_unavailable: no_repository_provider: no tool-provider/v1 provider offers code.read/v1 on this daemon (after {bound} attempts)")
+    );
     assert_only_planned_sends(&rt, &task, &[]);
     assert_scripts_spent(&rt);
 }
