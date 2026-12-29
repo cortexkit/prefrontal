@@ -1142,8 +1142,9 @@ fn unknown_transport_shaped_reason_queues_with_bounded_ttl_mutation_proof() {
         .driver
         .set_health_unreachable_reason(Some("opencode_new_transport_gap"));
 
-    let reply = contact(
+    let reply = contact_as(
         &fixture,
+        &fixture.environment,
         "agent.deliver",
         json!({
             "agent_id": recipient_id,
@@ -1155,6 +1156,7 @@ fn unknown_transport_shaped_reason_queues_with_bounded_ttl_mutation_proof() {
             },
             "urgency": "normal"
         }),
+        &agent_registry_ops::RegistryCaller::ScopedAgent(sender_id.clone()),
     )
     .unwrap();
     assert_eq!(reply["disposition"], "queued");
