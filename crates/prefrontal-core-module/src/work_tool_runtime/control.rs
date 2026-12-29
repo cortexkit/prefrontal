@@ -210,8 +210,22 @@ pub(super) async fn cancel(work: &Work<'_>) -> Result<String, ErrorBody> {
                 .flatten()
                 .filter_map(|id| id.as_str().map(str::to_owned))
                 .collect();
-            for item in &cancelled {
+            let downstream_slices: Vec<_> = closure["recoverableDownstreamSlices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            for item in cancelled.iter().filter(|item| {
+                !downstream_slices.contains(&item.as_str())
+                    && !item
+                        .strip_suffix('v')
+                        .is_some_and(|slice| downstream_slices.contains(&slice))
+            }) {
                 lines.push(format!("Cancelled item {item}."));
+            }
+            if let Some(line) = cancelled_downstream_slices_line(item_id, &downstream_slices) {
+                lines.push(line);
             }
             let terminal = closure["alreadyTerminal"]
                 .as_array()
@@ -298,6 +312,20 @@ pub(super) async fn cancel(work: &Work<'_>) -> Result<String, ErrorBody> {
         }
     }
     Ok(lines.join("\n"))
+}
+
+fn cancelled_downstream_slices_line(slice: &str, ids: &[&str]) -> Option<String> {
+    let count = ids.len();
+    let (subject, object) = match count {
+        0 => return None,
+        1 => ("slice behind it was", "it"),
+        _ => ("slices behind it were", "them"),
+    };
+    let mut list = ids[..count.min(10)].join(", ");
+    if count > 10 {
+        list.push_str(&format!(" and {} more", count - 10));
+    }
+    Some(format!("{count} {subject} cancelled with it: {list}. To bring {object} back, run this slice again with work(action=\"run\", id=\"{slice}\"), or, if its work was done elsewhere, settle it with merged_ref and notes. Both restore {object}."))
 }
 
 async fn current_execution(work: &Work<'_>, item_id: &str) -> Result<Option<String>, ErrorBody> {

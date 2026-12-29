@@ -2956,6 +2956,88 @@ fn spec_partial_close_preflight_defers_when_a_rearm_races_it() {
 }
 
 #[test]
+fn outside_settlement_restores_only_the_cancelled_slice_cascade() {
+    let (dir, store) = fresh_store();
+    let campaign = "ct_outside_cascade";
+    prepare_spec_dispatch(&store, campaign);
+    let mut mint = mint_input_for_campaign(campaign);
+    let slice = mint.slices.remove(0);
+    mint.slices = [vec![], vec![1], vec![2], vec![3], vec![2]]
+        .into_iter()
+        .enumerate()
+        .map(|(index, dependencies)| MintSliceInput {
+            title: format!("slice {}", index + 1),
+            file_fence: vec![format!("slice-{}.rs", index + 1)],
+            dependencies,
+            ..slice.clone()
+        })
+        .collect();
+    let graph = store.mint_graph(&mint).unwrap();
+    let id = |role: &str| format!("wi:{campaign}:4:{role}");
+    let item = |role: &str| store.get_item(&id(role)).unwrap().unwrap();
+    store
+        .with_conn(|c| {
+            c.execute(
+                "UPDATE work_items SET status='done' WHERE campaign_id=?1 AND campaign_role IN ('s1','s1v')",
+                [campaign],
+            )
+        })
+        .unwrap();
+    store.cancel_campaign_item(&id("s5")).unwrap();
+    let separately_cancelled = item("s5");
+    let cancelled = store.cancel_campaign_item_closure(&id("s2")).unwrap();
+    assert_eq!(
+        cancelled.recoverable_downstream_slices,
+        [id("s3"), id("s4")]
+    );
+    assert_eq!(item("s3").status, WorkItemStatus::Cancelled);
+    assert_eq!(item("s4").status, WorkItemStatus::Cancelled);
+    assert_eq!(consult_phase(&store, campaign), "dispatch");
+
+    let mut input = settle_input(id("s2"), "done-elsewhere");
+    input.execution_generation = None;
+    input.expected_state_version = store.settlement_context(&id("s2")).unwrap().state_version;
+    input.outside_graph = true;
+    input.evaluator_session_id = Some("parent".into());
+    let settled = store.settle_work_item(&input).unwrap();
+    assert_eq!(
+        settled.restored_item_ids,
+        [id("s3"), id("s3v"), id("s4"), id("s4v")]
+    );
+    assert_eq!(item("s2").status, WorkItemStatus::Done);
+    assert_eq!(item("s2v").status, WorkItemStatus::Open);
+    assert_eq!(item("s3").status, WorkItemStatus::Open);
+    assert_eq!(item("s4").status, WorkItemStatus::Open);
+    assert_eq!(item("s3v").status, WorkItemStatus::Blocked);
+    assert_eq!(item("s5"), separately_cancelled);
+    assert_eq!(
+        store.get_item(&graph.epic_id).unwrap().unwrap().status,
+        WorkItemStatus::Open
+    );
+    assert_eq!(consult_phase(&store, campaign), "dispatch");
+    let attempt = store
+        .claim_dispatch(&ClaimDispatchInput {
+            item_id: id("s3"),
+            revision: 4,
+            launch_payload_json: "{}".into(),
+        })
+        .unwrap();
+    assert_eq!(attempt.ordinal, 1);
+    let after_start = [item("s2"), item("s2v"), item("s3"), item("s4")];
+    let replay = store.settle_work_item(&input).unwrap();
+    assert_eq!(replay.operation_id, settled.operation_id);
+    assert!(replay.restored_item_ids.is_empty());
+    assert_eq!(
+        after_start,
+        [item("s2"), item("s2v"), item("s3"), item("s4")]
+    );
+    let cancelled_from_done = store.cancel_campaign_item_closure(&id("s2")).unwrap();
+    assert!(cancelled_from_done.cancelled.contains(&id("s3")));
+    assert!(cancelled_from_done.recoverable_downstream_slices.is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn partial_closed_campaign_rearms_only_cancelled_slice_and_preserves_settled_work() {
     use prefrontal_core::consult::ConsultStore;
 

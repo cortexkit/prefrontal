@@ -76,14 +76,15 @@ slice needs no re-arm; inspect `work show` and settle its missing dependencies.
 
 When equivalent work has already landed outside the graph, the owner can instead
 settle a cancelled slice with `merged_ref` and notes naming that outside work.
-`replaced_by="<outside work item>"` requires a current captured delivery whose
-content is contained at the merged ref under the normal settlement rules. A
-replacement that is not contained refuses with `replacement_not_integrated` and
-a merge-and-retry remedy. Omit `replaced_by` only for manual work: the durable
-record explicitly says "owner attested; no captured delivery". Both paths require
-the merged ref to be on the campaign integration branch, unblock the paired
-verifier, and never evaluate a cancelled slice's worker. The regular settlement
-path for a standalone cancelled execution still requires captured provenance.
+`replaced_by="<outside work item>"` verifies the captured delivery at the merged
+ref, or at the replacement's recorded merge if that commit is in the merged
+ref's history. Without `replaced_by`, the record says "owner attested; no captured
+delivery". Both paths require the merged ref to be on the campaign integration
+branch. Settlement unblocks the paired verifier and restores items cancelled in
+the same cascade, leaving separately cancelled items stopped. The reply lists
+restored IDs, and downstream slices still wait for their dependencies. Outside
+completion never evaluates the cancelled slice's worker. Settling a standalone
+cancelled execution still requires captured provenance.
 
 ### Standalone retry continuity
 

@@ -708,6 +708,9 @@ pub struct SettleWorkItemOutcome {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub git_receipt: Option<String>,
     pub affected_item_ids: Vec<String>,
+    /// Members of the cancellation cascade restored by this outside settlement.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub restored_item_ids: Vec<String>,
     /// False when the reviewer accepted the delivery without merging it anywhere
     /// (for example a plan or report that is kept outside git). The recorded
     /// merged ref is then the delivery tip itself, not a commit on any
