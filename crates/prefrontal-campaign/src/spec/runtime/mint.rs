@@ -856,9 +856,11 @@ impl CampaignService {
             {
                 return Ok(false);
             }
+            let folder = self.report_folder(ports.as_ref(), &snapshot.consult).await;
             return self.park_spec_slice_plan_rejected_after_reask(
                 ports.as_ref(),
                 snapshot,
+                &folder.path,
                 rejection,
                 Some("no route could carry the machine re-ask, so it was not sent"),
             );
@@ -887,9 +889,11 @@ impl CampaignService {
                 .map(|outcome| outcome == MutationOutcome::Applied);
         }
         let reask_outcome = slice_plan_reask_outcome_line(latest_reask);
+        let folder = self.report_folder(ports.as_ref(), &snapshot.consult).await;
         self.park_spec_slice_plan_rejected_after_reask(
             ports.as_ref(),
             snapshot,
+            &folder.path,
             rejection,
             Some(&reask_outcome),
         )
@@ -899,9 +903,16 @@ impl CampaignService {
         &self,
         ports: &dyn CampaignPorts,
         snapshot: &ConsultSnapshot,
+        report_folder: &Path,
         rejection: &SlicePlanRejected,
     ) -> Result<bool, ManagerOpError> {
-        self.park_spec_slice_plan_rejected_after_reask(ports, snapshot, rejection, None)
+        self.park_spec_slice_plan_rejected_after_reask(
+            ports,
+            snapshot,
+            report_folder,
+            rejection,
+            None,
+        )
     }
 
     /// Park a rejected plan for the owner. `reask_outcome` names what the one
@@ -910,6 +921,7 @@ impl CampaignService {
         &self,
         ports: &dyn CampaignPorts,
         snapshot: &ConsultSnapshot,
+        report_folder: &Path,
         rejection: &SlicePlanRejected,
         reask_outcome: Option<&str>,
     ) -> Result<bool, ManagerOpError> {
@@ -927,8 +939,11 @@ impl CampaignService {
             .clone()
             .ok_or_else(|| ManagerOpError::corrupt("spec caller session is missing"))?;
         let now = now_ms();
-        let mut report_path =
-            Self::owner_loop_round_report_path(&snapshot.consult, snapshot.consult.round.max(0));
+        let mut report_path = Self::owner_loop_round_report_path(
+            report_folder,
+            &snapshot.consult.consult_id,
+            snapshot.consult.round.max(0),
+        );
         let report_write_error = (|| {
             let campaign = ports
                 .store()
@@ -938,6 +953,7 @@ impl CampaignService {
             let report_round = campaign.spec_rounds_used.saturating_sub(1).max(0);
             report_path = Self::owner_loop_decision_report_path(
                 ports,
+                report_folder,
                 &snapshot.consult,
                 &campaign,
                 report_round,
@@ -948,6 +964,7 @@ impl CampaignService {
             self.write_owner_loop_round_report(
                 ports,
                 snapshot,
+                &report_path,
                 report_round,
                 None,
                 &[],
@@ -959,7 +976,6 @@ impl CampaignService {
                 None,
                 Some(&rejection_report),
             )
-            .map(|_| ())
         })()
         .err()
         .map(|error: ManagerOpError| error.message);
@@ -1230,9 +1246,11 @@ impl CampaignService {
                         | "integration_ref_upstream_not_found"
                 ) =>
             {
+                let folder = self.report_folder(ports.as_ref(), &snapshot.consult).await;
                 return self.park_spec_stale_integration_ref(
                     ports.as_ref(),
                     snapshot,
+                    &folder.path,
                     &campaign,
                     &error,
                 );
@@ -1319,7 +1337,13 @@ impl CampaignService {
             // owner accepted stays intact and the campaign parks for a ruling and a
             // refire. Cancelling here would leave an owner who had accepted
             // the fold with nothing to refire.
-            return self.park_spec_slice_plan_rejected(ports.as_ref(), snapshot, &rejection);
+            let folder = self.report_folder(ports.as_ref(), &snapshot.consult).await;
+            return self.park_spec_slice_plan_rejected(
+                ports.as_ref(),
+                snapshot,
+                &folder.path,
+                &rejection,
+            );
         }
         progress.step(MintStep::PrepareGraph);
         let ordinals = plan
@@ -1573,7 +1597,8 @@ impl CampaignService {
             check_owner_candidate_fence_citations(plan, &document, repo_root, integration_commit)
                 .await?
         {
-            self.park_spec_slice_plan_rejected(ports.as_ref(), snapshot, &rejection)?;
+            let folder = self.report_folder(ports.as_ref(), &snapshot.consult).await;
+            self.park_spec_slice_plan_rejected(ports.as_ref(), snapshot, &folder.path, &rejection)?;
             self.spec
                 .clear_spec_dispatch_reprobes_for_campaign(&campaign.campaign_id);
             return Ok(true);
@@ -1620,9 +1645,11 @@ impl CampaignService {
             &recorded,
             now_ms(),
         )?;
+        let folder = self.report_folder(ports.as_ref(), &snapshot.consult).await;
         let ask = self.build_owner_loop_escalation_ask(
             ports.as_ref(),
             snapshot,
+            &folder.path,
             decision_round,
             &context,
             &findings,
@@ -1859,6 +1886,7 @@ impl CampaignService {
         &self,
         ports: &dyn CampaignPorts,
         snapshot: &ConsultSnapshot,
+        report_folder: &Path,
         campaign: &CampaignRecord,
         refusal: &ManagerOpError,
     ) -> Result<bool, ManagerOpError> {
@@ -1878,12 +1906,16 @@ impl CampaignService {
             .ok_or_else(|| ManagerOpError::corrupt("spec caller session is missing"))?;
         let now = now_ms();
         let report_round = campaign.spec_rounds_used.saturating_sub(1).max(0);
-        let report_path = Self::owner_loop_decision_report_path(
-            ports,
-            &snapshot.consult,
-            campaign,
-            report_round,
-        )?;
+        let report_path = spec_report_path_for_read(
+            report_folder,
+            campaign_id,
+            &Self::owner_loop_decision_report_name(
+                ports,
+                &snapshot.consult,
+                campaign,
+                report_round,
+            )?,
+        );
         let report_write_error = (|| {
             if !report_path.exists() {
                 let document = stored_spec_document(campaign)?;
@@ -1894,6 +1926,7 @@ impl CampaignService {
                 self.write_owner_loop_round_report(
                     ports,
                     snapshot,
+                    &report_path,
                     report_round,
                     None,
                     &[],

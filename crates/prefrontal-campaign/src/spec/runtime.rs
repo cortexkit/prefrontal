@@ -61,10 +61,10 @@ use crate::consult::runtime::caller_context_prompt;
 use crate::consult::runtime::classify_drive_failure_for_kind;
 use crate::consult::runtime::consult_active_turn_marker;
 use crate::consult::runtime::consult_attempt_id;
-use crate::consult::runtime::consult_output_directory;
 use crate::consult::runtime::consult_request_prose;
 use crate::consult::runtime::consult_synthesizer_pin;
 use crate::consult::runtime::consult_used_routes;
+use crate::consult::runtime::default_task_output_directory;
 use crate::consult::runtime::executed_plan;
 use crate::consult::runtime::output_exhaustion_allows_step_down;
 use crate::consult::runtime::package_replacement_text;
@@ -258,6 +258,26 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::Path;
 use std::path::PathBuf;
+
+fn spec_report_path(folder: &Path, id: &str, name: &str) -> PathBuf {
+    if folder == default_task_output_directory() {
+        folder.join(format!("consult-{id}-{name}"))
+    } else {
+        folder.join(format!("consult-{id}")).join(name)
+    }
+}
+
+fn spec_report_path_for_read(folder: &Path, id: &str, name: &str) -> PathBuf {
+    let path = spec_report_path(folder, id, name);
+    // Fall back only if the checked path is missing, not if it is unreadable.
+    if !path.try_exists().unwrap_or(true) {
+        let private = spec_report_path(&default_task_output_directory(), id, name);
+        if private.try_exists().unwrap_or(true) {
+            return private;
+        }
+    }
+    path
+}
 use std::sync::Arc;
 use std::time::Duration;
 

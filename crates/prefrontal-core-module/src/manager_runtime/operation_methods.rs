@@ -37,8 +37,12 @@ impl ManagerRuntime {
         self.campaign.consult.list_query(self, params)
     }
 
-    pub fn athena_get_consult_op(&self, params: Value) -> Result<Value, ManagerOpError> {
-        self.campaign.consult.get_query(self, params)
+    pub async fn athena_get_consult_op(&self, params: Value) -> Result<Value, ManagerOpError> {
+        let mut detail = self.campaign.consult.get_query(self, params)?;
+        self.campaign
+            .complete_spec_ruling_application_report_link(self.campaign_ports(), &mut detail)
+            .await?;
+        Ok(detail)
     }
 
     pub async fn athena_cancel_op(
