@@ -1005,6 +1005,8 @@ fn a_store_at_the_baseline_versions_is_marked_and_otherwise_unchanged() {
 /// Cells the snapshot records only as a birth time or random token get 1.
 fn store_from_snapshot(path: &Path, snapshot: &Snapshot) {
     let conn = Connection::open(path).unwrap();
+    // Thousands of statements: flushed to disk one by one, they take minutes on Windows.
+    conn.execute_batch("BEGIN").unwrap();
     let created = move |kind: &'static str| {
         snapshot
             .objects
@@ -1048,6 +1050,7 @@ fn store_from_snapshot(path: &Path, snapshot: &Snapshot) {
             conn.execute_batch(&object.sql).unwrap();
         }
     }
+    conn.execute_batch("COMMIT").unwrap();
 }
 
 fn version_rows(path: &Path) -> BTreeSet<(String, u32, i64)> {
