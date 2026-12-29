@@ -78,6 +78,77 @@
               }
             ]
           },
+          "skillInventory": {
+            "items": [
+              {
+                "allowed": [
+                  "off",
+                  "search",
+                  "pinned"
+                ],
+                "default": "search",
+                "description": "Keep track of reviews.",
+                "effective": "search",
+                "id": "skill/v1/0000000000000000000000000000000000000000000000000000000000000001",
+                "override": null,
+                "personaNeed": null,
+                "pinState": "unknown",
+                "reasonCode": null,
+                "source": {
+                  "kind": "shared",
+                  "label": "Shared folder",
+                  "publisher": null,
+                  "reference": null,
+                  "relativeFolder": "checklists"
+                },
+                "title": "Checklists"
+              },
+              {
+                "allowed": [],
+                "default": "search",
+                "description": "",
+                "effective": null,
+                "id": "skill/v1/0000000000000000000000000000000000000000000000000000000000000002",
+                "override": null,
+                "personaNeed": null,
+                "pinState": "unknown",
+                "reason": "This skill isn't installed on this computer.",
+                "reasonCode": "not_installed",
+                "source": {
+                  "kind": "shared",
+                  "label": "Shared folder",
+                  "publisher": null,
+                  "reference": null,
+                  "relativeFolder": null
+                },
+                "title": "Never here"
+              },
+              {
+                "allowed": [
+                  "off",
+                  "search",
+                  "pinned"
+                ],
+                "default": "pinned",
+                "description": "Draft release notes.",
+                "effective": "pinned",
+                "id": "skill/v1/0000000000000000000000000000000000000000000000000000000000000003",
+                "override": null,
+                "personaNeed": "recommended",
+                "pinState": "unknown",
+                "reasonCode": null,
+                "source": {
+                  "kind": "shared",
+                  "label": "Shared folder",
+                  "publisher": null,
+                  "reference": null,
+                  "relativeFolder": "release-notes"
+                },
+                "title": "Release Notes"
+              }
+            ],
+            "revision": "<revision>"
+          },
           "skills": [
             {
               "checked": false,
@@ -126,7 +197,7 @@
             "never-here"
           ]
         },
-        "message": "TODO_HEAD_TEXT"
+        "message": "This persona uses skill folders of this computer, and they can't be published with it: release-notes, never-here. Publish them as skills first and name those, or take them out of the persona."
       },
       "request": {
         "method": "persona.publish_prepare",
