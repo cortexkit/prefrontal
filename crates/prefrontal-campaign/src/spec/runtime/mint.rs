@@ -927,20 +927,21 @@ impl CampaignService {
             .clone()
             .ok_or_else(|| ManagerOpError::corrupt("spec caller session is missing"))?;
         let now = now_ms();
-        let report_round = ports
-            .store()
-            .get_campaign(&snapshot.consult.consult_id)
-            .ok()
-            .flatten()
-            .map(|campaign| campaign.spec_rounds_used.saturating_sub(1).max(0))
-            .unwrap_or_else(|| snapshot.consult.round.max(0));
-        let report_path = Self::owner_loop_round_report_path(&snapshot.consult, report_round);
+        let mut report_path =
+            Self::owner_loop_round_report_path(&snapshot.consult, snapshot.consult.round.max(0));
         let report_write_error = (|| {
             let campaign = ports
                 .store()
                 .get_campaign(&snapshot.consult.consult_id)
                 .map_err(ManagerOpError::store)?
                 .ok_or_else(|| ManagerOpError::corrupt("spec campaign is missing"))?;
+            let report_round = campaign.spec_rounds_used.saturating_sub(1).max(0);
+            report_path = Self::owner_loop_decision_report_path(
+                ports,
+                &snapshot.consult,
+                &campaign,
+                report_round,
+            )?;
             let document = serde_json::from_str::<SpecDocument>(&campaign.spec_document_json)
                 .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
             let rejection_report = self.render_rejected_slice_plan_report(snapshot, rejection);
@@ -1737,7 +1738,11 @@ impl CampaignService {
                                 .rev()
                                 .find(|attempt| {
                                     attempt.round == round.round
-                                        && attempt.phase == ConsultPhase::Merge
+                                        && crate::spec::is_spec_aggregator_merge(
+                                            current.consult.kind,
+                                            attempt.phase,
+                                            &attempt.subject_key,
+                                        )
                                 })
                                 .and_then(frozen_attempt_route_key)
                                 .unwrap_or_else(|| "unknown model".to_string());
@@ -1873,7 +1878,12 @@ impl CampaignService {
             .ok_or_else(|| ManagerOpError::corrupt("spec caller session is missing"))?;
         let now = now_ms();
         let report_round = campaign.spec_rounds_used.saturating_sub(1).max(0);
-        let report_path = Self::owner_loop_round_report_path(&snapshot.consult, report_round);
+        let report_path = Self::owner_loop_decision_report_path(
+            ports,
+            &snapshot.consult,
+            campaign,
+            report_round,
+        )?;
         let report_write_error = (|| {
             if !report_path.exists() {
                 let document = stored_spec_document(campaign)?;
@@ -3408,9 +3418,13 @@ fn slice_plan_reask_pin(
         .and_then(|attempt| consult_route_identity(attempt).map(|(route, _)| (attempt, route)))
         .or_else(|| {
             snapshot.attempts.iter().rev().find_map(|attempt| {
-                (attempt.phase == ConsultPhase::Merge)
-                    .then(|| consult_route_identity(attempt).map(|(route, _)| (attempt, route)))
-                    .flatten()
+                crate::spec::is_spec_aggregator_merge(
+                    snapshot.consult.kind,
+                    attempt.phase,
+                    &attempt.subject_key,
+                )
+                .then(|| consult_route_identity(attempt).map(|(route, _)| (attempt, route)))
+                .flatten()
             })
         });
     if let Some((attempt, route)) = source {
