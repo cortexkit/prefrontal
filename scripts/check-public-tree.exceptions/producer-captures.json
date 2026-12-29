@@ -854,7 +854,7 @@
   {
     "path": "test-vectors/not-confirmed-here-v1/samples.json",
     "category": "execution-id",
-    "sha256": "874019d115481366c64992f69af0ab5cbd97cee24c1ecffec75cc9e181efad24",
+    "sha256": "eb29fd60277c63671ccdcca86ae40374cad1186423ad272c3f2b9c874233b897",
     "reason": "The hired agent's id is the synthetic one (agent_5f…) from Entorhinal's published catalog-review vectors, which the test fixture replays."
   }
 ]

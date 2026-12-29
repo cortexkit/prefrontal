@@ -453,7 +453,7 @@
               "session": "ses_hire_00000002",
               "state": "active"
             },
-            "unreadNoticeCount": 0,
+            "unreadNoticeCount": 1,
             "waitingModulesKnown": false,
             "work": {
               "campaigns": 0,
@@ -513,7 +513,7 @@
         ],
         "token": "opaque-view-token",
         "unchanged": false,
-        "unreadNoticeCount": 0
+        "unreadNoticeCount": 1
       }
     },
     "request": {

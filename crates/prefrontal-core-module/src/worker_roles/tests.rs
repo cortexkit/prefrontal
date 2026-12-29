@@ -231,8 +231,8 @@ async fn worker_roles_vectors_match_real_handler() {
     wire.set_install(4, std::slice::from_ref(&computer_pin), &[]);
     wake.changed().notify_one();
     assert!(poll!(&mut follower).is_pending());
-    // The fallback catalog persona isn't installed, so its delegates are unknown.
-    assert_eq!(answer(&rt, &wire, agent), unknown);
+    // The persona's package is gone. Its Fonso keeps working with this computer's roles.
+    assert_eq!(answer(&rt, &wire, agent), computer_choice);
     assert_eq!(answer(&rt, &wire, json!({})), computer_choice);
 
     wire.set_install(5, std::slice::from_ref(&computer_pin), &[]);
