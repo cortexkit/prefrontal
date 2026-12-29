@@ -93,14 +93,30 @@ pub(super) fn refusal_evidence(error: &LlmRunnerConsumerError) -> SpendLimitEvid
 fn retrying_limit() -> StageError {
     spend_error(
         "spend_limit_retry",
-        "TODO_HEAD_TEXT: the lookup is retrying after reaching a spending limit",
+        "A spending limit is reached. The lookup goes on with another model.",
     )
 }
 
 pub(super) fn unconfirmed_runner() -> StageError {
     spend_error(
         "spend_limit_decision_accounts_unconfirmed",
-        "TODO_HEAD_TEXT: no send was made because the runner did not confirm it uses the restricted decision's accounts",
+        "Nothing was sent, because the model program can't promise that it uses only models without extra cost.",
+    )
+}
+
+fn first_model_gone(original: &RouteChoice, refusal: Option<&str>) -> StageError {
+    let why = refusal.map_or_else(String::new, |refusal| {
+        format!(
+            " {}",
+            crate::routing_cooldown::routing_refusal_summary(refusal)
+        )
+    });
+    spend_error(
+        crate::sidekick::lanes::SPEND_LIMIT_NO_MODEL,
+        &format!(
+            "A spending limit is reached, no model without extra cost can do this lookup, and {} can't be used any more.{why}",
+            original.model.route_key()
+        ),
     )
 }
 
@@ -256,17 +272,15 @@ impl BrocaLanesBackend {
                 }
                 Ok(route) => {
                     self.settle_route(&route, RouteSettlement::NotReached(retrying_limit()));
-                    until_cancelled(&mut cancellation).await;
-                    return Err(cancelled_error());
+                    return Err(first_model_gone(&original, None));
                 }
                 Err(error) => error,
             };
             let Some(wait) =
                 crate::routing_wait::RoutingWait::select_after(&error, now_ms(), i64::MAX, probes)
             else {
-                // An untimed refusal gives no time to ask again and doesn't authorize another paid model.
-                until_cancelled(&mut cancellation).await;
-                return Err(cancelled_error());
+                // Without a time there is nothing to wait for, and no other paid model may take over.
+                return Err(first_model_gone(&original, Some(&error)));
             };
             probes = wait.refused_probes;
             spend.fallback_at_ms = Some(wait.retry_at);
