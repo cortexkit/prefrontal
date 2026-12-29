@@ -194,6 +194,9 @@ pub struct ReviewWrite {
     pub states: Vec<RoundStateReceipt>,
     /// True when the `sendId` had been seen and nothing new was written.
     pub replayed: bool,
+    /// There was no open ask to carry the review reply's notice.
+    #[serde(skip)]
+    pub legacy_reply_push: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -301,9 +304,13 @@ impl ReviewRecord {
             self.attachment_source
                 .as_ref()
                 .and_then(|source| source["ask"].as_str())
+                .or_else(|| self.subject["ask"].as_str())
         })
     }
 }
+
+// Match the leading expression of review_by_linked_ask. Queries alias review as r.
+pub(crate) const REVIEW_ASK_LINK: &str = "COALESCE(r.ask_request_id, json_extract(r.attachment_source_json,'$.ask'), json_extract(r.subject_json,'$.ask'))";
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ReviewSummary {
@@ -429,6 +436,7 @@ fn send_replay(
 
 fn recorded_write(result: &Value) -> ReviewWrite {
     ReviewWrite {
+        legacy_reply_push: false,
         review_id: result["review"].as_str().unwrap_or_default().to_string(),
         round: result["round"].as_i64(),
         notes: result["notes"]
@@ -711,6 +719,7 @@ fn create_tx(
     }
     let write = ReviewWrite {
         review_id,
+        legacy_reply_push: false,
         round: Some(1),
         notes,
         note: None,
@@ -773,11 +782,13 @@ fn write_round_tx(
 }
 
 fn append_round_tx(tx: &Transaction<'_>, input: &RoundInput) -> rusqlite::Result<ReviewWrite> {
-    let number: i64 = tx.query_row(
-        "SELECT COALESCE(MAX(number),0)+1 FROM review_round WHERE review_id=?1",
+    use crate::ask::review_news;
+    let previous_round: Option<(i64, String)> = tx.query_row(
+        "SELECT number,version FROM review_round WHERE review_id=?1 ORDER BY number DESC LIMIT 1",
         [&input.review_id],
-        |r| r.get(0),
-    )?;
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    ).optional()?;
+    let number = previous_round.as_ref().map_or(1, |(number, _)| number + 1);
     // Notes on an unchanged version share its existing copy, including an
     // unavailable/oversize result. They never create another artifact.
     let previous: Option<String> = tx
@@ -831,8 +842,17 @@ fn append_round_tx(tx: &Transaction<'_>, input: &RoundInput) -> rusqlite::Result
             "notes": notes.iter().map(|(_, id)| id).collect::<Vec<_>>()}),
         input.now,
     )?;
+    if let Some((_, version)) = previous_round {
+        let flags = if version == input.version {
+            review_news::REPLIED
+        } else {
+            review_news::CHANGED
+        };
+        review_news::for_review_in(tx, &input.review_id, &input.sender, input.now, flags)?;
+    }
     Ok(ReviewWrite {
         review_id: input.review_id.clone(),
+        legacy_reply_push: false,
         round: Some(number),
         notes,
         note: None,
@@ -859,7 +879,7 @@ fn respond_tx(
     if !note_exists(tx, &input.review_id, &input.note_id)? {
         return Ok(Err(ReviewRefusal::NoteNotFound));
     }
-    let reply_id = append_reply_tx(tx, input)?;
+    let (reply_id, legacy_reply_push) = append_reply_tx(tx, input)?;
     if input.notify_agent {
         notify_agent_tx(
             tx,
@@ -880,6 +900,7 @@ fn respond_tx(
         notes: Vec::new(),
         note: Some(input.note_id.clone()),
         reply: Some(reply_id),
+        legacy_reply_push,
         replies: Vec::new(),
         states: Vec::new(),
         replayed: false,
@@ -890,7 +911,8 @@ fn respond_tx(
     Ok(Ok(write))
 }
 
-fn append_reply_tx(tx: &Transaction<'_>, input: &RespondInput) -> rusqlite::Result<String> {
+fn append_reply_tx(tx: &Transaction<'_>, input: &RespondInput) -> rusqlite::Result<(String, bool)> {
+    use crate::ask::review_news;
     let seq: i64 = tx.query_row(
         "UPDATE review SET next_reply=next_reply+1, updated_at_ms=?2 WHERE review_id=?1
          RETURNING next_reply-1",
@@ -920,7 +942,14 @@ fn append_reply_tx(tx: &Transaction<'_>, input: &RespondInput) -> rusqlite::Resu
             "text": input.text, "createdAtMs": input.now}),
         input.now,
     )?;
-    Ok(reply_id)
+    let carried = review_news::for_review_in(
+        tx,
+        &input.review_id,
+        &input.author,
+        input.now,
+        review_news::REPLIED,
+    )?;
+    Ok((reply_id, input.author.kind == "agent" && !carried))
 }
 
 fn set_state_tx(
@@ -964,6 +993,7 @@ fn set_state_tx(
         notes: Vec::new(),
         note: Some(input.note_id.clone()),
         reply: None,
+        legacy_reply_push: false,
         replies: Vec::new(),
         states: Vec::new(),
         replayed: false,
@@ -978,7 +1008,14 @@ fn apply_state_tx(
     tx: &Transaction<'_>,
     input: &SetStateInput,
 ) -> rusqlite::Result<(i64, Option<String>)> {
+    use crate::ask::review_news;
     // Either side may change a state at any time; the newest change wins.
+    let changed = input.by.kind == "agent"
+        && tx.query_row(
+            "SELECT state<>?3 FROM review_note WHERE review_id=?1 AND note_id=?2",
+            params![input.review_id, input.note_id, input.state],
+            |row| row.get::<_, bool>(0),
+        )?;
     let reason = (input.state == "wont_fix")
         .then_some(input.reason.clone())
         .flatten();
@@ -1006,6 +1043,15 @@ fn apply_state_tx(
         &json!({"note": input.note_id, "state": input.state, "reason": reason, "by": input.by}),
         input.now,
     )?;
+    if changed {
+        review_news::for_review_in(
+            tx,
+            &input.review_id,
+            &input.by,
+            input.now,
+            review_news::REPLIED,
+        )?;
+    }
     Ok((event, reason))
 }
 

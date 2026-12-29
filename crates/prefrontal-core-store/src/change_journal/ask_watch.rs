@@ -5,7 +5,7 @@ use rusqlite::{params, Connection};
 use serde_json::Value;
 
 use super::{
-    hash_row_values, ASK_TOKEN_SELECT, PENDING_ASK_RECEIPT_INPUTS, PENDING_ASK_TOKEN_INPUTS,
+    ask_token_select, hash_row_values, PENDING_ASK_RECEIPT_INPUTS, PENDING_ASK_TOKEN_INPUTS,
 };
 use crate::{AlfonsoCoreStore, AppAskScope, APP_ASK_PAGE_SIZE};
 
@@ -74,9 +74,10 @@ fn watch_window_sql(predicate: &str) -> String {
         "WITH ask_window AS (
         SELECT request_id FROM ask_requests WHERE ({predicate})
         ORDER BY asked_at DESC, request_id DESC LIMIT +?4
-     ) {ASK_TOKEN_SELECT}
+      ) {select}
      WHERE a.request_id IN (SELECT request_id FROM ask_window)
-     ORDER BY a.asked_at, a.request_id"
+      ORDER BY a.asked_at, a.request_id",
+        select = ask_token_select(),
     )
 }
 

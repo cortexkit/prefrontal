@@ -295,6 +295,7 @@ pub mod worker_prompt;
 pub use tool_permission::ToolPermissionNoticeReceipt;
 mod consult_pause;
 mod worker_pause;
+pub use ask::review_news::PendingReviewNews;
 pub use ask::FilingHead;
 pub use ask::ASK_ATTACHMENTS_MAX_BYTES;
 pub use ask::ASK_OPENED_AGAIN_FAMILY;

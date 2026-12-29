@@ -287,6 +287,148 @@ fn round_push_plans(
 }
 
 #[tokio::test]
+async fn ask_review_news_routes_desktop_and_phone_without_a_second_presence_decision() {
+    use cortexkit_presence::{Summary, Watching, Where};
+    let (_dir, mut manager, agent) = manager();
+    let transport = Arc::new(CapturingPushTransport::default());
+    manager.configure_push_sender_transport_for_test(Arc::new(ReadyPushLookup), transport.clone());
+    let ask = record_push_form(&manager);
+    seed_review_news_note(&manager, &ask.request_id, &agent);
+    let now = crate::clock::now_ms();
+    let presence = manager.status_line_holder().presence.clone();
+
+    for (index, location, watching, expected) in [
+        (0, Where::Computer, Vec::new(), "desktop"),
+        (
+            1,
+            Where::Phone,
+            vec![Watching {
+                agent_id: agent.clone(),
+                shows_inline: vec!["ask".into()],
+                seen_at_ms: now + 50_000,
+            }],
+            "none",
+        ),
+        (2, Where::Phone, Vec::new(), "phone"),
+    ] {
+        let at = now + index * 30_000;
+        presence.set_get_for_test(Summary { location, watching }, at + 25_000);
+        review_news_reply(&manager, &agent, at);
+        manager
+            .drive_ask_review_news_for_test(at + 20_000)
+            .await
+            .unwrap();
+        let projected = manager.store.ask_wire_projection(&ask).unwrap();
+        assert_eq!(
+            projected["reviewNotice"],
+            json!({
+                "seq": index+1, "atMs": at+20_000, "deliver": expected, "replied": true, "changed": false,
+            })
+        );
+        let submissions = transport.0.lock().unwrap();
+        assert_eq!(submissions.len(), usize::from(expected == "phone"));
+        if expected == "phone" {
+            let plaintext = open(&submissions[0]);
+            assert_eq!(plaintext["kind"], "thread_update");
+            assert_eq!(plaintext["askId"], ask.request_id);
+            assert_eq!(plaintext["agentId"], agent);
+            assert!(plaintext["excerpt"].as_str().unwrap().contains("ALF"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn ask_review_news_timer_restarts_from_the_store_and_tells_once() {
+    use cortexkit_presence::{Summary, Where};
+    let (dir, manager, agent) = manager();
+    let ask = record_push_form(&manager);
+    seed_review_news_note(&manager, &ask.request_id, &agent);
+    review_news_reply(&manager, &agent, crate::clock::now_ms() - 20_000);
+    assert!(manager
+        .store
+        .ask_wire_projection(&ask)
+        .unwrap()
+        .get("reviewNotice")
+        .is_none());
+    drop(manager);
+
+    let path = dir.join("store.sqlite");
+    let store = Arc::new(
+        open_migrated_for_tests(&dev_descriptor(
+            "push-payload-manager",
+            path.to_string_lossy(),
+        ))
+        .unwrap(),
+    );
+    let manager = Arc::new(ManagerRuntime::new_for_tests(
+        store.clone(),
+        dir.join("subc.json"),
+        path,
+        dir.join("project"),
+    ));
+    manager.status_line_holder().presence.set_get_for_test(
+        Summary {
+            location: Where::Computer,
+            watching: vec![],
+        },
+        crate::clock::now_ms() + 60_000,
+    );
+    let changed = store.change_feed().subscribe(Some(&["ask_review_news"]));
+    let wake = Arc::new(tokio::sync::Notify::new());
+    let notify = Arc::clone(&wake);
+    changed.set_waker(Arc::new(move || notify.notify_one()));
+    let timer = tokio::spawn(Arc::clone(&manager).serve_ask_review_news());
+    tokio::time::timeout(std::time::Duration::from_secs(3), wake.notified())
+        .await
+        .unwrap();
+    assert_eq!(
+        store.ask_wire_projection(&ask).unwrap()["reviewNotice"]["seq"],
+        1
+    );
+    assert!(store.next_ask_review_news().unwrap().is_none());
+    manager
+        .drive_ask_review_news_for_test(crate::clock::now_ms())
+        .await
+        .unwrap();
+    assert_eq!(
+        store.ask_wire_projection(&ask).unwrap()["reviewNotice"]["seq"],
+        1
+    );
+    timer.abort();
+    assert!(timer.await.unwrap_err().is_cancelled());
+}
+
+fn seed_review_news_note(manager: &ManagerRuntime, ask: &str, agent: &str) {
+    manager.store.with_board_write_for_test(|conn| {
+        conn.execute(
+            "INSERT INTO review(review_id,agent_id,opened_by_kind,subject_kind,subject_json,ask_request_id,
+              created_at_ms,updated_at_ms) VALUES('review-push',?1,'user','file','{}',?2,1000,1000)",
+            [agent, ask],
+        )?;
+        conn.execute_batch("INSERT INTO review_note(review_id,note_id,seq,round,author_kind,kind,text,created_at_ms)
+            VALUES('review-push','n1',1,1,'user','comment','Is it ready?',1000);")
+    }).unwrap();
+}
+
+fn review_news_reply(manager: &ManagerRuntime, agent: &str, at: i64) {
+    use prefrontal_core_store::reviews::{RespondInput, ReviewParty};
+    let wrote = manager
+        .store
+        .review_respond(&RespondInput {
+            review_id: "review-push".into(),
+            note_id: "n1".into(),
+            author: ReviewParty::agent(agent),
+            text: "It is.".into(),
+            send: None,
+            notify_agent: false,
+            now: at,
+        })
+        .unwrap()
+        .unwrap();
+    assert!(!wrote.legacy_reply_push);
+}
+
+#[tokio::test]
 async fn thread_update_push_carries_asking_agent_question_and_appended_entry() {
     let (_dir, mut manager, head_agent_id) = manager();
     let transport = Arc::new(CapturingPushTransport::default());

@@ -37,6 +37,7 @@
             "title": "design.md"
           }
         ],
+        "attachmentsRevisedAtMs": 1700000000000,
         "blocking": false,
         "deliver": "phone",
         "materialDamage": false,
@@ -74,7 +75,7 @@
   ],
   "cursor": {
     "incarnation": "00000000000000000000000000000000",
-    "scope": "d4f8a19006b3369200f466bddcb2886af542f55d9998489ac21326b0651d9ed5",
+    "scope": "ebd632f828d0058adadec7d2b8dbb8448a98a842e37d78c353b23dcd230bc9d4",
     "seq": 8
   },
   "ids": [

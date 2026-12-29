@@ -68,6 +68,7 @@ mod replaced_computer;
 mod replay_record_retention;
 mod reserved_reads;
 mod retention_maintenance;
+mod review_news;
 mod room_followup_dispatch;
 mod routing_preferences;
 mod separate_timers;
@@ -3369,48 +3370,6 @@ impl ManagerRuntime {
         .await;
     }
 
-    /// Tell the user's apps that the agent replied on a review: one push per
-    /// review, collapsed under the review id, naming the agent, the file and
-    /// how many notes have a reply from the agent waiting. Never the text.
-    pub async fn push_review_replies(&self, review_id: &str, now: i64) {
-        let review = match self.store.review_get(review_id) {
-            Ok(Some(review)) => review,
-            Ok(None) => return,
-            Err(error) => {
-                eprintln!("[push] review {review_id} read failed: {error}");
-                return;
-            }
-        };
-        let replied = crate::reviews::notes_with_agent_reply_waiting(&review);
-        if replied == 0 {
-            return;
-        }
-        let attribution = self.push_agent_attribution(&review.agent_id);
-        let prepared = self
-            .push_sender
-            .prepare_review_reply(
-                review_id,
-                now,
-                now,
-                attribution.as_ref(),
-                &crate::reviews::subject_name(&review),
-                replied,
-            )
-            .await;
-        for result in self
-            .push_sender
-            .deliver(prepared, now, &std::collections::HashSet::new())
-            .await
-        {
-            if result.apns_status != "200" {
-                eprintln!(
-                    "[push] review {review_id} reply push to {}: {}",
-                    result.device, result.apns_status
-                );
-            }
-        }
-    }
-
     #[allow(clippy::too_many_arguments)]
     async fn push_ask_with_key(
         &self,
@@ -3461,7 +3420,21 @@ impl ManagerRuntime {
         presence_target: Option<&prefrontal_core_store::presence_delivery::AskPresenceTarget>,
         only: Option<&std::collections::HashSet<String>>,
     ) -> Option<crate::push_redispatch::AskPushOutcome> {
-        if ask.recipient_kind == prefrontal_core::ask::types::AskRecipientKind::User
+        use prefrontal_core_store::presence_delivery::AskPresenceTarget;
+
+        let review_notice = match presence_target {
+            Some(AskPresenceTarget::ReviewNotice(seq)) => Some(*seq),
+            _ => None,
+        };
+        let current_review_notice = |seq| {
+            self.store.ask_review_notice_can_push(&ask.request_id, seq)
+                .inspect_err(|error| tracing::warn!(%error, ask = ask.request_id, seq, "Cannot check review notice for phone delivery"))
+        };
+        if let Some(seq) = review_notice {
+            if !current_review_notice(seq).ok()? {
+                return Some(crate::push_redispatch::AskPushOutcome::Settled);
+            }
+        } else if ask.recipient_kind == prefrontal_core::ask::types::AskRecipientKind::User
             && matches!(
                 kind,
                 crate::push_sender::PushKind::Delivery | crate::push_sender::PushKind::ThreadUpdate
@@ -3570,7 +3543,11 @@ impl ManagerRuntime {
         // Sealing can take seconds, and the ask can settle or leave with its Fonso
         // meanwhile. The push that takes its banner away was planned then, from the
         // receipts that existed, so a banner sent now would stay for good.
-        if let Some(key) = banner_key {
+        if let Some(seq) = review_notice {
+            if !current_review_notice(seq).ok()? {
+                return Some(crate::push_redispatch::AskPushOutcome::Settled);
+            }
+        } else if let Some(key) = banner_key {
             if !current_delivery(key).ok()? {
                 return Some(crate::push_redispatch::AskPushOutcome::Settled);
             }
@@ -5106,6 +5083,7 @@ impl ManagerRuntime {
             // Dropping this task's JoinSet stops the queue's timer with it.
             let mut children = tokio::task::JoinSet::new();
             children.spawn(Arc::clone(&fast_rt).serve_queued_launches());
+            children.spawn(Arc::clone(&fast_rt).serve_ask_review_news());
             let mut tick = tokio::time::interval(std::time::Duration::from_millis(FAST_TICK_MS));
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
