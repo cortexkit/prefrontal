@@ -56,7 +56,7 @@ fn committed_head_tool_contracts_bytes_are_pinned() {
     // requires an intentional review of the tool descriptions and schemas.
     assert_eq!(
         format!("{:x}", Sha256::digest(HEAD_TOOL_CONTRACTS)),
-        "e3ddae92c85766fb8b7af9a9ab649483e8c023396dad31effb191b13f344a16f"
+        "2cf6bc2e8bfdbf392a3297901ab713225a3f87223743374ac3f4af6ffb06fda5"
     );
 }
 

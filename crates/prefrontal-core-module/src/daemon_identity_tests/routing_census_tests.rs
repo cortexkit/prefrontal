@@ -35,6 +35,7 @@ fn core_manifest_declares_routing_consumers_for_every_census_site() {
     let panel_builders = [
         "crates/prefrontal-campaign/src/consult/runtime/seating.rs:select_round_zero_panel",
         "crates/prefrontal-campaign/src/consult/runtime/seating.rs:probe_package_ceiling",
+        "crates/prefrontal-campaign/src/consult/runtime/spend_recovery.rs:select_spend_panel",
         "crates/prefrontal-campaign/src/consult/runtime/seating.rs:enter_fanout_with_panel",
         "crates/prefrontal-campaign/src/spec/runtime/mint.rs:select_spec_mint_only_route",
         "crates/prefrontal-campaign/src/spec/runtime/wall_roster.rs:preflight_wall_roster",
@@ -62,7 +63,12 @@ fn core_manifest_declares_routing_consumers_for_every_census_site() {
         ),
         (
             "athena",
-            "crates/prefrontal-campaign/src/consult/runtime/seating.rs:first_uncooled_runner_up",
+            "crates/prefrontal-campaign/src/consult/runtime/seating/replacement_selection.rs:first_uncooled_runner_up",
+            prefrontal_core::module_name!(".athena"),
+        ),
+        (
+            "athena",
+            "crates/prefrontal-campaign/src/consult/runtime/spend_recovery.rs:select_spend_panel",
             prefrontal_core::module_name!(".athena"),
         ),
         (
@@ -82,32 +88,27 @@ fn core_manifest_declares_routing_consumers_for_every_census_site() {
         ),
         (
             "athena.gather",
-            "crates/prefrontal-campaign/src/gather_evidence/runtime.rs:prepare_gather_attempt",
-            prefrontal_core::module_name!(".athena.gather"),
-        ),
-        (
-            "athena.gather",
-            "crates/prefrontal-campaign/src/gather_evidence/runtime.rs:prepare_merge_gather_attempt",
+            "crates/prefrontal-campaign/src/gather_evidence/runtime.rs:gather_route_input",
             prefrontal_core::module_name!(".athena.gather"),
         ),
         (
             "sidekick",
-            "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:route_input",
+            "crates/prefrontal-core-module/src/sidekick_lanes_runtime/route_selection.rs:route_input",
             prefrontal_core::module_name!(".sidekick"),
         ),
         (
             "sidekick",
-            "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:route_input",
+            "crates/prefrontal-core-module/src/sidekick_lanes_runtime/route_selection.rs:route_input",
             prefrontal_core::module_name!(".sidekick.explore"),
         ),
         (
             "sidekick",
-            "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:route_input",
+            "crates/prefrontal-core-module/src/sidekick_lanes_runtime/route_selection.rs:route_input",
             prefrontal_core::module_name!(".sidekick.map"),
         ),
         (
             "sidekick",
-            "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:route_input",
+            "crates/prefrontal-core-module/src/sidekick_lanes_runtime/route_selection.rs:route_input",
             prefrontal_core::module_name!(".sidekick.review"),
         ),
         (
@@ -207,11 +208,15 @@ fn core_manifest_declares_routing_consumers_for_every_census_site() {
         "crates/prefrontal-runners/src/routing_cooldown.rs:select_route_waiting",
         "crates/prefrontal-runners/src/sidekick/lanes/retry.rs:pick",
         "crates/prefrontal-core-module/src/sidekick_lanes_runtime/silent_run.rs:reserve_and_move_silent_run",
-        "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs:route",
+        "crates/prefrontal-core-module/src/sidekick_lanes_runtime/route_selection.rs:select_lane_route",
         "crates/prefrontal-campaign/src/spec/runtime/rounds.rs:prepare_spec_evidence_regather_attempt",
         "crates/prefrontal-campaign/src/consult/runtime/chair_credit.rs:admit_chair_after_credit_refusal",
         "crates/prefrontal-campaign/src/consult/runtime/seating.rs:admit_consult_route_pin_inner",
         "crates/prefrontal-campaign/src/consult/runtime/seating.rs:select_synthesizer_route",
+        "crates/prefrontal-campaign/src/consult/runtime/spend_recovery.rs:select_spend_single",
+        "crates/prefrontal-campaign/src/gather_evidence/runtime.rs:prepare_gather_attempt",
+        "crates/prefrontal-campaign/src/gather_evidence/runtime.rs:prepare_merge_gather_attempt",
+        "crates/prefrontal-base/src/task_lifecycle/service_spend_move.rs:WorkService::select_first_spend_model",
         "crates/prefrontal-base/src/task_lifecycle/service.rs:WorkService::apply_policy_refusal_retry_routing",
         "crates/prefrontal-base/src/task_lifecycle/service_runner_recovery.rs:WorkService::drive_broca_provider_retry",
         "crates/prefrontal-base/src/task_lifecycle/service.rs:WorkService::complete_mason_launch_pin",
