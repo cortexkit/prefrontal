@@ -4204,6 +4204,7 @@ async fn a_failed_landing_write_keeps_the_same_send_under_live_reconciliation() 
     let adapter = f
         .adapter
         .clone()
+        .with_receipt_clock(Arc::new(std::sync::atomic::AtomicI64::new(10)))
         .with_recovered_sends(Some(Arc::from(Vec::<String>::new())));
     let item = f.notice("landing-write-fails");
     let attempt = f.freeze_unreturned(&[item.clone()]);
@@ -4222,7 +4223,8 @@ async fn a_failed_landing_write_keeps_the_same_send_under_live_reconciliation() 
     adapter.recover_unreturned(40_000).await.unwrap();
     adapter.reconcile_queued(40_000).await.unwrap();
     assert_eq!(f.item(&item).state, ItemState::Landed);
-    assert_eq!(*f.sender.status_ids.lock().unwrap(), [attempt.send_id]);
+    // The answer is already known; only its record is written again.
+    assert!(f.sender.status_ids.lock().unwrap().is_empty());
     assert_eq!(f.sender.sends.lock().unwrap().len(), 1);
 }
 

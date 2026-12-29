@@ -419,7 +419,7 @@ impl WorkService {
                     return None;
                 }
                 let causes = RunnerCauses::from_value(&quota["runnerCauses"])?;
-                Some(RunFailure::new(&task, causes))
+                Some(Box::new(RunFailure::new(&task, causes)))
             });
             if !self
                 .finalize_runner_failure(
@@ -429,7 +429,7 @@ impl WorkService {
                     "quota_model_move",
                     None,
                     true,
-                    run_failure.as_ref(),
+                    run_failure.as_deref(),
                 )
                 .await
                 .unwrap_or(false)
@@ -569,7 +569,7 @@ impl WorkService {
         task: &ManagerTaskRecord,
         session_id: &str,
         quota: &crate::llm_runner_consumer::BrocaQuotaExhaustion,
-        run_failure: Option<RunFailure>,
+        run_failure: Option<Box<RunFailure>>,
         now: i64,
     ) -> bool {
         // Box the recovery future: nested stream and status recovery polls must not
@@ -594,7 +594,7 @@ impl WorkService {
         task: &ManagerTaskRecord,
         session_id: &str,
         quota: &crate::llm_runner_consumer::BrocaQuotaExhaustion,
-        run_failure: Option<RunFailure>,
+        run_failure: Option<Box<RunFailure>>,
         now: i64,
     ) -> bool {
         if task.task_state.as_deref() != Some("running") {
