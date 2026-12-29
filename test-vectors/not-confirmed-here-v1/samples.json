@@ -1,4 +1,74 @@
 {
+  "details-chat-missing": {
+    "reply": {
+      "result": {
+        "activeCounts": {},
+        "closedAsks": [],
+        "paused": [],
+        "pausedCounts": {},
+        "pendingPlanChanges": 0,
+        "persona": {
+          "id": "@cortexkit/persona-swe-head",
+          "source": {
+            "kind": "catalog",
+            "package": "@cortexkit/persona-swe-head",
+            "version": "42.0.0"
+          },
+          "title": "SWE head"
+        },
+        "project": {
+          "id": "project-reef",
+          "roots": [
+            "/work/hire-app/project"
+          ],
+          "working_root": "/work/hire-app/project"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "releasedHere": {
+          "atMs": 1700000000040,
+          "endConfirmed": true,
+          "reason": "deleted"
+        },
+        "reports": [],
+        "runnerHeadModel": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic",
+          "service_tier": "standard"
+        },
+        "runnerModule": "thalamus-harness",
+        "running": [],
+        "runningCounts": {},
+        "start_folder": "/work/hire-app/project",
+        "status": {
+          "causes": [
+            {
+              "code": "fonso_admission_wait",
+              "group": "other",
+              "values": {
+                "reason": "restored_chat_missing"
+              }
+            }
+          ],
+          "code": "restored_chat_missing",
+          "retrying": false,
+          "state": "failed",
+          "text": "There is no chat on the computer, and nobody can answer without one. Bring back a backup that has the chat, or hire a new Fonso for the work."
+        },
+        "statusHistory": [],
+        "timeline": {
+          "events": []
+        },
+        "work": [],
+        "workCounts": {}
+      }
+    },
+    "request": {
+      "method": "agent.details",
+      "params": {
+        "agentId": "agent_00000002"
+      }
+    }
+  },
   "details-computer-replaced": {
     "reply": {
       "result": {
@@ -228,6 +298,66 @@
       "params": {
         "agentId": "agent_00000002"
       }
+    }
+  },
+  "fleet-chat-missing": {
+    "reply": {
+      "result": {
+        "agents": [
+          {
+            "activity": "unknown",
+            "agentId": "agent_00000002",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "pendingAskCount": 0,
+            "project": {
+              "id": "project-reef",
+              "roots": [
+                "/work/hire-app/project"
+              ],
+              "working_root": "/work/hire-app/project"
+            },
+            "releasedHere": {
+              "atMs": 1700000000040,
+              "endConfirmed": true,
+              "reason": "deleted"
+            },
+            "residence": null,
+            "status": {
+              "causes": [
+                {
+                  "code": "fonso_admission_wait",
+                  "group": "other",
+                  "values": {
+                    "reason": "restored_chat_missing"
+                  }
+                }
+              ],
+              "code": "restored_chat_missing",
+              "retrying": false,
+              "state": "failed",
+              "text": "There is no chat on the computer, and nobody can answer without one. Bring back a backup that has the chat, or hire a new Fonso for the work."
+            },
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          }
+        ],
+        "token": "opaque-view-token",
+        "unchanged": false,
+        "unreadNoticeCount": 0
+      }
+    },
+    "request": {
+      "method": "fleet.status",
+      "params": {}
     }
   },
   "fleet-computer-replaced": {

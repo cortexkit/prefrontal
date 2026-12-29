@@ -430,6 +430,11 @@ async fn a_fonso_that_is_not_confirmed_here_shows_it_in_the_fleet_and_in_the_det
             Some("residence_pending"),
         ),
         ("fleet-works-again", "details-works-again", None),
+        (
+            "fleet-chat-missing",
+            "details-chat-missing",
+            Some("restored_chat_missing"),
+        ),
     ] {
         view.refresh_now().await;
         let before = view.snapshot().version();
@@ -437,6 +442,22 @@ async fn a_fonso_that_is_not_confirmed_here_shows_it_in_the_fleet_and_in_the_det
             Some("computer_replaced") => {
                 f.store()
                     .observe_computer_replacement(replacement(ReplacementState::Replaced), AT + 10)
+                    .unwrap();
+            }
+            // The Fonso was reported as deleted by mistake and came back without its chat.
+            Some("restored_chat_missing") => {
+                f.store()
+                    .with_board_write_for_test(|conn| {
+                        conn.execute_batch(&format!(
+                            "INSERT INTO entorhinal_head_session_end(agent_id,residence_epoch,harness,
+                                 native_session,outcome,ended_at_ms,last_attempt_at_ms,queued_at_ms,
+                                 released_at_ms,release_reason)
+                               SELECT agent_id,1,harness,native_session,'ended',{at},{at},{at},{at},'deleted'
+                               FROM runner_head_binding WHERE agent_id='{agent}';
+                             DELETE FROM agent_residence WHERE agent_id='{agent}';",
+                            at = AT + 40
+                        ))
+                    })
                     .unwrap();
             }
             Some(_) => {
@@ -467,10 +488,10 @@ async fn a_fonso_that_is_not_confirmed_here_shows_it_in_the_fleet_and_in_the_det
         assert_eq!(status["code"].as_str(), code, "{status}");
         assert_eq!(
             status["state"].as_str(),
-            code.map(|code| if code == "computer_replaced" {
-                "failed"
-            } else {
+            code.map(|code| if code == "residence_pending" {
                 "waiting"
+            } else {
+                "failed"
             })
         );
         for (name, method, params) in [

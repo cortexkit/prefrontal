@@ -10,6 +10,7 @@ order.
 | `fleet-computer-replaced`, `details-computer-replaced` | Another computer took this one's place. |
 | `fleet-residence-pending`, `details-residence-pending` | This computer is used again, and the Fonso's place isn't confirmed yet. |
 | `fleet-works-again`, `details-works-again` | The place is confirmed. |
+| `fleet-chat-missing`, `details-chat-missing` | The Fonso was reported as deleted by mistake and came back, but this computer has no chat of it: no residence, no session, and `releasedHere` still tells of the deletion. |
 | `fleet-first-start-failed`, `details-first-start-failed` | For comparison: a new Fonso whose first start failed for good. |
 
 `status` has the form that a chat that couldn't start has, too:
@@ -31,7 +32,8 @@ order.
 | `restored_chat_pending` | `waiting` |
 | `restored_chat_missing` | `failed` |
 
-Show `text` for a code you don't know.
+Show `text` for a code you don't know. A present `status` comes before a missing residence or
+session and before `releasedHere`: it's computed for every read, the others tell of the past.
 
 A first start that failed uses the same form, and `folder_not_approved` exists in both.
 Tell them apart by the cause: `hire_…` belongs to a failed first start, and
