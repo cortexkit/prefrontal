@@ -5,7 +5,8 @@ use serde_json::Value;
 impl ManagerRuntime {
     pub async fn agent_details_op(&self, params: Value) -> Result<Value, ManagerOpError> {
         let harnesses = self
-            .agent_details_runner_harnesses
+            .agent_details_caches
+            .runner_harnesses
             .get(|| self.work_view_now_ms(), self.daemon_catalog_modules())
             .await;
         agent_details::build_retained(
@@ -14,7 +15,7 @@ impl ManagerRuntime {
             self.work_view_now_ms(),
             &harnesses,
             &self.installed_packages(),
-            &self.agent_details_executions,
+            &self.agent_details_caches.executions,
         )
     }
 
