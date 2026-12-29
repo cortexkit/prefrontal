@@ -2019,16 +2019,43 @@ fn move_member_cursor(store: &AlfonsoCoreStore, room_id: &str) {
 fn a_member_cursor_commit_runs_no_room_list_fingerprint_query() {
     use crate::rooms::room_list_counters;
     let (store, watch) = room_list_journal("journal-room-member-cursor");
+    let clock = crate::InjectedClock::set(crate::now_ms());
     let cursor = watch.evaluate_now(|e| e.label() + 1).unwrap();
+    let room = "rm_members_a";
+    let owner = RoomIdentity::new("opencode", "owner-a");
 
-    move_member_cursor(&store, "rm_members_a");
-    let (skipped, checked) = room_list_skipped_reads();
-    room_list_counters::reset();
-    let replay = watch.evaluate_now(|e| e.replay(cursor)).unwrap();
-    assert_eq!(replay, JournalReplay::Changes(Vec::new()));
-    assert_eq!(room_list_counters::fingerprint_passes(), 0);
-    assert_eq!(room_list_counters::rows_computed(), 0);
-    assert_eq!(room_list_skipped_reads(), (skipped + 1, checked + 1));
+    let check_cursor_only = || {
+        let (skipped, checked) = room_list_skipped_reads();
+        room_list_counters::reset();
+        let replay = watch.evaluate_now(|e| e.replay(cursor)).unwrap();
+        assert_eq!(replay, JournalReplay::Changes(Vec::new()));
+        assert_eq!(room_list_counters::fingerprint_passes(), 0);
+        assert_eq!(room_list_counters::rows_computed(), 0);
+        assert_eq!(room_list_skipped_reads(), (skipped + 1, checked + 1));
+    };
+    clock.set_now(crate::now_ms() + 1);
+    let read = store.read_room_wait_tail(room, &owner, 1).unwrap();
+    assert!(read.served_seq > 0);
+    check_cursor_only();
+
+    clock.set_now(crate::now_ms() + 1);
+    store
+        .with_conn(|conn| {
+            // Isolate the member write; the room operation also refreshes driver state.
+            let tx = conn.unchecked_transaction()?;
+            crate::rooms::apply_ack_in_tx(
+                &tx,
+                room,
+                &owner,
+                read.served_seq,
+                None,
+                crate::now_ms(),
+            )?;
+            tx.commit()
+        })
+        .unwrap();
+    check_cursor_only();
+    let skipped = room_list_skipped_reads().0;
 
     store
         .with_conn(|c| {
@@ -2046,7 +2073,21 @@ fn a_member_cursor_commit_runs_no_room_list_fingerprint_query() {
         "channels and boards share a fingerprint query"
     );
     assert_eq!(room_list_counters::rows_computed(), 1);
-    assert_eq!(room_list_skipped_reads().0, skipped + 1);
+    assert_eq!(room_list_skipped_reads().0, skipped);
+
+    store
+        .with_conn(|c| {
+            c.execute(
+                "UPDATE room_members SET role='human' WHERE room_id='rm_members_c'",
+                [],
+            )
+        })
+        .unwrap();
+    room_list_counters::reset();
+    watch.evaluate_now(|_| ()).unwrap();
+    assert_eq!(room_list_counters::fingerprint_passes(), 1);
+    assert_eq!(room_list_counters::rows_computed(), 1);
+    assert_eq!(room_list_skipped_reads().0, skipped);
     assert_eq!(
         watch.baseline_digests().unwrap(),
         full_room_list_digests(&store)
