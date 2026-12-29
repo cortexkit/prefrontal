@@ -3,6 +3,10 @@
     "template_revision": 6,
     "sha256": "92226e5b1d894087580b11ab46ee9492d687268d2941a595b2b58ac50f7c4162"
   },
+  "tp1:ask:16b2a037e97021899e9b60c10edddc7284e82161eebcd00f3dd9ad10a78f0c96:1": {
+    "template_revision": 8,
+    "sha256": "a101582914f8e1e5efd9a722b0fea4e54f699f9e2d5fa539b8505fa116729869"
+  },
   "tp1:ask:59f71404a7805c902437657336bf911f29c4be7efff0deff9e182bb45788a29d:1": {
     "template_revision": 8,
     "sha256": "32a4758db1f2b354429a6d8739bc2494957b7cc0b689463a4420a85c7f03750b"
@@ -108,8 +112,8 @@
     "sha256": "cc5c7a9810dd7727252178007e9db554f2d961d339d874905a82aaa30a2f36cd"
   },
   "tp1:work:6af043a6ad6a6df5745ac0f07f9b4ead6c5aa1a4e16079bb23d5a4e7742232cd:1": {
-    "template_revision": 6,
-    "sha256": "0c3b9240db09ef2985379c95d3cfc3f213013b473f755be25e9464d364845863"
+    "template_revision": 7,
+    "sha256": "0e403594c5bbddbd94de360cf469aefcbcdd50ca7614aebe1b086046a64e4cb0"
   },
   "tp1:work:725ab6c2930a7cb6b864fddf069c84040f16dcad471563b5719f70f9105ebada:1": {
     "template_revision": 0,
@@ -134,6 +138,10 @@
   "tp2:ask:030bdd05068eadd2413204dcfc5498dd5ce6350a4bd6098cb2cda7a20bbbdd39:1": {
     "template_revision": 6,
     "sha256": "6f35d4a858d0f36af5327baa29a8ea88f3469a063843c75aa272e89244f54638"
+  },
+  "tp2:ask:16b2a037e97021899e9b60c10edddc7284e82161eebcd00f3dd9ad10a78f0c96:1": {
+    "template_revision": 8,
+    "sha256": "35689099a7a4d18d37a230c29491b925b5b3b1897157de8b48fa0505cbe97311"
   },
   "tp2:ask:59f71404a7805c902437657336bf911f29c4be7efff0deff9e182bb45788a29d:1": {
     "template_revision": 8,
@@ -216,8 +224,8 @@
     "sha256": "09ca0269bf8cdff27f6729585a2914aaedc56bdfcdc19faea364df82990e6b22"
   },
   "tp2:work:6af043a6ad6a6df5745ac0f07f9b4ead6c5aa1a4e16079bb23d5a4e7742232cd:1": {
-    "template_revision": 6,
-    "sha256": "516d17c5bc4328f655efe82cfe60df998aa735346fbca1dd1db5cdf1c3e7afae"
+    "template_revision": 7,
+    "sha256": "fcc87ee9a96fb16a4ea26a34b090cb801b54e100c73146d94138c6b128a8af0f"
   },
   "tp2:work:725ab6c2930a7cb6b864fddf069c84040f16dcad471563b5719f70f9105ebada:1": {
     "template_revision": 0,
