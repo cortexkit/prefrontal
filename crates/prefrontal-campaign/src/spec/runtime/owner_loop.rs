@@ -3089,21 +3089,20 @@ pub fn fold_over_budget_instruction(refusal: &SpecFoldOverBudget) -> String {
     )
 }
 
-pub fn spec_round_fold_path(consult: &ConsultRecord, round: i64) -> PathBuf {
-    CampaignService::owner_loop_round_report_path(consult, round)
-        .with_file_name(format!("round-{round}-spec.md"))
+pub fn spec_round_fold_path(directory: &Path, round: i64) -> PathBuf {
+    directory.join(format!("round-{round}-spec.md"))
 }
 
 pub fn publish_spec_round_fold(
-    consult: &ConsultRecord,
+    directory: &Path,
+    consult_id: &str,
     round: i64,
     document: &SpecDocument,
 ) -> std::io::Result<PathBuf> {
-    let path = spec_round_fold_path(consult, round);
+    let path = spec_round_fold_path(directory, round);
     if path.is_file() {
         return Ok(path);
     }
-    let directory = path.parent().expect("round fold has an output directory");
     std::fs::create_dir_all(directory)?;
     let temporary = directory.join(format!(".round-fold-{}.tmp", mint_uuid_like()));
     let body = render_spec_fold_text(document);
@@ -3115,7 +3114,7 @@ pub fn publish_spec_round_fold(
         std::io::Write::write_all(&mut file, body.as_bytes())?;
         prefrontal_base::tracked_io::credit(
             prefrontal_core::write_ledger::Domain::Artifacts,
-            &consult.consult_id,
+            consult_id,
             body.len() as u64,
             body.len() as u64,
         );
@@ -3134,12 +3133,11 @@ pub fn publish_spec_round_fold(
 }
 
 pub fn persist_spec_fold_candidate(
-    caller_directory: &str,
+    task_outputs: &Path,
     consult_id: &str,
     document: &SpecDocument,
 ) -> Result<String, String> {
-    let directory = consult_output_directory(caller_directory, consult_id)
-        .join(format!("consult-{consult_id}"));
+    let directory = task_outputs.join(format!("consult-{consult_id}"));
     std::fs::create_dir_all(&directory).map_err(|error| {
         format!(
             "create fold candidate directory {}: {error}",

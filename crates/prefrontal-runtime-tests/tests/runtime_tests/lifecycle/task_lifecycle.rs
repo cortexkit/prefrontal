@@ -16936,12 +16936,6 @@ async fn snapshot_follow_up_fixture(
     assert_eq!(first.changed_paths_json, "[]");
 
     reopen_snapshot_delivery(rt, task_id);
-    assert_eq!(
-        rt.store
-            .delivery_snapshot_key_for_execution(task_id)
-            .unwrap(),
-        Some((item.id.clone(), 1))
-    );
     (worktree, item.id)
 }
 
@@ -16998,16 +16992,8 @@ async fn terminal_cleanup_does_not_touch_a_follow_up_during_snapshot_capture() {
         )
         .unwrap();
     assert!(rt.work.acquire_slot_for_recovery(task_id));
-    let item = rt
-        .store
-        .create_item(
-            &prefrontal_core::work_graph::types::CreateWorkItemInput::new(
-                WorkItemType::Task,
-                "snapshot overlap",
-            ),
-        )
-        .unwrap();
-    rt.store.link_execution(&item.id, task_id).unwrap();
+    // A task without a work item has no delivery to capture, so a follow-up can
+    // start while the finished run is still being tidied up.
     let task = rt.store.get_task(task_id).unwrap().unwrap();
     assert!(
         rt.work
@@ -17056,6 +17042,148 @@ async fn terminal_cleanup_does_not_touch_a_follow_up_during_snapshot_capture() {
     assert!(ask_resolution(&rt, "ask_new_run").1.is_none());
     assert_eq!(rt.work.project_slots.project_running(project), 1);
     assert!(rt.work.candidacy.lock().unwrap().contains_key(session));
+}
+
+#[tokio::test]
+async fn delivery_snapshot_retry_after_terminal_commit_never_uses_stale_docs() {
+    let rt = runtime();
+    let task = "bg_snapshot_restart";
+    let (wt, item) = snapshot_follow_up_fixture(&rt, task).await;
+    let connection = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+    connection.execute_batch("CREATE TRIGGER interrupt_capture BEFORE INSERT ON delivery_snapshot BEGIN SELECT RAISE(ABORT,'disk full'); END;").unwrap();
+    let script = ".cortexkit/scripts/check.py";
+    std::fs::write(
+        Path::new(&wt.repo_root).join(".git/info/exclude"),
+        ".cortexkit/internal-docs/\n.cortexkit/scripts/\n",
+    )
+    .unwrap();
+    let path = Path::new(&wt.path).join(script);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "check()\n").unwrap();
+    std::fs::write(
+        Path::new(&wt.path).join(".cortexkit/internal-docs/audits/r.md"),
+        "revised\n",
+    )
+    .unwrap();
+    complete_snapshot_delivery(&rt, task, &wt.base_sha, "revised gate").await;
+    assert!(matches!(
+        rt.store.delivery_capture_status(task).unwrap(),
+        Some(prefrontal_core_store::delivery_snapshot::CaptureStatus::Pending)
+    ));
+    let settle =
+        json!({"id":item,"idempotency_key":"restart-docs","merged_ref":"main","work_quality":90});
+    assert!(rt.work_settle_op(settle.clone()).await.is_err());
+    assert!(rt
+        .work_show_composite_op(json!({"id":item,"callerDirectory":wt.repo_root,"delivery":"full"}))
+        .await
+        .is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "check()\n");
+    connection
+        .execute_batch("DROP TRIGGER interrupt_capture")
+        .unwrap();
+    rt.run_completed_delivery_backfill().await;
+    let snapshot = rt.store.get_delivery_snapshot(&item, 1).unwrap().unwrap();
+    assert!(snapshot.gate_entries_json.contains("revised gate"));
+    rt.work_settle_op(settle).await.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&wt.repo_root).join(script)).unwrap(),
+        "check()\n"
+    );
+}
+
+#[tokio::test]
+async fn delivery_snapshot_failure_after_retries_allows_review_but_keeps_checkout() {
+    let rt = runtime();
+    let task = "bg_snapshot_failed";
+    let (wt, item) = snapshot_follow_up_fixture(&rt, task).await;
+    let path = Path::new(&wt.path).join(".cortexkit/internal-docs/audits/r.md");
+    std::fs::write(&path, "only copy\n").unwrap();
+    let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+    conn.execute_batch("CREATE TRIGGER fail_capture BEFORE INSERT ON delivery_snapshot BEGIN SELECT RAISE(ABORT,'disk full'); END;").unwrap();
+    complete_snapshot_delivery(&rt, task, &wt.base_sha, "failed capture").await;
+    rt.run_completed_delivery_backfill().await;
+    rt.run_completed_delivery_backfill().await;
+
+    let shown = rt
+        .work_show_composite_op(json!({"id":item,"callerDirectory":wt.repo_root,"delivery":"full"}))
+        .await
+        .unwrap();
+    let review = shown["deliveryReview"].as_str().unwrap();
+    assert!(review.contains("disk full"), "{review}");
+    assert!(!review.contains("first report"), "{review}");
+    let mut settle =
+        json!({"id":item,"idempotency_key":"failed-capture","merged_ref":"main","work_quality":90});
+    assert_eq!(
+        rt.work_settle_op(settle.clone()).await.unwrap_err().code,
+        "delivery_capture_failed"
+    );
+    settle["notes"] = json!("The merged branch was checked; leave the checkout in place.");
+    let settled = rt.work_settle_op(settle).await.unwrap();
+    assert_eq!(settled["outcome"], "settled", "{settled}");
+    assert!(settled["notes"]
+        .as_str()
+        .unwrap()
+        .contains("report files weren't saved"));
+    let task = rt.store.get_task(task).unwrap().unwrap();
+    assert!(
+        crate::worktree_runtime::service_items::uncarried_files_retain_checkout(&rt.store, &task)
+    );
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "only copy\n");
+}
+
+#[tokio::test]
+async fn delivery_snapshot_separates_dispatched_and_manual_attempts() {
+    let rt = runtime();
+    let item = rt
+        .store
+        .create_item(
+            &prefrontal_core::work_graph::types::CreateWorkItemInput::new(
+                WorkItemType::Task,
+                "two deliveries",
+            ),
+        )
+        .unwrap();
+    let connection = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+    let mut attempts = Vec::new();
+    for (id, text) in [
+        ("bg_dispatched", "first report"),
+        ("bg_manual", "manual report"),
+    ] {
+        let wt = record_cancel_test_task(&rt, id, "running", Some("ses_snapshot_delivery"));
+        rt.store.link_execution(&item.id, id).unwrap();
+        if attempts.is_empty() {
+            connection.execute("INSERT INTO work_dispatch_intent (intent_id,item_id,campaign_id,bg_task_id,launch_payload_json,launch_payload_hash,state,created_at,ordinal) VALUES ('wdi_first',?1,'ct_retry_fixture',?2,'{}','h','launched',1,1)", [&item.id, id]).unwrap();
+        }
+        let doc = Path::new(&wt.path).join(".cortexkit/internal-docs/audits/r.md");
+        std::fs::create_dir_all(doc.parent().unwrap()).unwrap();
+        std::fs::write(doc, text).unwrap();
+        complete_snapshot_delivery(&rt, id, &wt.base_sha, text).await;
+        attempts.push((id, text, wt));
+    }
+    for (id, text, wt) in attempts {
+        let shown = rt
+            .work_show_composite_op(
+                json!({"id":id,"callerDirectory":wt.repo_root,"delivery":"full"}),
+            )
+            .await
+            .unwrap();
+        assert!(
+            shown["deliveryReview"].as_str().unwrap().contains(text),
+            "{shown}"
+        );
+        let (key, slot) = rt
+            .store
+            .delivery_snapshot_key_for_execution(id)
+            .unwrap()
+            .unwrap();
+        assert!(rt
+            .store
+            .get_delivery_snapshot(&key, slot)
+            .unwrap()
+            .unwrap()
+            .gate_entries_json
+            .contains(text));
+    }
 }
 
 #[tokio::test]

@@ -4,16 +4,57 @@
 //! other version stays on disk under some name.
 
 #[cfg(windows)]
-use super::windows::take_back_at;
-use super::{
-    content_hash, delete_backup, file_identity, is_script, script_is_executable, unchanged,
-    ReplacementBackup,
-};
+use super::windows::{delete_backup, take_back_at, ReplacementBackup};
+use super::{content_hash, file_identity, is_script, script_is_executable, unchanged};
 #[cfg(unix)]
-use super::{copy_temp_name, inspect_child, rename_exchange, rename_noreplace, unlink_at};
+use super::{
+    copy_temp_name, inspect_child, is_launch_version, parent, rename_exchange, rename_noreplace,
+    rename_noreplace_between, unlink_at,
+};
 use crate::worktree::platform::FileIdentity;
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
+
+#[cfg(unix)]
+pub(super) struct ReplacementBackup {
+    name: OsString,
+    launch_hash: String,
+    size_cap: usize,
+    displaced_at: std::time::Instant,
+}
+
+#[cfg(unix)]
+impl ReplacementBackup {
+    pub(super) fn new(name: &OsStr, launch_hash: &str, size_cap: usize) -> Self {
+        Self {
+            name: name.into(),
+            launch_hash: launch_hash.into(),
+            size_cap,
+            displaced_at: std::time::Instant::now(),
+        }
+    }
+
+    pub(super) fn unchanged(&self, directory: &File) -> bool {
+        use std::io::Read;
+        (|| {
+            let previous = inspect_child(directory, &self.name)?;
+            let metadata = previous.metadata()?;
+            if !metadata.is_file() {
+                return Ok(false);
+            }
+            let mut bytes = Vec::new();
+            previous
+                .take(self.size_cap as u64 + 1)
+                .read_to_end(&mut bytes)?;
+            Ok::<_, std::io::Error>(is_launch_version(
+                &self.launch_hash,
+                &bytes,
+                script_is_executable(&metadata),
+            ))
+        })()
+        .unwrap_or(false)
+    }
+}
 
 /// One file a settlement put at `name` in `directory`.
 pub(super) struct PublishedDoc {
@@ -87,9 +128,44 @@ pub(super) struct TakenBack {
 }
 
 impl PublishedDoc {
-    pub(super) fn commit(self) {
-        if let Some(backup) = self.displaced {
+    pub(super) fn commit(self, #[cfg(unix)] root: Option<&File>) -> Option<String> {
+        let backup = self.displaced?;
+        #[cfg(windows)]
+        {
             delete_backup(&self.directory, backup);
+            None
+        }
+        #[cfg(unix)]
+        {
+            // An open writer still names the displaced inode. Give it a short window to
+            // finish; keep changed or unreadable files outside the roots carried into workers.
+            let grace = std::time::Duration::from_millis(100);
+            if let Some(wait) = grace.checked_sub(backup.displaced_at.elapsed()) {
+                std::thread::sleep(wait);
+            }
+            if backup.unchanged(&self.directory) {
+                unlink_at(&self.directory, &backup.name);
+                return None;
+            }
+            let saved = root.and_then(|root| loop {
+                let path = format!(
+                    ".cortexkit/prefrontal/settle-saves/{}-{}",
+                    copy_temp_name().to_string_lossy(),
+                    self.name.to_string_lossy()
+                );
+                let (target, name) = parent(root, &path, true).ok()?;
+                match rename_noreplace_between(&self.directory, &backup.name, &target, &name) {
+                    Ok(()) => break Some(path),
+                    Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(_) => break None,
+                }
+            });
+            // A nested filesystem or a directory I/O error can prevent the move; report the
+            // name that still holds the save instead of unlinking it.
+            Some(saved.unwrap_or_else(|| match self.path.rsplit_once('/') {
+                Some((dir, _)) => format!("{dir}/{}", backup.name.to_string_lossy()),
+                None => backup.name.to_string_lossy().into_owned(),
+            }))
         }
     }
 
@@ -227,6 +303,7 @@ fn take_back_at(
     displaced: Option<ReplacementBackup>,
     id: &str,
 ) -> TakenBack {
+    let displaced = displaced.map(|backup| backup.name);
     let aside = match move_aside(directory, name) {
         Ok(aside) => aside,
         Err(error) => {

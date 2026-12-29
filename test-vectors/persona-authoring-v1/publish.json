@@ -84,6 +84,182 @@
         }
       }
     },
+    "changes": {
+      "reply": {
+        "result": {
+          "changelog": [
+            {
+              "changes": [
+                "Sorts requests by age.",
+                "Answers in shorter sentences."
+              ],
+              "version": "1.0.2"
+            }
+          ],
+          "path": "/data/persona-releases/fixture/persona-triage/1.0.2",
+          "preview": {
+            "body": {
+              "capabilities": [],
+              "flows": [],
+              "options": [],
+              "prompt": "PROMPT.md",
+              "skills": []
+            },
+            "files": [
+              {
+                "bytes": 66,
+                "path": "CHANGELOG.md",
+                "sha256": "eb940c85b258277e87821223365a8e3579924fa95b31e2f8c0993f554badd5e4"
+              },
+              {
+                "bytes": 15,
+                "path": "PROMPT.md",
+                "sha256": "74b12e32c26eac47dc0fc5d009ef8cdfaa7db8c62d9f4a9280de6f3a01b9167d"
+              }
+            ],
+            "kind": "persona",
+            "license": "MIT",
+            "name": "@fixture/persona-triage",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            },
+            "schema": "ck-package/v1",
+            "source": "https://example.test/persona-release",
+            "summary": "Triage requests.",
+            "title": "Triage",
+            "version": "1.0.2"
+          }
+        }
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "changes": [
+            "Sorts requests by age.",
+            "Answers in shorter sentences."
+          ],
+          "digest": "8dd45994ccad6d47b78f50cef7ef67361af47f42681b247c3cc3be4c6debfff0",
+          "license": "MIT",
+          "request_key": "changes",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "changes-carried-forward": {
+      "reply": {
+        "result": {
+          "changelog": [
+            {
+              "changes": [
+                "Looks at the size of a request, too."
+              ],
+              "version": "1.0.3"
+            },
+            {
+              "changes": [
+                "Sorts requests by age.",
+                "Answers in shorter sentences."
+              ],
+              "version": "1.0.2"
+            }
+          ],
+          "path": "/data/persona-releases/fixture/persona-triage/1.0.3",
+          "preview": {
+            "body": {
+              "capabilities": [],
+              "flows": [],
+              "options": [],
+              "prompt": "PROMPT.md",
+              "skills": []
+            },
+            "files": [
+              {
+                "bytes": 115,
+                "path": "CHANGELOG.md",
+                "sha256": "8a1beff28595d47622376d2405daa2481bc2fdb4908a2aa3bbc6c76e1a13b6c5"
+              },
+              {
+                "bytes": 24,
+                "path": "PROMPT.md",
+                "sha256": "bcfeaa0f85ba707a209a90e31786b9e2d04e181ee974943fc8a8c158ec17f8be"
+              }
+            ],
+            "kind": "persona",
+            "license": "MIT",
+            "name": "@fixture/persona-triage",
+            "requires": {
+              "capabilities": [],
+              "packages": {}
+            },
+            "schema": "ck-package/v1",
+            "source": "https://example.test/persona-release",
+            "summary": "Triage requests.",
+            "title": "Triage",
+            "version": "1.0.3"
+          }
+        }
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "changes": [
+            "Looks at the size of a request, too."
+          ],
+          "digest": "390bdabd08501f02db72546ec68cf31c37168e508a4e1ba047a81ebc0f0ef339",
+          "license": "MIT",
+          "request_key": "changes-next",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "changes-missing": {
+      "reply": {
+        "code": "release_invalid",
+        "detail": {
+          "field": "changes",
+          "reason": "missing"
+        },
+        "message": "A release field is invalid; `field` names it."
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "changes": [],
+          "digest": "8dd45994ccad6d47b78f50cef7ef67361af47f42681b247c3cc3be4c6debfff0",
+          "license": "MIT",
+          "request_key": "changes-missing",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
+    "changes-not-plain": {
+      "reply": {
+        "code": "release_invalid",
+        "detail": {
+          "field": "changes[1]",
+          "reason": "text_not_plain"
+        },
+        "message": "A release field is invalid; `field` names it."
+      },
+      "request": {
+        "method": "persona.publish_prepare",
+        "params": {
+          "changes": [
+            "Sorts requests by age.",
+            "See https://example.test/notes"
+          ],
+          "digest": "8dd45994ccad6d47b78f50cef7ef67361af47f42681b247c3cc3be4c6debfff0",
+          "license": "MIT",
+          "request_key": "changes-not-plain",
+          "scope": "fixture",
+          "source": "https://example.test/persona-release"
+        }
+      }
+    },
     "dependency-missing": {
       "reply": {
         "code": "persona_dependency_missing",

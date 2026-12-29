@@ -5544,6 +5544,48 @@ async fn pool_slot_for_deleted_repository_is_retired_and_reclaimed_before_health
 }
 
 #[tokio::test]
+async fn taken_over_pool_slot_keeps_unsaved_files_when_primary_is_offline() {
+    let rt = runtime();
+    configure_pool_drain_without_refill(&rt, i64::MAX);
+    let repo = rt.core_ctx.project_root.join("offline-pool-repository");
+    let base = init_git_repo(&repo);
+    let root = canonical_pool_root(&repo);
+    let config = rt.core_ctx.worktrees.lock().unwrap().clone();
+    let prefix = crate::worktree::pool_path_prefix(&config, &root).unwrap();
+    let slot = rt
+        .store
+        .reserve_worktree_pool_slot(
+            &root,
+            &prefix.to_string_lossy(),
+            "alfonso/pool/",
+            "offline-pool",
+            now_ms(),
+        )
+        .unwrap();
+    crate::worktree::materialize_pool_worktree(&root, &slot.path, &slot.branch, &base).unwrap();
+    publish_ready_pool_slot(&rt, &slot, &root, now_ms());
+    let folder = Path::new(&slot.path);
+    preservation_git(folder, &["checkout", "-b", "alfonso/task/offline"]);
+    std::fs::write(folder.join("unsaved.txt"), "work").unwrap();
+    std::fs::rename(&repo, repo.with_extension("offline")).unwrap();
+    pool_authority(&rt, vec![vec![root]]);
+
+    rt.maintain_worktree_pool_with_path_reader(now_ms(), || Ok(Vec::new()))
+        .await;
+
+    assert_eq!(
+        std::fs::read_to_string(folder.join("unsaved.txt")).unwrap(),
+        "work"
+    );
+    assert!(!Path::new(&crate::worktree::worktree_reclaimed_marker_path(&slot.path)).exists());
+    assert!(rt
+        .store
+        .get_worktree_pool_slot(slot.pool_id)
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
 async fn existing_unverifiable_repository_keeps_its_pool_slot_quarantined() {
     let rt = runtime();
     configure_pool_drain_without_refill(&rt, i64::MAX);
@@ -15788,9 +15830,36 @@ async fn declared_artifact_under_node_modules_cache_survives_the_idle_sweep() {
             now,
         )
         .unwrap();
+    use prefrontal_base::checkouts::caches::{TerminalCachePurgeStage, TERMINAL_CACHE_PURGE_HOOKS};
+    let db = rt.core_ctx.sqlite_path.clone();
+    TERMINAL_CACHE_PURGE_HOOKS.lock().unwrap().insert(
+        id.into(),
+        Arc::new(move |stage| {
+            if stage == TerminalCachePurgeStage::AfterClaim {
+                rusqlite::Connection::open(&db)
+                    .unwrap()
+                    .execute_batch(
+                        "ALTER TABLE manager_task_result RENAME TO declarations_unavailable;",
+                    )
+                    .unwrap();
+            }
+        }),
+    );
     rt.worktree_runtime_purge_terminal_candidate_caches(
         &mut [],
         now + prefrontal_base::checkouts::caches::TERMINAL_CACHE_IDLE_MS,
+    )
+    .await;
+    TERMINAL_CACHE_PURGE_HOOKS.lock().unwrap().remove(id);
+    assert_eq!(std::fs::read(&report).unwrap().len(), 20);
+    rusqlite::Connection::open(&rt.core_ctx.sqlite_path)
+        .unwrap()
+        .execute_batch("ALTER TABLE declarations_unavailable RENAME TO manager_task_result;")
+        .unwrap();
+    rt.worktree_runtime_purge_terminal_candidate_caches(
+        &mut [],
+        now + prefrontal_base::checkouts::caches::TERMINAL_CACHE_IDLE_MS
+            + WORKTREE_RECLAIM_INTERVAL_MS,
     )
     .await;
 
@@ -18038,6 +18107,35 @@ async fn a_save_right_before_a_clean_checkout_goes_is_kept_first() {
     let patch = std::fs::read_to_string(leftovers_patch_path(&fixture, task_id)).unwrap();
     assert!(patch.contains("+saved at the last moment"), "{patch}");
     let _ = std::fs::remove_dir_all(&fixture.dir);
+}
+
+#[tokio::test]
+async fn a_late_ignored_script_holds_the_checkout_on_the_next_reclaim_pass() {
+    let rt = runtime();
+    let task = "bg_late_ignored_script";
+    let fixture = leftover_fixture("late-script", task);
+    let script = Path::new(&fixture.wt.path).join(".cortexkit/scripts/check.py");
+    std::fs::write(
+        Path::new(&fixture.wt.repo_root).join(".git/info/exclude"),
+        ".cortexkit/\n",
+    )
+    .unwrap();
+    settle_leftover_task(&rt, task, &fixture);
+    crate::task_lifecycle::closeout_ordering::edit_before_removal(task, |checkout| {
+        let script = checkout.join(".cortexkit/scripts/check.py");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(script, "last save\n").unwrap();
+    });
+    let first = now_ms() + WORKTREE_RECLAIM_INTERVAL_MS;
+    watch_worktree_removals_for_test(task);
+    rt.run_worktree_reclaim(first).await;
+    assert_eq!(join_watched_worktree_removals_for_test(task).await, 1);
+    assert_eq!(std::fs::read_to_string(&script).unwrap(), "last save\n");
+
+    watch_worktree_removals_for_test(task);
+    rt.run_worktree_reclaim(first + 24 * 60 * 60_000).await;
+    join_watched_worktree_removals_for_test(task).await;
+    assert_eq!(std::fs::read_to_string(script).unwrap(), "last save\n");
 }
 
 #[cfg(target_os = "linux")]

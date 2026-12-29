@@ -102,9 +102,9 @@ impl CampaignService {
         approvals: &mut ReportApprovals,
     ) -> bool {
         let path = prefrontal_core::stored_path::resolve_stored_path(&report.path);
-        // A report that is there belongs to the ending that won. The folder existed
-        // when the consult ended; if it is gone, its project was removed.
-        if report_is_there(&path) || !path.parent().is_some_and(Path::is_dir) {
+        // A missing output folder can mean only that ignored files were cleaned.
+        // Check the project before deciding where to restore the report.
+        if report_is_there(&path) {
             return true;
         }
         let consult_id = &report.consult_id;

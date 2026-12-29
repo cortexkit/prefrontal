@@ -2021,6 +2021,12 @@ impl WorkService {
         guard: PromptGuard,
         parent_context: prefrontal_core::manager::store::ParentContextUpdate,
     ) -> Result<Value, ManagerOpError> {
+        if !self.delivery_capture_done(&task.background_task_id).await? {
+            return Ok(prompt_err(
+                "delivery_capture_pending",
+                super::capture_wait::PENDING,
+            ));
+        }
         // Wait before spawning the continuation: a busy worktree must return a refusal,
         // not a receipt claiming that a background revival will eventually succeed.
         let worktree_guard = match ports

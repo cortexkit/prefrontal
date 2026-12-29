@@ -45,7 +45,8 @@ pub mod quick_session_folders;
 #[cfg(any(test, feature = "test-support"))]
 pub mod release_signal;
 pub use evidence_overlay::{
-    materialize_evidence_worktree, with_materialized_evidence_worktree, EvidenceWorktree,
+    evidence_worktree_path, materialize_evidence_worktree, reclaim_consult_evidence_worktrees,
+    with_materialized_evidence_worktree, EvidenceWorktree,
 };
 #[cfg(any(test, target_os = "macos"))]
 mod evidence_backup;
@@ -171,7 +172,9 @@ pub use git_discovery::{
 };
 use git_discovery::{git_at_checkout_root, validate_registered_removal};
 mod kept_checkout;
-pub use kept_checkout::{finish_interrupted_removal, is_half_removed, KeptCheckout};
+pub use kept_checkout::{
+    finish_interrupted_removal, is_half_removed, KeptCheckout, LATE_CARRIED_FILE,
+};
 mod leftovers_patch;
 pub use leftovers_patch::{
     leftovers_patch_file_name, patch_omits_changes, save_worktree_leftovers_patch,
@@ -6290,28 +6293,6 @@ pub fn porcelain_z_entries(status: &str) -> Vec<PorcelainEntry> {
     entries
 }
 
-fn evidence_worktree_record(
-    config: &WorktreesConfig,
-    consult_id: &str,
-    parent_directory: &str,
-    evidence_head_sha: &str,
-) -> Result<EvidenceWorktree, WorktreeError> {
-    let repo_root =
-        git(parent_directory, &["rev-parse", "--show-toplevel"]).map_err(WorktreeError::Git)?;
-    let head_sha = resolve_task_base_sha(&repo_root, Some(evidence_head_sha))?;
-    let root = resolve_worktree_root(&config.root, &repo_root)?;
-    let repo_key = sha256_hex16(&repo_root);
-    let snapshot_key = sha256_hex16(&format!("{consult_id}:{head_sha}"));
-    let path = root
-        .join(repo_key)
-        .join(format!("evidence-{}-{snapshot_key}", slugify(consult_id)));
-    Ok(EvidenceWorktree {
-        path: path.to_string_lossy().into_owned(),
-        repo_root,
-        head_sha,
-    })
-}
-
 /// Run `create` while holding a process-wide lock for one evidence checkout
 /// path. Two drives can reach the same missing checkout at once (a kicked pump
 /// pass and a reader of the same consult); without the lock both run
@@ -6374,48 +6355,6 @@ fn evidence_path_lock_held_for_test(path: &str) -> bool {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .contains_key(path)
-}
-
-pub fn evidence_worktree_path(
-    config: &WorktreesConfig,
-    consult_id: &str,
-    parent_directory: &str,
-    evidence_head_sha: &str,
-) -> Result<String, WorktreeError> {
-    evidence_worktree_record(config, consult_id, parent_directory, evidence_head_sha)
-        .map(|worktree| worktree.path)
-}
-
-/// Reclaim the deterministic evidence checkout with the same sibling marker contract as task trees.
-pub fn reclaim_evidence_worktree(
-    config: &WorktreesConfig,
-    consult_id: &str,
-    parent_directory: &str,
-    evidence_head_sha: &str,
-) -> WorktreeRemovalResult {
-    let worktree =
-        match evidence_worktree_record(config, consult_id, parent_directory, evidence_head_sha) {
-            Ok(worktree) => worktree,
-            Err(error) => {
-                return WorktreeRemovalResult {
-                    removed: false,
-                    branch_deleted: false,
-                    error: Some(error.to_string()),
-                };
-            }
-        };
-    remove_task_worktree(
-        &TaskWorktree::new(
-            worktree.path,
-            format!("detached@{}", &worktree.head_sha[..12]),
-            worktree.head_sha,
-            worktree.repo_root,
-            false,
-            false,
-            Vec::new(),
-        ),
-        false,
-    )
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -6784,7 +6723,7 @@ pub fn pool_repo_root_is_missing(repo_root: &str) -> bool {
     )
 }
 
-/// Reclaim a pool directory after its repository has been removed. Pool slots
+/// Retire a pool slot after its repository has been removed. Pool slots
 /// live directly under the configured, repository-hashed container; validate
 /// that boundary before writing a marker or removing any directory.
 pub fn remove_missing_repo_pool_slot(
@@ -6850,16 +6789,9 @@ pub fn remove_missing_repo_pool_slot(
         ));
     }
 
-    write_reclaim_marker_before_removal(
-        path,
-        Some(branch),
-        Some(repo_root),
-        "retired_pool_slot_reclaim",
-    )
-    .map_err(WorktreeError::Io)?;
-
-    // A checkout that reappears between classification and removal is not a
-    // retired repository. Leave its directory and marker for a later pass.
+    // A pool record can predate a worker taking ownership. The link still marks a
+    // checkout, but without the repository Git cannot prove its branch or whether
+    // it has unsaved files. Retire only the row in that case.
     if !pool_repo_root_is_missing(repo_root) {
         return Err(WorktreeError::Io(
             "repository root reappeared before pool slot removal".into(),
@@ -6879,6 +6811,22 @@ pub fn remove_missing_repo_pool_slot(
             "pool slot parent changed before removal".into(),
         ));
     }
+    match std::fs::symlink_metadata(slot_path.join(".git")) {
+        Ok(_) => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => {
+            return Err(WorktreeError::Io(format!(
+                "cannot inspect pool checkout link: {error}"
+            )))
+        }
+    }
+    write_reclaim_marker_before_removal(
+        path,
+        Some(branch),
+        Some(repo_root),
+        "retired_pool_slot_reclaim",
+    )
+    .map_err(WorktreeError::Io)?;
     std::fs::remove_dir_all(slot_path)
         .map_err(|error| WorktreeError::Io(format!("pool slot removal failed: {error}")))?;
     remove_hydration_manifest(path);
@@ -9057,6 +9005,36 @@ pub fn worktree_delivery_facts_at_ref(
 ) -> Option<WorktreeDeliveryFacts> {
     let commit_sha = resolve_worktree_head_sha(worktree)?;
     worktree_delivery_facts_at_tips(worktree, integration_ref, &commit_sha, integration_ref)
+}
+
+pub(crate) fn delivery_paths_are_integrated(
+    worktree: &TaskWorktree,
+    tip: &str,
+    merged: &str,
+) -> bool {
+    if tip == merged {
+        return true;
+    }
+    let repo = &worktree.repo_root;
+    let base = Some(worktree.base_sha.as_str());
+    DeliveryPathFacts::read(repo, tip, merged, base, None)
+        .and_then(|facts| {
+            verify_delivery_containment(
+                repo,
+                tip,
+                merged,
+                base,
+                &facts,
+                Some(false),
+                GitEffectGuidance::Settle,
+            )
+        })
+        .is_ok_and(|proof| {
+            matches!(
+                proof,
+                DeliveryContainment::Contained(_) | DeliveryContainment::Derived(_)
+            )
+        })
 }
 
 /// List reads freeze both tips so cache keys and the integration verdict describe

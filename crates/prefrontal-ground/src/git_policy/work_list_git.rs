@@ -7,7 +7,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crate::worktree::{worktree_delivery_facts_at_tips, TaskWorktree, WorktreeDeliveryFacts};
+use crate::worktree::{
+    delivery_paths_are_integrated, worktree_delivery_facts_at_tips, TaskWorktree,
+    WorktreeDeliveryFacts,
+};
 
 thread_local! {
     static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
@@ -251,6 +254,7 @@ prefrontal_core::held_bytes!(Key {
 pub struct ProbedDeliveryFacts {
     pub facts: WorktreeDeliveryFacts,
     pub against_launch_base: bool,
+    pub ready_to_settle: bool,
 }
 prefrontal_core::held_bytes!(ProbedDeliveryFacts { facts });
 
@@ -309,14 +313,20 @@ fn compare(
         (&key.integration_ref, &key.integration_tip)
     };
     let (facts, failure) = with_deadline(deadline, || {
-        worktree_delivery_facts_at_tips(worktree, reference, &key.tip, tip)
+        worktree_delivery_facts_at_tips(worktree, reference, &key.tip, tip).map(|facts| {
+            let ready_to_settle = facts.merged
+                && facts.has_task_commits
+                && delivery_paths_are_integrated(worktree, &key.tip, tip);
+            ProbedDeliveryFacts {
+                facts,
+                against_launch_base,
+                ready_to_settle,
+            }
+        })
     });
     match failure {
         Some(failure) => Err(failure),
-        None => Ok(facts.map(|facts| ProbedDeliveryFacts {
-            facts,
-            against_launch_base,
-        })),
+        None => Ok(facts),
     }
 }
 
