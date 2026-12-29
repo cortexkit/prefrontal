@@ -1752,6 +1752,11 @@
       "about": "The folder of a finished worker couldn't be saved several times in a row. It stays where it is."
     },
     {
+      "code": "task_goes_on_without_extra_cost",
+      "group": "limit",
+      "about": "A spending limit was reached, so the task goes on with a model that costs nothing extra. Nothing for the person to do."
+    },
+    {
       "code": "task_never_answered",
       "group": "defect",
       "about": "The run was started and never gave a sign of life."
@@ -3970,19 +3975,12 @@
     {
       "code": "work_waits_for_paid_choice",
       "as": "title",
-      "about": "Work waits for a decision about using a pay-per-use plan."
+      "about": "The only model that could do the waiting work needs a key that is paid per use, and the person hasn't said yet whether Fonsos may use it."
     },
     {
       "code": "work_waits_for_paid_choice_more",
       "as": "sentence",
-      "about": "The text below the title of `work_waits_for_paid_choice`.",
-      "values": [
-        {
-          "name": "plans",
-          "type": "names",
-          "optional": true
-        }
-      ]
+      "about": "The text below the title of `work_waits_for_paid_choice`. The page is in Alfonso; use its name there."
     },
     {
       "code": "work_waits_for_room",
