@@ -65,6 +65,9 @@ pub(crate) fn capability_declarations(projects_registry_enabled: bool) -> Capabi
             // only if the request names `causes/v1` in `clientFeatures`. An older core
             // refuses that member, so an app checks this first.
             "refusal-causes/v1".to_string(),
+            // `persona.publish_prepare` accepts `changes`, the entries for the release's
+            // changelog. An older core refuses that member.
+            "persona-release-changes/v1".to_string(),
             "worker-control/v1".to_string(),
             "end-account-wait/v1".to_string(),
             prefrontal_core_module::flow_wait_resolve::CAPABILITY.to_string(),

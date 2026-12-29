@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 use prefrontal_core_store::local_persona::release::ReleaseIntent;
 use subc_protocol::ErrorBody;
 
-use super::manifest::{content_hash, version_exists};
+use super::{
+    changelog,
+    manifest::{content_hash, version_exists},
+};
 
 pub(super) fn path(intent: &ReleaseIntent) -> &Path {
     Path::new(
@@ -43,6 +46,10 @@ pub(super) fn put(intent: &ReleaseIntent) -> Result<(), ErrorBody> {
     fs::create_dir(&package).map_err(io_error)?;
     write_file(&package.join("ck.json"), files.manifest.as_bytes()).map_err(io_error)?;
     write_file(&package.join("PROMPT.md"), files.prompt.as_bytes()).map_err(io_error)?;
+    if !files.changelog.is_empty() {
+        let text = changelog::text(&files.changelog);
+        write_file(&package.join(changelog::FILE), text.as_bytes()).map_err(io_error)?;
+    }
     sync_directory(&package).map_err(io_error)?;
     sync_directory(&tmp).map_err(io_error)?;
     match rename_new(&tmp, target) {
@@ -82,15 +89,16 @@ pub(super) fn matches(intent: &ReleaseIntent) -> io::Result<bool> {
         return Ok(false);
     }
     let package = package.path();
-    let (mut has_manifest, mut has_prompt) = (false, false);
+    let (mut has_manifest, mut has_prompt, mut has_changelog) = (false, false, false);
     for entry in fs::read_dir(&package)? {
         match entry?.file_name().to_str() {
             Some("ck.json") => has_manifest = true,
             Some("PROMPT.md") => has_prompt = true,
+            Some(changelog::FILE) => has_changelog = true,
             _ => return Ok(false),
         }
     }
-    if !has_manifest || !has_prompt {
+    if !has_manifest || !has_prompt || has_changelog == files.changelog.is_empty() {
         return Ok(false);
     }
     let mut content = intent.plan.reply["preview"].clone();
@@ -101,7 +109,12 @@ pub(super) fn matches(intent: &ReleaseIntent) -> io::Result<bool> {
     Ok(
         content_hash(&content, &files.prompt) == intent.plan.content_hash
             && identical(&package.join("ck.json"), files.manifest.as_bytes())?
-            && identical(&package.join("PROMPT.md"), files.prompt.as_bytes())?,
+            && identical(&package.join("PROMPT.md"), files.prompt.as_bytes())?
+            && (!has_changelog
+                || identical(
+                    &package.join(changelog::FILE),
+                    changelog::text(&files.changelog).as_bytes(),
+                )?),
     )
 }
 
