@@ -384,7 +384,13 @@ pub(super) fn decode_freeze(reply: WireReply) -> CallResult<Answer<SealedFreeze,
         errors::SEALED_HISTORY_REQUIRED,
         errors::SEALED_HISTORY_UNAVAILABLE,
     ];
-    answer(reply, FINAL, |result| {
+    answer(reply, FINAL, |mut result| {
+        // The runner can report `size` before our version of FreezeAnswer knows it.
+        let size = result
+            .get_mut("sealed")
+            .and_then(Value::as_object_mut)
+            .and_then(|sealed| sealed.remove("size"))
+            .and_then(|size| size.as_u64());
         let freeze: FreezeAnswer = parse(result)?;
         match (freeze.idle, freeze.sealing, freeze.sealed) {
             (false, Some(sealing), _) => Ok(SealedFreeze::Sealing {
@@ -405,6 +411,7 @@ pub(super) fn decode_freeze(reply: WireReply) -> CallResult<Answer<SealedFreeze,
                     history: Some(SealedHistory {
                         parts: stored_parts(sealed.parts),
                         fits: sealed.fits,
+                        size,
                         through: NewestMessage {
                             mid: through.mid,
                             source_entry: through.source_entry,

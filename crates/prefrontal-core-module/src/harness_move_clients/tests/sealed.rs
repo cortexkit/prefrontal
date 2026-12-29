@@ -146,6 +146,7 @@ fn every_freeze_answer_says_where_the_chat_stands() {
         Some(SealedHistory {
             parts: parts_of("parts.json"),
             fits,
+            size: None,
             through: NewestMessage {
                 mid: "msg-1651".into(),
                 source_entry: 1651,
@@ -174,6 +175,19 @@ fn every_freeze_answer_says_where_the_chat_stands() {
             decode_freeze(answer_of(name)),
             Ok(Answer::Accepted(expected)),
             "{name}"
+        );
+    }
+
+    for (wire_size, size) in [(json!(180_000), Some(180_000)), (json!("unknown"), None)] {
+        let mut answer = json_of("freeze-does-not-fit.json");
+        answer["sealed"]["size"] = wire_size;
+        let expected = SealedHistory {
+            size,
+            ..frozen(false).unwrap()
+        };
+        assert_eq!(
+            decode_freeze(WireReply::Result(answer)),
+            Ok(Answer::Accepted(answered(Some(expected), None)))
         );
     }
 
