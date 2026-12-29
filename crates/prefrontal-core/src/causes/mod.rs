@@ -198,6 +198,7 @@ pub const LIST: StaticCauseList = StaticCauseList::new(
         refusals::requests::RECORDS_NOT_READABLE_NOW,
         health::RECORDS_SKIPPED,
         refusals::personas::RELEASE_DETAILS_WRONG,
+        refusals::personas::RELEASE_HAS_LOCAL_SKILLS,
         refusals::personas::RELEASE_NEEDS_CATALOG_BASE,
         refusals::personas::RELEASE_NOT_WRITTEN,
         refusals::personas::RELEASE_RUNNING,

@@ -150,6 +150,7 @@ pub(super) const ROWS: &[(&str, StaticCauseDefinition, &str)] = &[
     ("release_in_progress", personas::RELEASE_RUNNING, "no"),
     ("release_invalid", personas::RELEASE_DETAILS_WRONG, "no"),
     ("release_io_error", personas::RELEASE_NOT_WRITTEN, "no"),
+    ("release_local_skills", personas::RELEASE_HAS_LOCAL_SKILLS, "no"),
     ("release_unchanged", personas::RELEASE_WITHOUT_CHANGES, "no"),
     ("release_version_exists", personas::RELEASE_VERSION_TAKEN, "no"),
     ("remote_invite_requires_shared_room", rooms::ROOM_ONLY_ON_THIS_COMPUTER, "no"),

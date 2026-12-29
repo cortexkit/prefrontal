@@ -1312,6 +1312,11 @@
       "about": "A field of the release has a value that can't be used."
     },
     {
+      "code": "release_has_local_skills",
+      "group": "input",
+      "about": "The persona uses skill folders that only this computer has."
+    },
+    {
       "code": "release_needs_catalog_base",
       "group": "input",
       "about": "The persona builds on one that isn't in the Catalog, so others couldn't install it."

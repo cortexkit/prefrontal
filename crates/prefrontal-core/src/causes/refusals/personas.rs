@@ -118,6 +118,12 @@ pub const RELEASE_DETAILS_WRONG: StaticCauseDefinition = StaticCauseDefinition::
     "A field of the release has a value that can't be used.",
 );
 
+pub const RELEASE_HAS_LOCAL_SKILLS: StaticCauseDefinition = StaticCauseDefinition::new(
+    "release_has_local_skills",
+    "input",
+    "The persona uses skill folders that only this computer has.",
+);
+
 pub const RELEASE_NEEDS_CATALOG_BASE: StaticCauseDefinition = StaticCauseDefinition::new(
     "release_needs_catalog_base",
     "input",

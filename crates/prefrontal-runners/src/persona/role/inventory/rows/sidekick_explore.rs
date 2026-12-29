@@ -65,7 +65,7 @@ pub static EXPLORE_ROW: RoleInventoryRow = RoleInventoryRow {
         persona_md: include_str!(
             "../../../../../../prefrontal-core-module/role_base/sidekick.explore/PERSONA.md"
         ),
-        context_json: r#"{"agent":{"name":null,"agent_id":null,"project":null,"workspace":null,"role":"sidekick.explore"},"model":{"provider":"openai","id":"gpt-5.6-sol","family":"gpt-5","variant":"default"},"harness":{"id":"broca","capabilities":{"enqueue_native":false,"steer_native":false}},"tools":{"read":true,"search":true,"glob":true,"git_history":true,"read_json":true,"submit":true,"codemode":true,"outline":true,"zoom":true,"grep":true,"web_search":true,"code_search":true},"mcp":{},"demand":{"iq":75,"eq":0},"config":{"tools":{"mode":"play"},"board":{"enabled":false},"athena":{"enabled":false},"status_line":{"gh":false},"substrates":{"default":"broca","workloads":{}}},"env":{"os":"darwin","timezone":"GMT","locale":"en-US"}}"#,
+        context_json: r#"{"agent":{"name":null,"agent_id":null,"project":null,"workspace":null,"role":"sidekick.explore"},"model":{"provider":"openai","id":"gpt-5.6-sol","family":"gpt-5","variant":"default"},"harness":{"id":"broca","capabilities":{"enqueue_native":false,"steer_native":false}},"tools":{"read":true,"search":true,"glob":true,"git_history":true,"read_json":true,"submit":true,"codemode":true,"outline":true,"zoom":true,"grep":true,"web_search":true,"github_code_search":true},"mcp":{},"demand":{"iq":75,"eq":0},"config":{"tools":{"mode":"play"},"board":{"enabled":false},"athena":{"enabled":false},"status_line":{"gh":false},"substrates":{"default":"broca","workloads":{}}},"env":{"os":"darwin","timezone":"GMT","locale":"en-US"}}"#,
         expected_prefix: EXPLORE_PREFIX,
     },
 };
