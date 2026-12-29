@@ -542,6 +542,13 @@ impl WorkService {
         if spend_limit_resumed {
             self.remember_spend_limit_pause(&task, false, event.run_id.as_deref(), None, now);
         }
+        if current && event.step_started && !replayed_step {
+            if let Some(run) = event.run_id.as_deref() {
+                if let Ok(Some(fresh)) = self.ctx.store.get_task(&task.background_task_id) {
+                    self.clear_resumed_spend_restriction(&fresh, run, now);
+                }
+            }
+        }
         if current
             && ((event.status_changed
                 && event

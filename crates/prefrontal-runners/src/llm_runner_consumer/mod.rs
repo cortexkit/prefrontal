@@ -6656,6 +6656,8 @@ fn synthesize_lineage_markers(messages: &mut [CanonicalMessage], lineage: &LlmRu
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub struct LlmRunnerRunState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worker_spend_refusal: Option<spend_limit::WorkerSpendRefusal>,
     /// API-key ownership and both source readings, keyed by the admitting send.
     /// Older states without a reading retain core's pool lifecycle.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -9909,7 +9911,54 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                     && worker_send_is_mason(&task, &payload, &state))
                 .then(|| self.work_item_title_for_task(&task))
                 .flatten();
-                let prepared = prepare_task_worker_send_or_replay(
+                if state
+                    .worker_spend_refusal
+                    .as_ref()
+                    .is_some_and(|refusal| refusal.effect_id == effect_id)
+                {
+                    return Ok((DispatchOutcome::OutcomeUnknown, None));
+                }
+                let routing =
+                    crate::routing_cooldown::decode_routing_context(task.routing_json.as_deref());
+                let on_spend_limit = if starts_run
+                    && !recorded
+                    && work_item_title.is_some()
+                    && routing["modelPin"].is_null()
+                    && routing["decisionID"].is_string()
+                    && routing["spendWaitingLaunch"] != true
+                    && routing["spendWaitingSend"].is_null()
+                    && payload[spend_limit::WORKER_SPEND_CONTINUATION] != true
+                    && spend_limit::worker_restriction(&routing).is_none_or(|restriction| {
+                        restriction.cost_at(now_ms().max(0) as u64).is_none()
+                    })
+                    && description.as_ref().is_some_and(|description| {
+                        mode3_capability_advertised(
+                            description,
+                            cortexkit_role_llm_runner::capabilities::ON_SPEND_LIMIT,
+                        ) && mode3_capability_advertised(
+                            description,
+                            cortexkit_role_llm_runner::capabilities::DECISION_ACCOUNTS_ONLY,
+                        )
+                    }) {
+                    if let Some(recorder) = self.routing_recorder.as_ref() {
+                        let recorder = crate::routing_cooldown::task_recorder(recorder, &task);
+                        let groups = recorder
+                            .routing_capability_groups()
+                            .await
+                            .unwrap_or_default();
+                        spend_limit::may_switch_for_spend_limit(
+                            false,
+                            &groups,
+                            description.as_deref(),
+                        )
+                        .then_some(spend_limit::OnSpendLimit::Refuse)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                let prepared = prepare_task_worker_send_or_replay_with_spend_limit(
                     &task,
                     work_item_title.as_deref(),
                     session,
@@ -9918,6 +9967,7 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                     delivery,
                     steer_replay.as_ref(),
                     &mut state,
+                    on_spend_limit,
                 );
                 let mut request = match prepared {
                     Ok(request) => request,
@@ -10615,6 +10665,21 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                         ))
                     }
                     Err(CallError::Module(body)) => {
+                        if let Some(send) = state.last_send.clone() {
+                            if self.remember_worker_spend_refusal(
+                                &task,
+                                effect_id,
+                                &send,
+                                None,
+                                &mut state,
+                                spend_limit::SpendLimitEvidence::from_refusal(
+                                    &body.code,
+                                    body.detail.as_ref(),
+                                ),
+                            )? {
+                                return Ok((DispatchOutcome::OutcomeUnknown, None));
+                            }
+                        }
                         if state
                             .pending_steers
                             .get(effect_id)

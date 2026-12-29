@@ -245,6 +245,8 @@ struct Work {
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    spend_move_notice: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     variant: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     demand: Option<Value>,
@@ -348,9 +350,17 @@ fn work_entry(
         .transpose()
         .map_err(|error| ManagerOpError::store(error.to_string()))?
         .flatten();
+    let moving_for_spend = task.as_ref().is_some_and(|task| {
+        task.terminal_reason.as_deref() == Some("quota_model_move")
+            && store
+                .latest_spend_model_move(&task.background_task_id, false)
+                .ok()
+                .flatten()
+                .is_some()
+    });
     let (failure, causes) = task
         .as_ref()
-        .filter(|_| matches!(row.status.as_str(), "error" | "interrupt"))
+        .filter(|_| !moving_for_spend && matches!(row.status.as_str(), "error" | "interrupt"))
         .map(|task| {
             let (failure, causes) = app_failure_state(
                 task.terminal_reason.as_deref(),
@@ -392,7 +402,11 @@ fn work_entry(
         title,
         parent,
         prompt,
-        status: row.status,
+        status: if moving_for_spend {
+            "running".into()
+        } else {
+            row.status
+        },
         failure,
         causes,
         activity: ended.as_ref().map(|ended| ended.activity(now)),
@@ -400,6 +414,10 @@ fn work_entry(
         paused_total_ms,
         broca_run_ended: ended,
         model,
+        spend_move_notice: task.as_ref().and_then(|task| {
+            let progress: Value = serde_json::from_str(task.progress_json.as_deref()?).ok()?;
+            progress["spendMoveNotice"].as_str().map(str::to_owned)
+        }),
         variant,
         demand,
         started_at_ms: row.started_at_ms,

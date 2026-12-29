@@ -534,6 +534,16 @@ impl super::LlmRunnerEffectExecutor {
         state: &mut LlmRunnerRunState,
         reply: &LlmRunnerSendReply,
     ) -> Result<Option<DispatchOutcome>, crate::effect_dispatch::DispatchError> {
+        if self.remember_worker_spend_refusal(
+            task,
+            effect_id,
+            recorded,
+            reply.unreceipted_run_id.as_deref(),
+            state,
+            super::spend_limit::SpendLimitEvidence::from_receipt(reply),
+        )? {
+            return Ok(Some(DispatchOutcome::OutcomeUnknown));
+        }
         if let Some(outcome) =
             self.settle_catalog_reply(task, session, effect_id, recorded, state, reply)?
         {
@@ -674,6 +684,21 @@ impl super::LlmRunnerEffectExecutor {
         };
         let can_hold = admission.can_hold();
         let error = admission.error;
+        if let Some(send) = state.send_by_id(send_id).cloned() {
+            if self.remember_worker_spend_refusal(
+                task,
+                effect_id,
+                &send,
+                Some(run_id),
+                state,
+                super::spend_limit::SpendLimitEvidence::from_run_end(
+                    super::LlmRunnerLineageRunState::Error,
+                    Some(&error),
+                ),
+            )? {
+                return Ok(DispatchOutcome::OutcomeUnknown);
+            }
+        }
         let spending_changed = refusal_rule::spending_placement_run_error(&error);
         if self.run_error_is_withdrawal(&error) {
             return Ok(DispatchOutcome::Deferred {
@@ -733,6 +758,48 @@ impl super::LlmRunnerEffectExecutor {
             ),
             error_json: Some(error.to_string()),
         })
+    }
+
+    pub(super) fn remember_worker_spend_refusal(
+        &self,
+        task: &ManagerTaskRecord,
+        effect_id: &str,
+        send: &RecordedSend,
+        run_id: Option<&str>,
+        state: &mut LlmRunnerRunState,
+        evidence: super::spend_limit::SpendLimitEvidence,
+    ) -> Result<bool, crate::effect_dispatch::DispatchError> {
+        use super::spend_limit::{
+            worker_send_refuses_at_limit, SpendLimitEvidence, SpendRestriction, WorkerSpendRefusal,
+        };
+        let restriction = match evidence {
+            SpendLimitEvidence::MaySwitch(detail) => {
+                Some(SpendRestriction::new(&detail.limit, now_ms().max(0) as u64))
+            }
+            SpendLimitEvidence::CannotSwitch(_) => None,
+            SpendLimitEvidence::NoLimit => return Ok(false),
+        };
+        if !worker_send_refuses_at_limit(send) {
+            return Ok(false);
+        }
+        state
+            .queued_send_ids
+            .retain(|id| id != effect_id && id != &send.send_id);
+        state.pending_answer_ids.retain(|id| id != effect_id);
+        state.pending_steers.remove(effect_id);
+        state.unknown_send_ids.remove(effect_id);
+        state.unknown_send_ids.remove(&send.send_id);
+        if let Some(run) = run_id {
+            state.record_failed_admission_run(&send.send_id, run.to_owned());
+        }
+        state.worker_spend_refusal = Some(WorkerSpendRefusal {
+            effect_id: effect_id.into(),
+            send_id: send.send_id.clone(),
+            run_id: run_id.map(str::to_owned),
+            restriction,
+        });
+        self.update_run_state(&task.background_task_id, state.clone())?;
+        Ok(true)
     }
 
     pub fn hold_ordered_admission(

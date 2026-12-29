@@ -5,6 +5,10 @@ use crate::heap_future::heap_future;
 use crate::llm_runner_consumer::service_items::route_identity_for_task;
 use crate::llm_runner_consumer::service_items::routing_select_input;
 use crate::llm_runner_consumer::service_items::task_route_completion;
+use crate::llm_runner_consumer::spend_limit::{
+    worker_restriction, worker_send_refuses_at_limit, SpendLimitEvidence, SpendRestriction,
+    WORKER_RESTRICTION,
+};
 use crate::llm_runner_consumer::LlmRunnerLineageRunState;
 #[cfg(any(test, feature = "test-support"))]
 use crate::reconcile_driver::apply_action;
@@ -81,7 +85,149 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::time::Instant;
 
+#[path = "service_spend_move.rs"]
+mod service_spend_move;
+
+const SPEND_LIMIT_MOVE: &str = "spend_limit_reached";
+
 impl WorkService {
+    pub fn queue_worker_model_move(&self, task: &ManagerTaskRecord, now: i64) -> bool {
+        self.queue_spend_refused_send(task, now) || self.queue_quota_model_move(task, now)
+    }
+
+    pub fn queue_spend_refused_send(&self, task: &ManagerTaskRecord, now: i64) -> bool {
+        let state = parse_llm_runner_run_state(task);
+        let Some(refusal) = state.worker_spend_refusal.as_ref().filter(|refusal| {
+            refusal.run_id.as_deref().map_or_else(
+                || {
+                    state
+                        .last_send
+                        .as_ref()
+                        .is_some_and(|send| send.send_id == refusal.send_id)
+                },
+                |run| state.status_run_id() == Some(run),
+            )
+        }) else {
+            return false;
+        };
+        self.queue_spend_model_move(
+            task,
+            refusal.run_id.as_deref(),
+            Some(&refusal.effect_id),
+            refusal.restriction.clone(),
+            now,
+        )
+    }
+
+    pub(super) fn queue_spend_ended_run(
+        &self,
+        task: &ManagerTaskRecord,
+        snapshot: &crate::llm_runner_consumer::LlmRunnerStatusSnapshot,
+        now: i64,
+    ) -> bool {
+        let state = parse_llm_runner_run_state(task);
+        let Some(run) = snapshot
+            .run_id
+            .as_deref()
+            .filter(|run| state.status_run_id() == Some(*run))
+        else {
+            return false;
+        };
+        if self.queue_spend_refused_send(task, now) {
+            return true;
+        }
+        let Some(run_state) = snapshot.state else {
+            return false;
+        };
+        let evidence = SpendLimitEvidence::from_run_end(run_state, snapshot.error.as_ref());
+        let routing = crate::routing_cooldown::decode_routing_context(task.routing_json.as_deref());
+        let restriction = worker_restriction(&routing)
+            .filter(|restriction| restriction.cost_at(now.max(0) as u64).is_some());
+        if restriction.is_none()
+            && !state
+                .run_sends
+                .get(run)
+                .is_some_and(worker_send_refuses_at_limit)
+        {
+            return false;
+        }
+        let restriction = match evidence {
+            SpendLimitEvidence::MaySwitch(detail) => restriction
+                .or_else(|| Some(SpendRestriction::new(&detail.limit, now.max(0) as u64))),
+            SpendLimitEvidence::CannotSwitch(_) => None,
+            SpendLimitEvidence::NoLimit => return false,
+        };
+        self.queue_spend_model_move(task, Some(run), None, restriction, now)
+    }
+
+    fn queue_spend_model_move(
+        &self,
+        task: &ManagerTaskRecord,
+        run: Option<&str>,
+        send_effect: Option<&str>,
+        restriction: Option<SpendRestriction>,
+        now: i64,
+    ) -> bool {
+        if task.agent.as_deref() != Some("mason")
+            || !matches!(task.task_state.as_deref(), Some("starting" | "running"))
+        {
+            return false;
+        }
+        let mut routing =
+            crate::routing_cooldown::decode_routing_context(task.routing_json.as_deref());
+        if !routing["modelPin"].is_null() {
+            return false;
+        }
+        let Some(episode) = send_effect.or(run) else {
+            return false;
+        };
+        let effect_id = format!("spend-model-move-{}-{episode}", task.background_task_id);
+        if let Ok(Some(intent)) = self.ctx.store.get_intent(&effect_id) {
+            if intent.terminal_reason.as_deref() != Some("worker_paused") {
+                let payload: Value = serde_json::from_str(&intent.payload_json).unwrap_or_default();
+                // There may still be a delayed terminal observation for this run after its
+                // continuation has been queued. It must not be handled as a failure.
+                return matches!(
+                    intent.status,
+                    EffectStatus::SentPending | EffectStatus::OutcomeUnknown
+                ) || payload.get("continuation").is_some();
+            }
+        }
+        let may_select = restriction
+            .as_ref()
+            .is_some_and(|restriction| restriction.switch_attempts == 0);
+        if let Some(mut restriction) = restriction {
+            if may_select {
+                restriction.switch_attempts = 1;
+            }
+            if routing["spendFallbackModel"].is_null() {
+                routing["spendFallbackModel"] = task
+                    .model_json
+                    .as_deref()
+                    .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                    .unwrap_or(Value::Null);
+                routing["spendFallbackRoute"] =
+                    json!(route_identity_for_task(task).map(|route| route.route_key));
+            }
+            routing[WORKER_RESTRICTION] = json!(restriction);
+            routing["spendMoveFrom"] = json!(task.background_task_id);
+        }
+        if let Some(object) = routing.as_object_mut() {
+            object.remove("spendWaitingSend");
+            object.remove("spendWaitingLaunch");
+        }
+        self.record_worker_model_move(
+            task,
+            effect_id,
+            SPEND_LIMIT_MOVE,
+            run,
+            None,
+            routing,
+            json!({"skipSelection": !may_select, "refusedEffect": send_effect}),
+            now,
+        )
+    }
+
     /// A model move needs both pieces of evidence: a terminal account limit and
     /// routing's refusal to admit another account for that model. Pool refusals
     /// alone also occur during short outages and must keep their existing wait.
@@ -155,19 +301,43 @@ impl WorkService {
                 return false;
             }
         }
+        let Some(routing) = task
+            .routing_json
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+        else {
+            return false;
+        };
+        self.record_worker_model_move(
+            task,
+            effect_id,
+            &reason,
+            quota["run"].as_str(),
+            Some(retry_at),
+            routing,
+            json!({}),
+            now,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_worker_model_move(
+        &self,
+        task: &ManagerTaskRecord,
+        effect_id: String,
+        reason: &str,
+        run: Option<&str>,
+        retry_at: Option<i64>,
+        routing: Value,
+        mut payload: Value,
+        now: i64,
+    ) -> bool {
         let Some(item) = self
             .ctx
             .store
             .work_item_for_execution(&task.background_task_id)
             .ok()
             .flatten()
-        else {
-            return false;
-        };
-        let Some(routing) = task
-            .routing_json
-            .as_deref()
-            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
         else {
             return false;
         };
@@ -188,9 +358,13 @@ impl WorkService {
             "prompt": prompt, "initialPrompt":{"agent":"mason","parts":[{"type":"text","text":prompt}]},
             "routing": routing, "_quotaMoveRetryAt":retry_at,
         });
-        let payload = json!({"taskId":task.background_task_id,"run":quota["run"],"itemId":item,
-            "sourceRoute":route_identity_for_task(task).map(|route| route.route_key),
-            "launch":launch,"reason":reason,"retryAt":retry_at});
+        payload["taskId"] = json!(task.background_task_id);
+        payload["run"] = json!(run);
+        payload["itemId"] = json!(item);
+        payload["sourceRoute"] = json!(route_identity_for_task(task).map(|route| route.route_key));
+        payload["launch"] = launch;
+        payload["reason"] = json!(reason);
+        payload["retryAt"] = json!(retry_at);
         // This coordinator outlives the old execution's terminal cleanup. Its
         // launch and re-arm receipts, not its reconcile attempt count, own dedup.
         let input = RecordIntentInput {
@@ -204,10 +378,15 @@ impl WorkService {
             payload_json: payload.to_string(),
             reconcile_deadline: None,
         };
-        self.ctx
+        let queued = self
+            .ctx
             .store
-            .record_routing_retry_effect(&input, &reason, "{}", now, now)
-            .is_ok()
+            .record_routing_retry_effect(&input, reason, "{}", now, now)
+            .is_ok();
+        if queued && reason == SPEND_LIMIT_MOVE {
+            self.remember_pending_spend_restriction(task, &payload["launch"]["routing"], now);
+        }
+        queued
     }
 
     pub async fn drive_quota_model_move(
@@ -263,10 +442,29 @@ impl WorkService {
             let _ = self.ctx.store.supersede_intent(&intent.effect_id, now);
             return;
         }
+        let spend_move = payload["reason"] == SPEND_LIMIT_MOVE;
         let moved = task.terminal_reason.as_deref() == Some("quota_model_move");
+        let waiting = payload["continuation"].is_string();
+        let run_state = parse_llm_runner_run_state(&task);
+        let still_source_run = if !spend_move || payload["run"].is_string() {
+            run_state.status_run_id() == payload["run"].as_str()
+        } else {
+            run_state
+                .worker_spend_refusal
+                .as_ref()
+                .is_some_and(|refusal| {
+                    Some(refusal.effect_id.as_str()) == payload["refusedEffect"].as_str()
+                        && run_state
+                            .last_send
+                            .as_ref()
+                            .is_some_and(|send| send.send_id == refusal.send_id)
+                })
+        };
         if !moved
-            && (task.task_state.as_deref() != Some("running")
-                || parse_llm_runner_run_state(&task).status_run_id() != payload["run"].as_str()
+            && ((!spend_move && task.task_state.as_deref() != Some("running"))
+                || (spend_move
+                    && !matches!(task.task_state.as_deref(), Some("starting" | "running")))
+                || (!waiting && !still_source_run)
                 || route_identity_for_task(&task)
                     .map(|route| route.route_key)
                     .as_deref()
@@ -280,9 +478,33 @@ impl WorkService {
         let hold = match self.ctx.store.task_hold(&id) {
             Ok(Some(TaskHold::Automatic { paused_at })) => Some(paused_at),
             Ok(None) => None,
-            Ok(Some(TaskHold::Explicit)) if payload["selected"] == true => None,
+            Ok(Some(TaskHold::Explicit)) if payload["selected"] == true && !spend_move => None,
             Ok(Some(TaskHold::Explicit)) | Err(_) => return,
         };
+        if spend_move && waiting {
+            if !Box::pin(self.ensure_spend_continuation(
+                ports.as_ref(),
+                &task,
+                intent,
+                &payload,
+                now,
+            ))
+            .await
+            {
+                return;
+            }
+            match payload["retryAt"].as_i64() {
+                Some(at) if now < at => {
+                    let _ = self.ctx.store.reschedule_reconcile(&intent.effect_id, at);
+                    return;
+                }
+                None => {
+                    let _ = self.ctx.store.supersede_intent(&intent.effect_id, now);
+                    return;
+                }
+                Some(_) => {}
+            }
+        }
         if let Some(pin) = payload["launch"]["routing"]["modelPin"].as_str() {
             let text = format!("{pin} is out of quota on every account, and this worker is pinned to it, so core didn't move it to another model. It waits for the quota to reset. To move it now, run it again without the pin.");
             if self
@@ -310,16 +532,23 @@ impl WorkService {
             if let Some(substrate) = worker_substrate(&task) {
                 input.run_on(substrate);
             }
-            let selected =
+            if spend_move {
+                input.cost = Some(cortexkit_role_routing::cost::Cost::NothingExtra);
+            }
+            let selected = if spend_move && payload["skipSelection"] == true {
+                Err("spend move already attempted".into())
+            } else {
                 crate::routing_cooldown::task_recorder(&self.ctx.route_cooldown_recorder, &task)
                     .select_route(input)
-                    .await;
+                    .await
+            };
             match selected {
                 Ok(selected)
-                    if Some(selected.selected.route_key.as_str())
-                        != route_identity_for_task(&task)
-                            .as_ref()
-                            .map(|route| route.route_key.as_str()) =>
+                    if spend_move
+                        || Some(selected.selected.route_key.as_str())
+                            != route_identity_for_task(&task)
+                                .as_ref()
+                                .map(|route| route.route_key.as_str()) =>
                 {
                     payload["selected"] = json!(true);
                     payload["waitForReset"] = json!(false);
@@ -342,6 +571,46 @@ impl WorkService {
                             routing.remove(key);
                         }
                     }
+                }
+                Err(error) if spend_move => {
+                    let retry_at = crate::routing_cooldown::v1_select_refusal(&error)
+                        .and_then(|refusal| refusal.wait_until_ms())
+                        .and_then(|at| i64::try_from(at).ok())
+                        .filter(|at| *at > now);
+                    payload["retryAt"] = json!(retry_at);
+                    payload["waitForReset"] = json!(retry_at.is_some());
+                    payload["selectionRefusal"] = json!(error);
+                    payload["continuation"] = json!(format!("{}-continue", intent.effect_id));
+                    if let Some(restriction) =
+                        payload["launch"]["routing"][WORKER_RESTRICTION].as_object_mut()
+                    {
+                        restriction.insert("next_try_at_ms".into(), json!(retry_at));
+                    }
+                    if self
+                        .ctx
+                        .store
+                        .update_quota_move_payload(
+                            &intent.effect_id,
+                            &saved_payload,
+                            &payload.to_string(),
+                        )
+                        .unwrap_or(false)
+                        && Box::pin(self.ensure_spend_continuation(
+                            ports.as_ref(),
+                            &task,
+                            intent,
+                            &payload,
+                            now,
+                        ))
+                        .await
+                    {
+                        if let Some(at) = retry_at {
+                            let _ = self.ctx.store.reschedule_reconcile(&intent.effect_id, at);
+                        } else {
+                            let _ = self.ctx.store.supersede_intent(&intent.effect_id, now);
+                        }
+                    }
+                    return;
                 }
                 outcome => {
                     payload["waitForReset"] = json!(true);
@@ -402,6 +671,19 @@ impl WorkService {
             saved_payload = selected;
         }
         if !moved {
+            if spend_move
+                && waiting
+                && !Box::pin(self.stop_waiting_spend_run(
+                    &task,
+                    intent,
+                    &mut payload,
+                    &mut saved_payload,
+                    now,
+                ))
+                .await
+            {
+                return;
+            }
             if !self
                 .ctx
                 .store
@@ -409,6 +691,11 @@ impl WorkService {
                 .unwrap_or(false)
             {
                 return;
+            }
+            if spend_move {
+                if let Some(refused) = payload["refusedEffect"].as_str() {
+                    let _ = self.ctx.store.supersede_intent(refused, now);
+                }
             }
             // The coordinator is already durable, so a crash after this terminal
             // transition still finds the exact continue-from source and receipts.
@@ -533,7 +820,13 @@ impl WorkService {
         let old = route_identity_for_task(&task)
             .map(|route| route.route_key)
             .unwrap_or_default();
-        let text = format!("{old} ran out of quota on every account, so core moved this work to {new} at the same demand. The new worker continues from the saved work.");
+        let text = if spend_move {
+            let limit = &payload["launch"]["routing"][WORKER_RESTRICTION]["limit_id"];
+            // Name the limit and actual successor model, including if it had to wait on the original model.
+            format!("TODO_HEAD_TEXT: {old}, {limit}, {new}")
+        } else {
+            format!("{old} ran out of quota on every account, so core moved this work to {new} at the same demand. The new worker continues from the saved work.")
+        };
         let _ = self.ctx.store.complete_quota_model_move(
             &intent.effect_id,
             &id,
@@ -1414,6 +1707,12 @@ impl WorkService {
         }
         // The checks below read the error as a provider's or an account's.
         if let Some(snapshot) = snapshot.as_ref() {
+            if self.queue_spend_ended_run(&task, snapshot, now)
+                || self.spend_move_cancel_pending(&task, snapshot)
+            {
+                self.clear_pending_session_error(session_id);
+                return BrocaSessionErrorOutcome::Handled { terminal: false };
+            }
             let abort_initiated = parse_llm_runner_run_state(&task).abort_initiated;
             if !abort_initiated
                 && heap_future(|| self.settle_catalog_stop(ports, &task, session_id, snapshot))
