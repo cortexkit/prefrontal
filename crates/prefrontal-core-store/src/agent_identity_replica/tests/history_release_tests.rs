@@ -453,3 +453,56 @@ fn a_part_that_another_chat_named_since_is_not_asked_for() {
     chats.switched(B, 1, ("opencode2", "ses_b1"), "committed", &["old"]);
     assert!(chats.due_parts(61).is_empty());
 }
+
+#[test]
+fn an_unasked_end_on_a_replaced_computer_keeps_the_chat_for_a_week() {
+    use crate::agent_identity_replica::terminal_residence::UNCERTAIN_END_MS;
+    use crate::replaced_computer::{Replacement, ReplacementState};
+
+    let now = 1_000;
+    let due = |chats: &Chats, at: i64| {
+        let sessions = chats.store.due_runner_session_releases(at, 10).unwrap();
+        (sessions.len(), chats.due_parts(at).len())
+    };
+    for (replaced, asked_here) in [(false, false), (true, true), (true, false)] {
+        let chats = chats();
+        chats.lives_in(A, "now");
+        chats.switched(A, 1, ("broca", "before"), "committed", &["part"]);
+        if replaced {
+            chats
+                .store
+                .observe_computer_replacement(
+                    Replacement {
+                        id: "swap".into(),
+                        by: Some("Birch".into()),
+                        at_ms: 50,
+                        state: ReplacementState::Kept,
+                    },
+                    60,
+                )
+                .unwrap();
+        }
+        if asked_here {
+            chats
+                .store
+                .with_board_write_for_test(|c| {
+                    c.execute(
+                        "INSERT INTO agent_identity_relay(request_key,key_origin,op,frozen_body_json,
+                            admitted_at_ms,created_at_ms,updated_at_ms)
+                         VALUES('retire-a','caller','agent.dispose',?1,70,70,70)",
+                        [json!({"agent_id": A}).to_string()],
+                    )
+                })
+                .unwrap();
+        }
+        chats.end(A, now, None).unwrap();
+        let recorded = chats.sessions().len();
+        assert_eq!(recorded, 2);
+        let held = replaced && !asked_here;
+        assert_eq!(due(&chats, now).0, if held { 0 } else { recorded });
+        if held {
+            assert_eq!(due(&chats, now + UNCERTAIN_END_MS - 1), (0, 0));
+        }
+        assert_eq!(due(&chats, now + UNCERTAIN_END_MS).0, recorded);
+    }
+}
