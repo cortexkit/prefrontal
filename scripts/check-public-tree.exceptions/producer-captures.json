@@ -850,5 +850,11 @@
     "category": "execution-id",
     "sha256": "662c405b9af3d6808a89ae4f72a09a7a6df716939df60306602ef1e1d423e80e",
     "reason": "Model Runner's own test service made this run id up while it recorded these replies with synthetic data."
+  },
+  {
+    "path": "test-vectors/not-confirmed-here-v1/samples.json",
+    "category": "execution-id",
+    "sha256": "1e1bd5aa4436bedbb5b14e86ff3cc4173993d5ec0ee6f2d78ac05e4ab9060c77",
+    "reason": "The hired agent's id is the synthetic one (agent_5f…) from Entorhinal's published catalog-review vectors, which the test fixture replays."
   }
 ]

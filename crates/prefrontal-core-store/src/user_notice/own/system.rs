@@ -4,7 +4,10 @@ pub(crate) fn admission_wait(reason: &str, fonsos: &Names) -> UserNoticeContent 
     content(
         "attention",
         Line::new(
-            format!("{} can't take messages right now", forms::names(fonsos)),
+            format!(
+                "{} can't take messages on this computer right now.",
+                forms::names(fonsos)
+            ),
             p::fonso_admission_wait_notice(fonsos),
         ),
         Some(Line::new(

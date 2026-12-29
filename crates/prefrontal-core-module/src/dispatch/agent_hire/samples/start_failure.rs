@@ -319,6 +319,197 @@ async fn a_fonso_held_for_a_module_shows_it_in_the_fleet_and_in_the_details() {
     assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
 }
 
+/// What the apps must tell apart from a wait: a first start that nobody tries again.
+async fn a_first_start_that_failed_for_good() -> Value {
+    let (f, agent, publish) = deferred_operator_hire("claude-opus-4-7").await;
+    publish_persona(&f, &publish).await;
+    let next = sample_runner::resume_deferred(
+        f.manager(),
+        &f.checks("unready-catalog-app"),
+        RunnerReply::WithoutHostStart,
+        &mut Default::default(),
+        AT,
+    )
+    .await;
+    assert_eq!(next, None);
+    f.manager().fleet_view().refresh_now().await;
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let phone = module
+        .bind_route(
+            RouteBindRequest::new(
+                RouteHandle::detached(12, 1),
+                RouteTarget::ManagementSurface {
+                    module_id: prefrontal_core::MODULE_ID.into(),
+                },
+                BindIdentity::new("fed-phone:details", "first-start-failed"),
+            )
+            .with_principal(callosum()),
+        )
+        .await;
+    let mut samples = Samples::new();
+    for (name, method, params) in [
+        ("fleet-first-start-failed", "fleet.status", json!({})),
+        (
+            "details-first-start-failed",
+            "agent.details",
+            json!({"agentId":agent}),
+        ),
+    ] {
+        let reply =
+            app_reads::capture(&mut module, phone, &mut samples, name, method, params).await;
+        let row = match method {
+            "fleet.status" => reply["result"]["agents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["agentId"] == agent)
+                .unwrap(),
+            _ => &reply["result"],
+        };
+        assert_eq!(row["status"]["state"], "failed", "{row}");
+        assert_eq!(row["status"]["retrying"], false);
+        assert_eq!(row["status"]["causes"][0]["code"], "hire_program_too_old");
+    }
+    module.shutdown().await;
+    let mut samples = serde_json::to_value(samples).unwrap();
+    normalize(&f, &mut samples);
+    samples
+}
+
+/// On a computer that was replaced, or that is used again, a Fonso takes no messages before its
+/// place is confirmed. The home page and its own page say so until the wait ends.
+#[tokio::test]
+async fn a_fonso_that_is_not_confirmed_here_shows_it_in_the_fleet_and_in_the_details() {
+    use prefrontal_core_store::entorhinal_residence::EntorhinalResidence;
+    use prefrontal_core_store::replaced_computer::{Replacement, ReplacementState};
+
+    let _persona =
+        prefrontal_core_module::agent_configuration::test_support::use_configuration_fixture(true);
+    let f = Fixture::new();
+    let hired = hire_cases::capture(
+        &f,
+        &mut Samples::new(),
+        "hired",
+        &hire_cases::route("ck-desktop", true, false),
+        hire_cases::params("moved-computer", json!({"project_id":PROJECT})),
+        RunnerReply::Accept,
+    )
+    .await;
+    assert_eq!(hired["state"], "started");
+    let agent = hired["agent_id"].as_str().unwrap();
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let phone = module
+        .bind_route(
+            RouteBindRequest::new(
+                RouteHandle::detached(12, 1),
+                RouteTarget::ManagementSurface {
+                    module_id: prefrontal_core::MODULE_ID.into(),
+                },
+                BindIdentity::new("fed-phone:details", "not-confirmed-here"),
+            )
+            .with_principal(callosum()),
+        )
+        .await;
+    let view = f.manager().fleet_view();
+    let mut samples = Samples::new();
+    let replacement = |state| Replacement {
+        id: "10".repeat(16),
+        by: Some("Studio".into()),
+        at_ms: AT + 10,
+        state,
+    };
+    for (fleet, details, code) in [
+        (
+            "fleet-computer-replaced",
+            "details-computer-replaced",
+            Some("computer_replaced"),
+        ),
+        (
+            "fleet-residence-pending",
+            "details-residence-pending",
+            Some("residence_pending"),
+        ),
+        ("fleet-works-again", "details-works-again", None),
+    ] {
+        view.refresh_now().await;
+        let before = view.snapshot().version();
+        match code {
+            Some("computer_replaced") => {
+                f.store()
+                    .observe_computer_replacement(replacement(ReplacementState::Replaced), AT + 10)
+                    .unwrap();
+            }
+            Some(_) => {
+                f.store()
+                    .observe_computer_replacement(replacement(ReplacementState::Kept), AT + 20)
+                    .unwrap();
+            }
+            None => {
+                f.store()
+                    .record_entorhinal_residence(&EntorhinalResidence {
+                        agent_id: agent.into(),
+                        status: "held_here".into(),
+                        epoch: 1,
+                        observed_at_ms: AT + 30,
+                        holder: None,
+                        holder_name: None,
+                        holder_box: None,
+                    })
+                    .unwrap();
+                f.store().notify_kept_computer(AT + 30).unwrap();
+            }
+        }
+        view.refresh_now().await;
+        // A watch of the fleet hears of each change.
+        let changes = view.snapshot().changes_since(before).unwrap();
+        assert_eq!(changes[0]["agentId"], agent);
+        let status = changes[0]["status"].clone();
+        assert_eq!(status["code"].as_str(), code, "{status}");
+        assert_eq!(
+            status["state"].as_str(),
+            code.map(|code| if code == "computer_replaced" {
+                "failed"
+            } else {
+                "waiting"
+            })
+        );
+        for (name, method, params) in [
+            (fleet, "fleet.status", json!({})),
+            (details, "agent.details", json!({"agentId":agent})),
+        ] {
+            let reply =
+                app_reads::capture(&mut module, phone, &mut samples, name, method, params).await;
+            let row = match method {
+                "fleet.status" => &reply["result"]["agents"][0],
+                _ => &reply["result"],
+            };
+            assert_eq!(row["status"], status, "{name}");
+        }
+    }
+    module.shutdown().await;
+
+    let mut samples = serde_json::to_value(samples).unwrap();
+    normalize(&f, &mut samples);
+    let failed = Box::pin(a_first_start_that_failed_for_good()).await;
+    samples
+        .as_object_mut()
+        .unwrap()
+        .extend(failed.as_object().unwrap().clone());
+    for (name, sample) in samples.as_object_mut().unwrap() {
+        if name.starts_with("fleet-") {
+            sample["reply"]["result"]["token"] = json!("opaque-view-token");
+        }
+    }
+    let text = format!("{}\n", serde_json::to_string_pretty(&samples).unwrap());
+    let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-vectors/not-confirmed-here-v1/samples.json");
+    if std::env::var_os("UPDATE_NOT_CONFIRMED_HERE_VECTORS").is_some() {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, &text).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+}
+
 /// `agent.details` of a hired Fonso whose start waits for a module.
 pub(crate) async fn capture_agent_details() -> Value {
     let (f, agent, publish) = deferred_operator_hire("claude-opus-4-7").await;

@@ -1,0 +1,506 @@
+{
+  "details-computer-replaced": {
+    "reply": {
+      "result": {
+        "activeCounts": {},
+        "closedAsks": [],
+        "paused": [],
+        "pausedCounts": {},
+        "pendingPlanChanges": 0,
+        "persona": {
+          "id": "@cortexkit/persona-swe-head",
+          "source": {
+            "kind": "catalog",
+            "package": "@cortexkit/persona-swe-head",
+            "version": "42.0.0"
+          },
+          "title": "SWE head"
+        },
+        "project": {
+          "id": "project-reef",
+          "roots": [
+            "/work/hire-app/project"
+          ],
+          "working_root": "/work/hire-app/project"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "reports": [],
+        "runnerHeadModel": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic",
+          "service_tier": "standard"
+        },
+        "runnerModule": "thalamus-harness",
+        "running": [],
+        "runningCounts": {},
+        "start_folder": "/work/hire-app/project",
+        "status": {
+          "causes": [
+            {
+              "code": "fonso_admission_wait",
+              "group": "other",
+              "values": {
+                "reason": "computer_replaced"
+              }
+            }
+          ],
+          "code": "computer_replaced",
+          "retrying": false,
+          "state": "failed",
+          "text": "The computer was replaced by another one, and messages are answered there."
+        },
+        "statusHistory": [],
+        "timeline": {
+          "events": []
+        },
+        "work": [],
+        "workCounts": {}
+      }
+    },
+    "request": {
+      "method": "agent.details",
+      "params": {
+        "agentId": "agent_00000002"
+      }
+    }
+  },
+  "details-first-start-failed": {
+    "reply": {
+      "result": {
+        "activeCounts": {},
+        "closedAsks": [],
+        "paused": [],
+        "pausedCounts": {},
+        "project": {
+          "id": "project-reef",
+          "roots": [
+            "/work/hire-app/project"
+          ],
+          "working_root": "/work/hire-app/project"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "running": [],
+        "runningCounts": {},
+        "start_folder": "/work/hire-app/project",
+        "status": {
+          "causes": [
+            {
+              "code": "hire_program_too_old",
+              "group": "update",
+              "values": {
+                "again": "no",
+                "program": {
+                  "id": "opencode2"
+                }
+              }
+            }
+          ],
+          "code": "runner_unsupported",
+          "retrying": false,
+          "state": "failed",
+          "text": "Couldn't start its chat: the program that runs it can't start new chats. Update it, then retire this Fonso and hire it again."
+        },
+        "statusHistory": [],
+        "supervisorAgentId": "agent_00000002",
+        "timeline": {
+          "events": []
+        },
+        "work": [],
+        "workCounts": {}
+      }
+    },
+    "request": {
+      "method": "agent.details",
+      "params": {
+        "agentId": "agent_5f00000000000002"
+      }
+    }
+  },
+  "details-residence-pending": {
+    "reply": {
+      "result": {
+        "activeCounts": {},
+        "closedAsks": [],
+        "paused": [],
+        "pausedCounts": {},
+        "pendingPlanChanges": 0,
+        "persona": {
+          "id": "@cortexkit/persona-swe-head",
+          "source": {
+            "kind": "catalog",
+            "package": "@cortexkit/persona-swe-head",
+            "version": "42.0.0"
+          },
+          "title": "SWE head"
+        },
+        "project": {
+          "id": "project-reef",
+          "roots": [
+            "/work/hire-app/project"
+          ],
+          "working_root": "/work/hire-app/project"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "reports": [],
+        "runnerHeadModel": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic",
+          "service_tier": "standard"
+        },
+        "runnerModule": "thalamus-harness",
+        "running": [],
+        "runningCounts": {},
+        "start_folder": "/work/hire-app/project",
+        "status": {
+          "causes": [
+            {
+              "code": "fonso_admission_wait",
+              "group": "other",
+              "values": {
+                "reason": "residence_pending"
+              }
+            }
+          ],
+          "code": "residence_pending",
+          "state": "waiting",
+          "text": "The computer's data was copied or restored, and CortexKit still has to confirm which Fonsos work on it. Messages wait until then. Make sure that the computer is online. If it stays like this, check for updates."
+        },
+        "statusHistory": [],
+        "timeline": {
+          "events": []
+        },
+        "work": [],
+        "workCounts": {}
+      }
+    },
+    "request": {
+      "method": "agent.details",
+      "params": {
+        "agentId": "agent_00000002"
+      }
+    }
+  },
+  "details-works-again": {
+    "reply": {
+      "result": {
+        "activeCounts": {},
+        "closedAsks": [],
+        "paused": [],
+        "pausedCounts": {},
+        "pendingPlanChanges": 0,
+        "persona": {
+          "id": "@cortexkit/persona-swe-head",
+          "source": {
+            "kind": "catalog",
+            "package": "@cortexkit/persona-swe-head",
+            "version": "42.0.0"
+          },
+          "title": "SWE head"
+        },
+        "project": {
+          "id": "project-reef",
+          "roots": [
+            "/work/hire-app/project"
+          ],
+          "working_root": "/work/hire-app/project"
+        },
+        "purpose": "Triage new GitHub issues for this project.",
+        "reports": [],
+        "runnerHeadModel": {
+          "model": "claude-opus-4-7",
+          "provider": "anthropic",
+          "service_tier": "standard"
+        },
+        "runnerModule": "thalamus-harness",
+        "running": [],
+        "runningCounts": {},
+        "start_folder": "/work/hire-app/project",
+        "statusHistory": [],
+        "timeline": {
+          "events": []
+        },
+        "work": [],
+        "workCounts": {}
+      }
+    },
+    "request": {
+      "method": "agent.details",
+      "params": {
+        "agentId": "agent_00000002"
+      }
+    }
+  },
+  "fleet-computer-replaced": {
+    "reply": {
+      "result": {
+        "agents": [
+          {
+            "activity": "unknown",
+            "agentId": "agent_00000002",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "dnd_layers": [
+              {
+                "held_by": [
+                  {
+                    "claim": "replaced"
+                  }
+                ],
+                "layer": "move_hold"
+              }
+            ],
+            "pendingAskCount": 0,
+            "project": {
+              "id": "project-reef",
+              "roots": [
+                "/work/hire-app/project"
+              ],
+              "working_root": "/work/hire-app/project"
+            },
+            "residence": {
+              "harness": "opencode2",
+              "session": "ses_hire_00000002",
+              "state": "active"
+            },
+            "status": {
+              "causes": [
+                {
+                  "code": "fonso_admission_wait",
+                  "group": "other",
+                  "values": {
+                    "reason": "computer_replaced"
+                  }
+                }
+              ],
+              "code": "computer_replaced",
+              "retrying": false,
+              "state": "failed",
+              "text": "The computer was replaced by another one, and messages are answered there."
+            },
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          }
+        ],
+        "token": "opaque-view-token",
+        "unchanged": false,
+        "unreadNoticeCount": 0
+      }
+    },
+    "request": {
+      "method": "fleet.status",
+      "params": {}
+    }
+  },
+  "fleet-first-start-failed": {
+    "reply": {
+      "result": {
+        "agents": [
+          {
+            "activity": "unknown",
+            "agentId": "agent_00000002",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "pendingAskCount": 0,
+            "project": {
+              "id": "project-reef",
+              "roots": [
+                "/work/hire-app/project"
+              ],
+              "working_root": "/work/hire-app/project"
+            },
+            "residence": {
+              "harness": "opencode2",
+              "session": "ses_hire_00000002",
+              "state": "active"
+            },
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          },
+          {
+            "activity": "unknown",
+            "agentId": "agent_5f00000000000002",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "pendingAskCount": 0,
+            "project": {
+              "id": "project-reef",
+              "roots": [
+                "/work/hire-app/project"
+              ],
+              "working_root": "/work/hire-app/project"
+            },
+            "residence": {
+              "harness": "opencode2",
+              "session": "ses_hire_5f00000000000002",
+              "state": "active"
+            },
+            "status": {
+              "causes": [
+                {
+                  "code": "hire_program_too_old",
+                  "group": "update",
+                  "values": {
+                    "again": "no",
+                    "program": {
+                      "id": "opencode2"
+                    }
+                  }
+                }
+              ],
+              "code": "runner_unsupported",
+              "retrying": false,
+              "state": "failed",
+              "text": "Couldn't start its chat: the program that runs it can't start new chats. Update it, then retire this Fonso and hire it again."
+            },
+            "supervisorAgentId": "agent_00000002",
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          }
+        ],
+        "token": "opaque-view-token",
+        "unchanged": false,
+        "unreadNoticeCount": 0
+      }
+    },
+    "request": {
+      "method": "fleet.status",
+      "params": {}
+    }
+  },
+  "fleet-residence-pending": {
+    "reply": {
+      "result": {
+        "agents": [
+          {
+            "activity": "unknown",
+            "agentId": "agent_00000002",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "dnd_layers": [
+              {
+                "held_by": [
+                  {
+                    "claim": "replaced"
+                  }
+                ],
+                "layer": "move_hold"
+              }
+            ],
+            "pendingAskCount": 0,
+            "project": {
+              "id": "project-reef",
+              "roots": [
+                "/work/hire-app/project"
+              ],
+              "working_root": "/work/hire-app/project"
+            },
+            "residence": {
+              "harness": "opencode2",
+              "session": "ses_hire_00000002",
+              "state": "active"
+            },
+            "status": {
+              "causes": [
+                {
+                  "code": "fonso_admission_wait",
+                  "group": "other",
+                  "values": {
+                    "reason": "residence_pending"
+                  }
+                }
+              ],
+              "code": "residence_pending",
+              "state": "waiting",
+              "text": "The computer's data was copied or restored, and CortexKit still has to confirm which Fonsos work on it. Messages wait until then. Make sure that the computer is online. If it stays like this, check for updates."
+            },
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          }
+        ],
+        "token": "opaque-view-token",
+        "unchanged": false,
+        "unreadNoticeCount": 0
+      }
+    },
+    "request": {
+      "method": "fleet.status",
+      "params": {}
+    }
+  },
+  "fleet-works-again": {
+    "reply": {
+      "result": {
+        "agents": [
+          {
+            "activity": "unknown",
+            "agentId": "agent_00000002",
+            "board": {
+              "lanes": [],
+              "truncated": false
+            },
+            "pendingAskCount": 0,
+            "project": {
+              "id": "project-reef",
+              "roots": [
+                "/work/hire-app/project"
+              ],
+              "working_root": "/work/hire-app/project"
+            },
+            "residence": {
+              "harness": "opencode2",
+              "session": "ses_hire_00000002",
+              "state": "active"
+            },
+            "unreadNoticeCount": 0,
+            "waitingModulesKnown": false,
+            "work": {
+              "campaigns": 0,
+              "consults": 0,
+              "masons": 0,
+              "sidekicks": 0
+            }
+          }
+        ],
+        "token": "opaque-view-token",
+        "unchanged": false,
+        "unreadNoticeCount": 0
+      }
+    },
+    "request": {
+      "method": "fleet.status",
+      "params": {}
+    }
+  }
+}

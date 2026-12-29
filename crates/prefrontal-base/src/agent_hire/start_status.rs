@@ -21,8 +21,15 @@ pub fn app_value(status: &AppStartStatus) -> Value {
         return Value::Null;
     }
     let code = wait.reason();
-    let mut status =
-        json!({"state":"waiting", "code":code, "text":restore::admission_wait_text(code)});
+    // Nothing ends these two by itself: another computer answers, or there is no chat.
+    let mut status = match wait {
+        FonsoWait::Replaced | FonsoWait::ChatMissing => {
+            json!({"state":"failed", "retrying":false})
+        }
+        _ => json!({"state":"waiting"}),
+    };
+    status["code"] = json!(code);
+    status["text"] = json!(restore::admission_wait_text(code));
     cause_answer::add_to(&mut status, [restore::fonso_admission_wait(code)]);
     status
 }
