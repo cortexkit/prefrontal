@@ -22,7 +22,7 @@ pub(super) fn seed(rig: &Rig) {
             INSERT INTO agent_configuration_request VALUES
                 ('head','first','{"revision":1}',20),('head','second','{"revision":2}',45),
                 ('other','keep','{"revision":1}',20);
-            INSERT INTO ask_kept_for_later VALUES ('head-ask',40,'tomorrow'),('other-ask',30,NULL);
+            INSERT INTO ask_kept_for_later(request_id,at_ms,note) VALUES ('head-ask',40,'tomorrow'),('other-ask',30,NULL);
             INSERT INTO ask_stale_nudge VALUES ('head-ask','head','head',35),('other-ask','head','other',25);"#,
     );
 }

@@ -32,6 +32,7 @@ pub(super) fn replace_current_in(
         questions: form
             .as_ref()
             .and_then(|form| form.rounds.last().map(|round| round.questions.clone())),
+        previous: None,
     });
     conn.execute("UPDATE ask_requests SET revision=revision+1, updated_at=?2, revisions_json=?3 WHERE request_id=?1",
         params![request_id, at, serde_json::to_string(&revisions).map_err(json_err)?])?;

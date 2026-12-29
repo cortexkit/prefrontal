@@ -32,11 +32,13 @@ use crate::{mint_id, now_ms, AlfonsoCoreStore};
 
 mod answer;
 mod closed;
+pub(crate) mod open_again;
 pub(crate) use answer::{
     answer_revision_conflict_conn, persist_answer_by_conn, record_answer_channel_conn,
 };
 pub(crate) use closed::ask_closed_state_conn;
 pub use closed::AskClosedState;
+pub use open_again::FAMILY as ASK_OPENED_AGAIN_FAMILY;
 pub(crate) mod hire_decision;
 pub use hire_decision::DECLINE_REPLY_REFUSAL;
 
@@ -171,6 +173,7 @@ pub struct AskRefusal {
     pub closed: Option<AskClosedState>,
     pub form_errors: Vec<FormError>,
     pub answer_errors: Vec<FormAnswerError>,
+    pub detail: Option<serde_json::Value>,
 }
 
 impl AskRefusal {
@@ -181,6 +184,7 @@ impl AskRefusal {
             closed: None,
             form_errors: Vec::new(),
             answer_errors: Vec::new(),
+            detail: None,
         }
     }
 
@@ -191,6 +195,7 @@ impl AskRefusal {
             closed: Some(state),
             form_errors: Vec::new(),
             answer_errors: Vec::new(),
+            detail: None,
         }
     }
 
@@ -351,6 +356,7 @@ pub(crate) fn replace_review_subject_conn(
         superseded_at_ms: at,
         title: None,
         questions: None,
+        previous: None,
     });
     let changed = conn.execute(
         "UPDATE ask_requests SET attachments_json=NULL, revision=revision+1, updated_at=?2, revisions_json=?3
@@ -453,6 +459,8 @@ pub struct AskRevision {
     pub title: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub questions: Option<Vec<FormQuestion>>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub previous: Option<open_again::PreviousOutcome>,
 }
 
 /// Durable reminder policy, separate from the dead-parent delivery-attempt cap.
@@ -974,10 +982,15 @@ fn add_loaded_ask_extras(
         if let Some(updated_at) = extras.updated_at {
             object.insert("updatedAtMs".to_string(), serde_json::json!(updated_at));
         }
-        object.insert(
-            "revisions".to_string(),
-            serde_json::to_value(&extras.revisions).map_err(json_err)?,
-        );
+        let mut revisions = serde_json::to_value(&extras.revisions).map_err(json_err)?;
+        if let Some(revisions) = revisions.as_array_mut() {
+            for revision in revisions {
+                if let Some(revision) = revision.as_object_mut() {
+                    revision.remove("previous");
+                }
+            }
+        }
+        object.insert("revisions".to_string(), revisions);
         if let Some(answered_revision) = extras.answered_revision {
             object.insert(
                 "answeredRevision".to_string(),
@@ -1254,6 +1267,7 @@ pub(crate) fn ask_spec_owner_about_plan_conn(
         superseded_at_ms: at,
         title: None,
         questions: None,
+        previous: None,
     });
     conn.execute(
         "UPDATE ask_requests SET
@@ -2657,6 +2671,7 @@ impl AlfonsoCoreStore {
                 superseded_at_ms: at,
                 title: None,
                 questions: None,
+                previous: None,
             });
             let reopened = transaction.execute(
                 "UPDATE ask_requests SET
@@ -2858,12 +2873,15 @@ impl AlfonsoCoreStore {
                 superseded_at_ms: input.at,
                 title: form.as_ref().map(|form| form.title.clone()),
                 questions: form.as_ref().and_then(|form| form.rounds.last().map(|round| round.questions.clone())),
+                previous: None,
             });
             // A changed framing gets the freshly computed silence policy, so a veto
             // window restarts from the update the user is now looking at. An
             // evidence-only change keeps the running policy.
             let routed = existing.recipient_kind == AskRecipientKind::Supervisor;
-            let silence_policy = if routed {
+            let silence_policy = if extras.revisions.iter().any(|revision| revision.previous.is_some()) {
+                Some(open_again::block_policy(existing.silence_policy))
+            } else if routed {
                 let paused = supervisor::read_paused_policy(&transaction, &input.request_id)?;
                 if framing_changed {
                     supervisor::paused_policy(input.silence_policy, input.at).or(paused)

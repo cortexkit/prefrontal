@@ -31,6 +31,8 @@ Claimant: the delivery consumer recorded in `consumed_by`, which is coupled to t
 - The manifest takes them from that table and exposes them on the module-managed management surface. (`crates/prefrontal-core-module/src/operations.rs`)
 - APNs observes ask transitions; delivery, retraction, no-route wait, thread update, and resolved outcomes are stored separately. (`crates/prefrontal-core-store/migrations/000_baseline.sql`, `ask_push_delivery`)
 
+A person can reopen an eligible closed user ask or keep it for later in one step, using the revision they saw. The ask keeps its ID, advances its revision, and shows its previous outcome until it closes again. A reopened form starts a fresh, unanswered round. Reopening disables automatic settlement and does not alert the person; the asker gets a notice. An asker can park its own open asks or asks it dismissed, and can bring back only the asks it parked.
+
 ## State
 - `ask_requests` stores audience, owner, decision framing, silence policy, answer, cancellation, consumption, auto-proceed, and renudge fields; one active parent ask is allowed per task. (`crates/prefrontal-core-store/migrations/000_baseline.sql`)
 - `attachments_json`, `thread_json`, and `resolution` preserve compatibility attachment bytes, clarification exchanges, and delivery resolution. (`crates/prefrontal-core-store/migrations/000_baseline.sql`, `ask_requests`)

@@ -144,6 +144,7 @@ pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
         AgentSetSupervisor => heap_future(|| people::agent_supervisor(request)).await,
         AgentSetPurpose => heap_future(|| people::agent_purpose(request)).await,
         AskKeepForLater => heap_future(|| people::keep_for_later(request)).await,
+        AskReopen => heap_future(|| people::reopen_ask(request)).await,
         PushSenderKeys | PushSenderKeyAck => heap_future(|| people::push_auth(request)).await,
         #[cfg(feature = "heap-profile")]
         DebugHeapProfile => heap_future(|| people::heap_profile(request)).await,

@@ -62,6 +62,7 @@ pub(super) fn settle(
         [restored.now],
     )?;
     tx.execute("DELETE FROM ask_kept_for_later", [])?;
+    tx.execute("DELETE FROM ask_previous_outcome", [])?;
     tx.execute("DELETE FROM ask_stale_nudge", [])?;
     tx.execute("DELETE FROM policy_parked_ask", [])?;
     // Other modules own these cards. A local withdrawal receipt stops them

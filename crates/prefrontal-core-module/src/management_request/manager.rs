@@ -160,6 +160,7 @@ pub(crate) async fn serve(
         | AskListPendingForUser
         | AskPersistAnswer
         | AskKeepForLater
+        | AskReopen
         | AskResolveUserAsk
         | AskResolveUserAskChecked
         | NoticeList

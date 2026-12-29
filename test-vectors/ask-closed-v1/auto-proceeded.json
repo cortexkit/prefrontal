@@ -15,7 +15,9 @@
       "question": "Should I hold the preview?",
       "recipientKind": "user",
       "renudgeAttempts": 0,
+      "reopenable": true,
       "requestID": "ask-proceeded",
+      "revision": 1,
       "silencePolicy": {
         "effectiveAutonomy": 0.5,
         "mode": "veto_window",

@@ -267,6 +267,7 @@ operations! {
     AskListPendingForUser => ask::ASK_LIST_PENDING_FOR_USER,
     AskPersistAnswer => ask::ASK_PERSIST_ANSWER,
     AskKeepForLater => ask::ASK_KEEP_FOR_LATER,
+    AskReopen => ask::ASK_REOPEN,
     AskResolveUserAsk => ask::ASK_RESOLVE_USER_ASK,
     AskResolveUserAskChecked => ask::ASK_RESOLVE_USER_ASK_CHECKED,
     NoticeList => notice::NOTICE_LIST,

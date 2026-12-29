@@ -1,0 +1,71 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "causes": [
+        {
+          "code": "question_changed",
+          "group": "input",
+          "started": "no"
+        }
+      ],
+      "code": "ask_revised",
+      "error": "Ask ask-open-again-answered changed while you were answering; inspect the current question and choose again.",
+      "ok": false,
+      "request": {
+        "answerKind": "free_form",
+        "answerPhotos": true,
+        "askedAt": 10000,
+        "askerAgentID": "<asker-agent>",
+        "askerSessionID": "<asker-session>",
+        "blocking": false,
+        "deliver": "phone",
+        "materialDamage": false,
+        "previous": {
+          "answer": "Settings",
+          "at_ms": 20000,
+          "note": "I tapped the wrong option.",
+          "outcome": "answered"
+        },
+        "purpose": "general",
+        "question": "Which name should we ship?",
+        "recipientKind": "user",
+        "renudgeAttempts": 0,
+        "requestID": "ask-open-again-answered",
+        "revision": 2,
+        "revisionDeliver": {
+          "deliver": "none",
+          "revision": 2
+        },
+        "revisions": [
+          {
+            "question": "Which name should we ship?",
+            "revision": 1,
+            "supersededAtMs": "<served-at>"
+          }
+        ],
+        "silencePolicy": {
+          "effectiveAutonomy": 0.0,
+          "mode": "block"
+        },
+        "updatedAtMs": "<served-at>",
+        "urgency": "normal"
+      }
+    }
+  },
+  "request": {
+    "method": "ask.persist_answer",
+    "params": {
+      "answer": "Old tap",
+      "answeredAt": 20000,
+      "expectedRevision": 1,
+      "requestID": "ask-open-again-answered"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

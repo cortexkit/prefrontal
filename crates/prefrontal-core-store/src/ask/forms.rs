@@ -587,14 +587,15 @@ impl AlfonsoCoreStore {
             let earlier = form.rounds.iter().flat_map(|r| r.questions.clone()).collect::<Vec<_>>();
             let questions = validate_questions(&json!(form.title), questions, &earlier, &[], 3).map_err(invalid_form)?;
             let mut revisions = extras.revisions;
+            let opened_again = revisions.iter().any(|revision| revision.previous.is_some());
             revisions.push(AskRevision { revision: form.revision, question: form.title.clone(), options: None, default_decision: None,
-                superseded_at_ms: at, title: Some(form.title.clone()), questions: form.rounds.last().map(|r| r.questions.clone()) });
-            let policy = silence_policy.or_else(|| existing.silence_policy.map(|mut policy| {
+                superseded_at_ms: at, title: Some(form.title.clone()), questions: form.rounds.last().map(|r| r.questions.clone()), previous: None });
+            let policy = if opened_again { Some(super::open_again::block_policy(existing.silence_policy)) } else { silence_policy.or_else(|| existing.silence_policy.map(|mut policy| {
                 if let Some(deadline) = policy.wait_until {
                     policy.wait_until = Some(at.saturating_add(deadline.saturating_sub(extras.updated_at.unwrap_or(existing.asked_at))));
                 }
                 policy
-            }));
+            })) };
             let auto_proceeded_at = policy.as_ref().filter(|p| p.mode == SilencePolicyMode::Fyi).map(|_| at);
             let changed = tx.execute(
                 "UPDATE ask_requests SET revision=revision+1, updated_at=?3, revisions_json=?4,

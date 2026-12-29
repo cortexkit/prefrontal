@@ -52,6 +52,7 @@ const TABLES: &[Table] = &[
     Table::all("ask_artifact", "request_id,ordinal"),
     Table::all("ask_artifact_replacement", "request_id,replacing_artifact_id,revision"),
     Table::all("ask_photo_response", "request_id,kind,call_json"),
+    Table::all("ask_previous_outcome", "request_id"),
     Table::all("ask_tool_completion", "request_id"),
     Table::all("review", "review_id"),
     Table::all("review_round", "review_id,number"),
@@ -476,6 +477,7 @@ fn select_members(
             "ask_artifact",
             "ask_artifact_replacement",
             "ask_photo_response",
+            "ask_previous_outcome",
             "ask_tool_completion",
         ] {
             keys(c, &mut out, table, "request_id=?1", &ask)?;

@@ -230,8 +230,12 @@ async fn capture_get(module: &mut ModuleHarness, route: RouteHandle, id: &str) -
 }
 
 fn check_vectors(samples: BTreeMap<&str, Value>, session: &str, agent: &str) {
-    let root =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/ask-closed-v1");
+    let root = std::env::var_os("ASK_CLOSED_VECTOR_OUTPUT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../test-vectors/ask-closed-v1")
+        });
     let update = std::env::var_os("UPDATE_ASK_CLOSED_VECTORS").is_some();
     if update {
         std::fs::create_dir_all(&root).unwrap();

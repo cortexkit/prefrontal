@@ -1,0 +1,29 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "ask_not_user_ask",
+    "detail": {
+      "causes": [
+        {
+          "code": "question_not_yours",
+          "group": "permission",
+          "started": "no"
+        }
+      ]
+    },
+    "message": "TODO_HEAD_TEXT: Say only questions for the person can be reopened."
+  },
+  "request": {
+    "method": "ask.reopen",
+    "params": {
+      "id": "ask-open-again-parent",
+      "revision": 1
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

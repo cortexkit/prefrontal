@@ -351,6 +351,7 @@ pub fn notice_title(family: &str, source: &Value) -> String {
         "ask_auto_resolved" => "Question closed automatically",
         "user_answer" => "Your answer",
         crate::ASK_KEPT_FOR_LATER_FAMILY => "Question kept for later",
+        crate::ASK_OPENED_AGAIN_FAMILY => "Question opened again",
         "user_clarification" => "Your clarification",
         "user_message" => "Your message",
         "parent_answer_to_worker" => "Answer from the head",
