@@ -18,6 +18,7 @@ mod catalog_flows;
 mod catalog_hire;
 pub use catalog_hire::ReviewedHireConfiguration;
 mod edit_skills;
+mod grandfathered_tools;
 mod hire_titles;
 mod inventory;
 #[path = "agent_configuration/skills/knowhow_bridge.rs"]
@@ -492,7 +493,14 @@ impl ManagerRuntime {
             return Err(refusal("persona_not_found"));
         };
         let mut inventory = self
-            .configuration_inventory(None, None, None, &lists, &installed, false)
+            .configuration_inventory(
+                None,
+                None,
+                None,
+                &lists,
+                &installed,
+                inventory::ToolInventory::Standard,
+            )
             .await?;
         inventory.read_persona_flow_inventory(&self.store, None, &lists, !model::is_catalog(id))?;
         let mut reply = inventory.read(&lists, &[]);
@@ -517,7 +525,14 @@ impl ManagerRuntime {
         let installed = self.installed_packages();
         let lists = persona::on_base(extends, &installed, &self.core_ctx.sqlite_path)?;
         let mut inventory = self
-            .configuration_inventory(None, None, None, &lists, &installed, false)
+            .configuration_inventory(
+                None,
+                None,
+                None,
+                &lists,
+                &installed,
+                inventory::ToolInventory::Standard,
+            )
             .await?;
         inventory.only_nameable_by_a_persona(&lists, &installed);
         let mut reply = inventory.read(&lists, &[]);
@@ -540,9 +555,27 @@ impl ManagerRuntime {
         let installed = self.installed_packages();
         let configured = persona::configured(&self.store, &agent, &installed, stored.as_ref())?;
         let lists = &configured.lists;
-        let use_applied_defaults = stored
+        use inventory::ToolInventory;
+        let saved_configuration = plan::has_saved_configuration(
+            &configured,
+            agent.persona_ref.as_deref(),
+            stored.as_ref(),
+            &saved_options,
+        );
+        let applied_defaults = stored
             .as_ref()
             .is_none_or(|row| !has_persona_choices(row, &configured.persona));
+        let grandfathered =
+            grandfathered_tools::inherits_defaults(agent.created_at_ms, stored.as_ref());
+        let tool_inventory = if grandfathered {
+            ToolInventory::Grandfathered { applied_defaults }
+        } else if plan::restricts_default_tools(&configured, saved_configuration) {
+            ToolInventory::Configured
+        } else if applied_defaults {
+            ToolInventory::AppliedDefaults
+        } else {
+            ToolInventory::Standard
+        };
         let mut inventory = self
             .configuration_inventory(
                 Some(&agent),
@@ -550,7 +583,7 @@ impl ManagerRuntime {
                 None,
                 lists,
                 &installed,
-                use_applied_defaults,
+                tool_inventory,
             )
             .await?;
         let saved_choices = choices(&configured.persona, &stored);
@@ -563,7 +596,15 @@ impl ManagerRuntime {
             .transpose()
             .map_err(store_refusal)?;
         if let Some(plan) = &plan {
-            inventory::project_applied_head_tools(&mut inventory, plan, &mut choices);
+            inventory::project_applied_head_tools(
+                &mut inventory,
+                plan,
+                &mut choices,
+                tool_inventory,
+            );
+        }
+        if grandfathered {
+            choices.extend(grandfathered_tools::inherited_choices(&inventory, lists));
         }
         self.read_flow_switches(&mut inventory, &agent, &configured)?;
         let root = self.skill_project_folder(&agent, binding.as_ref()).await;
@@ -860,17 +901,57 @@ impl ManagerRuntime {
         let mut changes = if local.is_empty() {
             Vec::new()
         } else {
-            let inventory = self
+            let first_tool_edit = local
+                .iter()
+                .any(|change| change.kind == ConfigurationItemKind::Capability)
+                && grandfathered_tools::inherits_defaults(agent.created_at_ms, stored.as_ref());
+            let tool_inventory = if first_tool_edit {
+                inventory::ToolInventory::Grandfathered {
+                    applied_defaults: false,
+                }
+            } else if local.iter().any(|change| {
+                change.kind == ConfigurationItemKind::Capability
+                    && plan::runner_capability_group(&change.id).is_some()
+            }) {
+                inventory::ToolInventory::Configured
+            } else {
+                inventory::ToolInventory::Standard
+            };
+            let mut inventory = self
                 .configuration_inventory(
                     Some(&agent),
                     binding.as_ref(),
                     None,
                     lists,
                     &installed,
-                    false,
+                    tool_inventory,
                 )
                 .await?;
-            inventory.validate(lists, choices(&configured.persona, &stored), &local)?
+            let stored_choices = choices(&configured.persona, &stored);
+            if first_tool_edit {
+                let mut stored_choices = stored_choices.to_vec();
+                if let Some(binding) = binding.as_ref() {
+                    let plan = prefrontal_base::fetch_plan::head_selection::applied_head_plan(
+                        &self.store,
+                        binding,
+                    )
+                    .map_err(store_refusal)?;
+                    inventory::project_applied_head_tools(
+                        &mut inventory,
+                        &plan,
+                        &mut stored_choices,
+                        tool_inventory,
+                    );
+                }
+                grandfathered_tools::validate_first_edit(
+                    &inventory,
+                    lists,
+                    &stored_choices,
+                    &local,
+                )?
+            } else {
+                inventory.validate(lists, stored_choices, &local)?
+            }
         };
         let mut changed_plugin = false;
         let plugin_pins = if replay.is_some() {
@@ -1081,7 +1162,14 @@ impl ManagerRuntime {
     ) -> Result<(InitialAgentConfiguration, model::Inventory), &'static str> {
         let installed = self.installed_packages();
         let mut inventory = self
-            .configuration_inventory(None, None, root, lists, &installed, false)
+            .configuration_inventory(
+                None,
+                None,
+                root,
+                lists,
+                &installed,
+                inventory::ToolInventory::Standard,
+            )
             .await
             .map_err(|_| "store_error")?;
         if let Some((review, source)) = review {

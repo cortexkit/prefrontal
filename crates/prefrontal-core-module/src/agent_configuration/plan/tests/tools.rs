@@ -48,6 +48,7 @@ fn input(runtime: &ManagerRuntime) -> HeadPlanInput {
     })
     .collect();
     HeadPlanInput {
+        grandfathered_tools: false,
         resolved_skills: None,
         plan_pins: Default::default(),
         plugins_listed_at: None,

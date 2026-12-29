@@ -1,5 +1,7 @@
 use super::*;
-use crate::agent_configuration::inventory::project_applied_head_tools;
+use crate::agent_configuration::grandfathered_tools::{self, TOOL_CHOICE_CUTOFF_MS};
+use crate::agent_configuration::inventory::{project_applied_head_tools, ToolInventory};
+use prefrontal_base::runner_head_refresh::{AcceptedHead, RefreshAction};
 
 const SHELL: &str = "shell.exec/v1";
 const READ: &str = "code.read/v1";
@@ -11,6 +13,12 @@ const COMMANDS: &[&str] = &[
     "bash_status",
     "bash_watch",
     "bash_write",
+];
+const RUNNER_TOOLS: [(&str, &str, &str); 4] = [
+    ("browser.use/v1", "browser_use", "cerebellum"),
+    ("computer.use/v1", "computer_use", "cerebellum"),
+    ("web.search/v1", "web_search", "plexus"),
+    ("code.search.public/v1", "code_search", "plexus"),
 ];
 
 fn catalog_hire_choice(head: &Head, scenario: Scenario) {
@@ -57,6 +65,16 @@ fn private_hire_choice(
 }
 
 fn tool_page(input: &HeadPlanInput, plan: &Value, modules: &[Value]) -> Value {
+    let (inventory, stored) = tool_inventory(input, plan, modules, ToolInventory::Configured);
+    inventory.read_without_skills(&input.configured.lists, &stored)
+}
+
+fn tool_inventory(
+    input: &HeadPlanInput,
+    plan: &Value,
+    modules: &[Value],
+    mode: ToolInventory,
+) -> (Inventory, Vec<AgentConfigurationItem>) {
     let mut inventory = Inventory::default();
     for module in modules {
         let id = module["module_id"].as_str().unwrap();
@@ -66,8 +84,8 @@ fn tool_page(input: &HeadPlanInput, plan: &Value, modules: &[Value]) -> Value {
         }
     }
     let mut stored = choices(&input.configured.persona, &input.saved).to_vec();
-    project_applied_head_tools(&mut inventory, plan, &mut stored);
-    inventory.read_without_skills(&input.configured.lists, &stored)
+    project_applied_head_tools(&mut inventory, plan, &mut stored, mode);
+    (inventory, stored)
 }
 
 fn page_capability<'a>(page: &'a Value, tag: &str) -> &'a Value {
@@ -108,37 +126,147 @@ async fn observe(
             .all(|item| item.item.provider != "aft"));
     }
 
+    tool_sets(&plan, &modules)
+}
+
+fn tool_sets(plan: &FetchPlan, modules: &[Value]) -> (BTreeSet<String>, BTreeSet<String>) {
     let selection = HeadSelection::from_plan(&plan.value).unwrap();
     let program = codemode_scope::catalog_with_head_plan(
-        &modules,
+        modules,
         selection.as_ref(),
         Some(&plan.value),
         &prefrontal_core_store::runner_head_typed::PlanRoutes::Protected(None),
     )
     .unwrap();
-    let chat = spec
-        .tool_items
-        .into_iter()
-        .flat_map(|item| item.tools)
-        .map(|tool| tool.name)
-        .collect();
+    let chat = plan.tool_names.iter().cloned().collect();
     (chat, program.into_iter().map(|route| route.tool).collect())
 }
 
-#[tokio::test]
-async fn runner_cutover_defaults_appear_unchecked_on_the_tools_page() {
-    let head = Head::new("swe-head");
-    let catalog = catalog_fixture(&head.runtime, head.root());
+fn base_without_runner_tools() -> Value {
     let mut base: Value = serde_json::from_str(BASE_140).unwrap();
-    let cases = [
-        ("browser.use/v1", "browser_use"),
-        ("computer.use/v1", "computer_use"),
-        ("web.search/v1", "web_search"),
-    ];
     base["body"]["capabilities"]
         .as_array_mut()
         .unwrap()
-        .retain(|row| !cases.iter().any(|(tag, _)| row["capability"] == *tag));
+        .retain(|row| {
+            !RUNNER_TOOLS
+                .iter()
+                .any(|(tag, _, _)| row["capability"] == *tag)
+        });
+
+    base
+}
+
+#[tokio::test]
+async fn hired_personas_only_grant_named_or_checked_runner_tools() {
+    let base = base_without_runner_tools();
+    for private in [false, true] {
+        let head = Head::new_at("swe-head", TOOL_CHOICE_CUTOFF_MS);
+        let catalog = catalog_fixture(&head.runtime, head.root());
+        publish_release(
+            &catalog,
+            &release_pins(head.root(), &base.to_string(), Scenario::Base),
+        )
+        .await;
+        if private {
+            private_hire_choice(&head, &catalog);
+        } else {
+            catalog_hire_choice(&head, Scenario::Base);
+        }
+
+        let (initial, before) = observe_runner_tools(&head, &[], None).await;
+        let binding = head.adopt(&initial, true);
+        let accepted = || AcceptedHead::load(&head.runtime.store, &binding, 2).unwrap();
+        for (tag, name, provider) in RUNNER_TOOLS {
+            assert!(
+                !before.0.contains(name),
+                "private={private}: {name} is off in chat"
+            );
+            assert!(
+                !before.1.contains(name),
+                "private={private}: {name} is off in programs"
+            );
+            head.save(
+                &format!("tick-{name}"),
+                &[capability(tag, true, provider, &[])],
+            );
+            let (_, after) = observe_runner_tools(&head, &[tag], Some(accepted())).await;
+            let mut expected = before.clone();
+            expected.0.insert(name.into());
+            expected.1.insert(name.into());
+            assert_eq!(after, expected, "private={private}: tick {name}");
+            head.save(
+                &format!("untick-{name}"),
+                &[capability(tag, false, provider, &[])],
+            );
+            let (_, after) = observe_runner_tools(&head, &[], Some(accepted())).await;
+            assert_eq!(after, before, "private={private}: untick {name}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_running_head_keeps_the_runner_tools_named_by_its_persona() {
+    let head = Head::new_at("swe-head", TOOL_CHOICE_CUTOFF_MS);
+    let catalog = catalog_fixture(&head.runtime, head.root());
+    let mut base: Value = serde_json::from_str(BASE_140).unwrap();
+    for (tag, _, _) in RUNNER_TOOLS {
+        let capabilities = base["body"]["capabilities"].as_array_mut().unwrap();
+        capabilities.retain(|row| row["capability"] != tag);
+        capabilities.push(json!({"capability":tag,"need":"recommended","delivery":"direct"}));
+    }
+    publish_release(
+        &catalog,
+        &release_pins(head.root(), &base.to_string(), Scenario::Base),
+    )
+    .await;
+    catalog_hire_choice(&head, Scenario::Base);
+    let tags = RUNNER_TOOLS.map(|(tag, _, _)| tag);
+    let (initial, _) = observe_runner_tools(&head, &tags, None).await;
+    let binding = head.adopt(&initial, true);
+    let accepted = AcceptedHead::load(&head.runtime.store, &binding, 2).unwrap();
+    let (_, (chat, program)) = observe_runner_tools(&head, &tags, Some(accepted)).await;
+    for (_, name, _) in RUNNER_TOOLS {
+        assert!(chat.contains(name), "{name} in chat");
+        assert!(program.contains(name), "{name} in programs");
+    }
+}
+
+async fn observe_runner_tools(
+    head: &Head,
+    checked: &[&str],
+    accepted: Option<AcceptedHead>,
+) -> (FetchPlan, (BTreeSet<String>, BTreeSet<String>)) {
+    let input = head.capture();
+    let (_, plan, modules, _) = head
+        .compose_with(
+            &input,
+            false,
+            Services {
+                accepted,
+                ..Services::default()
+            },
+        )
+        .await;
+    let page = tool_page(&input, &plan.value, &modules);
+    for (tag, name, provider) in RUNNER_TOOLS {
+        let row = page_capability(&page, tag);
+        assert_eq!(row["checked"], checked.contains(&tag), "{name}");
+        assert_eq!(row["served_by"], provider, "{name}");
+        assert_eq!(
+            row["tools"],
+            json!([{"name":name,"unticked":false}]),
+            "{name}"
+        );
+    }
+    let tools = tool_sets(&plan, &modules);
+    (plan, tools)
+}
+
+#[tokio::test]
+async fn the_first_tool_edit_keeps_other_grandfathered_tools() {
+    let head = Head::new_at("swe-head", TOOL_CHOICE_CUTOFF_MS - 1);
+    let catalog = catalog_fixture(&head.runtime, head.root());
+    let base = base_without_runner_tools();
     publish_release(
         &catalog,
         &release_pins(head.root(), &base.to_string(), Scenario::Base),
@@ -148,24 +276,128 @@ async fn runner_cutover_defaults_appear_unchecked_on_the_tools_page() {
 
     let input = head.capture();
     let (_, plan, modules, _) = head.compose_with(&input, false, Services::default()).await;
-    let page = tool_page(&input, &plan.value, &modules);
-    for (tag, name) in cases {
+    let before = tool_sets(&plan, &modules);
+    for (_, name, _) in RUNNER_TOOLS {
         assert!(
-            plan.tool_names.iter().any(|tool| tool == name),
-            "{name} in chat"
+            before.0.contains(name) && before.1.contains(name),
+            "{name} stays on"
         );
-        assert_eq!(
-            page_capability(&page, tag)["checked"],
-            false,
-            "{name} unchecked"
-        );
+    }
+    assert!(COMMANDS.iter().all(|name| before.0.contains(*name)));
+    assert!(before.0.contains("read") && before.1.contains("read"));
+
+    let binding = head.adopt(&plan, true);
+    assert_eq!(
+        head.refresh(&binding, 2, Services::default()).await,
+        (RefreshAction::Unchanged, vec![])
+    );
+    let mode = ToolInventory::Grandfathered {
+        applied_defaults: false,
+    };
+    let (inventory, stored) = tool_inventory(&input, &plan.value, &modules, mode);
+    let lists = &input.configured.lists;
+    let mut visible = stored.clone();
+    visible.extend(grandfathered_tools::inherited_choices(&inventory, lists));
+    let page = inventory.read_without_skills(lists, &visible);
+    for tag in [SHELL, READ]
+        .into_iter()
+        .chain(RUNNER_TOOLS.map(|(tag, _, _)| tag))
+    {
+        assert_eq!(page_capability(&page, tag)["checked"], true, "{tag}");
+    }
+
+    let skill = serde_json::from_value(json!({
+        "kind":"skill","item_id":"fixture-skill","checked":true,"delivery":"search"
+    }))
+    .unwrap();
+    head.save("enable-skill", &[ConfigurationItemChange::Set(skill)]);
+    assert_eq!(
+        head.refresh(&binding, 3, Services::default()).await,
+        (RefreshAction::Unchanged, vec![])
+    );
+
+    let edit =
+        serde_json::from_value(json!({"kind":"capability","id":SHELL,"checked":false})).unwrap();
+    let changes =
+        grandfathered_tools::validate_first_edit(&inventory, lists, &stored, &[edit]).unwrap();
+    head.save("untick-shell", &changes);
+    let input = head.capture();
+    assert!(!input.grandfathered_tools);
+    assert!(input
+        .saved
+        .as_ref()
+        .unwrap()
+        .items
+        .iter()
+        .any(|row| row.kind == ConfigurationItemKind::Skill));
+    let (_, plan, modules, _) = head.compose_with(&input, false, Services::default()).await;
+    let mut expected = before.clone();
+    for name in COMMANDS {
+        expected.0.remove(*name);
+        expected.1.remove(*name);
+    }
+    assert_eq!(tool_sets(&plan, &modules), expected);
+    let page = tool_page(&input, &plan.value, &modules);
+    assert_eq!(page_capability(&page, SHELL)["checked"], false);
+    for tag in [READ]
+        .into_iter()
+        .chain(RUNNER_TOOLS.map(|(tag, _, _)| tag))
+    {
+        assert_eq!(page_capability(&page, tag)["checked"], true, "{tag}");
+    }
+    head.save("retick-shell", &[capability(SHELL, true, "aft", &[])]);
+    let (_, plan, modules, _) = head
+        .compose_with(&head.capture(), false, Services::default())
+        .await;
+    assert_eq!(tool_sets(&plan, &modules), before);
+}
+
+#[tokio::test]
+async fn a_persona_update_that_names_files_limits_a_grandfathered_repository_provider() {
+    let head = Head::new_at("swe-head", TOOL_CHOICE_CUTOFF_MS - 1);
+    let catalog = catalog_fixture(&head.runtime, head.root());
+    let mut base = base_without_runner_tools();
+    publish_release(
+        &catalog,
+        &release_pins(head.root(), &base.to_string(), Scenario::Base),
+    )
+    .await;
+    catalog_hire_choice(&head, Scenario::Base);
+    let (_, plan, _, _) = head
+        .compose_with(&head.capture(), false, Services::default())
+        .await;
+    assert!(plan.tool_names.iter().any(|tool| tool == "bash"));
+
+    base["version"] = json!("1.4.1");
+    base["body"]["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "capability":READ,"need":"recommended","delivery":"direct"
+        }));
+    catalog
+        .publish(
+            4,
+            &release_pins(head.root(), &base.to_string(), Scenario::Base),
+        )
+        .await;
+    let input = head.capture();
+    assert!(input.grandfathered_tools);
+    let (_, plan, modules, _) = head.compose_with(&input, false, Services::default()).await;
+    let (chat, program) = tool_sets(&plan, &modules);
+    for tools in [chat, program] {
+        assert!(tools.contains("read"));
+        assert!(COMMANDS.iter().all(|name| !tools.contains(*name)));
+        assert!(RUNNER_TOOLS
+            .iter()
+            .all(|(_, name, _)| tools.contains(*name)));
     }
 }
 
 #[tokio::test]
 async fn hired_personas_only_grant_named_or_checked_tools() {
     for private in [false, true] {
-        let head = Head::new("swe-head");
+        let head = Head::new_at("swe-head", TOOL_CHOICE_CUTOFF_MS);
         let catalog = catalog_fixture(&head.runtime, head.root());
         publish_release(
             &catalog,
