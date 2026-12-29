@@ -709,6 +709,7 @@ async fn agent_details_vectors_match_real_serving_builder() {
     assert_eq!(older["result"]["work"][0], reply["result"]["work"][2]);
     reply = without_persona(reply);
     let failed_work = json!({"request":{"method":"agent.details","params":params},"route":{"principal":"reserved:callosum","harness":"fed-phone:details"},"reply":reply});
+    capture_waiting_launch(&mut module, phone, store, &mut vectors).await;
     module.shutdown().await;
     // The v1 and v2 details captures predate the persona field. Keep their reply bytes pinned.
     for vector in vectors.values_mut() {
@@ -724,7 +725,7 @@ async fn agent_details_vectors_match_real_serving_builder() {
         let Some(result) = vector["reply"].get_mut("result") else {
             continue;
         };
-        for section in ["work", "running", "paused", "parents"] {
+        for section in ["work", "running", "paused", "waiting", "parents"] {
             if let Some(rows) = result.get_mut(section).and_then(Value::as_array_mut) {
                 for row in rows {
                     if let Some(executions) =
@@ -781,6 +782,90 @@ async fn agent_details_vectors_match_real_serving_builder() {
             ("failed-work.json".into(), failed_work),
         ]),
         std::env::var_os("UPDATE_WORK_ROW_VECTORS").is_some(),
+    );
+}
+
+async fn capture_waiting_launch(
+    module: &mut ModuleHarness,
+    phone: RouteHandle,
+    store: &prefrontal_core_store::AlfonsoCoreStore,
+    vectors: &mut BTreeMap<String, Value>,
+) {
+    let refusal = serde_json::from_str(include_str!(
+        "../../../test-vectors/route-paid-choice-v1/refused-job.json"
+    ))
+    .unwrap();
+    let evidence = prefrontal_base::routing_cooldown::v1_select_refusal_error(&refusal);
+    let since = 1_700_000_099_000_i64;
+    let wait = prefrontal_base::routing_wait::mason_selection_wait(&evidence, since, 0).unwrap();
+    // Drop the generic queue fixture's session to model a launch that never bound one.
+    store
+        .with_board_write_for_test(|conn| {
+            conn.execute(
+                "UPDATE manager_task SET session_id=NULL WHERE background_task_id='bg_c_queued'",
+                [],
+            )
+        })
+        .unwrap();
+    let token = store.fleet_work_token().unwrap();
+    store.with_board_write_for_test(|conn| conn.execute(
+        "UPDATE manager_task SET progress_json=?1 WHERE background_task_id='bg_c_queued'",
+        [json!({"masonAccountLaunchWait":{"since":since,"wait":wait,"params":{"_routing_launch_error":evidence}}}).to_string()],
+    )).unwrap();
+    assert_ne!(
+        store.fleet_work_token().unwrap(),
+        token,
+        "a progress-only routing hold wakes fleet work reads"
+    );
+    let params = json!({"agentId":"agent_cccccccc"});
+    let reply = request(module, phone, params.clone()).await;
+    let result = &reply["result"];
+    assert_eq!(result["waitingCounts"], json!({"mason":1}));
+    assert_eq!(result["runningCounts"]["mason"], 2);
+    let row = &result["waiting"][0];
+    assert_eq!(row["id"], "wi_bg_c_queued");
+    assert_eq!(row["wait"]["since_ms"], since);
+    assert_eq!(row["wait"]["next_try_at_ms"], wait.retry_at);
+    assert_eq!(row["wait"]["causes"][0]["code"], "task_waits_for_model");
+    assert!(row.get("session").is_none());
+    vectors.insert(
+        "waiting-launch.json".into(),
+        json!({
+            "request":{"method":"agent.details","params":params},
+            "route":{"principal":"reserved:callosum","harness":"fed-phone:details"},
+            "reply":reply,
+        }),
+    );
+    store
+        .with_board_write_for_test(|conn| {
+            conn.execute(
+                "UPDATE manager_task SET task_state='running', status_snapshot='running',
+                 started_at=1700000100000, session_id='session-bg_c_queued', progress_json=NULL
+                 WHERE background_task_id='bg_c_queued'",
+                [],
+            )
+        })
+        .unwrap();
+    let reply = request(module, phone, params.clone()).await;
+    let result = &reply["result"];
+    assert!(result.get("waiting").is_none() && result.get("waitingCounts").is_none());
+    assert_eq!(result["runningCounts"]["mason"], 3);
+    assert!(result["running"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["id"] == "wi_bg_c_queued"));
+    assert_eq!(
+        result["activeCounts"],
+        vectors["waiting-launch.json"]["reply"]["result"]["activeCounts"]
+    );
+    vectors.insert(
+        "waiting-launch-started.json".into(),
+        json!({
+            "request":{"method":"agent.details","params":params},
+            "route":{"principal":"reserved:callosum","harness":"fed-phone:details"},
+            "reply":reply,
+        }),
     );
 }
 

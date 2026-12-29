@@ -11,12 +11,26 @@ use std::future::Future;
 use crate::routing_wait::{self, RoutingWait};
 
 fn quota_reason(reason: &str) -> bool {
-    reason != routing_wait::CONCURRENCY_FULL
-        && (routing_wait::account_refusal_code(reason)
-            || matches!(
-                reason,
-                "quota_exhausted" | "accounts_blocked" | "account_selection_refused"
-            ))
+    !matches!(
+        reason,
+        routing_wait::CONCURRENCY_FULL | routing_wait::PAID_CHOICE
+    ) && (routing_wait::account_refusal_code(reason)
+        || matches!(
+            reason,
+            "quota_exhausted" | "accounts_blocked" | "account_selection_refused"
+        ))
+}
+
+fn record_paid_choice(plans: &mut Option<BTreeSet<String>>, evidence: Option<&str>) {
+    let plans = plans.get_or_insert_with(BTreeSet::new);
+    if let Some(evidence) = evidence {
+        plans.extend(crate::routing_cooldown::launch_wait_paid_plans(evidence));
+    }
+}
+
+fn record_paid_choice_error(plans: &mut Option<BTreeSet<String>>, raw: &str) {
+    let stored = parsed(raw);
+    record_paid_choice(plans, stored["refusal"].as_str());
 }
 
 pub fn route(value: &Value) -> Option<String> {
@@ -107,6 +121,10 @@ pub async fn scan<T: Borrow<ManagerTaskRecord>>(
         .chain(inputs.pauses.iter().map(|pause| pause.0.clone()))
         .collect();
     let mut waits = Vec::new();
+    let mut paid_plans = None;
+    for evidence in inputs.paid_launches {
+        record_paid_choice(&mut paid_plans, evidence.as_deref());
+    }
     let mut task_routes = BTreeMap::new();
     let mut task_records = BTreeMap::new();
     for projection in tasks.iter().map(Borrow::borrow) {
@@ -201,9 +219,14 @@ pub async fn scan<T: Borrow<ManagerTaskRecord>>(
         {
             continue;
         }
-        if let Some(wait) =
-            RoutingWait::from_error_json(Some(&error)).filter(|w| quota_reason(&w.reason))
-        {
+        if let Some(wait) = RoutingWait::from_error_json(Some(&error)) {
+            if wait.reason == routing_wait::PAID_CHOICE {
+                record_paid_choice_error(&mut paid_plans, &error);
+                continue;
+            }
+            if !quota_reason(&wait.reason) {
+                continue;
+            }
             add(
                 &mut waits,
                 route(&payload["account_route"]).or_else(|| model.clone()),
@@ -277,11 +300,16 @@ pub async fn scan<T: Borrow<ManagerTaskRecord>>(
         }
     }
     for (id, kind, raw, since, _scheduled_action) in inputs.consults {
-        let Some(wait) =
-            RoutingWait::from_error_json(Some(&raw)).filter(|w| quota_reason(&w.reason))
-        else {
+        let Some(wait) = RoutingWait::from_error_json(Some(&raw)) else {
             continue;
         };
+        if wait.reason == routing_wait::PAID_CHOICE {
+            record_paid_choice_error(&mut paid_plans, &raw);
+            continue;
+        }
+        if !quota_reason(&wait.reason) {
+            continue;
+        }
         let model = wait
             .pinned_route
             .as_ref()
@@ -301,11 +329,19 @@ pub async fn scan<T: Borrow<ManagerTaskRecord>>(
         else {
             continue;
         };
-        let Some(wait) = RoutingWait::from_error_json(attempt.error_json.as_deref())
-            .filter(|w| quota_reason(&w.reason))
-        else {
+        let Some(raw) = attempt.error_json.as_deref() else {
             continue;
         };
+        let Some(wait) = RoutingWait::from_error_json(Some(raw)) else {
+            continue;
+        };
+        if wait.reason == routing_wait::PAID_CHOICE {
+            record_paid_choice_error(&mut paid_plans, raw);
+            continue;
+        }
+        if !quota_reason(&wait.reason) {
+            continue;
+        }
         let model = crate::llm_runner_consumer::service_items::consult_route_identity(&attempt)
             .map(|(route, _)| route)
             .and_then(|r| route(&Value::String(r)));
@@ -335,6 +371,7 @@ pub async fn scan<T: Borrow<ManagerTaskRecord>>(
         };
         add(&mut waits, model, "head", &head.agent_id, head.since, next);
     }
+    store.reconcile_paid_choice_notice(paid_plans.as_ref(), now)?;
     store.reconcile_quota_wait_notices(&waits, now)
 }
 
@@ -390,6 +427,106 @@ mod tests {
             0,
             "the scan refreshes the unchanged census and reads no task without a wait again"
         );
+    }
+
+    #[tokio::test]
+    async fn paid_choice_notice_opens_without_a_delay_and_closes_after_the_last_wait() {
+        let scratch = ScratchDir::new("paid-choice-notice");
+        let store = open_migrated_for_tests(&dev_descriptor(
+            "paid-choice-notice",
+            scratch.path().join("store.db").to_string_lossy(),
+        ))
+        .unwrap();
+        prefrontal_core_store::agent_details_fixtures::seed(&store).unwrap();
+        prefrontal_core_store::agent_details_fixtures::seed_running(&store).unwrap();
+        let paid_refusal = |plan| {
+            let mut refusal: cortexkit_role_routing::errors::Refusal = serde_json::from_str(
+                include_str!("../../../test-vectors/route-paid-choice-v1/refused-job.json"),
+            )
+            .unwrap();
+            refusal
+                .detail
+                .insert("paid_choice".into(), json!({"plans":[plan]}));
+            crate::routing_cooldown::v1_select_refusal_error(&refusal)
+        };
+        let evidence = paid_refusal("example-ai");
+        let wait = routing_wait::mason_selection_wait(&evidence, 320, 0).unwrap();
+        store.with_board_write_for_test(|conn| conn.execute(
+            "UPDATE manager_task SET session_id=NULL, progress_json=?1 WHERE background_task_id='bg_c_queued'",
+            [json!({"masonAccountLaunchWait":{"since":320,"wait":wait,"params":{"_routing_launch_error":evidence}}}).to_string()],
+        )).unwrap();
+        let mut campaign: Value = serde_json::from_str(&wait.error_json()).unwrap();
+        campaign["refusal"] = json!(paid_refusal("example-other"));
+        store
+            .defer_consult_routing(
+                "ct_c_spec",
+                Some(&campaign.to_string()),
+                Some(wait.retry_at),
+            )
+            .unwrap();
+        let notice = || {
+            store
+                .get_user_notice_by_key("system", "system", "paid-choice:work")
+                .unwrap()
+                .unwrap()
+        };
+        scan(&store, 321, async { store.list_non_terminal_tasks() })
+            .await
+            .unwrap();
+        let opened = notice();
+        assert_eq!(opened.created_at, 321);
+        assert!(opened.resolved_at.is_none());
+        let body = opened.body.as_deref().unwrap();
+        assert!(
+            body.contains("example-ai") && body.contains("example-other"),
+            "{body}"
+        );
+        assert!(opened.words_json.is_some());
+
+        let after_quota_threshold = 1_000_000;
+        scan(&store, after_quota_threshold, async {
+            store.list_non_terminal_tasks()
+        })
+        .await
+        .unwrap();
+        assert_eq!(notice().update_count, opened.update_count);
+        let quota_notices: i64 = store
+            .with_board_write_for_test(|conn| {
+                conn.query_row(
+                    "SELECT count(*) FROM user_notice WHERE key GLOB 'quota-wait:*'",
+                    [],
+                    |row| row.get(0),
+                )
+            })
+            .unwrap();
+        assert_eq!(quota_notices, 0);
+
+        store.with_board_write_for_test(|conn| conn.execute(
+            "UPDATE manager_task SET task_state='running',session_id='new-session',started_at=?1 WHERE background_task_id='bg_c_queued'",
+            [after_quota_threshold],
+        )).unwrap();
+        scan(&store, after_quota_threshold + 1, async {
+            store.list_non_terminal_tasks()
+        })
+        .await
+        .unwrap();
+        let still_waiting = notice();
+        assert_eq!(still_waiting.id, opened.id);
+        assert!(still_waiting.resolved_at.is_none());
+        let body = still_waiting.body.as_deref().unwrap();
+        assert!(
+            body.contains("example-other") && !body.contains("example-ai"),
+            "{body}"
+        );
+        store
+            .defer_consult_routing("ct_c_spec", None, None)
+            .unwrap();
+        scan(&store, after_quota_threshold + 2, async {
+            store.list_non_terminal_tasks()
+        })
+        .await
+        .unwrap();
+        assert_eq!(notice().resolved_at, Some(after_quota_threshold + 2));
     }
 
     #[test]

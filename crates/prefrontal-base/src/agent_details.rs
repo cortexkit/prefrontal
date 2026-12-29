@@ -270,6 +270,47 @@ struct Work {
     /// Absent when a module or the operator launched it with no agent.
     #[serde(skip_serializing_if = "Option::is_none")]
     owner_agent_id: Option<String>,
+    #[serde(skip)]
+    launch_wait: Option<crate::routing_wait::LaunchRoutingWait>,
+}
+
+#[derive(Serialize)]
+struct WaitingWork<'a> {
+    #[serde(flatten)]
+    work: &'a Work,
+    wait: Wait,
+}
+
+#[derive(Serialize)]
+struct Wait {
+    since_ms: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_try_at_ms: Option<i64>,
+    causes: prefrontal_core::causes::Causes,
+}
+
+fn waiting_work(work: &Work) -> Option<WaitingWork<'_>> {
+    use prefrontal_core::causes::{task, Causes};
+    let wait = work.launch_wait.as_ref()?;
+    let cause =
+        prefrontal_ground::cause_answer::for_answer([task::task_waits_for_model(&wait.reason)])?;
+    let routing = wait
+        .evidence
+        .as_deref()
+        .and_then(crate::routing_cooldown::v1_select_refusal)
+        .and_then(|refusal| Causes::from_object(&refusal.detail.into()));
+    Some(WaitingWork {
+        work,
+        wait: Wait {
+            since_ms: wait.since_ms,
+            next_try_at_ms: wait.next_try_at_ms,
+            causes: Causes::pass_on(
+                cause.first().clone(),
+                routing.as_ref(),
+                prefrontal_ground::routing_target::ROUTING_MODULE_ID,
+            ),
+        },
+    })
 }
 
 #[derive(Serialize, Clone)]
@@ -442,6 +483,9 @@ fn work_entry(
         session,
         executions,
         owner_agent_id: None,
+        launch_wait: task
+            .as_ref()
+            .and_then(crate::routing_wait::launch_routing_wait),
     })
 }
 
@@ -944,6 +988,18 @@ pub fn build(
     } else {
         None
     };
+    let waiting_start = work.len();
+    let waiting_truncated = if work_cursor.is_none() {
+        let mut waiting = store
+            .agent_details_waiting_work(&request.agent_id, kinds, RUNNING_LIMIT + 1)
+            .map_err(ManagerOpError::store)?;
+        let truncated = waiting.len() > RUNNING_LIMIT;
+        waiting.truncate(RUNNING_LIMIT);
+        work.extend(waiting);
+        truncated
+    } else {
+        false
+    };
     let (mut work, parents) = work_entries(store, &request.agent_id, work, now)?;
     if omit_prompt {
         // Drop prompts after titles and execution labels have been derived from them.
@@ -951,6 +1007,7 @@ pub fn build(
             row.prompt = None;
         }
     }
+    let waiting = work.split_off(waiting_start);
     let paused = work.split_off(work_len + running_len);
     let running = work.split_off(work_len);
     let mut asks = store
@@ -1096,6 +1153,19 @@ pub fn build(
         )
         .unwrap();
         reply["paused"] = serde_json::to_value(paused).unwrap();
+        let waiting = waiting.iter().filter_map(waiting_work).collect::<Vec<_>>();
+        if !waiting.is_empty() {
+            reply["waiting"] = json!(waiting);
+        }
+        let counts = store
+            .agent_details_waiting_counts(&request.agent_id)
+            .map_err(ManagerOpError::store)?;
+        if !counts.is_empty() {
+            reply["waitingCounts"] = json!(counts);
+        }
+        if waiting_truncated {
+            reply["waitingTruncated"] = Value::Bool(true);
+        }
         if paused_truncated == Some(true) {
             reply["pausedTruncated"] = Value::Bool(true);
         }

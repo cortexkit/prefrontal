@@ -287,6 +287,7 @@ pub struct FleetRead {
     pub reused_boards: BTreeSet<String>,
     pub board_stamp: Option<Arc<FleetBoardStamp>>,
     pub work: Option<BTreeMap<String, BTreeMap<String, i64>>>,
+    pub waiting_counts: Option<BTreeMap<String, BTreeMap<String, i64>>>,
     pub asks: Option<BTreeMap<String, FleetAsksPart>>,
     pub dnd: Option<BTreeMap<String, Vec<FleetDndLayer>>>,
     pub notices: Option<(BTreeMap<String, i64>, i64)>,
@@ -481,6 +482,16 @@ pub(crate) fn fleet_status_in(
             })
         })
         .transpose()?;
+    let waiting_counts = wants(FleetGroup::Work)
+        .then(|| {
+            time_group(store, "read_fleet_status:waiting_counts", || {
+                read_heads(&agents, FleetGroup::Work, &mut failures, |agents| {
+                    let ids: Vec<_> = agents.iter().map(|agent| agent.agent_id.as_str()).collect();
+                    crate::agent_details::waiting_counts_in(c, &ids)
+                })
+            })
+        })
+        .transpose()?;
     let asks = wants(FleetGroup::Asks)
         .then(|| {
             time_group(store, "read_fleet_status:asks", || {
@@ -540,6 +551,7 @@ pub(crate) fn fleet_status_in(
         reused_boards,
         board_stamp,
         work,
+        waiting_counts,
         asks,
         dnd,
         notices,

@@ -837,6 +837,15 @@ work_waits_for_any_room_more = { $count ->
        *[other] { $count } tasks have waited since { $since },
     } because every model that this work may use is used up or busy. The next try is at { $next }, and the work goes on by itself.
 
+# Work waits for a decision about using a pay-per-use plan.
+work_waits_for_paid_choice = TODO_HEAD_TEXT
+
+# The text below the title of `work_waits_for_paid_choice`.
+work_waits_for_paid_choice_more = { $plans ->
+        [missing] TODO_HEAD_TEXT
+       *[other] TODO_HEAD_TEXT: { $plans }
+    }
+
 # Work and Fonsos wait because every account of their model is used up or busy. They go on by themselves.
 work_waits_for_room = Work waits for room on { $model }.
 

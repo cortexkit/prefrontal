@@ -54,6 +54,18 @@ pub(crate) const PAUSED_PAGE_SQL: &str = concat!(
     include_str!("agent_details_owned_work.sql"),
     include_str!("agent_details_paused_page.sql")
 );
+const WAITING_COUNTS_SQL: &str = concat!(
+    include_str!("routing_launch_wait_candidates.sql"),
+    include_str!("agent_details_waiting_candidates.sql"),
+    include_str!("agent_details_work_states.sql"),
+    "SELECT agent_id,kind,count(*) FROM work WHERE status='pending' GROUP BY agent_id,kind"
+);
+const WAITING_PAGE_SQL: &str = concat!(
+    include_str!("routing_launch_wait_candidates.sql"),
+    include_str!("agent_details_waiting_candidates.sql"),
+    include_str!("agent_details_owned_work.sql"),
+    "SELECT * FROM work WHERE status='pending' ORDER BY sort_at DESC,kind DESC,id DESC LIMIT ?5"
+);
 
 /// Both the detail read and the fleet view use one ownership-aware aggregation,
 /// so their running totals cannot drift apart.
@@ -61,10 +73,25 @@ pub(crate) fn running_counts_in(
     conn: &Connection,
     agents: &[&str],
 ) -> rusqlite::Result<BTreeMap<String, BTreeMap<String, i64>>> {
+    live_counts_in(conn, RUNNING_COUNTS_SQL, agents)
+}
+
+pub(crate) fn waiting_counts_in(
+    conn: &Connection,
+    agents: &[&str],
+) -> rusqlite::Result<BTreeMap<String, BTreeMap<String, i64>>> {
+    live_counts_in(conn, WAITING_COUNTS_SQL, agents)
+}
+
+fn live_counts_in(
+    conn: &Connection,
+    sql: &str,
+    agents: &[&str],
+) -> rusqlite::Result<BTreeMap<String, BTreeMap<String, i64>>> {
     let mut counts = BTreeMap::<String, BTreeMap<String, i64>>::new();
     // The fleet view runs this on every pass that counts work; compiling the
     // statement costs several times more than running it.
-    let mut stmt = conn.prepare_cached(RUNNING_COUNTS_SQL)?;
+    let mut stmt = conn.prepare_cached(sql)?;
     let rows = stmt.query_map(
         params![
             serde_json::to_string(agents).unwrap(),
@@ -1083,6 +1110,41 @@ mod tests {
     fn agent_details_active_and_running_counts_use_ownership_indexes() {
         assert_counts_use_ownership_indexes(ACTIVE_COUNTS_SQL);
         assert_counts_use_ownership_indexes(RUNNING_COUNTS_SQL);
+    }
+
+    #[test]
+    fn agent_details_waiting_queries_start_from_the_pending_launch_index() {
+        let (_dir, store) = active_counts_fixture();
+        for sql in [WAITING_PAGE_SQL, WAITING_COUNTS_SQL] {
+            let plan: Vec<String> = store
+                .with_read(|conn| {
+                    use rusqlite::types::Null;
+                    conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                        .query_map(
+                            params![
+                                r#"["agent_aaaaaaaa"]"#,
+                                Null,
+                                Null,
+                                Null,
+                                50,
+                                Null,
+                                "waiting"
+                            ],
+                            |row| row.get(3),
+                        )?
+                        .collect()
+                })
+                .unwrap();
+            let details = plan.join("\n");
+            println!("SQLite {} waiting work:\n{details}", rusqlite::version());
+            for index in [
+                "manager_task_queued_launch_idx",
+                "manager_task_pause_active_idx",
+                "work_item_executions_background_task_id_idx",
+            ] {
+                assert!(details.contains(index), "missing {index}:\n{details}");
+            }
+        }
     }
 
     fn assert_counts_use_ownership_indexes(sql: &str) {
@@ -2156,6 +2218,15 @@ impl AlfonsoCoreStore {
         self.agent_details_live_work(PAUSED_PAGE_SQL, agent, kinds, limit)
     }
 
+    pub fn agent_details_waiting_work(
+        &self,
+        agent: &str,
+        kinds: Option<&[String]>,
+        limit: usize,
+    ) -> Result<Vec<WorkRow>, CoreStoreError> {
+        self.agent_details_live_work(WAITING_PAGE_SQL, agent, kinds, limit)
+    }
+
     fn agent_details_live_work(
         &self,
         sql: &str,
@@ -2225,6 +2296,17 @@ impl AlfonsoCoreStore {
         agent: &str,
     ) -> Result<BTreeMap<String, i64>, CoreStoreError> {
         self.agent_details_state_counts(PAUSED_COUNTS_SQL, agent)
+    }
+
+    pub fn agent_details_waiting_counts(
+        &self,
+        agent: &str,
+    ) -> Result<BTreeMap<String, i64>, CoreStoreError> {
+        self.with_read(|conn| {
+            Ok(waiting_counts_in(conn, &[agent])?
+                .remove(agent)
+                .unwrap_or_default())
+        })
     }
 
     fn agent_details_state_counts(
