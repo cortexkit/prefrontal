@@ -117,7 +117,7 @@ async fn serve_with(
     if !operation_caller(route, method) {
         return error_body_outcome(ErrorBody::new(
             "caller_forbidden",
-            "Only Agents and Projects may hold a project's folder. The apps may ask for the check.",
+            "Only Fonsos and Projects may hold a project's folder. The apps may ask for the check.",
         ));
     }
     let reply = match method {
