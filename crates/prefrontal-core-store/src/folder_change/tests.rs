@@ -74,6 +74,7 @@ fn finish_rewrite(store: &AlfonsoCoreStore, id: i64, binding: Option<&FolderChan
     panic!("rewrite did not finish");
 }
 
+#[cfg(unix)]
 #[test]
 fn hold_follow_moves_only_the_held_chat_paths_and_keeps_scope_references() {
     let (_scratch, store) = fixture();
@@ -153,6 +154,7 @@ fn hold_follow_moves_only_the_held_chat_paths_and_keeps_scope_references() {
     assert_eq!(hold(&store, "project", "/a/b", "join", 30).id, change.id);
 }
 
+#[cfg(unix)]
 #[test]
 fn hold_confirmation_and_refusal_survive_reopen() {
     let (scratch, store) = fixture();
@@ -192,6 +194,7 @@ fn hold_confirmation_and_refusal_survive_reopen() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn folder_hold_and_worker_reservation_are_fenced_in_both_orders() {
     let (_scratch, store) = fixture();
@@ -218,6 +221,7 @@ fn folder_hold_and_worker_reservation_are_fenced_in_both_orders() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn folder_hold_prevents_both_chat_moves() {
     let (_scratch, store) = fixture();
@@ -247,6 +251,7 @@ fn folder_hold_prevents_both_chat_moves() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn folder_hold_refuses_an_open_harness_switch() {
     let (_scratch, store) = fixture();
@@ -266,6 +271,7 @@ fn folder_hold_refuses_an_open_harness_switch() {
     assert!(store.pending_folder_changes().unwrap().is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn folder_hold_refuses_an_agent_move_freeze() {
     let (_scratch, store) = fixture();
@@ -370,6 +376,7 @@ fn folder_launch_reservations_census() {
     // an executable folder. Worker, consult and sidekick session reservation do.
 }
 
+#[cfg(unix)]
 #[test]
 fn release_publishes_the_old_folder_at_a_new_epoch() {
     let (_scratch, store) = fixture();
@@ -397,6 +404,7 @@ fn release_publishes_the_old_folder_at_a_new_epoch() {
     assert_ne!(hold(&store, "project", "/a/b", "new-key", 23).id, change.id);
 }
 
+#[cfg(unix)]
 #[test]
 fn rewrite_resumes_then_a_second_move_leaves_the_reused_old_path_alone() {
     let (scratch, store) = fixture();
@@ -464,6 +472,7 @@ fn rewrite_resumes_then_a_second_move_leaves_the_reused_old_path_alone() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn rewrite_keeps_settled_and_other_clone_bindings_but_updates_live_work_and_listing_folders() {
     let (_scratch, store) = fixture();
@@ -536,6 +545,7 @@ fn rewrite_keeps_settled_and_other_clone_bindings_but_updates_live_work_and_list
     }).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn rewrite_counts_bad_rows_and_keeps_moving_other_work() {
     let (_scratch, store) = fixture();
@@ -575,6 +585,7 @@ fn rewrite_counts_bad_rows_and_keeps_moving_other_work() {
         .unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn only_open_folder_questions_linked_to_unsettled_work_follow() {
     let (_scratch, store) = fixture();
@@ -619,6 +630,7 @@ fn only_open_folder_questions_linked_to_unsettled_work_follow() {
         .unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn work_already_in_a_nested_destination_is_not_rewritten() {
     let (_scratch, store) = fixture();
@@ -649,4 +661,101 @@ fn work_already_in_a_nested_destination_is_not_rewritten() {
         })
         .unwrap();
     assert_eq!(paths, ["/a/b/new/sub", "/a/b/new"]);
+}
+
+/// The other tests here name folders the way macOS and Linux do. None of those
+/// names is a whole path on Windows, so Windows moves a folder of its own.
+#[cfg(windows)]
+#[test]
+fn a_folder_moves_to_another_drive_on_windows() {
+    const OLD: &str = r"C:\work\orchard";
+    const SIMILAR: &str = r"C:\work\orchard2";
+    const NEW: &str = r"D:\moved\orchard";
+    let (_scratch, store) = fixture();
+    let old_head = format!(r"{OLD}\head");
+    let old_sub = format!(r"{OLD}\sub");
+    store
+        .with_board_write_for_test(|conn| {
+            head(conn)?;
+            conn.execute(
+                "UPDATE agent_residence SET residence_address_json=json_set(residence_address_json,'$.project_root',?1)",
+                [&old_head],
+            )?;
+            conn.execute("UPDATE runner_head_binding SET project_root=?1", [&old_head])?;
+            conn.execute(
+                "UPDATE entorhinal_head_registration SET project_root=?1",
+                [&old_head],
+            )?;
+            quick(conn, "quick", "project", &old_sub)?;
+            quick(conn, "similar", "project", SIMILAR)?;
+            for (id, folder) in [("root", OLD), ("sub", old_sub.as_str()), ("similar", SIMILAR)] {
+                conn.execute(
+                    "INSERT INTO work_items(id,type,title,created_at,updated_at,origin_directory)
+                        VALUES(?1,'item','test',1,1,?2)",
+                    params![id, folder],
+                )?;
+            }
+            let tree = json!({"path":r"C:\checkout", "repoRoot":OLD, "projectId":"project",
+                "executionBinding":{"projectId":"project","root":OLD,
+                    "incarnation":{"kind":"token","value":"clone"},"registrationEpoch":"old",
+                    "commonDir":format!(r"{OLD}\.git")}})
+            .to_string();
+            conn.execute(
+                "INSERT INTO manager_task(background_task_id,status_snapshot,parent_directory,worktree_json,time_created,time_updated)
+                    VALUES('live','completed',?1,?2,1,1)",
+                params![OLD, tree],
+            )?;
+            conn.execute(
+                "INSERT INTO work_item_executions(id,work_item_id,background_task_id,created_at,terminal_state,origin_directory)
+                    VALUES('live','root','live',1,NULL,?1)",
+                [OLD],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let change = hold(&store, "project", OLD, "hold", 20);
+    assert_eq!(change.chat_count, 2);
+    store.follow_project_folder(change.id, NEW, 21).unwrap();
+    finish_rewrite(
+        &store,
+        change.id,
+        Some(&FolderChangeBinding {
+            incarnation_token: "clone".into(),
+            common_dir: format!(r"{NEW}\.git"),
+            registration_epoch: "new".into(),
+        }),
+    );
+    for (id, folder) in [
+        ("quick", format!(r"{NEW}\sub")),
+        ("similar", SIMILAR.to_owned()),
+    ] {
+        assert_eq!(store.quick_session(id).unwrap().unwrap().folder, folder);
+    }
+    store
+        .with_read(|conn| {
+            let head: (String, String) = conn.query_row(
+                "SELECT json_extract(d.residence_address_json,'$.project_root'),b.project_root
+                   FROM agent_residence d JOIN runner_head_binding b USING(agent_id)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            let new_head = format!(r"{NEW}\head");
+            assert_eq!(head, (new_head.clone(), new_head));
+            let folders: Vec<String> = conn
+                .prepare("SELECT origin_directory FROM work_items ORDER BY id")?
+                .query_map([], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            assert_eq!(folders, [NEW, SIMILAR, &format!(r"{NEW}\sub")]);
+            let tree: String = conn.query_row(
+                "SELECT worktree_json FROM manager_task WHERE background_task_id='live'",
+                [],
+                |r| r.get(0),
+            )?;
+            let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+            assert_eq!(tree["repoRoot"], NEW);
+            assert_eq!(tree["executionBinding"]["root"], NEW);
+            assert_eq!(tree["path"], r"C:\checkout");
+            Ok(())
+        })
+        .unwrap();
 }
