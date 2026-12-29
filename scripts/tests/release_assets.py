@@ -397,7 +397,7 @@ assert (pathlib.Path(__file__).parents[1] / "Info.plist").read_bytes() == b"<pli
 
     def test_windows_verifies_the_archived_exe_before_writing_the_checksum(self):
         contents = windows_image("windows-x64", direct=("KERNEL32.dll",), delay=("ucrtbase.dll",))
-        with patch.object(assets, "probe") as probe:
+        with patch.object(assets, "probe") as probe, patch.object(assets, "first_start"):
             def read_packaged_binary(executable, flag, *, raw=False):
                 self.assertEqual(executable.name, WINDOWS_BINARY)
                 self.assertEqual(executable.read_bytes(), contents)

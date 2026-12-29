@@ -11,6 +11,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile, ZipInfo
 
 if __package__:
@@ -147,6 +148,16 @@ def regular_member(member):
     return not member.external_attr & special and (dos_only or stat.S_ISREG(mode))
 
 
+def first_start(path):
+    """Wait until macOS lets a new program start, which can take minutes, and say how long it took.
+
+    The checks after it have their short limit, so a program that is slow itself still fails.
+    """
+    started = time.monotonic()
+    subprocess.run([str(path), "--version"], check=True, stdout=subprocess.DEVNULL, timeout=300)
+    print(f"first start: {time.monotonic() - started:.1f} s")
+
+
 def probe(path, flag, *, raw=False):
     result = subprocess.check_output([str(path), flag], encoding=None if raw else "utf-8", timeout=15)
     return result if raw else result.strip()
@@ -251,6 +262,8 @@ def check_binary(executable, version, revision, *, label=None):
     executable = executable.resolve(strict=True)
     check_test_seams(executable.read_bytes(), label)
     expected = f"{BINARY} {version} {revision}"
+    if sys.platform == "darwin":
+        first_start(executable)
     reported = probe(executable, "--version")
     if reported != expected:
         raise ValueError(f"{label}: unexpected --version: {reported!r}, expected {expected}")
