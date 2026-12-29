@@ -1615,6 +1615,18 @@
       "about": "The change of program stopped, and nothing more exact is known."
     },
     {
+      "code": "switch_summary_spend_limit",
+      "group": "limit",
+      "about": "TODO_HEAD_TEXT",
+      "values": [
+        {
+          "name": "resets",
+          "type": "time",
+          "optional": true
+        }
+      ]
+    },
+    {
       "code": "switch_summary_stalled",
       "group": "wait",
       "about": "The summary of the chat made no progress for an hour, so the change was given up. Nothing changed."
