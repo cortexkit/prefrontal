@@ -73,3 +73,30 @@ async fn an_attachment_over_the_limit_is_left_out_without_reading_it() {
         json!([{"path": "film.mp4", "reason": "over_file_limit"}])
     );
 }
+
+#[tokio::test]
+async fn a_large_page_with_its_pictures_inside_opens_and_lists_nothing_missing() {
+    let rig = Rig::new("page-bundle-size-pictures");
+    let fake = FakePageProvider::new(&[]);
+    let picture = "A".repeat(4 * 1024 * 1024);
+    let page = format!(
+        "<!doctype html><style>body{{background:url(data:image/png;base64,{picture})}}</style>\
+         <img src=\"data:image/png;base64,{picture}\"><img src=missing.png>"
+    );
+    let stored = crate::artifacts_v2::store_core_file(
+        &rig.store,
+        "head-a",
+        "report.html",
+        "text/html",
+        page.as_bytes(),
+    )
+    .unwrap();
+    let ask = rig.ask("ses-head", &[], &[stored.as_str()]);
+    let reply = rig
+        .bundle(&fake, json!({"ask": ask, "artifact": stored}), NOW)
+        .await
+        .unwrap();
+    assert_eq!(reply["files"], 1);
+    assert_eq!(reply["omitted"].as_array().unwrap().len(), 1);
+    assert_eq!(reply["omitted"][0]["path"], "missing.png");
+}
