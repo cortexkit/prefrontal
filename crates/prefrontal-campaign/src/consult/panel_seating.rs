@@ -133,7 +133,7 @@ impl<'a> SpecRoutingShortfall<'a> {
                 cause.retry_at.unwrap_or(i64::MAX),
             )
         });
-        let mut other_counts = BTreeMap::new();
+        let mut other_counts = BTreeMap::<&str, usize>::new();
         for predicate in [
             (|cause: &RoutingCause<'_>| cause.size) as fn(&RoutingCause<'_>) -> bool,
             |cause| cause.capacity,
@@ -149,6 +149,14 @@ impl<'a> SpecRoutingShortfall<'a> {
                 shown.push(cause);
             } else {
                 *other_counts.entry(cause.reason).or_default() += 1;
+            }
+        }
+        if let Some(omitted) = raw.and_then(crate::consult::runtime::omitted_candidate_causes) {
+            for (reason, count) in omitted {
+                if let Some(count) = count.as_u64().and_then(|count| usize::try_from(count).ok()) {
+                    let entry = other_counts.entry(reason.as_str()).or_default();
+                    *entry = entry.saturating_add(count);
+                }
             }
         }
         Self {
@@ -786,4 +794,18 @@ mod tests {
             assert_eq!(panel.shortfall_json.as_deref(), Some(raw));
         }
     }
+}
+#[test]
+fn panel_retention_preserves_report_counts_and_retry_facts() {
+    let cause = json!({"model":"lab/walled", "reason":"quota_exhausted", "reset_at_ms":100});
+    let before = json!({"code":"size_reduced", "detail":{"causes":[cause,
+            {"model":"lab/excluded", "reason":"excluded_by_operator"}]}});
+    let after = json!({"code":"size_reduced", "detail":{"causes":[cause],
+            "candidateSummary":{"total":2,"omittedByReason":{"excluded_by_operator":1}}}});
+    let render =
+        |shortfall| crate::consult::runtime::panel_shortfall_text(Some(2), Some(1), shortfall);
+    assert_eq!(render(&before), render(&after));
+    let facts = |shortfall| SpecRoutingShortfall::new(Some(shortfall), 1, false, 1).facts();
+    assert_eq!(facts(&before), facts(&after));
+    assert_eq!(facts(&after)["causes"][0]["retryAtMs"], 100);
 }

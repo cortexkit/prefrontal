@@ -3633,6 +3633,16 @@ pub fn panel_shortfall_causes(shortfall: Option<&Value>) -> impl Iterator<Item =
         .flatten()
 }
 
+/// Older panels can keep a histogram in place of some rejected catalog routes.
+/// Core mirrors Routing's list at the top level, so use one copy of the counts.
+pub(crate) fn omitted_candidate_causes(
+    shortfall: &Value,
+) -> Option<&serde_json::Map<String, Value>> {
+    shortfall["candidateSummary"]["omittedByReason"]
+        .as_object()
+        .or_else(|| shortfall["detail"]["candidateSummary"]["omittedByReason"].as_object())
+}
+
 pub fn panel_capacity_retry_at(shortfall: Option<&Value>, now: i64) -> Option<i64> {
     shortfall
         .into_iter()
@@ -3907,6 +3917,17 @@ pub fn panel_shortfall_text_with_delivery(
             }
         }
     }
+    let omitted = omitted_candidate_causes(shortfall);
+    if !shortfall["funnel"].is_object() {
+        for (reason, count) in omitted.into_iter().flatten() {
+            if let Some(count) = count.as_u64().and_then(|count| usize::try_from(count).ok()) {
+                let entry = counts
+                    .entry(cause_count_label(reason).to_string())
+                    .or_default();
+                *entry = entry.saturating_add(count);
+            }
+        }
+    }
     let initially_admitted = shortfall["funnel"]["initiallyAdmitted"]
         .as_u64()
         .map(|count| count as usize)
@@ -3993,9 +4014,12 @@ pub fn panel_shortfall_text_with_delivery(
     }
     if actionable_near_miss_count > named_near_misses.len() {
         text.push_str(&format!(
-            "; +{} more; full list in the consult record",
+            "; +{} more",
             actionable_near_miss_count - named_near_misses.len()
         ));
+        if omitted.is_none() {
+            text.push_str("; full list in the consult record");
+        }
     }
     if !execution_counts.is_empty() {
         text.push_str(&format!(
