@@ -10,6 +10,7 @@ mod routes;
 mod state;
 mod tool_definitions;
 
+pub(crate) use content::comparison_body_in;
 pub use content::{PreparedPlan, PreparedText, TextSnapshot};
 pub use first_send::{FirstSend, ImportAdoptionFilter, PreparedFirstSend};
 pub use journal::{

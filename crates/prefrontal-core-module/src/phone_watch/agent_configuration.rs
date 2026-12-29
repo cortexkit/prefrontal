@@ -1,14 +1,13 @@
 use std::collections::BTreeMap;
 
 use prefrontal_base::catalog_install::InstallRoleReadState;
-use prefrontal_base::fetch_plan::head_selection::{applied_head_plan, HeadSelection};
+use prefrontal_base::fetch_plan::head_selection::HeadSelection;
 use prefrontal_core_module::agent_configuration::{
     plugin_access_wake, refusal, skill_watch_counters, target, ReadRequest,
 };
 use prefrontal_core_store::agent_registry::{AgentResidence, AgentRole};
-use prefrontal_core_store::catalog_plan;
-use prefrontal_core_store::runner_head::RunnerHeadBinding;
-use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
+use prefrontal_core_store::catalog_plan::{ConfigurationPlanRef, ConfigurationWatchInputs};
+use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
 
@@ -57,67 +56,52 @@ impl HintState {
 
 // Compare the applied references too: a newly applied key can still resolve
 // to the same row and leave that row's pin state unchanged.
-#[derive(Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 struct AppliedPins {
     skills: BTreeMap<String, String>,
     plugins: BTreeMap<String, String>,
 }
 
-fn applied_pins(
-    store: &AlfonsoCoreStore,
-    binding: Option<&RunnerHeadBinding>,
-) -> Result<AppliedPins, CoreStoreError> {
-    let Some(binding) = binding else {
-        return Ok(AppliedPins::default());
-    };
-    let plan = applied_head_plan(store, binding)?;
-    Ok(HeadSelection::from_plan(&plan).ok().flatten().map_or_else(
-        AppliedPins::default,
-        |selection| AppliedPins {
-            skills: selection.pinned_skills,
-            plugins: selection.pinned_plugins,
-        },
-    ))
-}
-
 #[derive(PartialEq)]
 struct StoreState {
-    configuration: catalog_plan::Inputs,
+    inputs: ConfigurationWatchInputs,
     role: AgentRole,
     project: Option<String>,
     workspace: Option<String>,
     residence: Option<AgentResidence>,
-    holder: Option<(String, Option<String>, i64)>,
-    runner_folder: Option<String>,
-    applied_persona: Option<(String, Option<String>)>,
-    applied_generation: Option<i64>,
     pins: AppliedPins,
 }
 
-fn store_state(store: &AlfonsoCoreStore, id: &str) -> Result<StoreState, ErrorBody> {
+fn store_state(
+    store: &AlfonsoCoreStore,
+    id: &str,
+    prior: Option<&(StoreState, Option<ConfigurationPlanRef>)>,
+) -> Result<(StoreState, Option<ConfigurationPlanRef>), ErrorBody> {
     let agent = target(store, id)?;
-    (|| {
-        let binding = store.runner_head_binding(id)?;
-        Ok(StoreState {
-            configuration: store.catalog_plan_inputs(id)?,
+    let (inputs, plan_ref, plan) = store
+        .configuration_watch_inputs(id, prior.and_then(|(_, key)| key.as_ref()))
+        .map_err(|_| refusal("store_error"))?;
+    let pins = if let Some((state, _)) = prior.filter(|(_, key)| *key == plan_ref) {
+        state.pins.clone()
+    } else {
+        plan.as_ref()
+            .and_then(|plan| HeadSelection::from_plan(plan).ok().flatten())
+            .map_or_else(AppliedPins::default, |selection| AppliedPins {
+                skills: selection.pinned_skills,
+                plugins: selection.pinned_plugins,
+            })
+    };
+    Ok((
+        StoreState {
+            inputs,
             role: agent.role,
             project: agent.project_id,
             workspace: agent.workspace_id,
             residence: agent.residence,
-            holder: store
-                .entorhinal_residence(id)?
-                .map(|claim| (claim.status, claim.holder, claim.epoch)),
-            applied_persona: store
-                .applied_catalog_plan(id)?
-                .map(|signature| (signature.persona, signature.material_key)),
-            applied_generation: store
-                .typed_runner_head(id)?
-                .map(|head| head.state.observed_applied_generation()),
-            pins: applied_pins(store, binding.as_ref())?,
-            runner_folder: binding.map(|binding| binding.project_root),
-        })
-    })()
-    .map_err(|_: CoreStoreError| refusal("store_error"))
+            pins,
+        },
+        plan_ref,
+    ))
 }
 
 pub(super) async fn run(watch: Watch) -> HandlerOutcome {
@@ -135,7 +119,7 @@ pub(super) async fn run(watch: Watch) -> HandlerOutcome {
         .as_ref()
         .map(|catalog| catalog.installed_flow_changes());
     let mut sent = None;
-    let mut stored: Option<StoreState> = None;
+    let mut stored = None;
     let mut install_changed = false;
     loop {
         // Sample before discovery so an event racing the read is not lost.
@@ -155,19 +139,21 @@ pub(super) async fn run(watch: Watch) -> HandlerOutcome {
                 // store inputs before doing discovery or contacting Plexus.
                 let store = watch.state.store.clone();
                 let owner = agent_id.clone();
+                let prior = stored.take();
                 let current = tokio::select! {
                     biased;
                     _ = watch.stopped() => return HandlerOutcome::Streamed,
-                    result = blocking(move || store_state(&store, &owner)) => match result {
+                    result = blocking(move || store_state(&store, &owner, prior.as_ref()).map(|current| (prior, current))) => match result {
                         Some(Ok(state)) => state,
                         Some(Err(error)) => return crate::error_body_outcome(error),
                         None => return crate::error_body_outcome(refusal("store_error")),
                     },
                 };
-                install_changed |= stored
+                let (prior, current) = current;
+                install_changed |= prior
                     .as_ref()
-                    .is_some_and(|prior| prior.pins != current.pins);
-                recheck |= stored.as_ref() != Some(&current);
+                    .is_some_and(|(prior, _)| prior.pins != current.0.pins);
+                recheck |= prior.as_ref().map(|(state, _)| state) != Some(&current.0);
                 stored = Some(current);
             }
             if !recheck {

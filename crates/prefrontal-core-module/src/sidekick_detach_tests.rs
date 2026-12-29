@@ -2179,6 +2179,62 @@ async fn worker_sidekick_reports_a_foreground_reply_that_could_not_be_stored() {
     assert_eq!(reply, SidekickToolReply::Error("The answer came, but this computer couldn't store it, so it's lost. Ask again if you still need it.".into()));
 }
 
+#[tokio::test]
+async fn worker_sidekick_repeat_waits_for_inflight_and_foreground_publication() {
+    use super::super::sidekick_tool::WorkerSidekickRepeat::{Reply, Wait};
+
+    let fixture = fixture();
+    let rt = &fixture.runtime;
+    let session = "broca-worker";
+    seed_broca_worker(&fixture, "bg_repeated_dispatch", session, "running");
+    for (request, key) in [
+        ("sk_worker_starting", "start"),
+        ("sk_worker_finishing", "finish"),
+    ] {
+        let publishing = rt.sidekick_inflight.track_worker_call(request);
+        rt.store
+            .admit_worker_tool_call(session, key, Some(key), "sidekick", request, now_ms())
+            .unwrap();
+        let stale = rt
+            .store
+            .worker_tool_call_by_tool_call_id(session, key)
+            .unwrap()
+            .unwrap();
+        if key == "finish" {
+            rt.sidekick_inflight
+                .begin(request, session, None, None)
+                .unwrap();
+            rt.sidekick_inflight.settle(request).unwrap();
+        }
+        let Wait(mut ready) = rt.repeat_worker_sidekick_call(&stale).unwrap() else {
+            panic!("a live dispatch without an attachable request must not report a restart");
+        };
+        if key == "start" {
+            rt.sidekick_inflight
+                .begin(request, session, None, None)
+                .unwrap();
+            ready.changed().await.unwrap();
+            let Reply(SidekickToolReply::Pending { handle, .. }) =
+                rt.repeat_worker_sidekick_call(&stale).unwrap()
+            else {
+                panic!("the repeat can detach the original request once it is ready");
+            };
+            assert_eq!(handle["requestId"], request);
+        } else {
+            let expected = SidekickToolReply::Completed("finished once".into());
+            rt.store
+                .settle_worker_tool_call(session, key, &expected.to_record().to_string(), now_ms())
+                .unwrap();
+            drop(publishing);
+            assert!(ready.changed().await.is_err());
+            let Reply(actual) = rt.repeat_worker_sidekick_call(&stale).unwrap() else {
+                panic!("a settled receipt has the foreground reply");
+            };
+            assert_eq!(actual, expected);
+        }
+    }
+}
+
 /// A repeat of a dispatch core already admitted (the same call key) gets the first
 /// dispatch's outcome back, the request id of research still running or the reply the
 /// first one got, and never starts the research a second time.

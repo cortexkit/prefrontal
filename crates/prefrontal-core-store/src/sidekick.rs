@@ -89,6 +89,19 @@ impl AlfonsoCoreStore {
         .map_err(|error| error.to_string())
     }
 
+    /// Reread a dispatch receipt after its live request has changed state.
+    pub fn worker_tool_call_by_key(
+        &self,
+        session_id: &str,
+        call_key: &str,
+    ) -> Result<Option<WorkerToolCallRow>, crate::CoreStoreError> {
+        self.with_read(|conn| conn.query_row(
+            &format!("SELECT {WORKER_TOOL_CALL_COLUMNS} FROM worker_tool_call WHERE session_id=?1 AND call_key=?2"),
+            params![session_id, call_key],
+            row_to_worker_tool_call,
+        ).optional())
+    }
+
     /// The admitted call a worker's session made under the model's tool call id.
     pub fn worker_tool_call_by_tool_call_id(
         &self,

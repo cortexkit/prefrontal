@@ -129,15 +129,35 @@ fn subscribe_flatten_cursor_resume_after_close_preserves_every_byte() {
 #[derive(Default)]
 struct RecordingHubConsumer {
     end_cursor: Option<(u64, u32)>,
+    fail_after_first: std::sync::atomic::AtomicBool,
+    tool_changes: std::sync::atomic::AtomicUsize,
     cursors: Mutex<Vec<(u64, u32)>>,
     events: Mutex<Vec<CanonicalEvent>>,
     display: std::sync::atomic::AtomicUsize,
     flushes: std::sync::atomic::AtomicUsize,
     usage: std::sync::atomic::AtomicUsize,
     reattachments: std::sync::atomic::AtomicUsize,
+    retiring: Option<RetiringSubscription>,
+}
+
+struct RetiringSubscription {
+    entered: tokio::sync::Notify,
+    release: Mutex<std::sync::mpsc::Receiver<()>>,
+    disconnected: tokio::sync::Notify,
 }
 
 impl crate::subscription_hub::SubscriptionConsumer for RecordingHubConsumer {
+    fn observe_control(
+        &self,
+        _: &str,
+        _: Option<&std::path::Path>,
+        event: &crate::llm_runner_consumer::LlmRunnerSubscriptionEvent,
+    ) {
+        if event.tool_changed.is_some() {
+            self.tool_changes.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
     fn subscription_context(
         &self,
         _: &str,
@@ -145,6 +165,21 @@ impl crate::subscription_hub::SubscriptionConsumer for RecordingHubConsumer {
         crate::subscription_hub::SubscriptionContext,
     > {
         use crate::subscription_hub::{SubscriptionContext, SubscriptionEligibility};
+        if let Some(retiring) = &self.retiring {
+            retiring.entered.notify_one();
+            retiring
+                .release
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap();
+            return SubscriptionEligibility::Ineligible;
+        }
+        if self.cursors.lock().unwrap().len() == 1
+            && self.fail_after_first.swap(false, Ordering::SeqCst)
+        {
+            return SubscriptionEligibility::Unknown("task temporarily unreadable".into());
+        }
         if self
             .cursors
             .lock()
@@ -213,6 +248,12 @@ impl crate::subscription_hub::SubscriptionConsumer for RecordingHubConsumer {
 
     fn reattach_display(&self, _: &str) {
         self.reattachments.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn subscription_disconnected(&self, _: &str) {
+        if let Some(retiring) = &self.retiring {
+            retiring.disconnected.notify_one();
+        }
     }
 }
 
@@ -397,6 +438,102 @@ fn broca_media_subscription_hub_ingests_all_live_and_replay_controls() {
             assert!(consumer.flushes.load(Ordering::SeqCst) > 0);
         });
     }
+}
+
+#[test]
+fn worker_subscription_retries_the_unreadable_middle_control() {
+    let daemon = FakeSubcDaemon::start(
+        "worker-control-retry",
+        vec![StreamScript {
+            frames: vec![
+                control_frame(12, json!({"type":"step_started"})),
+                include_bytes!(
+                    "../../../../../test-vectors/broca-tool-changed-1121/tool_changed.frame.json"
+                )
+                .to_vec(),
+                control_frame(14, json!({"type":"step_started"})),
+            ],
+            frames_per_tick: 3,
+            end: StreamEndStep::StreamEnd,
+        }],
+    );
+    let consumer = Arc::new(RecordingHubConsumer {
+        end_cursor: Some((14, 0)),
+        fail_after_first: true.into(),
+        ..Default::default()
+    });
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let hub = crate::subscription_hub::SubscriptionHub::new(daemon.connection_file.clone());
+        hub.ensure_task_lifecycle_subscription("worker", consumer.clone());
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while hub.active_subscriptions() != 0 {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .unwrap();
+    });
+    assert_eq!(
+        *consumer.cursors.lock().unwrap(),
+        [(12, 0), (13, 1), (14, 0)]
+    );
+    assert_eq!(consumer.tool_changes.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn worker_subscription_exit_leaves_its_replacement_registered() {
+    let daemon = FakeSubcDaemon::start(
+        "worker-subscription-replacement",
+        vec![StreamScript {
+            frames: vec![control_frame(12, json!({"type":"step_started"}))],
+            frames_per_tick: 1,
+            end: StreamEndStep::StreamEnd,
+        }],
+    );
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let hub = crate::subscription_hub::SubscriptionHub::new(daemon.connection_file.clone());
+        let (release, rx) = std::sync::mpsc::channel();
+        let old = Arc::new(RecordingHubConsumer {
+            retiring: Some(RetiringSubscription {
+                entered: tokio::sync::Notify::new(),
+                release: Mutex::new(rx),
+                disconnected: tokio::sync::Notify::new(),
+            }),
+            ..Default::default()
+        });
+        let retiring = old.retiring.as_ref().unwrap();
+        hub.ensure_task_lifecycle_subscription("worker", old.clone());
+        tokio::time::timeout(Duration::from_secs(5), retiring.entered.notified())
+            .await
+            .unwrap();
+        hub.stop_subscription("worker");
+        let replacement = Arc::new(RecordingHubConsumer::default());
+        hub.ensure_task_lifecycle_subscription("worker", replacement.clone());
+        release.send(()).unwrap();
+        tokio::time::timeout(Duration::from_secs(5), retiring.disconnected.notified())
+            .await
+            .unwrap();
+        assert!(hub.has_task_lifecycle_subscription("worker"));
+        hub.ensure_task_lifecycle_subscription("worker", Arc::new(RecordingHubConsumer::default()));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while replacement.cursors.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .unwrap();
+        hub.stop_subscription("worker");
+    });
 }
 
 #[test]

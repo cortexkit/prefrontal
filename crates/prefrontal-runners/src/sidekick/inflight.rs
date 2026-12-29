@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use tokio::sync::watch;
 
 #[path = "module_requests.rs"]
 pub mod module_requests;
@@ -46,6 +47,15 @@ pub struct SidekickInflight {
     detachments: Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
     suspensions: Mutex<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>,
     module_queue: Mutex<HashMap<String, std::sync::Weak<tokio::sync::Mutex<()>>>>,
+    worker_calls: Mutex<HashMap<String, watch::Sender<()>>>,
+}
+
+pub struct WorkerCallPublication(Arc<SidekickInflight>, String);
+
+impl Drop for WorkerCallPublication {
+    fn drop(&mut self) {
+        self.0.worker_calls.lock().unwrap().remove(&self.1);
+    }
 }
 
 impl SidekickInflight {
@@ -75,6 +85,24 @@ pub enum DetachOutcome {
 }
 
 impl SidekickInflight {
+    /// Cover the gaps on either side of the detachable request: the receipt is
+    /// written before it starts and a foreground reply after it has ended.
+    pub fn track_worker_call(self: &Arc<Self>, request: &str) -> WorkerCallPublication {
+        self.worker_calls
+            .lock()
+            .unwrap()
+            .insert(request.into(), watch::channel(()).0);
+        WorkerCallPublication(self.clone(), request.into())
+    }
+
+    pub fn worker_call_publication(&self, request: &str) -> Option<watch::Receiver<()>> {
+        self.worker_calls
+            .lock()
+            .unwrap()
+            .get(request)
+            .map(watch::Sender::subscribe)
+    }
+
     /// Foreground module calls queue by session, without entering the agent
     /// inflight ledger where shutdown can detach a call into a notice.
     pub fn module_session_gate(&self, session: &str) -> Arc<tokio::sync::Mutex<()>> {
@@ -166,6 +194,9 @@ impl SidekickInflight {
             .lock()
             .expect("sidekick cancellation registry poisoned")
             .insert(request_id.to_string(), cancel);
+        if let Some(publication) = self.worker_calls.lock().unwrap().get(request_id) {
+            publication.send_replace(());
+        }
         Ok(cancelled)
     }
 

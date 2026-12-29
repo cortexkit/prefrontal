@@ -360,11 +360,14 @@ async fn unrelated_table_writes_do_not_discover_skills_or_list_plugins() {
     let other = "agent_watch_other";
     fixture.seed(agent);
     fixture.seed(other);
+    fixture.apply_plan(agent, &root, HeadSelection::default());
     fixture.apply_plan(other, &root, HeadSelection::default());
     let counts = ListCounts::default();
     let _plexus = plexus(Rc::new(Cell::new("fixture-revision")), counts.clone());
     let watch = fixture.watch(agent).await;
     let counters = skill_watch_counters(agent);
+    let store = Arc::clone(&fixture.state.store);
+    let mut state = super::store_state(&store, agent, None).unwrap();
 
     // If an unrelated store write scans for this agent, it will find this skill.
     bundle(&root, "Unobserved new skill");
@@ -384,6 +387,12 @@ async fn unrelated_table_writes_do_not_discover_skills_or_list_plugins() {
         fixture.quiet().await;
         assert_lists(&counts, agent, 1);
         assert_eq!(skill_watch_counters(agent), counters);
+        let before = prefrontal_core_store::runner_head::binding_payload_reads_on_this_thread();
+        state = super::store_state(&store, agent, Some(&state)).unwrap();
+        assert_eq!(
+            prefrontal_core_store::runner_head::binding_payload_reads_on_this_thread(),
+            before
+        );
     }
 
     let _ = fixture.read(agent).await;

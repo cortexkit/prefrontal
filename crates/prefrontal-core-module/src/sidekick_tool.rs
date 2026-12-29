@@ -283,6 +283,11 @@ fn decode_arguments(
     Ok(args)
 }
 
+pub(super) enum WorkerSidekickRepeat {
+    Reply(SidekickToolReply),
+    Wait(tokio::sync::watch::Receiver<()>),
+}
+
 impl SidekickToolReply {
     fn catalog_refusal(error: crate::persona::wire::WireError) -> Self {
         let mut details = error.details;
@@ -634,6 +639,7 @@ impl ManagerRuntime {
                 .await;
         };
         // Recorded before any work starts: a call with no record never reached core.
+        let publication = self.sidekick_inflight.track_worker_call(&request_id);
         let store = self.store.clone();
         let session = caller.session.clone();
         let identity = worker_call.clone();
@@ -669,15 +675,32 @@ impl ManagerRuntime {
         match admission {
             Ok(None) => {}
             Ok(Some(first)) => {
-                let runtime = self.clone();
+                drop(publication);
                 let reply = progress
                     .wait(
                         "worker_repeat_timeout",
                         &caller.session,
                         tokio::time::Instant::now() + COMPLETION_WAIT,
-                        tokio::task::spawn_blocking(move || {
-                            runtime.repeat_worker_sidekick_call(&first)
-                        }),
+                        async {
+                            let first = Arc::new(first);
+                            loop {
+                                let runtime = self.clone();
+                                let first = first.clone();
+                                match tokio::task::spawn_blocking(move || {
+                                    runtime.repeat_worker_sidekick_call(&first)
+                                })
+                                .await
+                                .map_err(|error| error.to_string())??
+                                {
+                                    WorkerSidekickRepeat::Reply(reply) => {
+                                        break Ok::<_, String>(reply)
+                                    }
+                                    WorkerSidekickRepeat::Wait(mut publication) => {
+                                        let _ = publication.changed().await;
+                                    }
+                                }
+                            }
+                        },
                     )
                     .await;
                 progress.caller_stage("request_finished", "repeated worker dispatch");
@@ -745,35 +768,48 @@ impl ManagerRuntime {
 
     /// A repeat of a worker's dispatch that core already admitted: answer what the first
     /// dispatch got, never start the research again.
-    fn repeat_worker_sidekick_call(
+    pub(super) fn repeat_worker_sidekick_call(
         self: &Arc<Self>,
         first: &prefrontal_core_store::WorkerToolCallRow,
-    ) -> SidekickToolReply {
+    ) -> Result<WorkerSidekickRepeat, String> {
+        // Subscribe before looking for a reply or handle, so we can't miss a
+        // publication that races either read. The admission row may be stale.
+        let publication = self
+            .sidekick_inflight
+            .worker_call_publication(&first.request_id);
+        let fresh = self
+            .store
+            .worker_tool_call_by_key(&first.session_id, &first.call_key)
+            .map_err(|error| error.to_string())?;
+        let first = fresh.as_ref().unwrap_or(first);
         if let Some(reply) = first
             .reply_json
             .as_deref()
             .and_then(SidekickToolReply::from_record)
         {
-            return reply;
+            return Ok(WorkerSidekickRepeat::Reply(reply));
         }
         let handle = self.sidekick_detach(&first.request_id, Some(&first.session_id));
         if handle["detached"] == true
             || self.owns_sidekick_item(&first.request_id, &first.session_id)
         {
-            return SidekickToolReply::Pending {
+            return Ok(WorkerSidekickRepeat::Reply(SidekickToolReply::Pending {
                 text: pending_text(&SidekickCallerKind::Worker, &first.request_id),
                 handle: json!({
                     "status": "pending",
                     "requestId": first.request_id,
                 }),
-            };
+            }));
+        }
+        if let Some(publication) = publication {
+            return Ok(WorkerSidekickRepeat::Wait(publication));
         }
         // Inline calls cannot survive a restart: the caller's tool call ends
         // with it. Name the restart and tell the caller to resend.
-        SidekickToolReply::Error(format!(
+        Ok(WorkerSidekickRepeat::Reply(SidekickToolReply::Error(format!(
             "core_restart: sidekick request {} for this call was lost when core restarted before it finished, so no answer will arrive; call sidekick again if you still need it",
             first.request_id
-        ))
+        ))))
     }
 
     async fn run_sidekick_call(
@@ -1253,6 +1289,15 @@ fn frozen_launch_reply() -> SidekickToolReply {
     SidekickToolReply::Error(format!("{}: {}", error.code, error.message))
 }
 
+enum InterruptedCall {
+    Arrives,
+    Delivered,
+    Cancelled,
+    Dropped,
+    LostAtRestart,
+    Unknown,
+}
+
 impl ManagerRuntime {
     /// What became of the calls Broca left in doubt when it interrupted a worker's run, for
     /// those that went to a tool core serves itself. Only ask and sidekick admissions
@@ -1274,14 +1319,29 @@ impl ManagerRuntime {
                 continue;
             };
             match self.store.worker_tool_call_by_tool_call_id(session, call) {
-                Ok(Some(row)) if self.worker_call_result_arrives(&row) => lines.push(format!(
-                    "Your {} call ({call}) reached core before the interruption and is running as {}; its result arrives by itself. Don't call it again.",
-                    row.tool, row.request_id
-                )),
-                Ok(Some(row)) => lines.push(format!(
-                    "Your {} call ({call}) reached core before the interruption, but core restarted before it finished, so no result will arrive. Call it again if you still need it.",
-                    row.tool
-                )),
+                Ok(Some(row)) => match self.interrupted_call_result(&row) {
+                    InterruptedCall::Arrives => lines.push(format!(
+                        "Your {} call ({call}) reached core before the interruption and is running as {}; its result arrives by itself. Don't call it again.",
+                        row.tool, row.request_id
+                    )),
+                    InterruptedCall::Delivered => lines.push(format!(
+                        "Your {} call ({call}) has finished, and its answer already reached you as a message naming {}. Use that answer; don't call it again for the same question.",
+                        row.tool, row.request_id
+                    )),
+                    InterruptedCall::Cancelled => lines.push(format!(
+                        "Your {} call ({call}), running as {}, was cancelled, so no answer will arrive. Go on without it; start a new one only if you can't finish your work otherwise.",
+                        row.tool, row.request_id
+                    )),
+                    InterruptedCall::Dropped => lines.push(format!(
+                        "The answer to your {} call ({call}), running as {}, was dropped and won't arrive. Go on without it; start a new one only if you can't finish your work otherwise.",
+                        row.tool, row.request_id
+                    )),
+                    InterruptedCall::LostAtRestart => lines.push(format!(
+                        "Your {} call ({call}) reached core before the interruption, but core restarted before it finished, so no result will arrive. Call it again if you still need it.",
+                        row.tool
+                    )),
+                    InterruptedCall::Unknown => unaccounted.push(call.clone()),
+                },
                 Ok(None) if matches!(tool.as_str(), "ask" | "sidekick") => lines.push(format!(
                     "Your {tool} call ({call}) never reached core before the interruption. Call it again if you still need it."
                 )),
@@ -1295,36 +1355,77 @@ impl ManagerRuntime {
         (lines, unaccounted)
     }
 
-    /// Whether the result of a call core admitted still reaches the worker without another
-    /// call, making sure it does where core can: a sidekick request still running here moves
-    /// to the background, and a reply the worker never saw is queued as a notice.
-    fn worker_call_result_arrives(&self, row: &prefrontal_core_store::WorkerToolCallRow) -> bool {
+    /// Account for a call without resurrecting a cancelled or already delivered notice.
+    fn interrupted_call_result(
+        &self,
+        row: &prefrontal_core_store::WorkerToolCallRow,
+    ) -> InterruptedCall {
+        use prefrontal_core_store::awaited_work::sidekick::{ItemState, SidekickRead};
         match row.tool.as_str() {
             "sidekick" => {
+                match self
+                    .store
+                    .read_sidekick_item(&row.request_id, &row.session_id, None)
+                {
+                    Ok((SidekickRead::Owned(item), _)) => {
+                        return match item.state {
+                            ItemState::Cancelled => InterruptedCall::Cancelled,
+                            _ if item.delivered_at_ms.is_some() => InterruptedCall::Delivered,
+                            _ if item.result_dropped_at_ms.is_some() => InterruptedCall::Dropped,
+                            ItemState::Open
+                            | ItemState::Done
+                            | ItemState::Failed
+                            | ItemState::Lost => InterruptedCall::Arrives,
+                            _ => InterruptedCall::Dropped,
+                        }
+                    }
+                    Ok((SidekickRead::Missing, _)) => {}
+                    Ok(_) => return InterruptedCall::Unknown,
+                    Err(error) => {
+                        tracing::warn!(%error, request_id = %row.request_id, "could not read interrupted worker sidekick");
+                        return InterruptedCall::Unknown;
+                    }
+                }
                 if let Some(reply) = row
                     .reply_json
                     .as_deref()
                     .and_then(SidekickToolReply::from_record)
                 {
-                    return self.queue_lost_foreground_sidekick_reply(
+                    return if self.queue_lost_foreground_sidekick_reply(
                         &row.request_id,
                         &row.session_id,
                         &reply,
-                    );
+                    ) {
+                        InterruptedCall::Arrives
+                    } else {
+                        InterruptedCall::Unknown
+                    };
                 }
-                if self.owns_sidekick_item(&row.request_id, &row.session_id) {
-                    return true;
+                let handle =
+                    Arc::new(self.clone()).sidekick_detach(&row.request_id, Some(&row.session_id));
+                if handle["detached"] == true {
+                    InterruptedCall::Arrives
+                } else if handle["reason"] == "not_running"
+                    && self
+                        .sidekick_inflight
+                        .worker_call_publication(&row.request_id)
+                        .is_none()
+                {
+                    InterruptedCall::LostAtRestart
+                } else {
+                    InterruptedCall::Unknown
                 }
-                Arc::new(self.clone()).sidekick_detach(&row.request_id, Some(&row.session_id))
-                    ["detached"]
-                    == true
             }
             // An ask's answer is delivered to the worker as a message of its own.
             "ask" => {
                 use prefrontal_core::ask::store::AskStore;
-                matches!(self.store.get(&row.request_id), Ok(Some(_)))
+                if matches!(self.store.get(&row.request_id), Ok(Some(_))) {
+                    InterruptedCall::Arrives
+                } else {
+                    InterruptedCall::LostAtRestart
+                }
             }
-            _ => false,
+            _ => InterruptedCall::LostAtRestart,
         }
     }
 }
