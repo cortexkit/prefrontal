@@ -141,7 +141,8 @@ fn terminal_pool_cache_finds_ordinary_and_verbatim_reservations() {
     for (id, prefix) in [
         ("ordinary", "/pool/repo-key"),
         ("drive", r"\\?\C:\pool\repo-key"),
-        ("network", r"\\?\UNC\server\share\pool\repo-key"),
+        // A name outside this computer can hang or fail in the network instead of just not existing.
+        ("network", r"\\?\UNC\localhost\no-such-share\pool\repo-key"),
     ] {
         let slot = store
             .reserve_worktree_pool_slot("/repo", prefix, "test/", id, 100)
