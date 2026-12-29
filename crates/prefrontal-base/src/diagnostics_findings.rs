@@ -1046,7 +1046,7 @@ mod refused_settings_tests {
 
     #[test]
     fn only_a_project_whose_settings_file_could_exist_is_named() {
-        let folder = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir_in(prefrontal_test_support::scratch_root()).unwrap();
         let file = paths::project_config_path(folder.path());
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         assert!(!can_have_settings_file("pj-maple", Some(folder.path())));
