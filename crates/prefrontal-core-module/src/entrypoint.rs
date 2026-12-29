@@ -34,11 +34,11 @@ pub(super) fn main() -> Result<ExitCode, ModuleError> {
         StartupMode::Help => {
             // Usage goes to stdout and wins over every other argument, so
             // it runs before any check, store, daemon, network or file access.
-            print!("{}", startup_args::usage_text());
+            cortexkit_cli_output::out!("{}", startup_args::usage_text());
             return Ok(ExitCode::SUCCESS);
         }
         StartupMode::Version => {
-            println!("{}", startup_args::version_text());
+            cortexkit_cli_output::outln!("{}", startup_args::version_text());
             return Ok(ExitCode::SUCCESS);
         }
         StartupMode::PrintManifest => {
@@ -50,7 +50,7 @@ pub(super) fn main() -> Result<ExitCode, ModuleError> {
             return Ok(ExitCode::SUCCESS);
         }
         StartupMode::Causes => {
-            print!("{}", prefrontal_core::causes::list().to_json());
+            printed_manifest::print_whole(prefrontal_core::causes::list().to_json())?;
             return Ok(ExitCode::SUCCESS);
         }
         StartupMode::CheckConfig => {

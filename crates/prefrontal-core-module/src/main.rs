@@ -1447,7 +1447,7 @@ fn remove_idle_build_output(store_path: &Path, dry_run: bool) -> Result<(), Modu
     for report in &reports {
         for (path, bytes) in &report.entries {
             total = total.saturating_add(*bytes);
-            println!(
+            cortexkit_cli_output::outln!(
                 "{}\t{}\t{}/{path}\t{bytes}\t{}",
                 if dry_run { "would-remove" } else { "removed" },
                 report.task_id,
@@ -1456,10 +1456,10 @@ fn remove_idle_build_output(store_path: &Path, dry_run: bool) -> Result<(), Modu
             );
         }
         for error in &report.errors {
-            println!("error\t{}\t{error}", report.task_id);
+            cortexkit_cli_output::outln!("error\t{}\t{error}", report.task_id);
         }
     }
-    println!(
+    cortexkit_cli_output::outln!(
         "{} {} across {} task worktree(s)",
         if dry_run { "would free" } else { "freed" },
         prefrontal_core_module::worktree::human_bytes(total),

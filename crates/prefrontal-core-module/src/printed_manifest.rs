@@ -22,10 +22,16 @@ struct PrintedManifest {
     operation_kinds: Vec<PrintedManifestOperation>,
 }
 
+/// Another program reads this output, so a reader that stops early is an error, unlike for
+/// text that a person reads.
+pub(super) fn print_whole(output: String) -> Result<(), ModuleError> {
+    cortexkit_cli_output::write_all(output.as_bytes())
+        .map_err(|error| ModuleError::Message(format!("couldn't write the output: {error}")))
+}
+
 pub(super) fn print_manifest() -> Result<(), ModuleError> {
     let output = printed_manifest_json(&printed_manifest_module_id())?;
-    println!("{output}");
-    Ok(())
+    print_whole(format!("{output}\n"))
 }
 
 /// The module id serving would declare: the same resolution as
@@ -73,9 +79,6 @@ pub(super) fn print_module_manifest() -> Result<(), ModuleError> {
         &printed_manifest_module_id(),
         &ProjectsRegistryConfig::from_startup_env(Path::new("")),
     );
-    println!(
-        "{}",
-        serde_json::to_string(&manifest).map_err(ModuleError::Json)?
-    );
-    Ok(())
+    let output = serde_json::to_string(&manifest).map_err(ModuleError::Json)?;
+    print_whole(format!("{output}\n"))
 }
