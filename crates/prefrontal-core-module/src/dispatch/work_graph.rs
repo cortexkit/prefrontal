@@ -894,6 +894,9 @@ pub(crate) fn cancel_campaign_item(params: Value, store: &SharedStore) -> Result
     if none_cancelled {
         reply["transition"] = json!("noop_already_terminal");
     }
+    if !outcome.recoverable_downstream_slices.is_empty() {
+        reply["recoverableDownstreamSlices"] = json!(outcome.recoverable_downstream_slices);
+    }
     Ok(reply)
 }
 

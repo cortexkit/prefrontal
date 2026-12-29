@@ -38,6 +38,11 @@ use campaign_restamp::{
 };
 mod campaign_retry;
 pub(crate) mod campaign_view;
+mod cancellation_restore;
+use cancellation_restore::{
+    cancelled_with_slice, owner_cancellation, restore_cancelled_items,
+    restore_outside_settlement_cascade, retain_recoverable_downstream_slices,
+};
 pub(crate) mod dispatch_discard;
 use dispatch_discard::{dispatch_budget_offsets_tx, input_was_refused, DISCARDED};
 mod dispatch_reads;
@@ -334,6 +339,7 @@ pub(crate) const CAMPAIGN_VIEW_SCOPE_SQL: &str = "WITH RECURSIVE attached(id) AS
 pub struct CampaignItemCancellation {
     pub cancelled: Vec<String>,
     pub already_terminal: Vec<String>,
+    pub recoverable_downstream_slices: Vec<String>,
 }
 
 /// One candidate returned by the campaign-local alias projection.
@@ -1367,6 +1373,7 @@ fn settlement_outcome_at(
         affected_item_ids: serde_json::from_str(&affected).map_err(|error| {
             rusqlite::Error::InvalidParameterName(format!("corrupt settlement saga: {error}"))
         })?,
+        restored_item_ids: Vec::new(),
         integrated: row.get(first + 8)?,
         accepted_ref: row.get(first + 9)?,
         merged_with_changes: serde_json::from_str(&row.get::<_, String>(first + 11)?).map_err(
@@ -4507,31 +4514,36 @@ impl AlfonsoCoreStore {
                    WHERE d.type='blocks' AND wi.campaign_id=?2
                  )";
             let mut stmt = tx.prepare(&format!(
-                "{CLOSURE} SELECT wi.id, wi.status IN ('done','cancelled') FROM work_items wi
+                "{CLOSURE} SELECT wi.id, wi.status IN ('done','cancelled'), wi.campaign_role FROM work_items wi
                    JOIN cancelled c ON c.id=wi.id
                    ORDER BY wi.id"
             ))?;
             let closure = stmt
                 .query_map(params![item_id, campaign_id], |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+                    Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?, row.get::<_, Option<String>>(2)?))
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             drop(stmt);
             let mut outcome = CampaignItemCancellation::default();
-            for (id, terminal) in closure {
+            let root_is_slice = closure.iter().any(|(id, _, role)| id == item_id && is_campaign_slice_role(role.as_deref()));
+            for (id, terminal, role) in closure {
                 if terminal {
                     outcome.already_terminal.push(id);
                 } else {
+                    if root_is_slice && id != item_id && is_campaign_slice_role(role.as_deref()) {
+                        outcome.recoverable_downstream_slices.push(id.clone());
+                    }
                     outcome.cancelled.push(id);
                 }
             }
             let cancelled_at = now_ms();
+            let reason = format!("owner_cancelled:{item_id}:{cancelled_at}");
             tx.execute(
                 &format!(
                     "{CLOSURE} UPDATE work_items SET status='cancelled',state_version=state_version+1,updated_at=?3,cancellation_reason=?4
                      WHERE id IN (SELECT id FROM cancelled) AND status NOT IN ('done','cancelled')"
                 ),
-                params![item_id, campaign_id, cancelled_at, format!("owner_cancelled:{item_id}:{cancelled_at}")],
+                params![item_id, campaign_id, cancelled_at, reason],
             )?;
             // Cancelling a slice that already stopped on exhausted attempts or an
             // infrastructure failure records that stop as the owner's decision, so
@@ -4540,8 +4552,9 @@ impl AlfonsoCoreStore {
                 "UPDATE work_items SET cancellation_reason=?2,state_version=state_version+1,updated_at=?3
                  WHERE id=?1 AND status='cancelled' AND campaign_id IS NOT NULL
                    AND (cancellation_reason IS NULL OR cancellation_reason NOT LIKE 'owner_cancelled:%')",
-                params![item_id, format!("owner_cancelled:{item_id}:{cancelled_at}"), cancelled_at],
+                params![item_id, reason, cancelled_at],
             )?;
+            retain_recoverable_downstream_slices(&tx, &mut outcome.recoverable_downstream_slices, item_id, &campaign_id, &reason, cancelled_at)?;
             for id in outcome.cancelled.iter().chain(&outcome.already_terminal) {
                 fail_terminal_dispatch_tx(&tx, id)?;
                 finish_item_attempts_tx(&tx, id, cancelled_at)?;
@@ -5737,8 +5750,7 @@ impl WorkGraphStore for AlfonsoCoreStore {
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
             let owner_cancelled = status == WorkItemStatus::Cancelled.as_str()
-                && (cancellation_reason.as_deref().is_some_and(|reason| reason.starts_with("owner_cancelled:"))
-                    || (cancellation_reason.is_none() && failed_attempts == 0));
+                && owner_cancellation(cancellation_reason.as_deref(), failed_attempts);
 
             if failed_attempts == 0 && !infrastructure_failed && !owner_cancelled && !failed_execution {
                 return Err(rusqlite::Error::InvalidParameterName(format!(
@@ -5749,57 +5761,12 @@ impl WorkGraphStore for AlfonsoCoreStore {
             let rearm_at = now_ms()
                 .max(previous_rearm_at.unwrap_or(-1).saturating_add(1))
                 .max(newest_failed_at.unwrap_or(-1).saturating_add(1));
-            // Every live intent of the prior era is superseded, not only the failed
-            // strikes: a delivery the chair REJECTED settles its intent as 'settled',
-            // and the dispatcher treats a live settled newest intent as "delivered,
-            // awaiting review" and never mints another attempt. Supersede those
-            // rejected-delivery rows too, or the rearmed slice cannot launch.
-            let mut restored_item_ids = vec![input.item_id.clone()];
-            if owner_cancelled {
-                // Cancellation provenance keeps an independently cancelled descendant
-                // stopped. Older cascades had no reason; their shared update time is
-                // the durable evidence that they were cancelled together.
-                let mut statement = tx.prepare(
-                    "WITH RECURSIVE closure(id) AS (
-                       SELECT ?1 UNION
-                       SELECT d.to_id FROM work_item_deps d JOIN closure c ON d.from_id=c.id
-                         JOIN work_items wi ON wi.id=d.to_id
-                         WHERE d.type='blocks' AND wi.campaign_id=?2 AND wi.campaign_revision=?3
-                       UNION
-                       SELECT wi.id FROM work_items wi JOIN closure c ON wi.parent_id=c.id
-                         WHERE wi.campaign_id=?2 AND wi.campaign_revision=?3
-                     ) SELECT wi.id FROM work_items wi JOIN closure c ON c.id=wi.id
-                       WHERE wi.status='cancelled'
-                         AND ((?4 IS NOT NULL AND wi.cancellation_reason=?4)
-                           OR (?4 IS NULL AND wi.cancellation_reason IS NULL AND wi.updated_at=?5))
-                       ORDER BY wi.id",
-                )?;
-                restored_item_ids = statement.query_map(
-                    params![input.item_id, campaign_id, revision, cancellation_reason, cancelled_at],
-                    |row| row.get::<_, String>(0),
-                )?.collect::<rusqlite::Result<Vec<_>>>()?;
-            }
-            let mut attempts_superseded = 0;
-            let mut epic_failure_cleared = false;
-            for restored in &restored_item_ids {
-                attempts_superseded += tx.execute(
-                    "UPDATE work_dispatch_intent SET superseded_at=?3
-                     WHERE item_id=?1 AND campaign_revision=?2 AND superseded_at IS NULL",
-                    params![restored, revision, rearm_at],
-                )? as i64;
-                epic_failure_cleared |= tx.execute(
-                    "DELETE FROM work_epic_failure WHERE item_id=?1 AND campaign_revision=?2",
-                    params![restored, revision],
-                )? > 0;
-                tx.execute(
-                    "UPDATE work_items
-                     SET status=CASE WHEN requires_merged_ref=1 THEN 'blocked' ELSE 'open' END,
-                         claimed_by=NULL,claimed_at=NULL,completed_at=NULL,cancellation_reason=NULL,
-                         rearm_at=?2,state_version=state_version+1,updated_at=?2
-                     WHERE id=?1 AND status IN ('cancelled','open','in_progress','blocked')",
-                    params![restored, rearm_at],
-                )?;
-            }
+            let restored_item_ids = if owner_cancelled {
+                cancelled_with_slice(&tx, &input.item_id, &campaign_id, revision, cancellation_reason.as_deref(), cancelled_at)?
+            } else {
+                vec![input.item_id.clone()]
+            };
+            let (attempts_superseded, epic_failure_cleared) = restore_cancelled_items(&tx, &restored_item_ids, revision, rearm_at)?;
             // Exhaustion cancelled the slice's paired verifier with it. A rearm that
             // revives only the slice leaves that verifier cancelled forever: the
             // replacement delivery can be accepted and stamped, but the epic then
@@ -6947,7 +6914,6 @@ impl AlfonsoCoreStore {
                 context.execution_task_id = None;
                 context.execution_generation = None;
                 context.execution_worktree_json = None;
-                tx.execute("UPDATE work_items SET delivery_execution_id=NULL WHERE id=?1", params![context.item_id])?;
             }
             let mut input = input.clone();
             input.item_id = context.item_id.clone();
@@ -7025,6 +6991,12 @@ impl AlfonsoCoreStore {
                 }
             }
             let now = now_ms();
+            let restored_item_ids = if input.outside_graph {
+                tx.execute("UPDATE work_items SET delivery_execution_id=NULL WHERE id=?1", params![context.item_id])?;
+                restore_outside_settlement_cascade(&tx, &context.item_id, context.stamp_item_id.as_deref(), now)?
+            } else {
+                Vec::new()
+            };
             if let Some(task_id) = context.execution_task_id.as_deref() {
                 if input.work_quality.is_none() && !input.unscored {
                     return Err(rusqlite::Error::InvalidParameterName("linked execution requires a score".into()));
@@ -7256,6 +7228,7 @@ impl AlfonsoCoreStore {
                 notes: input.notes.clone(),
                 git_receipt: input.git_receipt.clone(),
                 affected_item_ids,
+                restored_item_ids,
                 integrated: input.integrated,
                 accepted_ref: input.accepted_ref.clone(),
                 left_out: input.left_out.clone(),
