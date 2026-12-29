@@ -667,3 +667,61 @@ mod forked_from_tests {
         assert_eq!(package.forked_from, None);
     }
 }
+
+#[cfg(test)]
+mod changelog_tests {
+    use super::*;
+
+    fn pin(kind: PackageKind, name: &str, version: &str, archive: &[u8]) -> (CatalogPin, Vec<u8>) {
+        let manifest = read_ustar(archive).unwrap()["ck.json"].to_vec();
+        let pin = CatalogPin {
+            name: name.into(),
+            incarnation: None,
+            version: version.into(),
+            kind,
+            manifest_sha256: digest(&manifest),
+            archive_sha256: digest(archive),
+            github: None,
+            publisher: None,
+            publisher_fingerprint: String::new(),
+            root: true,
+        };
+        (pin, manifest)
+    }
+
+    /// A listed `CHANGELOG.md` neither stops a package nor reaches its prompt.
+    #[test]
+    fn personas_and_roles_read_the_same_with_and_without_a_changelog() {
+        macro_rules! archive {
+            ($name:literal) => {
+                &include_bytes!(concat!(
+                    "../../../../test-vectors/ck-catalog-v1/changelog-v1/archives/",
+                    $name
+                ))[..]
+            };
+        }
+        let personas = [
+            ("1.0.0", archive!("persona-1.0.0.tar")),
+            ("1.0.1", archive!("persona-1.0.1.tar")),
+        ]
+        .map(|(version, archive)| {
+            let (pin, manifest) = pin(PackageKind::Persona, "@acme/persona-demo", version, archive);
+            persona_content(&pin, &manifest, archive)
+                .unwrap()
+                .prompt_bytes
+        });
+        assert_eq!(personas[0], personas[1]);
+        let roles = [
+            ("1.0.0", archive!("role-1.0.0.tar")),
+            ("1.0.1", archive!("role-1.0.1.tar")),
+        ]
+        .map(|(version, archive)| {
+            let (pin, manifest) = pin(PackageKind::Role, "@acme/role-demo", version, archive);
+            verified_role_package(&pin, &manifest, archive)
+                .unwrap()
+                .0
+                .prompt
+        });
+        assert_eq!(roles[0], roles[1]);
+    }
+}
