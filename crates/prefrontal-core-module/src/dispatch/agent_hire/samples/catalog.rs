@@ -1540,17 +1540,43 @@ async fn deferred_catalog_hire_fails_when_its_persona_is_removed_while_it_waits(
 #[tokio::test]
 async fn deferred_catalog_hire_starts_with_the_persona_that_the_person_chose_instead() {
     let (f, agent, _publish) = deferred_operator_hire("claude-opus-4-7").await;
+    let batch = f.store().deferred_catalog_hire_starts().unwrap();
+    let old = &batch[0];
+    assert_eq!(old.request.agent_id.as_deref(), Some(agent.as_str()));
     let _default =
         prefrontal_core_module::agent_configuration::test_support::use_configuration_fixture(true);
     f.manager()
         .agent_set_persona(json!({"agent_id":agent,"persona":null}), Some("operator"))
         .await
         .unwrap();
+    let stale = prefrontal_core_store::hire_request::HireFailure {
+        code: "persona_retracted".into(),
+        detail: None,
+    };
+    assert!(f
+        .store()
+        .record_deferred_catalog_hire_failure(
+            &old.request.request_key,
+            &agent,
+            prefrontal_core_store::hire_request::HireStep::D,
+            &stale,
+            true,
+            Some(&old.package),
+            AT,
+        )
+        .is_err());
     let checks = f.checks("unready-catalog-app");
     let mut retries = Default::default();
     assert_eq!(
-        sample_runner::resume_deferred(f.manager(), &checks, RunnerReply::Accept, &mut retries, AT)
-            .await,
+        sample_runner::resume_deferred_batch(
+            f.manager(),
+            &checks,
+            RunnerReply::Accept,
+            &mut retries,
+            AT,
+            batch
+        )
+        .await,
         None
     );
     assert!(f.store().runner_head_binding(&agent).unwrap().is_some());

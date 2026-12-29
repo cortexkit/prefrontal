@@ -3,7 +3,7 @@ use prefrontal_base::import_run::{failure_cause, failure_view, OwnerCall};
 use prefrontal_core::causes::{import, Causes};
 use prefrontal_core_store::import_run::{
     FrozenProject, ImportChange, ImportFailure, ImportRole, ImportRowSnapshot, ImportRowState,
-    ImportRun, ImportRunState, ImportStep, ImportWatch,
+    ImportRunSnapshot, ImportRunState, ImportStep, ImportWatch,
 };
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -185,7 +185,7 @@ fn refusing_module<'a>(row: &'a ImportRowSnapshot, stopped: &ImportFailure) -> O
     }
 }
 
-pub(super) fn run_view(run: &ImportRun, missing: &MissingPersona) -> Value {
+pub(super) fn run_view(run: &ImportRunSnapshot, missing: &MissingPersona) -> Value {
     let stopped_heads = run
         .rows
         .iter()
@@ -201,13 +201,13 @@ pub(super) fn run_view(run: &ImportRun, missing: &MissingPersona) -> Value {
         "startedAtMs": run.started_at_ms, "endedAtMs": run.ended_at_ms,
         "rows": run.rows.iter().map(|row| {
             let blocked = row.waiting_on.as_deref().is_some_and(|id| stopped_heads.contains(id));
-            row_view(&run.projects, &row.into(), blocked, missing)
+            row_view(&run.projects, row, blocked, missing)
         }).collect::<Vec<_>>(),
     })
 }
 
 pub(super) struct Watch {
-    initial: Option<ImportRun>,
+    initial: Option<ImportRunSnapshot>,
     terminal: Option<Value>,
     ended: bool,
     projects: Vec<FrozenProject>,
@@ -216,7 +216,11 @@ pub(super) struct Watch {
 }
 
 impl Watch {
-    pub(super) fn new(run: ImportRun, subscription: ImportWatch, missing: MissingPersona) -> Self {
+    pub(super) fn new(
+        run: ImportRunSnapshot,
+        subscription: ImportWatch,
+        missing: MissingPersona,
+    ) -> Self {
         Self {
             projects: run.projects.clone(),
             initial: Some(run),

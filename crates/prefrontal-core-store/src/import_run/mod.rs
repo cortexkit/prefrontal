@@ -13,7 +13,7 @@ pub use residence::ImportResidenceRepair;
 pub use start::WAITED_CHAT_TAKEN_OVER;
 pub use supervisor::{ImportHeadCreate, HEAD_SLOT_TAKEN};
 pub(crate) use watch::ImportFeed;
-pub use watch::{Brought, ImportChange, ImportRowSnapshot, ImportWatch};
+pub use watch::{Brought, ImportChange, ImportRowSnapshot, ImportRunSnapshot, ImportWatch};
 
 #[cfg(test)]
 mod tests;
@@ -407,17 +407,25 @@ impl AlfonsoCoreStore {
         self.with_read(|c| load_row(c, import_id, row_id))
     }
 
-    /// Return the running import first, then at most ten terminal imports.
-    pub fn list_import_runs(&self) -> Result<Vec<ImportRun>, CoreStoreError> {
+    pub fn import_run_state(&self, id: &str) -> Result<Option<ImportRunState>, CoreStoreError> {
         self.with_read(|c| {
-            let mut list = c.prepare(
-                "SELECT import_id FROM import_run ORDER BY
-                (state='running') DESC, ended_at_ms DESC, started_at_ms DESC, import_id DESC
-                LIMIT (10 + (SELECT count(*) FROM import_run WHERE state='running'))",
-            )?;
-            let ids = list.query_map([], |row| row.get::<_, String>(0))?;
-            ids.map(|id| load_run(c, &id?)?.ok_or(rusqlite::Error::QueryReturnedNoRows))
-                .collect()
+            c.query_row(
+                "SELECT state FROM import_run WHERE import_id=?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()
+        })
+    }
+
+    pub fn import_projects(&self, id: &str) -> Result<Option<Vec<FrozenProject>>, CoreStoreError> {
+        self.with_read(|c| {
+            c.query_row(
+                "SELECT frozen_projects_json FROM import_run WHERE import_id=?1",
+                [id],
+                |r| read_json(r, "frozen_projects_json"),
+            )
+            .optional()
         })
     }
 }

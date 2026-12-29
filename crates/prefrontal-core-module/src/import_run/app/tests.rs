@@ -643,6 +643,34 @@ async fn import_without_avatar_version_preserves_the_seeded_avatar() {
 }
 
 #[tokio::test]
+async fn app_import_views_do_not_decode_history_or_plan_checkpoints() {
+    let f = Fixture::new();
+    let id = text(&f.start(f.params()).await.unwrap(), "importId");
+    let head = f.head_id(&id);
+    f.driver(false).run(&id).await.unwrap();
+    let ops = f.ops();
+    let checkpoint = f.store.import_run(&id).unwrap().unwrap();
+    let expected = run_view(&checkpoint.into(), &ops.missing);
+    let count = || AlfonsoCoreStore::import_body_decodes_for_test(&head);
+    let before = count();
+    assert_eq!(
+        ops.status(json!({"importId":id})).unwrap(),
+        json!({"import":expected})
+    );
+    assert_eq!(ops.list(json!({})).unwrap(), json!({"imports":[expected]}));
+    let mut watch = ops.watch(json!({"importId":id})).unwrap();
+    assert_eq!(
+        watch.next().await.unwrap(),
+        Some(json!({"kind":"resync","import":expected}))
+    );
+    assert_eq!(
+        watch.next().await.unwrap(),
+        Some(json!({"kind":"import","import":expected}))
+    );
+    assert_eq!(count(), before);
+}
+
+#[tokio::test]
 async fn a_chat_names_the_persona_it_waits_for_until_its_fonso_exists() {
     let f = Fixture::new();
     let id = text(&f.start(f.params()).await.unwrap(), "importId");
@@ -661,7 +689,7 @@ async fn a_chat_names_the_persona_it_waits_for_until_its_fonso_exists() {
         row.state = ImportRowState::Running;
         row.step = step;
         row.agent_id = agent.map(str::to_owned);
-        let view = run_view(&run, &missing);
+        let view = run_view(&run.into(), &missing);
         let rows = view["rows"].as_array().unwrap();
         rows.iter().find(|row| row["rowId"] == head).unwrap()["installing"].clone()
     };
@@ -693,7 +721,7 @@ async fn capture_installing_persona(samples: &mut Samples) {
         "status-installing-persona",
         "import.status",
         json!({"importId": id}),
-        vec![json!({"import": run_view(&run, &missing)})],
+        vec![json!({"import": run_view(&run.clone().into(), &missing)})],
         &f.root,
     );
     let row = run.rows.iter_mut().find(|row| row.row_id == head).unwrap();
@@ -710,7 +738,7 @@ async fn capture_installing_persona(samples: &mut Samples) {
         "status-persona-needs-the-person",
         "import.status",
         json!({"importId": id}),
-        vec![json!({"import": run_view(&run, &missing)})],
+        vec![json!({"import": run_view(&run.into(), &missing)})],
         &f.root,
     );
 }

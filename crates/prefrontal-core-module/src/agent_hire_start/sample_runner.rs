@@ -55,6 +55,18 @@ pub async fn resume_deferred(
     retries: &mut HashMap<String, CatalogHireRetryDeadline>,
     now: i64,
 ) -> Option<i64> {
+    let batch = manager.store.deferred_catalog_hire_starts().unwrap();
+    resume_deferred_batch(manager, checks, reply, retries, now, batch).await
+}
+
+pub async fn resume_deferred_batch(
+    manager: &ManagerRuntime,
+    checks: &dyn HireChecks,
+    reply: RunnerReply,
+    retries: &mut HashMap<String, CatalogHireRetryDeadline>,
+    now: i64,
+    batch: Vec<DeferredCatalogHire>,
+) -> Option<i64> {
     let runner = FixtureRunner {
         manager,
         store: Arc::clone(&manager.store),
@@ -67,6 +79,7 @@ pub async fn resume_deferred(
             |binding, note| send_note(manager, binding, note, reply),
             retries,
             || now,
+            batch,
         )
         .await
 }

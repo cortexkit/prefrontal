@@ -836,7 +836,12 @@ async fn head_create_replans_when_a_live_head_appears_after_start() {
     fixture.start(vec![fixture.project(0, "opencode2", true)]);
     let supervisor = fixture.relay.add_existing_head();
     let (initial, mut watch) = fixture.store.watch_import_run(RUN).unwrap().unwrap();
-    assert_eq!(find_row(&initial, "head0").role, Some(ImportRole::Head));
+    let head_row = initial
+        .rows
+        .iter()
+        .find(|row| row.row_id == "head0")
+        .unwrap();
+    assert_eq!(head_row.role, Some(ImportRole::Head));
     fixture.driver().run(RUN).await.unwrap();
     assert_imported_hires(&fixture.reopen(), &supervisor);
     let mut replanned = Vec::new();
@@ -1208,6 +1213,86 @@ async fn a_refused_memory_step_can_be_tried_again_with_the_same_request() {
     let asked = asked.lock().unwrap();
     assert_eq!(asked.len(), 2);
     assert_eq!(asked[0], asked[1]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn restored_history_retries_on_its_first_try_and_adopts_in_the_confirmed_folder() {
+    let new_root = ScratchDir::new("restored-import-root");
+    let root = new_root.path().to_str().unwrap().to_owned();
+    let expected = root.clone();
+    let mut fixture = Fixture::new(
+        move |req| {
+            if matches!(req.call, OwnerCall::Compose | OwnerCall::Record) {
+                assert_eq!(req.row.binding.as_ref().unwrap().project_root, expected);
+            }
+            None
+        },
+        None,
+    );
+    Arc::get_mut(&mut fixture.owners)
+        .unwrap()
+        .history_reply_delay = Duration::from_secs(2);
+    fixture.start(vec![fixture.project(0, "opencode2", false)]);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), fixture.driver().run(RUN))
+            .await
+            .is_err()
+    );
+    let interrupted = fixture.store.import_row(RUN, "head0").unwrap().unwrap();
+    let history = &interrupted.calls[OwnerCall::History.as_str()];
+    assert!(history.reply.is_none());
+    assert_eq!(interrupted.step, ImportStep::History);
+
+    tokio::time::advance(Duration::from_secs(16 * 60)).await;
+    let now = fixture.clock.now_ms();
+    fixture
+        .store
+        .put_to_rest(
+            &prefrontal_core_store::restored::Restored {
+                run: "restore-import",
+                document_sha256: None,
+                old_name: "Study",
+                old_machine_id: "old-machine",
+                copied_at_ms: 1,
+                this_computer: true,
+                here: None,
+                gone_fonsos: &[],
+                now,
+            },
+            &mut |_| {},
+        )
+        .unwrap();
+    let restored = fixture.store.import_row(RUN, "head0").unwrap().unwrap();
+    assert_eq!(
+        restored.failure.unwrap().failed_call.as_deref(),
+        Some(OwnerCall::History.as_str())
+    );
+    let folder = fixture
+        .store
+        .restored_head_folders()
+        .unwrap()
+        .into_iter()
+        .find(|f| Some(&f.agent) == interrupted.agent_id.as_ref())
+        .unwrap();
+    assert!(fixture
+        .store
+        .bind_restored_head_folder(&folder, &root, now)
+        .unwrap());
+
+    retry_row(&fixture.store, RUN, "head0", None, None, now)
+        .unwrap()
+        .unwrap();
+    fixture.driver().run(RUN).await.unwrap();
+    let done = fixture.store.import_row(RUN, "head0").unwrap().unwrap();
+    assert_eq!(done.state, ImportRowState::Done);
+    assert_eq!(done.agent_id, interrupted.agent_id);
+    let calls = fixture.owners.calls.lock().unwrap();
+    let keys: Vec<_> = calls
+        .iter()
+        .filter(|(call, ..)| *call == OwnerCall::History)
+        .map(|(_, _, key, _)| key)
+        .collect();
+    assert_eq!(keys, [history.request_key.as_ref().unwrap(); 2]);
 }
 
 #[test]

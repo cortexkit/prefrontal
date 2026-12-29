@@ -321,6 +321,35 @@ fn unpublished_archive_failures_do_not_block_boot_or_breaker_reads() {
 }
 
 #[test]
+fn a_newer_archive_cannot_be_opened_for_writes_even_without_live_references() {
+    let scratch = ScratchDir::new("archive-newer-format");
+    drop(store(&scratch));
+    let path = scratch.path().join("archive.db");
+    let version = ARCHIVE_FORMAT_VERSION + 1;
+    let archive = Connection::open(&path).unwrap();
+    archive
+        .pragma_update(None, "user_version", version)
+        .unwrap();
+    drop(archive);
+
+    let descriptor = dev_descriptor(
+        "archive-test",
+        scratch.path().join("store.db").to_string_lossy(),
+    );
+    let error = open_migrated_for_tests(&descriptor)
+        .err()
+        .expect("writable open accepted a newer archive");
+    assert!(error.to_string().contains("store_ahead:"), "{error}");
+    let archive = Connection::open(path).unwrap();
+    assert_eq!(
+        archive
+            .pragma_query_value(None, "user_version", |r| r.get::<_, u32>(0))
+            .unwrap(),
+        version
+    );
+}
+
+#[test]
 fn published_archive_failure_is_deferred_to_payload_reads_in_breaker_mode() {
     let scratch = ScratchDir::new("archive-published-breaker");
     let store = store(&scratch);

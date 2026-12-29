@@ -118,6 +118,15 @@ fn prepare_indexes(live: &Connection) -> rusqlite::Result<Duration> {
 pub(crate) fn initialize(live: &Connection) -> rusqlite::Result<Option<Connection>> {
     match initialize_required(live) {
         Ok(archive) => Ok(Some(archive)),
+        // A newer archive isn't an unavailable optional file: this process
+        // must not start a mover that could later write into it.
+        Err(error)
+            if error
+                .sqlite_error()
+                .is_some_and(|e| e.extended_code == rusqlite::ffi::SQLITE_FORMAT) =>
+        {
+            Err(error)
+        }
         Err(error) if !references_published(live)? => {
             tracing::warn!(%error, "archive file can't be opened; nothing has been moved into it yet, so core starts without it and archive moves stay off until it opens");
             Ok(None)
@@ -228,6 +237,16 @@ fn open_archive(live: &Connection, writable: bool) -> rusqlite::Result<Connectio
     let path = archive_path(live)?;
     let archive = Connection::open_with_flags(&path, flags)
         .map_err(|e| failure(format!("archive_open_failed: {e}")))?;
+    let format: i64 = archive.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if writable && format > i64::from(ARCHIVE_FORMAT_VERSION) {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FORMAT),
+            Some(format!(
+                "store_ahead: the archive has format {format} but this binary knows only up to {ARCHIVE_FORMAT_VERSION}; \
+                 a newer version has written it, so install that version or a later one"
+            )),
+        ));
+    }
     crate::statement_cache::configure_statement_cache(&archive)?;
     // SQLite derives new sidecar permissions from the database file. Tighten
     // the database before enabling WAL, using the same helper as store.db.
