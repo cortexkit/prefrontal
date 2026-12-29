@@ -6,6 +6,37 @@ use std::process::Command;
 use std::{future::Future, pin::Pin};
 
 pub struct Authority(pub ProjectAdmission);
+
+/// Readiness looks up the current project policy before it checks the saved checkout binding.
+pub struct ReadinessAuthority(pub ProjectAdmission, pub ExecutionBinding);
+
+impl ProjectsConsumer for ReadinessAuthority {
+    fn resolve_admission<'a>(
+        &'a self,
+        _: &'a str,
+        binding: Option<&'a ExecutionBinding>,
+    ) -> Pin<Box<dyn Future<Output = ProjectAdmission> + Send + 'a>> {
+        let mut answer = self.0.clone();
+        if let Some(binding) = binding {
+            assert_eq!(binding, &self.1, "readiness must use the captured binding");
+        } else if let ProjectAdmission::Resolved { scope, .. } = &mut answer {
+            scope.binding_status = None;
+        }
+        Box::pin(async move { answer })
+    }
+
+    fn resolve<'a>(
+        &'a self,
+        _: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Option<ProjectsResolveResult>> + Send + 'a>> {
+        Box::pin(async { None })
+    }
+
+    fn is_connected(&self) -> bool {
+        true
+    }
+}
+
 impl ProjectsConsumer for Authority {
     fn resolve_admission<'a>(
         &'a self,

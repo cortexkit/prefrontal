@@ -522,13 +522,24 @@ impl WorkService {
         task: &ManagerTaskRecord,
         session_id: &str,
     ) -> Option<ContractCheck> {
+        self.refresh_mason_nudge_contract_at(ports, task, session_id, now_ms())
+            .await
+    }
+
+    pub(super) async fn refresh_mason_nudge_contract_at(
+        &self,
+        ports: &dyn WorkPorts,
+        task: &ManagerTaskRecord,
+        session_id: &str,
+        now: i64,
+    ) -> Option<ContractCheck> {
         if self.worker_is_paused(&task.background_task_id) {
             return Some(ContractCheck::Unknown);
         }
         if !runs_on_llm_runner(task) {
             return None;
         }
-        if heap_future(|| self.worker_runner_wait(ports, task, session_id, now_ms())).await {
+        if heap_future(|| self.worker_runner_wait(ports, task, session_id, now)).await {
             return Some(ContractCheck::Unknown);
         }
         if !task_has_commit_contract(task) {

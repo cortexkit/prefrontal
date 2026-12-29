@@ -213,7 +213,7 @@ impl WorkService {
             }
         }
         for task in store
-            .list_slot_prompt_tasks()
+            .list_boot_slot_prompts()
             .map_err(|error| ManagerOpError::store(error.to_string()))?
         {
             if slot_prompt(&task).is_some() {

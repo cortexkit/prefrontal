@@ -152,21 +152,17 @@ mod spec_refire_receipt_tests {
             .collect::<Vec<_>>();
         assert_eq!(&paths[..2], &["context/mockup.dat", "context/one.md"]);
         assert_eq!(paths.last(), Some(&"context/text11.md"));
-        assert!(
-            line.contains("context/raw.bin") && line.contains("binary"),
-            "{line}"
-        );
-        assert!(
-            line.contains("context/oversized.png") && line.contains("too large"),
-            "{line}"
-        );
-        assert!(
-            line.contains("(21)")
-                && line.contains("context/z18.bin")
-                && line.contains(", and 1 more"),
-            "{line}"
-        );
-        assert!(!line.contains("context/z19.bin"), "{line}");
+        assert_eq!(receipt["skippedFiles"], 21);
+        let skipped = &receipt["specSkippedEvidence"];
+        let shown = skipped["files"].as_array().unwrap();
+        assert!(shown.contains(&json!({"path": "context/raw.bin", "reason": "binary"})));
+        assert!(shown.contains(&json!({"path": "context/oversized.png", "reason": "too large"})));
+        // The separate skipped-evidence line shows ten paths and counts the rest.
+        assert_eq!(shown.len(), 10);
+        assert_eq!(shown.last().unwrap()["path"], "context/z08.bin");
+        assert_eq!(skipped["remaining"], 11);
+        assert!(!line.contains("context/raw.bin"), "{line}");
+        assert!(!line.contains("context/oversized.png"), "{line}");
         let package_rows = rt
             .store
             .list_consult_evidence(&consult.consult_id, None)
