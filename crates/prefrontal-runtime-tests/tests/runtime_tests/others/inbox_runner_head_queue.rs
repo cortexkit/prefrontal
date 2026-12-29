@@ -1796,8 +1796,13 @@ async fn six_room_posts_five_seconds_apart_start_one_idle_runner_delivery() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_idle_head_hears_at_once_that_its_question_went_ahead() {
-    for (family, sent) in [("ask_auto_resolved", 1), ("worker_completion", 0)] {
+async fn an_idle_head_hears_at_once_what_it_waits_for() {
+    for (family, sent) in [
+        ("ask_auto_resolved", 1),
+        ("awaited_work_result", 1),
+        ("sidekick_answer", 1),
+        ("worker_completion", 0),
+    ] {
         let f = Fixture::new(true);
         f.activity(false, 2);
         let item = f.notice("sample");

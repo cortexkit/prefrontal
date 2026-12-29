@@ -119,19 +119,19 @@ impl OwnNotice for FonsoFilesNotCarried {
             }
             let count = omissions.count as u64;
             let text = if count == 1 {
-                format!("Left out: {files}.")
+                format!("Left out: {files}")
             } else {
-                format!("{count} files were left out: {files}.")
+                format!("{count} files were left out: {files}")
             };
             (count, files, text)
         });
         let more = match (left_out, folder) {
             (Some((count, files, text)), Some(folder)) => Line::new(
-                format!("{text} All the files are still in {folder}."),
+                format!("All the files are still in {folder}. {text}"),
                 p::fonso_files_left_more(count, &files, &folder),
             ),
             (Some((count, files, text)), None) => Line::new(
-                format!("{text} All the files are still on the computer that {name} came from."),
+                format!("All the files are still on the computer that {name} came from. {text}"),
                 p::fonso_files_not_written_more(count, &files, &self.fonso),
             ),
             (None, folder) => {
