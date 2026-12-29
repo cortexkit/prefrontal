@@ -390,6 +390,11 @@ pub const EXCLUDED_ROWS: &[FamilyRow] = &[
                 "\"prompt_session\"",
             ),
             site(
+                "crates/prefrontal-base/src/task_lifecycle/service_spend_move.rs",
+                "WorkService::ensure_spend_continuation",
+                "\"prompt_session\"",
+            ),
+            site(
                 "crates/prefrontal-core-module/src/manager_runtime/substrate_reconcile.rs",
                 "ManagerRuntime::reconcile_substrate_intent",
                 "\"prompt_session\"",
@@ -755,12 +760,28 @@ pub const EXCLUDED_ROWS: &[FamilyRow] = &[
             site(
                 "crates/prefrontal-runners/src/llm_runner_consumer/mod.rs",
                 "LlmRunnerConsumer::send_short_admission",
+                "send_short_admission_receipt",
+            ),
+            site(
+                "crates/prefrontal-runners/src/llm_runner_consumer/mod.rs",
+                "LlmRunnerConsumer::send_short_admission_receipt",
                 "OP_SESSION_SEND",
             ),
             site(
                 "crates/prefrontal-runners/src/llm_runner_consumer/mod.rs",
-                "LlmRunnerConsumer::send_short_admission",
+                "LlmRunnerConsumer::send_short_admission_receipt",
+                "send_short_with_reply",
+            ),
+            site(
+                "crates/prefrontal-runners/src/llm_runner_consumer/mod.rs",
                 "send_short_with",
+                "send_short_with_reply",
+            ),
+            // Names the method in a refusal of a send that never left; it sends nothing.
+            site(
+                "crates/prefrontal-runners/src/llm_runner_consumer/spend_limit.rs",
+                "map_send_group_error",
+                "OP_SESSION_SEND",
             ),
             site(
                 "crates/prefrontal-runners/src/llm_runner_consumer/mod.rs",
@@ -1133,7 +1154,7 @@ pub const EXCLUDED_ROWS: &[FamilyRow] = &[
             site(
                 "crates/prefrontal-core-module/src/sidekick_lanes_runtime.rs",
                 "BrocaSession::turn",
-                "send_short_admission",
+                "send_short_admission_receipt",
             ),
             site(
                 "crates/prefrontal-campaign/src/spec/runtime/merge.rs",
