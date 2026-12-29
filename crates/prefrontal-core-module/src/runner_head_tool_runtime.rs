@@ -17,6 +17,7 @@ use subc_protocol::ErrorBody;
 use crate::codemode_head_runtime::{program_result, refusal, AttachmentBody, ProgramReply};
 
 mod ask_attachment;
+mod available_models;
 pub(crate) mod hire_tool;
 
 pub(super) async fn handle_call(
@@ -630,6 +631,7 @@ pub(super) async fn execute(
 ) -> Result<ProgramReply, ErrorBody> {
     match name {
         "ask" => ask(state, route, args, now, false).await,
+        runner_head_tools::AVAILABLE_MODELS => available_models::execute(state, route, args).await,
         "hire" => {
             prefrontal_base::heap_future::heap_future(|| {
                 hire_tool::execute(state, route, args, now)

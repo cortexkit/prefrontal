@@ -54,6 +54,16 @@ impl RunScopeOwner for ScopeOwner {
         Ok(record)
     }
 
+    async fn routing_folder_project(
+        &self,
+        folder: &Path,
+    ) -> Result<(PathBuf, Option<String>), String> {
+        Ok((
+            folder.to_owned(),
+            crate::persona::workspace_prompt::routing_project(folder).map(|(id, _)| id),
+        ))
+    }
+
     async fn apply_run_scope(
         &self,
         generation: u64,
@@ -196,6 +206,87 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         scope_owner::clear_current_scope_owner(&self.owner);
     }
+}
+
+#[tokio::test]
+async fn pinnable_models_uses_the_workers_project_stamp_and_unmodified_search() {
+    let mut describe = describe_estimates();
+    describe["result"]["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("pinnable_models"));
+    describe["result"]["ops"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("route.pinnable_models"));
+    let fixture = Fixture::new(vec![
+        bytes(describe),
+        bytes(
+            json!({"result":{"catalog_version":"next", "consumer":"prefrontal.mason", "models":[]}}),
+        ),
+        Err(RoutingCallError::Module {
+            code: "invalid_request".into(),
+            message: "The cursor was refused.".into(),
+            detail: Some(json!({"field":"cursor"})),
+        }),
+    ]);
+    let folder = fixture.review_root.join("subdir");
+    std::fs::create_dir(&folder).unwrap();
+    let query = "  GéMiNi  ";
+    fixture
+        .recorder
+        .pinnable_models(&folder, Some(query), Some("opaque=2"))
+        .await
+        .unwrap();
+    let error = fixture
+        .recorder
+        .pinnable_models(&folder, None, Some("expired"))
+        .await
+        .unwrap_err();
+    let refusal = v1_select_refusal(&error).unwrap();
+    assert_eq!(refusal.code, RefusalCode::InvalidRequest);
+    assert_eq!(refusal.detail["field"], "cursor");
+    let overlong = "é".repeat(129);
+    let error = fixture
+        .recorder
+        .pinnable_models(&folder, Some(&overlong), None)
+        .await
+        .unwrap_err();
+    assert_eq!(v1_select_refusal(&error).unwrap().detail["field"], "query");
+
+    let calls = fixture.calls("route.pinnable_models");
+    assert_eq!(calls.len(), 2);
+    assert_eq!(
+        calls[0].0["params"],
+        json!({"consumer": "prefrontal.mason", "query": query, "cursor": "opaque=2"})
+    );
+    for (_, scope) in calls {
+        assert_eq!(scope.project_id.as_deref(), Some(REVIEW));
+        assert_eq!(scope.workdir.as_deref(), folder.to_str());
+    }
+}
+
+#[tokio::test]
+async fn pinnable_models_does_not_send_without_the_advertised_group() {
+    let mut describe = describe_estimates();
+    describe["result"]["ops"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("route.pinnable_models"));
+    let fixture = Fixture::new(vec![bytes(describe)]);
+    let error = fixture
+        .recorder
+        .pinnable_models(&fixture.review_root, None, None)
+        .await
+        .unwrap_err();
+    let refusal = v1_select_refusal(&error).unwrap();
+    assert_eq!(refusal.code, RefusalCode::RoutingUnavailable);
+    assert_eq!(refusal.detail["operation"], "route.pinnable_models");
+    assert_eq!(
+        fixture.link.calls.lock().unwrap().len(),
+        1,
+        "only role.describe is sent"
+    );
 }
 
 #[tokio::test]

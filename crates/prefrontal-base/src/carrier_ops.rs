@@ -419,11 +419,16 @@ pub fn check_runner_head_plan(
     // head's plan; that read is core's, not the runner's.
     let is_core_listing = operation == "tool.catalog"
         && matches!(principal, Some(Principal::Reserved { module_id }) if prefrontal_core::is_self(&module_id));
+    let granted_by_plan = || {
+        let tools = session_plan_operations(composition);
+        tools.contains(&operation)
+            && tools.contains(&crate::fetch_plan::head_tool_groups::grant_tool(operation))
+    };
     let permitted = is_core_listing
         || is_runner
             && (matches!(operation, "role.describe" | "tool.catalog")
                 || is_retired_runner_head_relay(operation)
-                || session_plan_operations(composition).contains(&operation));
+                || granted_by_plan());
     if permitted {
         Ok(())
     } else {

@@ -1,0 +1,28 @@
+{
+  "arguments": {"query": "gemini 4 neon"},
+  "routing_result": {
+    "catalog_version": "17",
+    "consumer": "prefrontal.mason",
+    "models": [
+      {"provider": "google", "model": "gemini-4-neon", "display_name": "Gemini 4 Neon", "pinnable": true, "variants": ["low", "medium", "high", "xhigh"], "default_variant": "high", "service_tiers": ["standard", "fast"], "billing": "subscription", "future_member": {"flag": true}},
+      {"provider": "opencode", "model": "gemini-4-neon", "pinnable": true, "variants": ["low", "medium", "high", "xhigh"], "default_variant": "high", "service_tiers": ["standard"], "billing": "per_token"},
+      {"provider": "openrouter", "model": "google/gemini-4-neon", "pinnable": false, "variants": [], "service_tiers": [], "cause": {"code": "project_settings", "detail": {"causes": [{"code": "project_provider_not_allowed", "group": "settings", "values": {"provider": {"id": "openrouter"}}}]}}}
+    ],
+    "next_cursor": "opaque:2+=/",
+    "future_page_member": true
+  },
+  "reply": {
+    "content": [{"type": "text", "text": "3 models match \"gemini 4 neon\". Pin one with work(action=\"run\", model=\"provider/model:variant\", …).\ngoogle/gemini-4-neon · low, medium, high (default), xhigh · standard, fast · plan\nopencode/gemini-4-neon · low, medium, high (default), xhigh · standard · pay per use\nopenrouter/google/gemini-4-neon · can't be pinned: This project's settings don't allow the model providers that could do this work.\nNext page: available_models({\"cursor\":\"opaque:2+=/\",\"query\":\"gemini 4 neon\"})."}],
+    "isError": false,
+    "structuredContent": {
+      "catalog_version": "17",
+      "consumer": "prefrontal.mason",
+      "models": [
+        {"provider": "google", "model": "gemini-4-neon", "display_name": "Gemini 4 Neon", "pinnable": true, "variants": ["low", "medium", "high", "xhigh"], "default_variant": "high", "service_tiers": ["standard", "fast"], "billing": "subscription", "future_member": {"flag": true}, "pin": "google/gemini-4-neon"},
+        {"provider": "opencode", "model": "gemini-4-neon", "pinnable": true, "variants": ["low", "medium", "high", "xhigh"], "default_variant": "high", "service_tiers": ["standard"], "billing": "per_token", "pin": "opencode/gemini-4-neon"},
+        {"provider": "openrouter", "model": "google/gemini-4-neon", "pinnable": false, "variants": [], "service_tiers": [], "cause": {"code": "project_settings", "detail": {"causes": [{"code": "project_provider_not_allowed", "group": "settings", "values": {"provider": {"id": "openrouter"}}}]}}}
+      ],
+      "next_cursor": "opaque:2+=/"
+    }
+  }
+}

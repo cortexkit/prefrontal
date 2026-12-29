@@ -51,7 +51,16 @@ pub const GROUPS: &[(&str, &[&str])] = &[
 
 pub const COARSE_GROUPS: &[&str] = &[WORK, BOARD, ASK, ROOMS, PEERS, ATHENA, HIRE, SAY, NOTIFY];
 
+/// Available-model requests use the `work` grant, including when `work` is individually excluded.
+pub fn grant_tool(name: &str) -> &str {
+    match name {
+        crate::runner_head_tools::AVAILABLE_MODELS => "work",
+        _ => name,
+    }
+}
+
 pub fn group_for_tool(name: &str) -> Option<&'static str> {
+    let name = grant_tool(name);
     GROUPS
         .iter()
         .find_map(|&(tag, tools)| tools.contains(&name).then_some(tag))
@@ -223,7 +232,7 @@ impl Selection {
                 !self.protected
                     && !(reply_option && matches!(tool, "say" | "notify"))
                     && group_for_tool(tool).is_some_and(|tag| {
-                        !self.selected.contains(tag) || self.unticked.contains(tool)
+                        !self.selected.contains(tag) || self.unticked.contains(grant_tool(tool))
                     })
             })
     }
@@ -263,6 +272,7 @@ mod tests {
             .chain(codemode_head::TOOLS)
             .chain(codemode_head::SHARED_TOOLS)
             .copied()
+            .map(grant_tool)
             .collect();
         let mapped: Vec<_> = GROUPS
             .iter()
@@ -279,6 +289,55 @@ mod tests {
         );
         assert_eq!(mapped.len(), 19);
         assert_eq!(mapped.into_iter().collect::<BTreeSet<_>>(), owned);
+    }
+
+    #[test]
+    fn available_models_is_omitted_when_work_is_not_granted() {
+        for (declarations, stored, available) in [
+            (
+                vec![declaration(BOARD, PersonaNeed::Mandatory)],
+                vec![],
+                false,
+            ),
+            (
+                vec![declaration(WORK, PersonaNeed::Recommended)],
+                vec![saved(WORK, true, &["work"])],
+                false,
+            ),
+            (
+                vec![declaration(WORK, PersonaNeed::Mandatory)],
+                vec![],
+                true,
+            ),
+        ] {
+            let selection = Selection::from_choices(&declarations, &stored, false, false).unwrap();
+            let omitted = selection.omitted_tools(false).collect::<BTreeSet<_>>();
+            assert_eq!(omitted.contains("work"), !available);
+            assert_eq!(
+                omitted.contains(crate::runner_head_tools::AVAILABLE_MODELS),
+                !available
+            );
+            // An older plan records only the work omission. Refreshing its catalog
+            // still must not offer model search by itself.
+            let omitted = omitted
+                .into_iter()
+                .filter(|&tool| tool != crate::runner_head_tools::AVAILABLE_MODELS)
+                .collect::<Vec<_>>();
+            let catalog = crate::forwarding_provider::answer_catalog_offering(
+                &json!({"preset":"runner_head", "params":{"omit_head_tools":omitted}}),
+                &crate::forwarding_provider::ServedTools::from_catalog_modules(&[]),
+                None,
+                true,
+            )
+            .unwrap();
+            assert_eq!(
+                crate::runner_head_tools::handles(
+                    crate::runner_head_tools::AVAILABLE_MODELS,
+                    &catalog
+                ),
+                available
+            );
+        }
     }
 
     #[test]

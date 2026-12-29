@@ -1,0 +1,13 @@
+{
+  "arguments": {},
+  "reply": {
+    "content": [{"type": "text", "text": "routing_unavailable: This Routing build doesn't serve route.pinnable_models, so it can't check which models can be pinned."}],
+    "isError": true,
+    "errorCode": "routing_unavailable",
+    "structuredContent": {
+      "code": "routing_unavailable",
+      "message": "This Routing build doesn't serve route.pinnable_models, so it can't check which models can be pinned.",
+      "detail": {"operation": "route.pinnable_models"}
+    }
+  }
+}
