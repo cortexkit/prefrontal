@@ -19,6 +19,8 @@ pub(super) struct Turn {
     pub provider_retry_route: Option<RouteChoice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub silent_run_route: Option<RouteChoice>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spend: Option<super::spend_retry::TurnState>,
     /// Present once the runner's model catalog was withdrawn under this turn. The
     /// fields above keep the turn's first request; later ones are listed in here.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -27,7 +29,12 @@ pub(super) struct Turn {
 
 impl Turn {
     pub(super) fn rerouted(&self) -> bool {
-        self.provider_retry_route.is_some() || self.silent_run_route.is_some()
+        self.provider_retry_route.is_some()
+            || self.silent_run_route.is_some()
+            || self
+                .spend
+                .as_ref()
+                .is_some_and(|spend| spend.replacement.is_some())
     }
 
     pub(super) fn uses_submit_tool(&self) -> bool {
@@ -48,6 +55,26 @@ pub(super) struct Journal {
     pub submit_count: usize,
 }
 
+impl Journal {
+    pub(super) fn save(
+        &self,
+        shared: &Shared,
+        session: &str,
+        completed_turn: bool,
+    ) -> Result<(), StageError> {
+        shared
+            .manager
+            .store
+            .save_sidekick_lane_journal(
+                &shared.request_id,
+                session,
+                &serde_json::to_string(self).expect("lane journal serializes"),
+                completed_turn,
+            )
+            .map_err(store_error)
+    }
+}
+
 pub(super) struct Recovery {
     pub journals: Vec<(String, Journal)>,
     routes: Mutex<HashMap<String, std::collections::VecDeque<(usize, RouteChoice)>>>,
@@ -57,6 +84,7 @@ pub(super) struct ReplaySession {
     turns: std::collections::VecDeque<Turn>,
     replacement: Option<RouteChoice>,
     silence_replacement: Option<RouteChoice>,
+    spend_replacement: Option<RouteChoice>,
     uses_submit_tool: bool,
 }
 
@@ -67,6 +95,7 @@ impl ReplaySession {
             turns: turns.into(),
             replacement: None,
             silence_replacement: None,
+            spend_replacement: None,
             uses_submit_tool,
         }
     }
@@ -81,6 +110,7 @@ impl LaneSession for ReplaySession {
             .ok_or_else(|| store_error("a completed session needed an unrecorded turn"))?;
         self.replacement = turn.provider_retry_route;
         self.silence_replacement = turn.silent_run_route;
+        self.spend_replacement = turn.spend.and_then(|spend| spend.replacement);
         turn.reply
             .ok_or_else(|| store_error("a completed session needed an unrecorded turn"))?
     }
@@ -93,12 +123,26 @@ impl LaneSession for ReplaySession {
         self.silence_replacement.take()
     }
 
+    fn take_spend_retry_route(&mut self) -> Option<RouteChoice> {
+        self.spend_replacement.take()
+    }
+
     fn uses_submit_tool(&self) -> bool {
         self.uses_submit_tool
     }
 }
 
 impl Recovery {
+    pub(super) fn original_routes(&self) -> HashMap<String, RouteChoice> {
+        let mut first = HashMap::new();
+        for (_, journal) in &self.journals {
+            first
+                .entry(journal.slot.clone())
+                .or_insert_with(|| journal.route.clone());
+        }
+        first
+    }
+
     pub fn load(store: &prefrontal_core_store::AlfonsoCoreStore, id: &str) -> Result<Self, String> {
         let journals = store
             .sidekick_lane_journals(id)

@@ -58,7 +58,7 @@ async fn open_when_runner_available<B: LaneBackend + ?Sized>(
     plan: &mut RoutePlan,
     mut spec: SessionSpec,
 ) -> Result<Box<dyn super::LaneSession>, super::StageError> {
-    spec.route_exclusions = plan.exclusions();
+    spec.route_exclusions = plan.exclusions_before_route();
     loop {
         let started = tokio::time::Instant::now();
         match backend.open_session(spec.clone()).await {
@@ -1591,6 +1591,16 @@ async fn model_failed<B: LaneBackend + ?Sized>(
     session: &mut dyn super::LaneSession,
     error: super::StageError,
 ) -> Result<(), super::StageError> {
+    if let Some(replacement) = session.take_spend_retry_route() {
+        plan.record_attempt_failure(&error);
+        if replacement.decision_id == route.decision_id {
+            in_flight.hand_over();
+        } else {
+            in_flight.settle(RouteSettlement::NotReached(error));
+        }
+        plan.take_backstop_replacement(replacement);
+        return Ok(());
+    }
     if SpendingWait::from_code(&error.code).is_some() {
         in_flight.settle(RouteSettlement::NotReached(error.clone()));
         return Err(error);

@@ -3062,7 +3062,19 @@ impl LlmRunnerConsumer {
         send: &AdmissionSend,
         policy: crate::short_model_calls::ShortModelCall,
     ) -> Result<LlmRunnerSendResponse, LlmRunnerConsumerError> {
-        send_short_with(send.recorded.request.as_ref().clone(), policy, |params| {
+        self.send_short_admission_receipt(root, session, send, policy)
+            .await
+            .map(|reply| reply.response)
+    }
+
+    pub async fn send_short_admission_receipt(
+        &self,
+        root: &Path,
+        session: &str,
+        send: &AdmissionSend,
+        policy: crate::short_model_calls::ShortModelCall,
+    ) -> Result<LlmRunnerSendReply, LlmRunnerConsumerError> {
+        send_short_with_reply(send.recorded.request.as_ref().clone(), policy, |params| {
             let scope = send.recorded.scope.as_ref().map(|scope| {
                 subc_client_rs::ScopeSelector::new(
                     subc_protocol::Principal::Reserved {
@@ -3973,6 +3985,19 @@ impl LlmRunnerConsumer {
         recorded: Option<&RecordedSend>,
         event_run: Option<&str>,
     ) -> Result<LlmRunnerSendResponse, LlmRunnerConsumerError> {
+        self.follow_send_with_receipt(project_root, session, send_id, recorded, event_run)
+            .await
+            .map(|reply| reply.response)
+    }
+
+    pub async fn follow_send_with_receipt(
+        &self,
+        project_root: &Path,
+        session: &str,
+        send_id: &str,
+        recorded: Option<&RecordedSend>,
+        event_run: Option<&str>,
+    ) -> Result<LlmRunnerSendReply, LlmRunnerConsumerError> {
         // Sidekick nests several short-call futures on a worker stack. Box this
         // future so discovery and fallback-send state do not enlarge its caller.
         Box::pin(self.follow_send_inner(
@@ -3984,7 +4009,6 @@ impl LlmRunnerConsumer {
             SendFollowMode::WaitForReceipt,
         ))
         .await
-        .map(|reply| reply.response)
     }
 
     /// Cancellation may observe a send, but must never admit it by replaying its request.
@@ -11186,13 +11210,25 @@ pub use stream_cut::{broca_stream_cut, is_response_deadline};
 mod transcript_page_tests;
 
 async fn send_short_with<F, Fut>(
-    mut params: Value,
+    params: Value,
     policy: crate::short_model_calls::ShortModelCall,
-    mut send: F,
+    send: F,
 ) -> Result<LlmRunnerSendResponse, LlmRunnerConsumerError>
 where
     F: FnMut(Value) -> Fut,
     Fut: std::future::Future<Output = Result<LlmRunnerSendResponse, LlmRunnerConsumerError>>,
+{
+    send_short_with_reply(params, policy, send).await
+}
+
+async fn send_short_with_reply<F, Fut, T>(
+    mut params: Value,
+    policy: crate::short_model_calls::ShortModelCall,
+    mut send: F,
+) -> Result<T, LlmRunnerConsumerError>
+where
+    F: FnMut(Value) -> Fut,
+    Fut: std::future::Future<Output = Result<T, LlmRunnerConsumerError>>,
 {
     let result = send(params.clone()).await;
     if let Some(fallback) = result

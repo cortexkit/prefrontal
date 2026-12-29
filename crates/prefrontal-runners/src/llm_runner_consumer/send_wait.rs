@@ -169,25 +169,37 @@ impl LlmRunnerConsumer {
         send_id: &str,
         scope: Option<&RecordedScope>,
     ) -> Result<LlmRunnerSendResponse, LlmRunnerConsumerError> {
-        let response = match self
+        self.follow_runner_owned_send_with_receipt(root, session, send_id, scope)
+            .await
+            .map(|reply| reply.response)
+    }
+
+    pub async fn follow_runner_owned_send_with_receipt(
+        &self,
+        root: &Path,
+        session: &str,
+        send_id: &str,
+        scope: Option<&RecordedScope>,
+    ) -> Result<LlmRunnerSendReply, LlmRunnerConsumerError> {
+        let reply = match self
             .read_send_status_once(root, session, scope, send_id)
             .await?
         {
             Some(LlmRunnerSendFollow::Reply(reply))
                 if reply.response.updates_runner_owned_send() =>
             {
-                reply.response
+                reply
             }
             _ => return Err(msg("no status reply for the runner's stored send")),
         };
-        self.note_opened_send(root, session, &response);
+        self.note_opened_send(root, session, &reply.response);
         if !matches!(
-            response,
+            reply.response,
             LlmRunnerSendResponse::Pending { .. } | LlmRunnerSendResponse::Paused { .. }
         ) {
             self.forget_raw_send(root, session, send_id).await;
         }
-        Ok(response)
+        Ok(reply)
     }
 }
 

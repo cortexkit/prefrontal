@@ -767,6 +767,8 @@ pub(crate) struct Shared {
     request_id: String,
     suspension: Arc<std::sync::atomic::AtomicBool>,
     recovery: Result<lane_resume::Recovery, String>,
+    spend: Mutex<spend_retry::Snapshot>,
+    original_routes: Mutex<HashMap<String, RouteChoice>>,
     recovering_detached: bool,
     #[cfg(any(test, feature = "test-support"))]
     preflight_probe: Option<Arc<recovery_read::PreflightProbe>>,
@@ -851,6 +853,11 @@ impl BrocaLanesBackend {
             None
         };
         let recovery = lane_resume::Recovery::load(&manager.store, &call.request_id);
+        let spend = spend_retry::Snapshot::recover(recovery.as_ref().ok());
+        let original_routes = recovery
+            .as_ref()
+            .map(lane_resume::Recovery::original_routes)
+            .unwrap_or_default();
         let suspension = if call.module.is_none() {
             manager.sidekick_inflight.suspension(&call.request_id)
         } else {
@@ -863,6 +870,8 @@ impl BrocaLanesBackend {
                 manager,
                 held: catalog_hold::HeldReaders::from_recovery(&recovery),
                 recovery,
+                spend: Mutex::new(spend),
+                original_routes: Mutex::new(original_routes),
                 recovering_detached,
                 #[cfg(any(test, feature = "test-support"))]
                 preflight_probe: None,
@@ -1030,12 +1039,38 @@ impl BrocaLanesBackend {
         lane: Lane,
         exclude_route_keys: Vec<String>,
     ) -> Result<RouteChoice, String> {
+        let cost = self
+            .shared
+            .spend
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .cost(spend_retry::now());
+        self.route_with_cost(lane, exclude_route_keys, cost).await
+    }
+
+    async fn route_with_cost(
+        &self,
+        lane: Lane,
+        exclude_route_keys: Vec<String>,
+        cost: Option<cortexkit_role_routing::cost::Cost>,
+    ) -> Result<RouteChoice, String> {
+        self.select_lane_route(lane, exclude_route_keys, cost, None)
+            .await
+    }
+
+    async fn select_lane_route(
+        &self,
+        lane: Lane,
+        exclude_route_keys: Vec<String>,
+        cost: Option<cortexkit_role_routing::cost::Cost>,
+        pin: Option<String>,
+    ) -> Result<RouteChoice, String> {
         if is_cancelled(&self.shared.cancellation) {
             return Err("the sidekick call was cancelled".into());
         }
         let workload = lane.workload();
         let recorder = &self.shared.manager.core_ctx.route_cooldown_recorder;
-        let input = route_input(
+        let mut input = route_input(
             &self.shared.request_id,
             self.routing_root
                 .as_deref()
@@ -1043,6 +1078,8 @@ impl BrocaLanesBackend {
             lane,
             exclude_route_keys,
         );
+        input.cost = cost;
+        input.pin = pin.map(Value::String);
         let selected = self
             .shared
             .wait("route_selection_timeout", workload, SETUP_TIMEOUT, async {
@@ -1129,7 +1166,14 @@ impl BrocaLanesBackend {
                 return Err(cause);
             }
         };
-        Ok(RouteChoice {
+        let choice = RouteChoice {
+            spend: if cost.is_some() {
+                crate::sidekick::lanes::SpendMode::Restricted
+            } else if selected.selected.prompt_params["pin_outcome"] == "pinned" {
+                crate::sidekick::lanes::SpendMode::Pinned
+            } else {
+                crate::sidekick::lanes::SpendMode::Automatic
+            },
             service_tier: selected
                 .selected
                 .prompt_params
@@ -1160,7 +1204,14 @@ impl BrocaLanesBackend {
                     cortexkit_role_llm_runner::send::AccountRoute::new(provider, model)
                 }),
             decision_id: Some(selected.decision_id),
-        })
+            decision_expires_at_ms: selected.selected.prompt_params["expires_at_ms"].as_u64(),
+        };
+        if cost.is_some() && !self.restricted_runner(&choice).await {
+            let error = spend_retry::unconfirmed_runner();
+            self.settle_route(&choice, RouteSettlement::NotReached(error.clone()));
+            return Err(error.code);
+        }
+        Ok(choice)
     }
 
     /// Open one session of `kind` on `route`, bound at `root`.
@@ -2039,13 +2090,43 @@ impl LaneBackend for BrocaLanesBackend {
                 journal.slot == spec.slot.label() && journal.attempt == spec.attempt
             })
         {
+            if let Some(index) = journal.turns.iter().position(|turn| {
+                turn.spend
+                    .as_ref()
+                    .is_some_and(spend_retry::TurnState::is_selecting)
+            }) {
+                // The old send has ended. Pick its successor without reopening the old session's tool access.
+                let mut journal = journal.clone();
+                Box::pin(self.resolve_spend_selection(spec.slot, session, &mut journal, index))
+                    .await?;
+                return Ok(Box::new(lane_resume::ReplaySession::new(
+                    journal.turns,
+                    true,
+                )));
+            }
             let rerouted = journal
                 .turns
                 .last()
                 .is_some_and(lane_resume::Turn::rerouted);
+            let answered_spend_review = spec.slot.lane == Lane::Review
+                && matches!(
+                    journal.route.spend,
+                    crate::sidekick::lanes::SpendMode::Restricted
+                        | crate::sidekick::lanes::SpendMode::Wait
+                        | crate::sidekick::lanes::SpendMode::WaitRestricted
+                )
+                && journal
+                    .turns
+                    .last()
+                    .and_then(|turn| turn.reply.as_ref())
+                    .and_then(|reply| reply.as_ref().ok())
+                    .is_some_and(|text| {
+                        crate::sidekick::lanes::review::CONTRACT.reply_parses(text)
+                    });
             if !journal.turns.is_empty()
                 && journal.turns.iter().all(|turn| turn.reply.is_some())
                 && (rerouted
+                    || answered_spend_review
                     || (spec.slot.lane != Lane::Review
                         && !self
                             .shared
@@ -2197,16 +2278,8 @@ struct BrocaSession {
 
 impl BrocaSession {
     fn save_journal(&self, completed_turn: bool) -> Result<(), StageError> {
-        self.shared
-            .manager
-            .store
-            .save_sidekick_lane_journal(
-                &self.shared.request_id,
-                &self.session_id,
-                &serde_json::to_string(&self.journal).expect("lane journal serializes"),
-                completed_turn,
-            )
-            .map_err(lane_resume::store_error)
+        self.journal
+            .save(&self.shared, &self.session_id, completed_turn)
     }
 
     fn record_run(&mut self, turn: usize, run: &str) -> Result<(), StageError> {
@@ -2789,13 +2862,27 @@ impl BrocaSession {
             crate::bus::broca_run_events::worker_session_ref(&self.placement, &root, &session_id),
         );
         let saved = self.journal.turns.get(index).cloned();
+        if self.has_pending_spend_selection(index) {
+            abandon.disarm();
+            return Box::pin(self.resume_spend_selection(index)).await;
+        }
         let resumed = saved
             .as_ref()
             .filter(|_| start != TurnStart::SendReleased)
             .cloned();
+        let mut spend_option = saved
+            .as_ref()
+            .and_then(lane_resume::Turn::latest_request)
+            .and_then(|admission| {
+                (admission.recorded.request
+                    [crate::llm_runner_consumer::spend_limit::ON_SPEND_LIMIT_FIELD]
+                    == "refuse")
+                    .then_some(crate::llm_runner_consumer::spend_limit::OnSpendLimit::Refuse)
+            });
         let mut admission = if let Some(saved) = &saved {
             saved.latest_request().cloned()
         } else {
+            spend_option = self.spend_send_option().await?;
             Some(
                 consumer
                     .prepare_short_admission_send_in(
@@ -2806,7 +2893,7 @@ impl BrocaSession {
                         first.then_some(tools),
                         crate::short_model_calls::SIDEKICK_READER,
                         scope.as_ref(),
-                        None,
+                        spend_option,
                     )
                     .await
                     .map_err(|error| {
@@ -2828,7 +2915,7 @@ impl BrocaSession {
                 fence
                     .send(async move {
                         consumer
-                            .send_short_admission(
+                            .send_short_admission_receipt(
                                 &root,
                                 &session_id,
                                 &send,
@@ -2859,10 +2946,13 @@ impl BrocaSession {
                 runner_wait_receipt: None,
                 provider_retry_route: None,
                 silent_run_route: None,
+                spend: None,
                 catalog: None,
             });
             self.save_journal(false)?;
+            self.note_first_route();
         }
+        let handles_spend_limit = self.handles_spend_limit(index);
         let uses_submit_tool = self.journal.turns[index].uses_submit_tool();
         shared
             .progress
@@ -2881,7 +2971,16 @@ impl BrocaSession {
                     match call_send(send).await {
                         // Return refusals the lane can route around as values, so the
                         // shared retry loop yields them instead of waiting on this route.
-                        Err(error) if send_refusal_ends_attempt(&error) => Ok(Err(error)),
+                        Err(error)
+                            if send_refusal_ends_attempt(&error)
+                                || (handles_spend_limit
+                                    && !matches!(
+                                        spend_retry::refusal_evidence(&error),
+                                        spend_retry::SpendLimitEvidence::NoLimit
+                                    )) =>
+                        {
+                            Ok(Err(error))
+                        }
                         Err(error) => {
                             if let crate::llm_runner_consumer::LlmRunnerConsumerError::Module {
                                 code,
@@ -2938,6 +3037,7 @@ impl BrocaSession {
             }
             Ok(sent)
         };
+        let mut receipt_limit = spend_retry::SpendLimitEvidence::NoLimit;
         let sent = if start == TurnStart::AskFirst {
             Ok(LlmRunnerSendResponse::Pending {
                 submission_id: None,
@@ -2982,7 +3082,7 @@ impl BrocaSession {
                         Some(json!([])),
                         crate::short_model_calls::SIDEKICK_READER,
                         scope.as_ref(),
-                        None,
+                        spend_option,
                     )
                     .await
                     .map_err(|error| {
@@ -2998,7 +3098,10 @@ impl BrocaSession {
                 self.save_journal(false)?;
                 sent = wait_for_send(&fallback, &mut cancellation, &mut abandon).await?;
             }
-            sent
+            sent.map(|reply| {
+                receipt_limit = spend_retry::SpendLimitEvidence::from_receipt(&reply);
+                reply.response
+            })
         };
         if let Err(error) = &sent {
             if let Some(held) = self.hold_failed_send(index, error)? {
@@ -3041,6 +3144,12 @@ impl BrocaSession {
                 self.record_runner_wait(index, &response)?;
                 match response {
                     LlmRunnerSendResponse::NotDelivered { reason } => {
+                        if let Some(result) =
+                            Box::pin(self.spend_limit_ended(index, receipt_limit, &mut abandon))
+                                .await
+                        {
+                            return result;
+                        }
                         if let Some(kind) = SpendingWait::from_code(&reason) {
                             abandon.disarm();
                             return Err(session_send::spending_wait_error(kind, true));
@@ -3091,6 +3200,15 @@ impl BrocaSession {
                 queued = true;
             }
             Err(error) => {
+                if let Some(result) = Box::pin(self.spend_limit_ended(
+                    index,
+                    spend_retry::refusal_evidence(&error),
+                    &mut abandon,
+                ))
+                .await
+                {
+                    return result;
+                }
                 if let Some(refusal) = session_send::direct_admission_refusal(&error) {
                     // This refusal creates neither a run nor a receipt to cancel.
                     abandon.disarm();
@@ -3207,7 +3325,10 @@ impl BrocaSession {
                 let mut stream_ended = false;
                 let wake = tokio::select! {
                     wake = async {
-                        match restart_deadline.or_else(|| silence.deadline()) {
+                        let normal = restart_deadline.or_else(|| silence.deadline());
+                        let spend = self.spend_retry_deadline(index);
+                        let deadline = normal.into_iter().chain(spend).min();
+                        match deadline {
                             Some(deadline) => run_events.wait(deadline).await,
                             None => run_events.wait_for_event().await,
                         }
@@ -3267,8 +3388,17 @@ impl BrocaSession {
                 if matches!(read, Ok(CatalogRead::Repeat)) {
                     let request = admission.as_ref().expect("a held turn has its request");
                     let sent = wait_for_send(request, &mut cancellation, &mut abandon).await?;
+                    let evidence = match &sent {
+                        Ok(reply) => spend_retry::SpendLimitEvidence::from_receipt(reply),
+                        Err(error) => spend_retry::refusal_evidence(error),
+                    };
+                    if let Some(result) =
+                        Box::pin(self.spend_limit_ended(index, evidence, &mut abandon)).await
+                    {
+                        return result;
+                    }
                     check_now = sent.is_ok();
-                    read = self.repeated_catalog_send(index, sent);
+                    read = self.repeated_catalog_send(index, sent.map(|reply| reply.response));
                 }
                 let CatalogRead::Response(response) = read.inspect_err(|_| abandon.disarm())?
                 else {
@@ -3289,7 +3419,7 @@ impl BrocaSession {
                 let follow = async {
                     if runner_wait.is_some() {
                         consumer
-                            .follow_runner_owned_send(
+                            .follow_runner_owned_send_with_receipt(
                                 &root,
                                 &session_id,
                                 &send_id,
@@ -3298,7 +3428,7 @@ impl BrocaSession {
                             .await
                     } else {
                         consumer
-                            .follow_send(
+                            .follow_send_with_receipt(
                                 &root,
                                 &session_id,
                                 &send_id,
@@ -3307,6 +3437,12 @@ impl BrocaSession {
                             )
                             .await
                     }
+                    .map(|reply| {
+                        (
+                            spend_retry::SpendLimitEvidence::from_receipt(&reply),
+                            reply.response,
+                        )
+                    })
                 };
                 let (response, reply) = tokio::select! {
                     result = observe_turn_reply(tokio::time::timeout_at(restart_deadline.map_or(poll_deadline, |deadline| deadline.min(poll_deadline)), crate::bus::broca_run_events::read_as("sidekick_turn", follow))) => result,
@@ -3316,7 +3452,7 @@ impl BrocaSession {
                     abandon.disarm();
                     return Err(self.outcome_unknown(index)?);
                 }
-                if let Ok(Ok(reply)) = &response {
+                if let Ok(Ok((_, reply))) = &response {
                     if !matches!(reply, LlmRunnerSendResponse::Unknown) {
                         abandon.admitted(reply);
                     }
@@ -3344,7 +3480,13 @@ impl BrocaSession {
                     polls = TurnPolls::default();
                     continue;
                 }
-                match response {
+                let mut receipt_limit = spend_retry::SpendLimitEvidence::NoLimit;
+                match response.map(|follow| {
+                    follow.map(|(evidence, reply)| {
+                        receipt_limit = evidence;
+                        reply
+                    })
+                }) {
                     Ok(Ok(LlmRunnerSendResponse::Active { run_id })) => {
                         if self.silent_reroute_allowed {
                             silence.admitted();
@@ -3367,6 +3509,12 @@ impl BrocaSession {
                         );
                     }
                     Ok(Ok(LlmRunnerSendResponse::NotDelivered { reason })) => {
+                        if let Some(result) =
+                            Box::pin(self.spend_limit_ended(index, receipt_limit, &mut abandon))
+                                .await
+                        {
+                            return result;
+                        }
                         if let Some(kind) = SpendingWait::from_code(&reason) {
                             abandon.disarm();
                             return Err(session_send::spending_wait_error(kind, true));
@@ -3390,6 +3538,15 @@ impl BrocaSession {
                         return turn_answer(&[])
                     }
                     Ok(Err(error)) => {
+                        if let Some(result) = Box::pin(self.spend_limit_ended(
+                            index,
+                            spend_retry::refusal_evidence(&error),
+                            &mut abandon,
+                        ))
+                        .await
+                        {
+                            return result;
+                        }
                         // An older runner is followed by sending the same request again.
                         if let Some(held) = self.hold_failed_send(index, &error)? {
                             abandon.disarm();
@@ -3601,6 +3758,20 @@ impl BrocaSession {
             if status.error.is_some() {
                 run_error = status.error.clone();
             }
+            if let Some(run) = finished_run.as_deref().or(active_run.as_deref()) {
+                if let Some(choice) =
+                    Box::pin(self.observe_spend_wait(index, run, &status, &mut check_now)).await?
+                {
+                    abandon.disarm();
+                    return self.save_spend_replacement(index, choice);
+                }
+            }
+            let spend_evidence = spend_retry::SpendLimitEvidence::from_run_end(
+                status.state.unwrap_or(LlmRunnerLineageRunState::Unknown),
+                status.error.as_ref(),
+            );
+            let ended_at_limit = self.handles_spend_limit(index)
+                && !matches!(spend_evidence, spend_retry::SpendLimitEvidence::NoLimit);
             let spending_wait = run_error.as_ref().and_then(SpendingWait::from_run_error);
             let admission_refusal = (finished_run.is_some() || active_run.is_some())
                 .then(|| session_send::ordered_admission_refusal(&status))
@@ -3813,7 +3984,7 @@ impl BrocaSession {
                     .or_else(|| super::lineage_usage(&read));
                 let provider_error = run_error
                     .as_ref()
-                    .filter(|_| !resume_refused && spending_wait.is_none());
+                    .filter(|_| !resume_refused && spending_wait.is_none() && !ended_at_limit);
                 let quota = provider_error.and_then(|error| {
                     crate::llm_runner_consumer::broca_quota_exhaustion(error, now_ms())
                 });
@@ -3831,7 +4002,7 @@ impl BrocaSession {
                     RouteOutcome::ContractError
                 } else if settled.is_ok() || text_reply.as_ref().is_some_and(Result::is_ok) {
                     RouteOutcome::Completed
-                } else if runner_interrupted || spending_wait.is_some() {
+                } else if runner_interrupted || spending_wait.is_some() || ended_at_limit {
                     RouteOutcome::Interrupted
                 } else {
                     quota
@@ -3910,6 +4081,11 @@ impl BrocaSession {
                 if let Some(reply) = reported_tool_submit(status.structured_output.as_ref()) {
                     return self.save_submit_reply(reply);
                 }
+            }
+            if let Some(result) =
+                Box::pin(self.spend_limit_ended(index, spend_evidence, &mut abandon)).await
+            {
+                return result;
             }
             if let Some(error) = cut {
                 return Err(error);
@@ -4083,6 +4259,8 @@ impl BrocaSession {
 
 #[path = "sidekick_lanes_runtime/session_send.rs"]
 mod session_send;
+#[path = "sidekick_lanes_runtime/spend_retry.rs"]
+mod spend_retry;
 
 fn reported_tool_submit(report: Option<&crate::structured_output::RunReport>) -> Option<String> {
     report

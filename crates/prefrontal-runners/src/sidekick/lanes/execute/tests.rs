@@ -112,6 +112,8 @@ impl LaneBackend for Backend {
         );
         self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(RouteChoice {
+            spend: Default::default(),
+            decision_expires_at_ms: None,
             runner: None,
             account_route: None,
             service_tier: None,
@@ -310,6 +312,8 @@ impl LaneBackend for NoRoutes {
             return Err(self.cause.clone());
         }
         Ok(RouteChoice {
+            spend: Default::default(),
+            decision_expires_at_ms: None,
             runner: None,
             account_route: None,
             service_tier: None,

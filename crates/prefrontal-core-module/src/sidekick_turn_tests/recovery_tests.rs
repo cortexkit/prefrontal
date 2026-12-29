@@ -10,6 +10,8 @@ impl LaneBackend for OpenedProbe {
     async fn select_route(&self, slot: Slot, _: Vec<String>) -> Result<RouteChoice, String> {
         assert_eq!(slot.lane, Lane::Map);
         Ok(RouteChoice {
+            spend: Default::default(),
+            decision_expires_at_ms: None,
             runner: None,
             account_route: None,
             service_tier: None,
