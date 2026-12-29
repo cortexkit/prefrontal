@@ -46,6 +46,14 @@ fn frozen(sample: &str) -> Value {
     answer
 }
 
+/// A chat that was measured and is too large for the new model. Only such a
+/// chat is summarized before it moves.
+fn too_large() -> Value {
+    let mut answer = frozen("freeze-does-not-fit.json");
+    answer["sealed"]["size"] = json!(model_list::WINDOW + 1);
+    answer
+}
+
 /// Both runners answer with the contract's samples, and each reads the other's
 /// parts.
 fn answer(call: &Call) -> Option<Reply> {
@@ -60,7 +68,7 @@ fn answer(call: &Call) -> Option<Reply> {
             describe["sealed_history"]["formats"] = formats;
             describe
         }
-        ops::HARNESS_MOVE_FREEZE => frozen("freeze-does-not-fit.json"),
+        ops::HARNESS_MOVE_FREEZE => too_large(),
         ops::HARNESS_MOVE_EXPORT => recorded("export-answer.json"),
         // The id of the new session is the harness's own, not the name.
         ops::HARNESS_MOVE_IMPORT => recorded("import-answer.json"),
@@ -203,9 +211,8 @@ fn assert_requests(rig: &Rig, from: &str, to: &str, calls: &[Call]) {
     for (method, params) in [
         (
             "harness_move.freeze",
-            // Nobody knows this model's limit here, so none is sent.
             json!({"move_id":ID, "request_key":format!("{ID}:freeze"),
-                "sealed":{"to":{"harness":to, "model":model}}}),
+                "sealed":{"to":{"harness":to, "model":model}, "input_limit":model_list::WINDOW}}),
         ),
         (
             "harness_move.export",
@@ -324,7 +331,7 @@ async fn a_round_sends_the_contracts_requests_on_the_right_routes_for_each_kind_
 fn answer_without_parts(call: &Call) -> Option<Reply> {
     let result = match call.method.as_str() {
         ops::HARNESS_MOVE_FREEZE => {
-            let mut frozen = recorded("freeze-does-not-fit.json");
+            let mut frozen = too_large();
             frozen["sealed"]["parts"] = json!([]);
             frozen
         }
