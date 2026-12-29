@@ -28,6 +28,7 @@ change_not_possible = The change from { $from } to { $to } was given up. { $why 
         [older_messages_not_saved] { $from } can’t save the Fonso’s older messages for { $to } yet.
         [older_messages_not_read] { $to } can’t read the Fonso’s older messages yet. Update { -cortexkit }, then try again.
         [memory_left_behind] { $to } didn’t get the Fonso’s memory. Try again. If it stops there again, { $from } needs an update.
+        [spending_limit] The Fonso’s chat needed a summary first, but a spending limit is reached. Raise the limit, or try again when it starts anew.
        *[other] Nothing moved. The Fonso’s page says more.
     }
 

@@ -5,6 +5,8 @@ use super::{
 
 const READ_FALLBACK: Duration = Backoff::MIN;
 const START_RETRY_WINDOW_MS: i64 = 15 * 60 * 1000;
+/// The stop's `detail.reason` when a spending limit keeps the summary from being written.
+pub(super) const SPEND_LIMIT: &str = "spend_limit";
 
 #[derive(serde::Deserialize, Serialize)]
 pub(super) enum WrapUpEnd {
@@ -100,7 +102,7 @@ impl Driver<'_> {
             next = match result {
                 Owner::Answer(read) => {
                     read_backoff = Backoff::default();
-                    if let Some(end) = self.record_read(read, deadline)? {
+                    if let Some(end) = self.record_read(read)? {
                         return self.finish_wrapup(row, end);
                     }
                     deadline = self
@@ -287,12 +289,20 @@ impl Driver<'_> {
         if let Some(runner_reason) = runner_reason {
             detail["runner_reason"] = runner_reason.into();
         }
-        let message = stop_message(code, reason).to_owned();
+        self.abort_wrap_up(code, reason, &detail)
+    }
+
+    fn abort_wrap_up(
+        &self,
+        code: SwitchStopCode,
+        reason: &str,
+        detail: &Value,
+    ) -> Result<(), CoreStoreError> {
         self.store().begin_app_runner_head_switch_wrap_up_abort(
             self.id,
             code,
-            &message,
-            &detail,
+            stop_message(code, reason),
+            detail,
             self.now(),
         )?;
         Ok(())
@@ -301,29 +311,13 @@ impl Driver<'_> {
     fn record_read(
         &self,
         read: ports::SummarizerRead,
-        stall_deadline: Option<i64>,
     ) -> Result<Option<WrapUpEnd>, CoreStoreError> {
         use SwitchStepState::*;
-        let now = self.now();
         let (state, until_ms, end) = match read.status {
             WrapUpStatus::Running => (Running, None, None),
             WrapUpStatus::Waiting { until_ms } => (Waiting, until_ms, None),
             WrapUpStatus::SpendLimit { until_ms } => {
-                let deadline =
-                    stall_deadline.unwrap_or_else(|| now.saturating_add(STALL_WINDOW_MS));
-                if let Some(reset) = until_ms.filter(|reset| *reset < deadline) {
-                    self.store().record_app_runner_head_switch_spend_wait(
-                        self.id,
-                        &read.progress,
-                        reset,
-                        deadline,
-                        now,
-                    )?;
-                    return Ok(None);
-                }
-                let end = WrapUpEnd::SpendLimit { until_ms };
-                self.save(SwitchCall::SummarizerRead, &end)?;
-                return Ok(Some(end));
+                (Running, None, Some(WrapUpEnd::SpendLimit { until_ms }))
             }
             WrapUpStatus::Finished {
                 through_message_id: Some(id),
@@ -337,7 +331,7 @@ impl Driver<'_> {
             &read.progress,
             state,
             until_ms,
-            now,
+            self.now(),
         )?;
         if let Some(end) = &end {
             self.save(SwitchCall::SummarizerRead, end)?;
@@ -353,18 +347,11 @@ impl Driver<'_> {
             WrapUpEnd::Finished(_) => self.advance(SwitchStep::WrapUp, SwitchStep::Translate),
             WrapUpEnd::Failed => self.begin_abort(SwitchStep::WrapUp, SwitchStopCode::WrapUpFailed),
             WrapUpEnd::SpendLimit { until_ms } => {
-                let mut detail = serde_json::json!({"reason": "spend_limit"});
+                let mut detail = serde_json::json!({"reason": SPEND_LIMIT});
                 if let Some(reset) = until_ms {
                     detail["resets_at_ms"] = reset.into();
                 }
-                self.store().begin_app_runner_head_switch_wrap_up_abort(
-                    self.id,
-                    SwitchStopCode::SummarySpendLimit,
-                    "TODO_HEAD_TEXT",
-                    &detail,
-                    self.now(),
-                )?;
-                Ok(())
+                self.abort_wrap_up(SwitchStopCode::WrapUpFailed, SPEND_LIMIT, &detail)
             }
         }
     }
@@ -412,6 +399,7 @@ fn stop_message(code: SwitchStopCode, reason: &str) -> &'static str {
         "request_conflict" => "A different move of this chat is already open. Nothing moved.",
         "no_safe_boundary" => "There's no safe place to cut this chat's history right now. Nothing moved; try again after its current turn.",
         "nothing_to_do" => "This chat has no history to move yet. Nothing moved.",
+        SPEND_LIMIT => "This chat needs a summary before it can move, but a spending limit is reached. Nothing moved; raise the limit, or try again when it starts anew.",
         _ => "Magic Context couldn't wrap up this chat's memory for the move. Nothing moved.",
     }
 }

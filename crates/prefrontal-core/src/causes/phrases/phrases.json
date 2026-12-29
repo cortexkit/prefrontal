@@ -83,6 +83,7 @@
             "older_messages_not_saved",
             "older_messages_not_read",
             "memory_left_behind",
+            "spending_limit",
             "other"
           ]
         },
