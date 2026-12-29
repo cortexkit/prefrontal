@@ -391,6 +391,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
             statements: include_str!("../migrations/946_chat_commands.sql"),
         }],
     ),
+    (
+        "persona_release_notes",
+        &[Migration {
+            version: 1,
+            statements: include_str!("../migrations/949_persona_release_notes.sql"),
+        }],
+    ),
 ];
 
 /// A namespace whose recorded version differs from what this build expects.

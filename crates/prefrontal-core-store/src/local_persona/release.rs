@@ -1,4 +1,5 @@
 use rusqlite::{params, Connection, OptionalExtension, Row, TransactionBehavior};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{records::private_persona, requests, LocalPersonaRow, RequestReceipt};
@@ -8,11 +9,20 @@ const OPERATION: &str = "persona.publish_prepare";
 const INTENTS: &str = "SELECT request_key,params_digest,name,version,manifest,prompt,
     content_hash,reply_json FROM private_persona_release_intent";
 
+/// What one version changed, in its author's words.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleaseChanges {
+    pub version: String,
+    pub changes: Vec<String>,
+}
+
 #[derive(Debug)]
 pub struct ReleaseFiles {
     pub version: String,
     pub manifest: String,
     pub prompt: String,
+    /// Newest version first. Empty when the release brings no changelog.
+    pub changelog: Vec<ReleaseChanges>,
 }
 
 #[derive(Debug)]
@@ -92,9 +102,17 @@ impl AlfonsoCoreStore {
             }
             let baseline = tx
                 .query_row(
-                    "SELECT version,manifest,prompt FROM private_persona_release_baseline WHERE name=?1",
+                    "SELECT version,manifest,prompt,changelog_json
+                     FROM private_persona_release_baseline WHERE name=?1",
                     [&name],
-                    |row| files(row, 0),
+                    |row| {
+                        let changelog: Option<String> = row.get(3)?;
+                        let changelog = changelog
+                            .map(|text| json(3, &text))
+                            .transpose()?
+                            .unwrap_or_default();
+                        files(row, 0, changelog)
+                    },
                 )
                 .optional()?;
             let plan = match plan(&row, &name, baseline) {
@@ -105,8 +123,16 @@ impl AlfonsoCoreStore {
                 "INSERT INTO private_persona_release_intent
                  (request_key,params_digest,name,version,manifest,prompt,content_hash,reply_json)
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
-                params![key, params_digest, name, plan.files.version, plan.files.manifest,
-                    plan.files.prompt, plan.content_hash, plan.reply.to_string()],
+                params![
+                    key,
+                    params_digest,
+                    name,
+                    plan.files.version,
+                    plan.files.manifest,
+                    plan.files.prompt,
+                    plan.content_hash,
+                    plan.reply.to_string()
+                ],
             )?;
             tx.commit()?;
             Ok(Begun(ReleaseIntent {
@@ -135,11 +161,20 @@ impl AlfonsoCoreStore {
                     open(&tx, "request_key", key)?.ok_or(rusqlite::Error::QueryReturnedNoRows)?;
                 let files = intent.plan.files;
                 tx.execute(
-                    "INSERT INTO private_persona_release_baseline (name,version,manifest,prompt)
-                     VALUES (?1,?2,?3,?4)
+                    "INSERT INTO private_persona_release_baseline
+                        (name,version,manifest,prompt,changelog_json)
+                     VALUES (?1,?2,?3,?4,?5)
                      ON CONFLICT(name) DO UPDATE SET version=excluded.version,
-                        manifest=excluded.manifest,prompt=excluded.prompt",
-                    params![intent.name, files.version, files.manifest, files.prompt],
+                        manifest=excluded.manifest,prompt=excluded.prompt,
+                        changelog_json=excluded.changelog_json",
+                    params![
+                        intent.name,
+                        files.version,
+                        files.manifest,
+                        files.prompt,
+                        (!files.changelog.is_empty())
+                            .then(|| serde_json::json!(files.changelog).to_string()),
+                    ],
                 )?;
                 requests::record(
                     &tx,
@@ -163,30 +198,43 @@ fn open(conn: &Connection, field: &str, value: &str) -> rusqlite::Result<Option<
         .optional()
 }
 
-fn files(row: &Row<'_>, start: usize) -> rusqlite::Result<ReleaseFiles> {
+fn files(
+    row: &Row<'_>,
+    start: usize,
+    changelog: Vec<ReleaseChanges>,
+) -> rusqlite::Result<ReleaseFiles> {
     Ok(ReleaseFiles {
         version: row.get(start)?,
         manifest: row.get(start + 1)?,
         prompt: row.get(start + 2)?,
+        changelog,
+    })
+}
+
+fn json<T: serde::de::DeserializeOwned>(column: usize, text: &str) -> rusqlite::Result<T> {
+    serde_json::from_str(text).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(
+            column,
+            rusqlite::types::Type::Text,
+            Box::new(error),
+        )
     })
 }
 
 fn intent(row: &Row<'_>) -> rusqlite::Result<ReleaseIntent> {
-    let reply: String = row.get(7)?;
+    let reply: Value = json(7, &row.get::<_, String>(7)?)?;
+    let changelog = match reply.get("changelog") {
+        Some(changelog) => json(7, &changelog.to_string())?,
+        None => Vec::new(),
+    };
     Ok(ReleaseIntent {
         key: row.get(0)?,
         params_digest: row.get(1)?,
         name: row.get(2)?,
         plan: ReleasePlan {
-            files: files(row, 3)?,
+            files: files(row, 3, changelog)?,
             content_hash: row.get(6)?,
-            reply: serde_json::from_str(&reply).map_err(|error| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    7,
-                    rusqlite::types::Type::Text,
-                    Box::new(error),
-                )
-            })?,
+            reply,
         },
     })
 }

@@ -359,3 +359,92 @@ fn check_recovered(store: &AlfonsoCoreStore, root: &Path, k1: Value, expected: &
         1
     );
 }
+
+#[test]
+fn a_release_carries_the_changes_of_every_version_since_the_first_notes() {
+    let root = ScratchDir::new("persona-release-changes");
+    let store = open(root.path());
+    let release = |prompt: &str, key: &str, changes: Option<Value>| {
+        let mut params = request(&save(&store, root.path(), draft(prompt, key)), key);
+        if let Some(changes) = changes {
+            params["changes"] = changes;
+        }
+        execute(&store, root.path(), &params)
+    };
+    // Only a first release may come without notes when the app asks for them.
+    let first = release("One.\n", "one", Some(json!([]))).unwrap();
+    assert!(first.get("changelog").is_none(), "{first}");
+    let refused = release("Two.\n", "two", Some(json!([]))).unwrap_err();
+    assert_eq!(refused.code, "release_invalid");
+    assert_eq!(
+        refused.detail,
+        Some(json!({"field":"changes", "reason":"missing"}))
+    );
+    let linked = release(
+        "Two.\n",
+        "two",
+        Some(json!(["Fine.", "See https://a.test"])),
+    );
+    assert_eq!(
+        linked.unwrap_err().detail,
+        Some(json!({"field":"changes[1]", "reason":"text_not_plain"}))
+    );
+
+    let second = release("Two.\n", "two", Some(json!([" Says two. "]))).unwrap();
+    assert_eq!(
+        second["changelog"],
+        json!([{"version":"1.0.1", "changes":["Says two."]}])
+    );
+    let mut unchanged = request(&save(&store, root.path(), draft("Two.\n", "two")), "again");
+    unchanged["changes"] = json!(["Other notes."]);
+    assert_eq!(
+        execute(&store, root.path(), &unchanged).unwrap_err().code,
+        "release_unchanged"
+    );
+
+    let third = release(
+        "Three.\n",
+        "three",
+        Some(json!(["Says three.", "Shorter."])),
+    )
+    .unwrap();
+    let package = Path::new(third["path"].as_str().unwrap()).join("persona-release");
+    assert_eq!(
+        fs::read_to_string(package.join("CHANGELOG.md")).unwrap(),
+        "## 1.0.2\n- Says three.\n- Shorter.\n\n## 1.0.1\n- Says two.\n"
+    );
+    let listed = &third["preview"]["files"];
+    assert_eq!(listed[0]["path"], "CHANGELOG.md");
+    assert_eq!(listed[1]["path"], "PROMPT.md");
+
+    // An older app leaves 1.0.3 without notes. A file that named 1.0.2 but not
+    // 1.0.3 would be refused, so the next one starts anew.
+    let silent = release("Four.\n", "four", None).unwrap();
+    assert!(silent.get("changelog").is_none(), "{silent}");
+    let fifth = release("Five.\n", "five", Some(json!(["Says five."]))).unwrap();
+    assert_eq!(
+        fifth["changelog"],
+        json!([{"version":"1.0.4", "changes":["Says five."]}])
+    );
+}
+
+#[test]
+fn a_release_with_changes_is_finished_after_a_restart() {
+    let root = ScratchDir::new("persona-release-changes-restart");
+    let store = open(root.path());
+    let mut params = request(&save(&store, root.path(), draft("One.\n", "one")), "one");
+    params["changes"] = json!(["First."]);
+    let (intent, running) = start(&store, root.path(), &params);
+    files::put(&intent).unwrap();
+    drop(running);
+    drop(store);
+
+    let store = open(root.path());
+    reconcile_on_boot(&store).unwrap();
+    let replayed = execute(&store, root.path(), &params).unwrap();
+    assert_eq!(replayed, intent.plan.reply);
+    assert_eq!(
+        replayed["changelog"],
+        json!([{"version":"1.0.0", "changes":["First."]}])
+    );
+}
