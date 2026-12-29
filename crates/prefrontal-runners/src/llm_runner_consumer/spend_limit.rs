@@ -34,6 +34,16 @@ pub fn may_switch_for_spend_limit(
         })
 }
 
+/// Added in llm-runner 0.10.114, after the pinned contract.
+const CARD_WITHDRAWAL: &str = "card_withdrawal";
+
+/// Whether a run that waits at a spending limit may be ended for a free model. Without this
+/// group its card stays with the person although nothing waits for the answer any more.
+pub fn may_end_run_waiting_at_limit(runner_description: Option<&Value>) -> bool {
+    runner_description
+        .is_some_and(|description| mode3_capability_advertised(description, CARD_WITHDRAWAL))
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum SpendLimitEvidence {
     #[default]
@@ -345,6 +355,10 @@ mod tests {
         ));
         assert!(!may_switch_for_spend_limit(false, &[], Some(&description)));
         assert!(!may_switch_for_spend_limit(false, &routing, None));
+        assert!(!may_end_run_waiting_at_limit(None));
+        assert!(!may_end_run_waiting_at_limit(Some(&description)));
+        let withdraws = json!({"capabilities": [CARD_WITHDRAWAL]});
+        assert!(may_end_run_waiting_at_limit(Some(&withdraws)));
         for missing in [ON_SPEND_LIMIT, DECISION_ACCOUNTS_ONLY] {
             let mut description = description.clone();
             description["capabilities"]
