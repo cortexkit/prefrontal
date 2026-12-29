@@ -1287,6 +1287,38 @@ async fn an_elicitation_accepted_on_phone_a_still_reaches_phone_b() {
 }
 
 #[tokio::test]
+async fn a_card_rings_only_on_the_phones_that_it_names() {
+    let rig = rig(
+        "push-card-phones",
+        &[("phone-a", "iPhone"), ("phone-b", "iPad")],
+    )
+    .await;
+    acknowledge(&rig, "phone-a").await;
+    acknowledge(&rig, "phone-b").await;
+    let card = |id: &str, devices: Value| {
+        crate::session_notice::Notice::parse(json!({
+            "elicitation_id":id, "purpose":"escalated",
+            "fields":{"card_kind":"consent","subject":"Credential Vault","phone_only":true,
+                "local_desktop":false,"devices":devices}
+        }))
+    };
+    let named = card("el_named", json!(["phone-b", "phone-elsewhere"])).unwrap();
+    rig.manager
+        .push_tool_permission_notice_to(&named, None)
+        .await;
+    let sent = rig.transport.take();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].target_x25519_pubkey_hex, target_of("phone-b"));
+
+    let nobody = card("el_nobody", json!([])).unwrap();
+    rig.manager
+        .push_tool_permission_notice_to(&nobody, None)
+        .await;
+    assert!(rig.transport.take().is_empty());
+    assert!(card("el_wrong", json!("phone-b")).is_err());
+}
+
+#[tokio::test]
 async fn reopened_elicitation_redispatch_uses_the_receipts_round() {
     for round_one_closed in [false, true] {
         let rig = rig("push-redispatch-reopened", &[("phone-a", "iPhone")]).await;

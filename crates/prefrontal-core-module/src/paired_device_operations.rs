@@ -23,7 +23,7 @@ mod tests {
         // the operation table used to build it.
         assert_eq!(
             canonical_digest(&fragment).unwrap(),
-            "be74b08d7a6184d262c120ed507e59285fbba4d565451a22cc637bffc0605066",
+            "ca4acd48337ba8b49044db2135dbec80d44e9aabd1f5b1b267153b2ddb2afc38",
             "Callosum declaration fragment differs from the published JSON"
         );
     }
