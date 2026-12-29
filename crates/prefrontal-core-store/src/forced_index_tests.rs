@@ -781,6 +781,7 @@ pub(crate) fn variants(conn: &Connection, file: &Path, sql: &str) -> Vec<String>
         "effects.rs" if sql.contains("{DUE_QUIET_HELD_INDEX}") => one(format!("{} INDEXED BY {} WHERE {} ORDER BY next_reconcile_at ASC LIMIT ?2", crate::effects::SELECT_INTENT, crate::effects::DUE_QUIET_HELD_INDEX, crate::effects::DUE_QUIET_HELD_CLAUSE)),
         "effects.rs" if sql.contains("{UNDELIVERED_WAKE_PREDICATE}") => one(sql.replace("{UNDELIVERED_WAKE_PREDICATE}", crate::effects::UNDELIVERED_WAKE_PREDICATE)),
         "foreign_keys/background.rs" if sql.contains("INDEXED BY {}") => crate::foreign_keys::covered_probe_plan_sql(conn),
+        "folder_change/rewrite/seek.rs" if sql.contains("INDEXED BY {}") => crate::folder_change::forced_index_plan_sql(),
         "inbox/adopt_a.rs" if sql.starts_with("FROM inbox_item ") && sql.contains("inbox_worktree_overflow_notice_idx") => vec![
             format!("SELECT EXISTS(SELECT 1 {sql})"),
             format!("SELECT item_id {sql} ORDER BY insert_seq DESC LIMIT 1"),

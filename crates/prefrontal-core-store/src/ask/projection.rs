@@ -56,6 +56,8 @@ pub(crate) fn ask_wire_projection_in(
 }
 
 fn metadata_sql() -> String {
+    // An ask without a head cannot expose headAgentId. Skip the worker
+    // attribution probes in that case, including on receipt-only refreshes.
     format!(
         "SELECT a.request_id, deliver, {} AS answer_photos,
         attachments_json, thread_json, resolution_at, resolution, revision, updated_at,
@@ -63,7 +65,9 @@ fn metadata_sql() -> String {
         answer_artifact_ids_json, form_title, form_round, form_rounds_json,
         answer_source, CASE WHEN owner_seen_at_ms >= COALESCE(updated_at,asked_at)
                            THEN owner_seen_at_ms END AS owner_seen,
-        head_agent_id, asker_agent_id, supervisor_agent_id, {WORKER_ASK_SQL} AS worker_ask,
+        CASE WHEN head_agent_id IS NULL THEN NULL
+             WHEN {WORKER_ASK_SQL} THEN head_agent_id END AS head_agent_id,
+        asker_agent_id, supervisor_agent_id,
         (SELECT review_id FROM review WHERE ask_request_id=a.request_id) AS review
         FROM ask_requests a WHERE a.request_id IN (SELECT value FROM json_each(?1))",
         response_photos::supports_answer_photos_sql("a.request_id")
@@ -117,11 +121,7 @@ fn metadata(row: &Row<'_>) -> rusqlite::Result<Metadata> {
         },
         source: row.get("answer_source")?,
         owner_seen: row.get("owner_seen")?,
-        head: if row.get("worker_ask")? {
-            row.get("head_agent_id")?
-        } else {
-            None
-        },
+        head: row.get("head_agent_id")?,
         asker: row.get("asker_agent_id")?,
         supervisor: row.get("supervisor_agent_id")?,
         review: row.get("review")?,
