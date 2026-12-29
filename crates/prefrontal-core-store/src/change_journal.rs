@@ -1089,7 +1089,14 @@ impl JournalWriter {
             return Ok(false);
         };
         if let Some(affected) = room_list.as_mut().and_then(|pass| pass.affected.take()) {
-            if self.record_app_patch(snapshot, label, rows, room_list.unwrap(), affected)? {
+            if self.record_app_patch(
+                snapshot,
+                label,
+                rows,
+                room_list.unwrap(),
+                affected,
+                &wake.app_ids.keeps,
+            )? {
                 return Ok(true);
             }
             // A missing baseline cannot be filled with a partial read.
@@ -1108,9 +1115,12 @@ impl JournalWriter {
             return Ok(true);
         };
         let mut changes = Vec::new();
+        // Live watches can read a keep mark that was cleared before the journal sampled it.
+        // Replay the affected row even when both sampled digests are the same.
+        let keeps = &wake.app_ids.keeps;
         for (id, (digest, key)) in &rows {
             match previous.get(id) {
-                Some((old_digest, _)) if old_digest == digest => {}
+                Some((old_digest, _)) if old_digest == digest && !keeps.contains(id) => {}
                 Some((_, old_key)) => changes.push(entity_change(id, old_key, Some(key))),
                 None => changes.push(JournalChange::Entity {
                     id: id.clone(),
@@ -1131,9 +1141,13 @@ impl JournalWriter {
             };
             changes.push(entity_change(id, old_key, current.as_ref()));
         }
-        if tables
-            .iter()
-            .any(|table| self.op.wildcard_tables().contains(&table.as_str()))
+        let unkeyed_keep = self.op == JournalOp::PendingAsks
+            && tables.contains("ask_kept_for_later")
+            && keeps.is_empty();
+        if unkeyed_keep
+            || tables
+                .iter()
+                .any(|table| self.op.wildcard_tables().contains(&table.as_str()))
         {
             changes.push(JournalChange::Wildcard);
         }

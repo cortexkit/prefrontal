@@ -119,6 +119,61 @@ async fn pending_ask_watch_emits_keep_for_later_and_clear() {
     rig.module.shutdown().await;
 }
 
+#[tokio::test]
+async fn pending_ask_watch_replays_clear_of_a_keep_the_journal_never_read() {
+    let mut rig = Rig::new().await;
+    let state = rig.state();
+    // Let the live stream see the mark without letting the journal sample it.
+    state
+        .store
+        .set_journal_config(prefrontal_core_store::change_journal::JournalConfig {
+            min_interval: Duration::from_secs(3600),
+            retry_after: Duration::from_secs(3600),
+            ..Default::default()
+        });
+    let id = "ask-transient-keep";
+    record_user_ask(&state, id, "ses_a");
+    let phone = rig.phone(182).await;
+    let stream = rig
+        .send(phone, "ask.watch_pending_for_user", json!({}))
+        .await;
+    assert_eq!(rig.next(phone, stream).await.notice()["kind"], "resync");
+    let journal = state.store.watch_journal(JournalOp::PendingAsks);
+    journal.evaluate_now(|_| ()).unwrap();
+
+    let change = |change, at| {
+        state
+            .store
+            .set_ask_keep_for_later_at(
+                id,
+                change,
+                at,
+                &prefrontal_core_store::CountdownClock::PLAIN,
+            )
+            .unwrap()
+    };
+    use prefrontal_core_store::KeepForLaterChange::{Clear, Keep};
+    change(Keep(None), 2_000);
+    let kept = rig.next(phone, stream).await.notice();
+    assert_eq!(kept["changed"][0]["row"]["kept_for_later"]["at_ms"], 2_000);
+    rig.cancel(phone, stream).await;
+    change(Clear, 3_000);
+
+    let resumed = rig
+        .send(
+            phone,
+            "ask.watch_pending_for_user",
+            json!({"cursor":kept["cursor"]}),
+        )
+        .await;
+    let replayed = rig.next(phone, resumed).await.notice();
+    assert_eq!(replayed["kind"], "changes", "{replayed}");
+    let row = &replayed["changed"][0]["row"];
+    assert_eq!(row["requestID"], id, "{replayed}");
+    assert!(row.get("kept_for_later").is_none(), "{replayed}");
+    rig.cancel(phone, resumed).await;
+}
+
 /// The deadline is on this computer's clock, and a phone's own clock can be minutes off.
 #[tokio::test]
 async fn a_question_with_a_deadline_says_when_its_record_was_made() {

@@ -1,10 +1,14 @@
+use std::collections::HashMap;
+
 use super::{
-    add_ask_extras_to_projection, ask_reminder_state_conn, hire_decision, json_err, keep_for_later,
-    lineage, response_photos,
+    add_loaded_ask_extras, extras_from_row, hire_decision, json_err, keep_for_later, lineage,
+    newest_ask_artifact_pointers, response_photos, AskArtifactPointer, AskForm, WireExtras,
 };
 use prefrontal_core::ask::types::{AskRecipientKind, AskRequest};
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{Connection, Row};
 
+#[cfg(test)]
+mod batch_tests;
 #[cfg(test)]
 mod receipt_tests;
 
@@ -51,8 +55,104 @@ pub(crate) fn ask_wire_projection_in(
     .remove(0))
 }
 
-/// Fetch delivery and answer-photo capabilities together for the whole list.
-/// Lists must not issue a capability query for each ask they project.
+fn metadata_sql() -> String {
+    format!(
+        "SELECT a.request_id, deliver, {} AS answer_photos,
+        attachments_json, thread_json, resolution_at, resolution, revision, updated_at,
+        revisions_json, answered_revision, revision_deliver_revision, revision_deliver,
+        answer_artifact_ids_json, form_title, form_round, form_rounds_json,
+        answer_source, CASE WHEN owner_seen_at_ms >= COALESCE(updated_at,asked_at)
+                           THEN owner_seen_at_ms END AS owner_seen,
+        head_agent_id, asker_agent_id, supervisor_agent_id, {WORKER_ASK_SQL} AS worker_ask,
+        (SELECT review_id FROM review WHERE ask_request_id=a.request_id) AS review
+        FROM ask_requests a WHERE a.request_id IN (SELECT value FROM json_each(?1))",
+        response_photos::supports_answer_photos_sql("a.request_id")
+    )
+}
+
+struct Metadata {
+    deliver: Option<String>,
+    answer_photos: bool,
+    extras: WireExtras,
+    source: Option<String>,
+    owner_seen: Option<i64>,
+    head: Option<String>,
+    asker: Option<String>,
+    supervisor: Option<String>,
+    review: Option<String>,
+}
+
+fn metadata(row: &Row<'_>) -> rusqlite::Result<Metadata> {
+    let extras = extras_from_row(row, false)?;
+    let form = match row.get::<_, Option<String>>("form_title")? {
+        None => None,
+        Some(title) => Some(AskForm {
+            title,
+            round: row.get("form_round")?,
+            rounds: serde_json::from_str(
+                row.get_ref("form_rounds_json")?
+                    .as_str()
+                    .map_err(json_err)?,
+            )
+            .map_err(json_err)?,
+            revision: extras.revision,
+        }),
+    };
+    let answer_ids = row
+        .get::<_, Option<String>>("answer_artifact_ids_json")?
+        .map(|value| serde_json::from_str(&value).map_err(json_err))
+        .transpose()?
+        .unwrap_or_default();
+    let revision_deliver = row
+        .get::<_, Option<i64>>("revision_deliver_revision")?
+        .zip(row.get::<_, Option<String>>("revision_deliver")?);
+    Ok(Metadata {
+        deliver: row.get("deliver")?,
+        answer_photos: row.get("answer_photos")?,
+        extras: WireExtras {
+            extras,
+            revision_deliver,
+            form,
+            answer_ids,
+        },
+        source: row.get("answer_source")?,
+        owner_seen: row.get("owner_seen")?,
+        head: if row.get("worker_ask")? {
+            row.get("head_agent_id")?
+        } else {
+            None
+        },
+        asker: row.get("asker_agent_id")?,
+        supervisor: row.get("supervisor_agent_id")?,
+        review: row.get("review")?,
+    })
+}
+
+const ARTIFACT_LINKS_SQL: &str = "SELECT request_id, artifact_id, ordinal FROM ask_artifact
+    WHERE request_id IN (SELECT value FROM json_each(?1)) AND is_current=1
+    ORDER BY request_id, COALESCE(current_ordinal,ordinal)";
+
+type ArtifactLinks = HashMap<String, Vec<(AskArtifactPointer, i64)>>;
+
+fn artifact_links(conn: &Connection, ids: &str) -> rusqlite::Result<ArtifactLinks> {
+    let mut statement = conn.prepare_cached(ARTIFACT_LINKS_SQL)?;
+    let mut rows = statement.query([ids])?;
+    let mut links = ArtifactLinks::new();
+    while let Some(row) = rows.next()? {
+        let record = crate::artifact::artifact_in_connection(
+            conn,
+            row.get_ref(1)?.as_str().map_err(json_err)?,
+        )?
+        .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
+        links
+            .entry(row.get(0)?)
+            .or_default()
+            .push((AskArtifactPointer::from(&record), row.get(2)?));
+    }
+    Ok(links)
+}
+
+/// Batch the ask metadata and attachment links before projecting individual rows.
 pub(crate) fn ask_wire_projections_in(
     conn: &Connection,
     requests: &[AskRequest],
@@ -68,26 +168,26 @@ pub(crate) fn ask_wire_projections_in(
             .collect::<Vec<_>>(),
     )
     .map_err(json_err)?;
-    let mut statement = conn.prepare_cached(&format!(
-        "SELECT request_id, deliver, {} FROM ask_requests \
-         WHERE request_id IN (SELECT value FROM json_each(?1))",
-        response_photos::supports_answer_photos_sql("ask_requests.request_id")
-    ))?;
+    let mut statement = conn.prepare_cached(&metadata_sql())?;
     let metadata = statement
         .query_map([ids.as_str()], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                (row.get::<_, Option<String>>(1)?, row.get::<_, bool>(2)?),
-            ))
+            Ok((row.get::<_, String>(0)?, metadata(row)?))
         })?
-        .collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()?;
+        .collect::<rusqlite::Result<HashMap<_, _>>>()?;
+    let artifacts: HashMap<_, _> = artifact_links(conn, &ids)?
+        .into_iter()
+        .map(|(id, pointers)| (id, newest_ask_artifact_pointers(pointers)))
+        .collect();
     let mut projections = requests
         .iter()
         .map(|request| {
-            let (deliver, answer_photos) = metadata
+            let metadata = metadata
                 .get(&request.request_id)
                 .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-            ask_wire_projection_with_metadata_in(conn, request, deliver.clone(), *answer_photos)
+            let artifacts = artifacts
+                .get(&request.request_id)
+                .map_or(&[][..], Vec::as_slice);
+            ask_wire_projection_with_metadata_in(conn, request, metadata, artifacts)
         })
         .collect::<rusqlite::Result<Vec<_>>>()?;
     lineage::add_to_projections_in(conn, &ids, &mut projections)?;
@@ -107,63 +207,42 @@ pub(crate) fn ask_wire_projections_in(
 fn ask_wire_projection_with_metadata_in(
     conn: &Connection,
     request: &AskRequest,
-    deliver: Option<String>,
-    answer_photos: bool,
+    metadata: &Metadata,
+    artifacts: &[(usize, AskArtifactPointer)],
 ) -> rusqlite::Result<serde_json::Value> {
     let mut projection = serde_json::to_value(request).map_err(json_err)?;
-    projection["answerPhotos"] = serde_json::json!(answer_photos);
-    if let Some(deliver) = deliver.filter(|_| request.recipient_kind == AskRecipientKind::User) {
+    projection["answerPhotos"] = serde_json::json!(metadata.answer_photos);
+    if let Some(deliver) = metadata
+        .deliver
+        .as_deref()
+        .filter(|_| request.recipient_kind == AskRecipientKind::User)
+    {
         projection["deliver"] = serde_json::json!(deliver);
     }
-    add_ask_extras_to_projection(conn, request, &mut projection)?;
-    let (source, owner_seen): (Option<String>, Option<i64>) = conn
-        .prepare_cached(
-            "SELECT answer_source,
-                CASE WHEN owner_seen_at_ms >= COALESCE(updated_at,asked_at) THEN owner_seen_at_ms END
-         FROM ask_requests WHERE request_id=?1",
-        )?
-        .query_row([&request.request_id], |row| Ok((row.get(0)?, row.get(1)?)))?;
-    if let Some(source) = source {
+    add_loaded_ask_extras(conn, request, &mut projection, &metadata.extras, artifacts)?;
+    if let Some(source) = &metadata.source {
         projection["answerSource"] = serde_json::json!(source);
     }
-    if let Some(owner_seen) = owner_seen {
+    if let Some(owner_seen) = metadata.owner_seen {
         projection["ownerSeenAtMs"] = serde_json::json!(owner_seen);
     }
-    let attribution: Option<(Option<String>, Option<String>, bool)> = conn
-        .prepare_cached(
-            &format!(
-                "SELECT head_agent_id, asker_agent_id, {WORKER_ASK_SQL} FROM ask_requests a WHERE request_id=?1"
-            ),
-        )?
-        .query_row([&request.request_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
-        .optional()?;
-    if let Some((head, asker, worker_ask)) = attribution {
-        // Only a worker's ask names its lead (ask-head-agent-v1.2): the apps
-        // read a present headAgentId as "one of <head>'s workers asks". A
-        // head's own ask keeps the stored placement for prefrontal's own
-        // notices but leaves it off the wire.
-        if let Some(head) = head.filter(|_| worker_ask) {
-            projection["headAgentId"] = serde_json::json!(head);
-        }
-        if let Some(asker) = asker {
-            projection["askerAgentID"] = serde_json::json!(asker);
-        }
+    // Only a worker's ask names its lead. A head's own ask keeps its stored
+    // placement for Prefrontal's notices but leaves it off the wire.
+    if let Some(head) = &metadata.head {
+        projection["headAgentId"] = serde_json::json!(head);
+    }
+    if let Some(asker) = &metadata.asker {
+        projection["askerAgentID"] = serde_json::json!(asker);
     }
     if request.recipient_kind == AskRecipientKind::Supervisor {
-        let recipient: Option<String> = conn.query_row(
-            "SELECT supervisor_agent_id FROM ask_requests WHERE request_id=?1",
-            [&request.request_id],
-            |row| row.get(0),
-        )?;
-        projection["recipientAgentID"] = serde_json::json!(recipient);
+        projection["recipientAgentID"] = serde_json::json!(metadata.supervisor);
     }
     // A review-request ask names the review it was filed with.
-    if let Some(review) = crate::reviews::review_id_for_ask(conn, &request.request_id)? {
+    if let Some(review) = &metadata.review {
         projection["review"] = serde_json::json!(review);
     }
     if let Some(parent) = request.parent_session_id.as_deref() {
-        let revision =
-            ask_reminder_state_conn(conn, &request.request_id)?.map_or(1, |state| state.revision);
+        let revision = metadata.extras.extras.revision;
         let framing = crate::effects::ask_reminder_framing_key(request, revision);
         // Delivery is on ask_requests.delivered_at; noticeDeliveredAtMs also counts an addressee
         // read. Earliest proof for the current version (framing key), at the send's frozen
@@ -172,7 +251,7 @@ fn ask_wire_projection_with_metadata_in(
             rusqlite::params![request.request_id, parent, framing, request.question],
             |row| row.get(0),
         )?;
-        if let Some(seen) = delivered.into_iter().chain(owner_seen).min() {
+        if let Some(seen) = delivered.into_iter().chain(metadata.owner_seen).min() {
             projection["noticeDeliveredAtMs"] = serde_json::json!(seen);
         }
     }

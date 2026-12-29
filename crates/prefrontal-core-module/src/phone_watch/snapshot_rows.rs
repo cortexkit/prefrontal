@@ -347,7 +347,8 @@ impl Watch {
                     .filter(|id| !current.contains(id.as_str()))
                     .cloned()
                     .collect();
-                terminal = terminal_records(&self.state, departed, self.hire_change_titles()).await;
+                terminal =
+                    terminal_records(&self.state, departed, self.hire_change_titles()).await?;
             }
         }
         let version = clock

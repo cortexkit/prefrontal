@@ -141,6 +141,7 @@ impl JournalWriter {
         rows: HashMap<String, Row>,
         pass: KeyedPass,
         affected: BTreeSet<String>,
+        keeps: &BTreeSet<String>,
     ) -> Result<bool, CoreStoreError> {
         let mut state = self.lock();
         let Some(previous) = state.baseline.as_mut() else {
@@ -153,7 +154,8 @@ impl JournalWriter {
         let mut changes = Vec::new();
         for id in &affected {
             match (previous.get(id), rows.get(id)) {
-                (Some((before, _)), Some((after, _))) if before == after => {}
+                (Some((before, _)), Some((after, _))) if before == after && !keeps.contains(id) => {
+                }
                 (Some((_, before)), Some((_, after))) => {
                     changes.push(entity_change(id, before, Some(after)));
                 }
