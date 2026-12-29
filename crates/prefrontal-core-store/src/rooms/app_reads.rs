@@ -524,29 +524,36 @@ impl AlfonsoCoreStore {
         ),
         RoomStoreError,
     > {
-        self.with_read(|conn| {
-            let agent = if operator {
-                None
-            } else {
-                live_agent_id_for_residence(conn, caller)?
-            };
-            let pending = pending::load_creates(
-                conn,
-                &pending::caller_key(caller, agent.as_deref()),
-                kind,
-                now_ms(),
-            )?;
-            let rows = listing::list_rooms_for_user_in(conn, kind)?
-                .into_iter()
-                .map(|row| {
-                    let permissions =
-                        room_permissions_in(conn, &row.room.room_id, caller, operator)?;
-                    Ok((row, permissions))
-                })
-                .collect::<rusqlite::Result<_>>()?;
-            Ok((rows, pending))
-        })
-        .map_err(err)
+        let listed = self
+            .with_read(|conn| {
+                let agent = if operator {
+                    None
+                } else {
+                    live_agent_id_for_residence(conn, caller)?
+                };
+                let pending = pending::load_creates(
+                    conn,
+                    &pending::caller_key(caller, agent.as_deref()),
+                    kind,
+                    now_ms(),
+                )?;
+                let rows = listing::list_rooms_for_user_in(conn, kind)?
+                    .into_iter()
+                    .map(|row| {
+                        let permissions =
+                            room_permissions_in(conn, &row.room.room_id, caller, operator)?;
+                        Ok((row, permissions))
+                    })
+                    .collect::<rusqlite::Result<_>>()?;
+                Ok((rows, pending))
+            })
+            .map_err(err)?;
+        // The cold count already came from a consistent read. Persist derived
+        // facts for the next request without turning a valid list into an error.
+        if let Err(error) = self.warm_room_person_mentions(kind) {
+            tracing::debug!(%error, "could not warm room mentions after listing");
+        }
+        Ok(listed)
     }
 
     /// `list_rooms_for_app` for a watch that keeps the rows it was last served.
@@ -703,7 +710,7 @@ impl AlfonsoCoreStore {
                     room_id,
                     read_seq,
                     &room_person_mention_names(&tx, room_id)?,
-                ),
+                )?,
                 moved,
             };
             tx.commit()?;

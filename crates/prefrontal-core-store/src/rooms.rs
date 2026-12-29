@@ -44,6 +44,7 @@ pub mod fleet_waits;
 mod leave_presence;
 #[path = "room_person_mentions.rs"]
 mod person_mentions;
+pub(crate) use person_mentions::WARMUP_CHUNKS as ROOM_MENTION_WARMUP_CHUNKS;
 #[path = "room_post_fanout.rs"]
 pub(crate) mod post_fanout;
 pub use board_agent_read::{AgentBoardState, AgentBoardStateReply, BoardNoticeWaiters};
@@ -2350,7 +2351,9 @@ fn append_event_with_lane(
         ],
     )?;
     step(Step::PersonMention);
-    if kind == RoomEventKind::Post && !hub_apply::is_replaying() {
+    // Every visible copy needs its own mention fact. Hub replay still leaves
+    // push ownership and delivery to the hub apply path below.
+    if kind == RoomEventKind::Post {
         person_mentions::record(conn, room_id, seq, &author, &body)?;
     }
     let deliver = if !hub_apply::is_replaying()
@@ -7767,13 +7770,16 @@ pub(crate) fn mention_posts_after(
     room_id: &str,
     after_seq: i64,
     names: &[String],
-) -> i64 {
+) -> rusqlite::Result<i64> {
     #[cfg(feature = "test-support")]
     if person_mentions::legacy_probe() {
-        return room_person_posts_after(conn, room_id, after_seq, names, true);
+        return count_person_posts_after(conn, room_id, after_seq, names, true);
     }
-    person_mentions::count(conn, room_id, after_seq, names)
-        .unwrap_or_else(|| room_person_posts_after(conn, room_id, after_seq, names, true))
+    if let Some(count) = person_mentions::count(conn, room_id, after_seq, names) {
+        return Ok(count);
+    }
+    person_mentions::count_cold(conn, room_id, after_seq, names)
+        .or_else(|_| count_person_posts_after(conn, room_id, after_seq, names, true))
 }
 
 /// Count posts after a read position: all of them, or only those naming the
@@ -7816,16 +7822,6 @@ fn count_person_posts_after(
     Ok(count)
 }
 
-fn room_person_posts_after(
-    conn: &Connection,
-    room_id: &str,
-    after_seq: i64,
-    names: &[String],
-    mentions_only: bool,
-) -> i64 {
-    count_person_posts_after(conn, room_id, after_seq, names, mentions_only).unwrap_or(0)
-}
-
 fn last_poll_vote_at(
     conn: &Connection,
     room_id: &str,
@@ -7846,7 +7842,7 @@ fn body_target_holder(holder: &StageLease) -> serde_json::Value {
     json!({"reason":"leave", "target": target_json(&holder.holder), "generation": holder.generation})
 }
 
-fn apply_ack_in_tx(
+pub(crate) fn apply_ack_in_tx(
     conn: &Connection,
     room_id: &str,
     caller: &RoomIdentity,
@@ -8229,7 +8225,7 @@ impl RoomStore for AlfonsoCoreStore {
                                 &room.room_id,
                                 read_seq,
                                 &room_person_mention_names(c, &room.room_id)?,
-                            )
+                            )?
                         } else {
                             0
                         };
