@@ -5802,7 +5802,10 @@ pub mod runtime_behavior_tests {
             "child display must stay on the reader"
         );
         let full_reads = rt.store.full_campaign_and_snapshot_reads_for_test()[1];
-        let value = rt.athena_get_consult_op(json!({"consultId":id})).unwrap();
+        let value = rt
+            .athena_get_consult_op(json!({"consultId":id}))
+            .await
+            .unwrap();
         assert_eq!(value["partitionChildren"], json!(expected));
         assert_eq!(
             rt.store.full_campaign_and_snapshot_reads_for_test()[1] - full_reads,
@@ -5814,7 +5817,10 @@ pub mod runtime_behavior_tests {
             [&successor],
         )
         .expect("simulate incomplete child binding");
-        let value = rt.athena_get_consult_op(json!({"consultId":id})).unwrap();
+        let value = rt
+            .athena_get_consult_op(json!({"consultId":id}))
+            .await
+            .unwrap();
         assert!(
             value.get("partitionChildren").is_none(),
             "a broken binding must not produce a partial child list"

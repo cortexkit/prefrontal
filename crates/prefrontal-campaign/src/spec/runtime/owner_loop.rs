@@ -411,22 +411,27 @@ impl CampaignService {
             .find_map(|decision| serde_json::from_str(&decision.payload_text).ok()))
     }
 
-    pub fn owner_loop_round_report_path(consult: &ConsultRecord, round: i64) -> PathBuf {
-        Self::owner_loop_report_path(consult, round, false)
+    pub fn owner_loop_round_report_path(folder: &Path, id: &str, round: i64) -> PathBuf {
+        spec_report_path(folder, id, &owner_loop_report_filename(round, false))
     }
 
-    fn owner_loop_report_path(consult: &ConsultRecord, round: i64, review: bool) -> PathBuf {
-        consult_output_directory(&consult.caller_directory, &consult.consult_id)
-            .join(format!("consult-{}", consult.consult_id))
-            .join(owner_loop_report_filename(round, review))
-    }
-
-    pub(super) fn owner_loop_decision_report_path(
+    pub(in crate::spec) fn owner_loop_decision_report_path(
         ports: &dyn CampaignPorts,
+        report_folder: &Path,
         consult: &ConsultRecord,
         campaign: &CampaignRecord,
         round: i64,
     ) -> Result<PathBuf, ManagerOpError> {
+        let name = Self::owner_loop_decision_report_name(ports, consult, campaign, round)?;
+        Ok(spec_report_path(report_folder, &consult.consult_id, &name))
+    }
+
+    pub(super) fn owner_loop_decision_report_name(
+        ports: &dyn CampaignPorts,
+        consult: &ConsultRecord,
+        campaign: &CampaignRecord,
+        round: i64,
+    ) -> Result<String, ManagerOpError> {
         // The zero-round candidate and the first completed review have the
         // same round number. Keep the candidate's report at its original path.
         let review = round == 0
@@ -445,7 +450,7 @@ impl CampaignService {
                         trigger.starts_with(SPEC_MINT_ONLY_FIRE_TRIGGER_PREFIX)
                     })
                 });
-        Ok(Self::owner_loop_report_path(consult, round, review))
+        Ok(owner_loop_report_filename(round, review))
     }
 
     pub fn render_rejected_slice_plan_report(
@@ -600,6 +605,7 @@ impl CampaignService {
         &self,
         ports: &dyn CampaignPorts,
         snapshot: &ConsultSnapshot,
+        report_path: &Path,
         round: i64,
         context: Option<&OwnerLoopAssessmentContext>,
         findings: &[SpecFinding],
@@ -610,9 +616,7 @@ impl CampaignService {
         candidate_plan: Option<&SpecSlicePlan>,
         fold_budget: Option<&SpecFoldOverBudget>,
         slice_plan_rejection_report: Option<&str>,
-    ) -> Result<PathBuf, ManagerOpError> {
-        let report_path =
-            Self::owner_loop_decision_report_path(ports, &snapshot.consult, campaign, round)?;
+    ) -> Result<(), ManagerOpError> {
         let known_sections = document.sections.keys().cloned().collect::<Vec<_>>();
         let decisions = ports
             .store()
@@ -725,7 +729,7 @@ impl CampaignService {
         prefrontal_base::tracked_io::write(
             prefrontal_core::write_ledger::Domain::Artifacts,
             &snapshot.consult.consult_id,
-            &report_path,
+            report_path,
             report_body,
         )
         .map_err(|error| {
@@ -734,13 +738,14 @@ impl CampaignService {
                 report_path.display()
             ))
         })?;
-        Ok(report_path)
+        Ok(())
     }
 
     pub fn create_owner_loop_escalation_ask(
         &self,
         ports: &dyn CampaignPorts,
         snapshot: &ConsultSnapshot,
+        report_folder: &Path,
         round: i64,
         context: &OwnerLoopAssessmentContext,
         findings: &[SpecFinding],
@@ -763,6 +768,7 @@ impl CampaignService {
         let ask = self.build_owner_loop_escalation_ask(
             ports,
             snapshot,
+            report_folder,
             round,
             context,
             findings,
@@ -786,6 +792,7 @@ impl CampaignService {
         &self,
         ports: &dyn CampaignPorts,
         snapshot: &ConsultSnapshot,
+        report_folder: &Path,
         round: i64,
         context: &OwnerLoopAssessmentContext,
         findings: &[SpecFinding],
@@ -803,9 +810,17 @@ impl CampaignService {
             .caller_session
             .clone()
             .ok_or_else(|| ManagerOpError::corrupt("spec caller session is missing"))?;
-        let report_path = self.write_owner_loop_round_report(
+        let report_path = Self::owner_loop_decision_report_path(
+            ports,
+            report_folder,
+            &snapshot.consult,
+            campaign,
+            round,
+        )?;
+        self.write_owner_loop_round_report(
             ports,
             snapshot,
+            &report_path,
             round,
             Some(context),
             findings,
@@ -1130,9 +1145,11 @@ impl CampaignService {
                 .filter(|through| *through > decision_round);
             let aggregate = serde_json::from_str::<SpecAggregatorReply>(&round.aggregator_json)
                 .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
+            let folder = self.report_folder(ports, &snapshot.consult).await;
             self.create_owner_loop_escalation_ask(
                 ports,
                 snapshot,
+                &folder.path,
                 decision_round,
                 &context,
                 &findings,

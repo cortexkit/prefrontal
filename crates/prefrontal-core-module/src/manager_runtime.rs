@@ -4015,11 +4015,7 @@ impl ManagerRuntime {
             "list" => self
                 .campaign
                 .consult_runtime_athena_list_glance(self.campaign_ports(), &params)?,
-            "detail" => match self
-                .campaign
-                .consult
-                .get_query(self.as_ref(), params.clone())
-            {
+            "detail" => match self.athena_get_consult_op(params.clone()).await {
                 Ok(reply) => reply,
                 Err(error) if athena_consult_not_found(&error.message) => {
                     return Ok(json!({

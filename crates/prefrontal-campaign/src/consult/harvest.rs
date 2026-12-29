@@ -2242,14 +2242,21 @@ impl CampaignService {
                 invalid,
                 now,
             )
-        } else if consult.as_ref().is_some_and(|consult| {
+        } else if let Some(consult) = consult.as_ref().filter(|consult| {
             // Fanout before a refire's first panel; merge before a mint-only
             // refire's generation leg.
             consult.kind == ConsultKind::Spec
                 && matches!(attempt.phase, ConsultPhase::Fanout | ConsultPhase::Merge)
                 && attempt.subject_key == SPEC_RULING_APPLICATION_SUBJECT
         }) {
-            self.harvest_spec_ruling_application(ports.as_ref(), attempt, text.as_deref(), now)
+            let folder = self.report_folder(ports.as_ref(), consult).await;
+            self.harvest_spec_ruling_application(
+                ports.as_ref(),
+                attempt,
+                &folder.path,
+                text.as_deref(),
+                now,
+            )
         } else if consult.as_ref().is_some_and(|consult| {
             crate::spec::is_spec_evidence_regather(
                 consult.kind,
@@ -2327,13 +2334,15 @@ impl CampaignService {
                     }
                 }
                 ConsultPhase::Synthesize => {
-                    if consult.as_ref().is_some_and(|consult| {
+                    if let Some(consult) = consult.as_ref().filter(|consult| {
                         consult.kind == ConsultKind::Spec
                             && attempt.subject_key == SPEC_SLICE_PLAN_REASK_SUBJECT
                     }) {
+                        let folder = self.report_folder(ports.as_ref(), consult).await;
                         self.harvest_spec_slice_plan_reask(
                             ports.as_ref(),
                             attempt,
+                            &folder.path,
                             text.as_deref(),
                             now,
                         )
