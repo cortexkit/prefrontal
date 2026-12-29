@@ -313,3 +313,29 @@ fn only_a_runner_that_knows_nothing_of_a_send_proves_that_it_never_got_it() {
         assert_eq!(lost_opens::read_fate(answer), fate, "{said}");
     }
 }
+
+/// The first message arrived and the session wrote a file, but the answer got
+/// lost. The app repeats the request, and that attempt fails on this computer.
+#[tokio::test(start_paused = true)]
+async fn a_refused_repeat_keeps_a_session_that_the_runner_already_started() {
+    let lost = Lost::new([SendFate::Taken]).await;
+    let file = lost.folder.join("notes.md");
+    std::fs::write(&file, b"written by the session").unwrap();
+    *lost.fixture.first_send_error.lock().unwrap() =
+        Some(FirstSendError::Refused(refusal("persona_unavailable")));
+
+    let repeated = service(&lost.state)
+        .open(without_project("lost"), &lost.fixture, None)
+        .await;
+    assert_eq!(repeated.unwrap_err().code, OPEN_UNCONFIRMED);
+    assert!(lost.pending());
+
+    lost.settle().await;
+    assert!(!lost.pending());
+    assert_eq!(std::fs::read(&file).unwrap(), b"written by the session");
+    let listed = service(&lost.state)
+        .open(without_project("lost"), &lost.fixture, None)
+        .await
+        .unwrap();
+    assert_eq!(listed["session"]["folder"], json!(lost.folder));
+}
