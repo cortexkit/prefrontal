@@ -934,9 +934,9 @@ fn spend_switch_lines(value: &Value) -> impl Iterator<Item = String> + '_ {
         .flatten()
         .filter_map(|row| {
             let model = row["model"].as_str()?;
-            let limit = row["limitID"].as_str().unwrap_or("-");
-            // Say which model continued, which limit was reached, and that there was no extra cost.
-            Some(format!("TODO_HEAD_TEXT: {model} ({limit})"))
+            Some(format!(
+                "spending limit reached: {model} took over, at no extra cost"
+            ))
         })
 }
 

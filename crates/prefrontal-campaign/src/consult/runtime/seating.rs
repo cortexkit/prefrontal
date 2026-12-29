@@ -798,8 +798,9 @@ impl CampaignService {
                             .cancel_route_decision(&result.decision_id)
                             .await
                             .map_err(ManagerOpError::executor)?;
-                        // Say no runner available for this decision can honor its restriction.
-                        return Err(ManagerOpError::executor("TODO_HEAD_TEXT"));
+                        return Err(ManagerOpError::executor(
+                            super::spend_recovery::NO_RUNNER_WITHOUT_EXTRA_COST,
+                        ));
                     }
                     result.selected.prompt_params[super::spend_recovery::RESTRICTED_SEAT] =
                         json!(true);
