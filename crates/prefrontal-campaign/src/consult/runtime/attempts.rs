@@ -1595,17 +1595,30 @@ impl CampaignService {
         let context = carry_block::strip(&mut payload, predecessor)?;
         payload["session_class"] = json!(Self::session_class_for_consult(consult.kind).as_str());
         let predecessor_context = if continue_at_spend_limit {
+            use crate::consult::seat_prompt::{restore_fresh_session_form, SEAT_FRESH_SESSION_KEY};
+            restore_fresh_session_form(&mut payload);
+            // If the system text, tools or grants change, a new session needs
+            // the full prompt instead of only the continuation message.
+            let fresh = (predecessor.phase == ConsultPhase::Fanout
+                && member_slot(&predecessor.subject_key).is_some())
+            .then(|| {
+                json!({
+                    "prompt": payload["prompt"],
+                    "system": payload["system"],
+                    "tools": payload["tools"],
+                    "conversation_key": payload["conversation_key"],
+                    "continues_attempt_id": predecessor.attempt_id,
+                    "continues_send_id": predecessor.send_id,
+                })
+            });
             payload = crate::consult::harvest::same_session_payload(
                 &payload.to_string(),
                 "Your last step was stopped at a spending limit. Go on where you stopped and finish your reply. Everything above still counts, and what you already recorded is saved, so don't record it again.",
             )
             .map_err(ManagerOpError::corrupt)?;
-            payload
-                .as_object_mut()
-                .expect("frozen send is an object")
-                .remove(
-                    prefrontal_base::llm_runner_consumer::service_items::SEAT_FRESH_SESSION_KEY,
-                );
+            if let Some(fresh) = fresh {
+                payload[SEAT_FRESH_SESSION_KEY] = fresh;
+            }
             let mut context: Value = context
                 .as_deref()
                 .and_then(|raw| serde_json::from_str(raw).ok())

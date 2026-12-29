@@ -48,7 +48,7 @@ fn verified_base<'a>(prompt: &'a str, stamp: &Value) -> Option<&'a str> {
 
 /// A terminal predecessor cannot accept more items, so the listing and the store's
 /// transactional copy use the same live rows in sequence order.
-pub(super) fn append(
+pub(in super::super) fn append(
     store: &AlfonsoCoreStore,
     payload: &mut Value,
     predecessor: &LlmAttemptRecord,
