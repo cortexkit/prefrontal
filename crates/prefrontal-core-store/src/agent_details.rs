@@ -1604,6 +1604,13 @@ pub struct Execution {
     pub released: bool,
 }
 
+#[derive(Default)]
+pub struct ExecutionRead {
+    pub executions: Vec<Execution>,
+    /// All task links of an ended work item, including tasks without a session.
+    pub linked_tasks: Vec<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct SidekickExecutionRoute {
     pub provider: String,
@@ -1857,6 +1864,23 @@ impl AlfonsoCoreStore {
         &self,
         rows: &[WorkRow],
     ) -> Result<Vec<Vec<Execution>>, CoreStoreError> {
+        self.read_agent_details_executions(&rows.iter().collect::<Vec<_>>(), false)
+            .map(|reads| reads.into_iter().map(|read| read.executions).collect())
+    }
+
+    /// Read execution rows and the links that validate them in the same snapshot.
+    pub fn agent_details_executions_with_links(
+        &self,
+        rows: &[&WorkRow],
+    ) -> Result<Vec<ExecutionRead>, CoreStoreError> {
+        self.read_agent_details_executions(rows, true)
+    }
+
+    fn read_agent_details_executions(
+        &self,
+        rows: &[&WorkRow],
+        track_links: bool,
+    ) -> Result<Vec<ExecutionRead>, CoreStoreError> {
         if rows.is_empty() {
             return Ok(Vec::new());
         }
@@ -1864,10 +1888,25 @@ impl AlfonsoCoreStore {
             .iter()
             .map(|row| serde_json::json!({"source":row.source,"id":row.id}))
             .collect();
+        let requested = serde_json::to_string(&requested).unwrap();
         self.with_read(|conn| {
-            let mut result = vec![Vec::<Execution>::new(); rows.len()];
+            let mut result: Vec<_> = (0..rows.len()).map(|_| ExecutionRead::default()).collect();
+            if track_links && rows.iter().any(|row| row.source == "work_item" && row.ended_at_ms.is_some()) {
+                let mut links = conn.prepare_cached(
+                    "SELECT j.key,x.background_task_id FROM json_each(?1) j
+                     CROSS JOIN work_item_executions x ON x.work_item_id=json_extract(j.value,'$.id')
+                     WHERE json_extract(j.value,'$.source')='work_item'",
+                )?;
+                let mut links = links.query([&requested])?;
+                while let Some(link) = links.next()? {
+                    let index: usize = crate::sql_int::get(link, 0)?;
+                    if rows[index].ended_at_ms.is_some() {
+                        result[index].linked_tasks.push(link.get(1)?);
+                    }
+                }
+            }
             let mut statement = conn.prepare(include_str!("agent_details_executions.sql"))?;
-            let mut query = statement.query([serde_json::to_string(&requested).unwrap()])?;
+            let mut query = statement.query([&requested])?;
             while let Some(row) = query.next()? {
                 let index: usize = crate::sql_int::get(row, 0)?;
                 let runner: String = row.get(1)?;
@@ -1899,7 +1938,7 @@ impl AlfonsoCoreStore {
                 let route = read_sidekick_execution_route(row)?;
                 for execution in task_session_executions_value(&session, runs.as_ref()) {
                     let released = released_sessions.contains(&execution.raw_session);
-                    if let Some(existing) = result[index].iter_mut().find(|existing| {
+                    if let Some(existing) = result[index].executions.iter_mut().find(|existing| {
                         existing.runner == placement.module
                             && existing.harness == placement.harness
                             && existing.raw_session == execution.raw_session
@@ -1912,7 +1951,7 @@ impl AlfonsoCoreStore {
                             }
                         }
                     } else {
-                        result[index].push(Execution {
+                        result[index].executions.push(Execution {
                             runner: placement.module.clone(),
                             harness: placement.harness.clone(),
                             raw_session: execution.raw_session,

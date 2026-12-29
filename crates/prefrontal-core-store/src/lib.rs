@@ -264,7 +264,7 @@ mod rooms;
 pub use fleet_status::{
     fleet_status_input_tables, FleetAgent, FleetAsksPart, FleetBoardLanes, FleetBoardPart,
     FleetBoardStamp, FleetDndLayer, FleetGroup, FleetGroupFailure, FleetLaneSummary,
-    FleetLastTurnFailure, FleetRead, FleetStatusReadError,
+    FleetLastTurnFailure, FleetRead, FleetResidenceStamp, FleetStatusReadError,
 };
 pub use released_here::ReleasedHere;
 pub use residence_session::{
