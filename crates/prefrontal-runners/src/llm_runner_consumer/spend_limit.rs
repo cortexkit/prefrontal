@@ -142,7 +142,7 @@ pub struct SpendLimitSendUndeclared;
 
 impl std::fmt::Display for SpendLimitSendUndeclared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("TODO_HEAD_TEXT")
+        f.write_str("this program can't be told to stop at a spending limit, so nothing was sent")
     }
 }
 
