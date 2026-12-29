@@ -9637,6 +9637,14 @@ fn board_wait_on_a_reopened_ask_becomes_pending_again() {
     let reopened_wait = wait(6_000);
     assert_eq!(reopened_wait.r#ref.as_deref(), Some("ask:ask_waited_on"));
     assert_eq!(reopened_wait.ref_state, BoardLaneRefState::Pending);
+    store
+        .resolve_user_ask(id, &owner.session_id, None, 7_000)
+        .unwrap();
+    assert_eq!(wait(8_000).ref_state, BoardLaneRefState::Terminal);
+    store
+        .reopen_ask_by_asker(id, &owner.session_id, None, None, 9_000)
+        .unwrap();
+    assert_eq!(wait(10_000).ref_state, BoardLaneRefState::Pending);
 }
 
 #[test]

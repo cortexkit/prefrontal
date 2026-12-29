@@ -6,6 +6,11 @@ keeping a closed question for later; and opening a fresh form round without
 changing the earlier round. `get-closed.json` and `closed-list.json` show the
 answered question before reopening; `get-reopened.json` and `pending-list.json`
 show it after. The closed-list sample retains just that row from `agent.details`.
+`get-reopened-by-asker.json` and `list-reopened-by-asker.json` show a question
+the Fonso opened again itself. The pending-list exchange retains just that
+question. `previous.reopened_by` names who brought the question back (`person`
+or `asker`); `previous.reopened_at_ms` records when, separate from when the
+previous outcome happened (`previous.at_ms`).
 
 An app should always send the revision it displayed: `revision` when reopening
 or keeping for later, and `expectedRevision` when answering or dismissing with

@@ -25,6 +25,7 @@ pub(crate) struct StoreContext<'a> {
     pub(crate) operator_app: bool,
     pub(crate) verified: &'a [VerifiedWords],
     pub(crate) ask: Option<AskDispatchContext<'a>>,
+    pub(crate) asker_dismiss_tool: bool,
     #[cfg(test)]
     pub(crate) unbound_ask_for_test: bool,
     pub(crate) manager: Option<&'a ManagerRuntime>,
@@ -220,6 +221,9 @@ pub(crate) fn call(
         AskRequestClarification => ask::request_clarification(params, store, ask_route()?),
         AskListPendingForUser => ask::list_pending_for_user(params, store, ask_route()?),
         AskPersistAnswer => ask::persist_answer(params, store, ask_route()?),
+        AskResolveUserAsk if context.asker_dismiss_tool => {
+            ask::dismiss_user_ask_from_tool(params, store, ask_route()?)
+        }
         AskResolveUserAsk => ask::resolve_user_ask(params, store, ask_route()?),
         AskResolveUserAskChecked => ask::resolve_user_ask_checked(params, store, ask_route()?),
         AskGetActiveForTask => ask::get_active_for_task(params, store, ask_route()?),

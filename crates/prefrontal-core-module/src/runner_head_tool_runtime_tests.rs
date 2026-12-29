@@ -943,6 +943,170 @@ fn ask_list_args() -> Value {
     json!({"action": "list", "state": "answered"})
 }
 
+#[tokio::test]
+async fn ask_reopen_reuses_the_id_from_the_heads_earlier_session() {
+    let f = Fixture::new(&["ask"]).await;
+    let store = &f.state.store;
+    let earlier = "ses_previous_head";
+    let id = seed_ask_list_question(&f, earlier, 1, 1, "Ship it?");
+    store
+        .with_board_write_for_test(|conn| {
+            conn.execute(
+                "UPDATE ask_requests SET asker_agent_id=?2, thread_json=?3 WHERE request_id=?1",
+                rusqlite::params![
+                    id,
+                    f.agent_id,
+                    json!([{"who":"agent","text":"Keep the context.","atMs":2}]).to_string()
+                ],
+            )
+        })
+        .unwrap();
+    store
+        .resolve_user_ask_by(&id, earlier, false, Some("Wait"), 3)
+        .unwrap();
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), []).await;
+    let direct = f.bind(&mut module, RUNNER, 957).await;
+    let args = json!({"action":"reopen", "id":id, "note":"Ready now"});
+    let (_, reply) = call(&mut module, direct, "ask", args.clone()).await;
+    assert_eq!(reply["isError"], false, "{reply}");
+    assert_eq!(reply["structuredContent"]["id"], id);
+    assert_eq!(reply["structuredContent"]["revision"], 2);
+    let read = || {
+        store
+            .ask_wire_projection(&store.get(&id).unwrap().unwrap())
+            .unwrap()
+    };
+    let opened = read();
+    assert_eq!(opened["thread"][0]["text"], "Keep the context.");
+    assert_eq!(opened["previous"]["note"], "Ready now");
+    assert_eq!(opened["previous"]["reopened_by"], "asker");
+    assert_eq!(opened["previous"]["reopened_at_ms"], opened["updatedAtMs"]);
+    assert_eq!(opened["silencePolicy"]["mode"], "block");
+    assert!(opened.get("kept_for_later").is_none());
+    assert!(store.open_ask_push_identity(&id).unwrap().is_none());
+    let (_, repeated) = call(&mut module, direct, "ask", args).await;
+    assert_eq!(repeated["errorCode"], "ask_not_closed", "{repeated}");
+    assert_eq!(read(), opened);
+    module.shutdown().await;
+}
+
+#[tokio::test]
+async fn ask_reopen_refuses_answered_person_dismissed_and_foreign_questions() {
+    let f = Fixture::new(&["ask"]).await;
+    let store = &f.state.store;
+    let answered = seed_ask_list_answer(&f, &f.head.session, 1, "Yes");
+    let person = seed_ask_list_question(&f, &f.head.session, 2, 1, "Can we ship?");
+    let foreign = seed_ask_list_question(&f, "ses_other_head", 3, 1, "Can we ship?");
+    store
+        .resolve_user_ask_by(&person, &f.head.session, true, None, 2)
+        .unwrap();
+    store
+        .resolve_user_ask_by(&foreign, "ses_other_head", false, None, 2)
+        .unwrap();
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), []).await;
+    let direct = f.bind(&mut module, RUNNER, 957).await;
+    for (id, code) in [
+        (answered, "ask_not_open"),
+        (person, "ask_not_open"),
+        (foreign, "ask_not_found"),
+    ] {
+        let read = || {
+            store
+                .ask_wire_projection(&store.get(&id).unwrap().unwrap())
+                .unwrap()
+        };
+        let before = read();
+        let (_, reply) = call(
+            &mut module,
+            direct,
+            "ask",
+            json!({"action":"reopen", "id":id}),
+        )
+        .await;
+        assert_eq!(reply["errorCode"], code, "{reply}");
+        assert_eq!(read(), before);
+    }
+    module.shutdown().await;
+}
+
+#[tokio::test]
+async fn ask_dismiss_tool_cannot_take_away_a_question_kept_by_the_person() {
+    use prefrontal_core_store::{CountdownClock, KeepForLaterChange};
+
+    let f = Fixture::new(&["ask"]).await;
+    let store = &f.state.store;
+    let id = seed_ask_list_question(&f, &f.head.session, 1, 1, "Can we ship?");
+    store
+        .set_ask_keep_for_later_checked(
+            &id,
+            KeepForLaterChange::Keep(Some("Later")),
+            Some(1),
+            2,
+            &CountdownClock::PLAIN,
+        )
+        .unwrap();
+    let read = || {
+        store
+            .ask_wire_projection(&store.get(&id).unwrap().unwrap())
+            .unwrap()
+    };
+    let before = read();
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), []).await;
+    let direct = f.bind(&mut module, RUNNER, 957).await;
+    let (_, reply) = call(
+        &mut module,
+        direct,
+        "ask",
+        json!({"action":"dismiss", "id":id}),
+    )
+    .await;
+    assert_eq!(reply["errorCode"], "ask_kept_by_user", "{reply}");
+    assert_eq!(read(), before);
+    // Core's withdrawal path is not a request from the asker tool.
+    assert!(matches!(
+        store
+            .resolve_user_ask_by(&id, &f.head.session, false, None, 3)
+            .unwrap(),
+        prefrontal_core::ask::types::ResolveUserAskResult::Ok(_)
+    ));
+
+    let own = seed_ask_list_question(&f, &f.head.session, 2, 1, "Can we publish?");
+    let (_, parked) = call(
+        &mut module,
+        direct,
+        "ask",
+        json!({"action":"park", "id":own,"note":"Wait"}),
+    )
+    .await;
+    assert_eq!(parked["isError"], false, "{parked}");
+    let (_, dismissed) = call(
+        &mut module,
+        direct,
+        "ask",
+        json!({"action":"dismiss", "id":own}),
+    )
+    .await;
+    assert_eq!(dismissed["isError"], false, "{dismissed}");
+    assert!(store.get(&own).unwrap().unwrap().canceled_at.is_some());
+    let (_, parked) = call(
+        &mut module,
+        direct,
+        "ask",
+        json!({"action":"park", "id":own,"note":"Wait longer"}),
+    )
+    .await;
+    assert_eq!(parked["isError"], false, "{parked}");
+    let reopened = store
+        .ask_wire_projection(&store.get(&own).unwrap().unwrap())
+        .unwrap();
+    assert_eq!(reopened["previous"]["reopened_by"], "asker");
+    assert_eq!(
+        reopened["previous"]["reopened_at_ms"],
+        reopened["kept_for_later"]["at_ms"]
+    );
+    module.shutdown().await;
+}
+
 fn ask_list_next(reply: &Value) -> &Value {
     use prefrontal_base::tool_result_pages::MORE_NOTICE;
     assert_eq!(reply["isError"], false, "{reply}");
@@ -1068,6 +1232,84 @@ async fn ask_list_takes_a_limit_and_reads_a_workers_question_that_it_shows() {
     let (_, read) = call(&mut module, route, "ask", args).await;
     let text = reply_text(&read);
     assert!(text.contains("The second one"), "{text}");
+    module.shutdown().await;
+}
+
+#[tokio::test]
+async fn ask_list_filters_dismissed_direction_and_words_across_pages() {
+    let f = Fixture::new(&["ask"]).await;
+    let store = &f.state.store;
+    let own = seed_ask_list_question(&f, &f.head.session, 1, 1, "Release after Édit?");
+    let form = "ask-form-title";
+    store
+        .record_form_with_attachments_and_artifacts(
+            &serde_json::from_value(json!({"requestID":form,"recipientKind":"user",
+            "askerSessionID":f.head.session,"question":"Approve?","askedAt":2}))
+            .unwrap(),
+            &json!("Édit before release"),
+            &json!([{"id":"label","kind":"text","title":"Label to ship","recommended":"Home"}]),
+            &[],
+            &[],
+            0,
+        )
+        .unwrap();
+    let partial = seed_ask_list_question(&f, &f.head.session, 3, 3, "Release only?");
+    let routed = seed_ask_list_question(&f, "ses_child_head", 4, 4, "Release Édit?");
+    let foreign = seed_ask_list_question(&f, "ses_other_head", 5, 5, "Release Édit?");
+    seed_ask_list_question(&f, &f.head.session, 6, 6, "Release Édit?");
+    let answered = seed_ask_list_answer(&f, &f.head.session, 7, "Release Édit?");
+    store.with_board_write_for_test(|conn| {
+        conn.execute("UPDATE ask_requests SET question='Approve?' WHERE request_id=?1", [form])?;
+        conn.execute("UPDATE ask_requests SET recipient_kind='supervisor',supervisor_agent_id=?2 WHERE request_id=?1",
+            rusqlite::params![routed, f.agent_id])?;
+        Ok(())
+    }).unwrap();
+    for (id, session, person) in [
+        (own.as_str(), f.head.session.as_str(), false),
+        (form, f.head.session.as_str(), true),
+        (&partial, &f.head.session, false),
+        (&routed, "ses_child_head", false),
+        (&foreign, "ses_other_head", false),
+    ] {
+        store
+            .resolve_user_ask_by(id, session, person, None, 10)
+            .unwrap();
+    }
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), []).await;
+    let program = codemode_head_runtime::bind_program_for_head(
+        &mut module,
+        f.handler.clone(),
+        f.head.clone(),
+    )
+    .await;
+    let args = json!({"action":"list","state":"dismissed","to":"user","query":"  ÉDIT  RELEASE ","limit":1});
+    let (_, first) = call(&mut module, program, "ask", args.clone()).await;
+    assert_eq!(first["isError"], false, "{first}");
+    let data = &first["structuredContent"];
+    assert_eq!(data["total"], 2);
+    assert_eq!(data["asks"].as_array().unwrap().len(), 1);
+    assert_eq!(data["asks"][0]["id"], form);
+    let next = data["next"].clone();
+    for key in ["action", "state", "to", "query", "limit"] {
+        assert_eq!(next[key], args[key], "{next}");
+    }
+    let (_, last) = call(&mut module, program, "ask", next).await;
+    assert_eq!(last["structuredContent"]["total"], 2);
+    assert_eq!(last["structuredContent"]["asks"][0]["id"], own);
+    assert!(last["structuredContent"]["next"].is_null());
+
+    let mut inbound = args;
+    inbound["to"] = json!("me");
+    let (_, inbound) = call(&mut module, program, "ask", inbound).await;
+    assert_eq!(inbound["isError"], false, "{inbound}");
+    assert_eq!(inbound["structuredContent"]["total"], 1);
+    assert_eq!(inbound["structuredContent"]["asks"][0]["id"], routed);
+    let (_, prior_answered) = call(&mut module, program, "ask", ask_list_args()).await;
+    assert_eq!(prior_answered["structuredContent"]["total"], 1);
+    assert_eq!(
+        prior_answered["structuredContent"]["asks"][0]["id"],
+        answered
+    );
     module.shutdown().await;
 }
 
