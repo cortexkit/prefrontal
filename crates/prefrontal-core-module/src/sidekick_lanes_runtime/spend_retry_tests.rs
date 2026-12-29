@@ -205,6 +205,7 @@ enum Pick {
     BlockFirstRestricted,
     Timed,
     ExpiredOriginal,
+    OriginalGone,
 }
 
 struct Router {
@@ -259,7 +260,7 @@ impl RouteCooldownRecorder for Router {
             if input.cost.is_some()
                 && matches!(
                     self.pick,
-                    Pick::None | Pick::SettingsPin | Pick::ExpiredOriginal
+                    Pick::None | Pick::SettingsPin | Pick::ExpiredOriginal | Pick::OriginalGone
                 )
             {
                 let body = if matches!(self.pick, Pick::SettingsPin) {
@@ -271,10 +272,17 @@ impl RouteCooldownRecorder for Router {
                     &serde_json::from_value(body).unwrap(),
                 ));
             }
+            if matches!(self.pick, Pick::OriginalGone) && number > 1 {
+                let body = json!({"code":"pin_unavailable","message":"the pinned model is switched off","detail":{"pin":{"provider":"openai","model":PAID},"reason":"disabled"}});
+                return Err(crate::routing_cooldown::v1_select_refusal_error(
+                    &serde_json::from_value(body).unwrap(),
+                ));
+            }
             let model = if input.cost.is_some() { COVERED } else { PAID };
             let prompt_params = if matches!(self.pick, Pick::CallerPin) {
                 json!({"pin_outcome":"pinned"})
-            } else if matches!(self.pick, Pick::ExpiredOriginal) && number == 1 {
+            } else if matches!(self.pick, Pick::ExpiredOriginal | Pick::OriginalGone) && number == 1
+            {
                 json!({"expires_at_ms":now_ms() - 1})
             } else {
                 json!({})
@@ -490,6 +498,28 @@ async fn spend_retry_refreshes_an_expired_original_decision_with_an_exact_pin() 
         rig.runner.sends.lock().unwrap()[1].1["route_decision_id"],
         "decision-3"
     );
+}
+
+#[tokio::test]
+async fn spend_retry_ends_with_the_reason_when_the_first_model_is_gone_too() {
+    let rig = Rig::new(Refusal::AtSend, Pick::OriginalGone, false, false);
+    let _pin = crate::sidekick::task_role_pin::CallPinGuard::new(rig.call.request_id.clone());
+    let error = crate::sidekick::lanes::run_session(
+        &rig.backend(),
+        &rig.task(1),
+        Some(1),
+        "look here".into(),
+        &mut Default::default(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, crate::sidekick::lanes::SPEND_LIMIT_NO_MODEL);
+    assert!(
+        error.message.contains(PAID) && error.message.contains("switched off"),
+        "{}",
+        error.message
+    );
+    assert_eq!(rig.wire(), vec![opted_in()]);
 }
 
 #[tokio::test]
