@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     ffi::OsString,
     fs,
     path::{Path, PathBuf},
@@ -97,6 +98,43 @@ fn seed(path: &Path, id: &str) {
         .unwrap();
 }
 
+/// Every row of every table, without the three tables that an undo writes on purpose: it keeps the
+/// receipts of the store it takes back, and raises the counters whose numbers others remember.
+fn rows_an_undo_must_not_change(path: &Path) -> BTreeMap<String, Vec<String>> {
+    let conn =
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let names: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_schema WHERE type='table'")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    names
+        .into_iter()
+        .filter(|name| {
+            !["accepted_before", "user_notice_id_floor", "sqlite_sequence"].contains(&name.as_str())
+        })
+        .map(|name| {
+            let mut statement = conn.prepare(&format!("SELECT * FROM \"{name}\"")).unwrap();
+            let columns = statement.column_count();
+            let mut rows: Vec<String> = statement
+                .query_map([], |row| {
+                    (0..columns)
+                        .map(|column| Ok(format!("{:?}", row.get_ref(column)?)))
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                        .map(|cells| cells.join("|"))
+                })
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            rows.sort();
+            (name, rows)
+        })
+        .collect()
+}
+
 #[test]
 fn by_hand_previews_refuses_then_places_and_undoes_idempotently() {
     let rig = Rig::new();
@@ -107,6 +145,7 @@ fn by_hand_previews_refuses_then_places_and_undoes_idempotently() {
     seed(&source, "fon-new");
     fs::copy(source, &backup).unwrap();
     let original = fs::read(&dest).unwrap();
+    let original_rows = rows_an_undo_must_not_change(&dest);
     let backup_bytes = fs::read(&backup).unwrap();
     let folder = rig.folder.as_os_str().to_owned();
 
@@ -156,8 +195,10 @@ fn by_hand_previews_refuses_then_places_and_undoes_idempotently() {
         rig.call(undo.clone(), 0).answer.result,
         AnswerResult::Undone
     );
+    let undone = fs::read(&dest).unwrap();
+    assert_eq!(rows_an_undo_must_not_change(&dest), original_rows);
     assert_eq!(rig.call(undo, 0).answer.result, AnswerResult::Nothing);
-    assert_eq!(fs::read(&dest).unwrap(), original);
+    assert_eq!(fs::read(&dest).unwrap(), undone);
     assert_eq!(
         fs::read(rig.undo.join("taken-back/store.db")).unwrap(),
         restored

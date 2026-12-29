@@ -149,6 +149,7 @@ async fn refire_freezes_standalone_sibling_directory_for_each_slice() {
 
     let scratch = ScratchDir::new("refire-standalone-sibling");
     let workspace = scratch.path().canonicalize().unwrap();
+    let workspace = prefrontal_process::strip_windows_verbatim_prefix(&workspace).into_owned();
     let own = workspace.join("campaign");
     let sibling = workspace.join("sibling");
     for root in [&own, &sibling] {

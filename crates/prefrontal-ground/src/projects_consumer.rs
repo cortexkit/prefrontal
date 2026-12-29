@@ -298,12 +298,20 @@ pub enum ProjectRevalidationOutcome {
     Disabled,
 }
 
+/// A root in the only spelling that the registry accepts. Windows' canonical paths start with
+/// `\\?\`, which it refuses, and callers and stored checkouts have roots in that form.
+fn registry_root(root: &str) -> String {
+    prefrontal_process::strip_windows_verbatim_prefix(Path::new(root))
+        .to_string_lossy()
+        .into_owned()
+}
+
 /// Stamping and revalidation send the same typed path query; neither substitutes
 /// a stored project id for the directory whose current ownership is needed.
 fn resolve_request(canonical_query: &str) -> Request<ResolveParams> {
     Request::new(
         RESOLVE_OP,
-        ResolveParams::new(canonical_query.to_owned(), None),
+        ResolveParams::new(registry_root(canonical_query), None),
     )
 }
 
@@ -1704,8 +1712,8 @@ pub fn attachment_refusal_code(code: &str) -> bool {
 
 fn attachment_request(binding: &ExecutionBinding, container: &str) -> Value {
     serde_json::json!({"method":"attach_derived_parent", "params": {
-        "projectId":binding.project_id, "root":binding.root, "incarnation":binding.incarnation.value,
-        "registrationEpoch":binding.registration_epoch, "container":container, "actor":prefrontal_core::MODULE_ID
+        "projectId":binding.project_id, "root":registry_root(&binding.root), "incarnation":binding.incarnation.value,
+        "registrationEpoch":binding.registration_epoch, "container":registry_root(container), "actor":prefrontal_core::MODULE_ID
     }})
 }
 
@@ -2174,7 +2182,7 @@ impl ProjectsConsumer for LazyProjectsConsumer {
             let result = async {
                 let deadline = ProjectDeadlineContext::new();
                 let client = self.client_before_deadline(&deadline).await?;
-                let mut params = ResolveParams::new(canonical_root.to_owned(), None);
+                let mut params = ResolveParams::new(registry_root(canonical_root), None);
                 if let Some(binding) = execution_binding {
                     if binding.incarnation.kind != "token" {
                         return Err(UnavailableCause::Decode);
@@ -2183,7 +2191,7 @@ impl ProjectsConsumer for LazyProjectsConsumer {
                     // project id and common directory remain local storage facts.
                     params.execution_binding =
                         Some(cortexkit_project_identity::ExecutionBinding::new(
-                            binding.root.clone(),
+                            registry_root(&binding.root),
                             binding.incarnation.value.clone(),
                             binding.registration_epoch.clone(),
                         ));

@@ -275,6 +275,7 @@ fn fixture_with_reply() -> (
         );
     }
     let repo = repo.canonicalize().unwrap();
+    let repo = prefrontal_process::strip_windows_verbatim_prefix(&repo).into_owned();
     let mut worktree: TaskWorktree = serde_json::from_value(
         json!({"path": repo, "repoRoot": repo, "branch": "main", "baseSha": "unused"}),
     )

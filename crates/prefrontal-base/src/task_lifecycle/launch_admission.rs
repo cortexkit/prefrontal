@@ -360,7 +360,9 @@ pub mod tests {
                 NEXT_FIXTURE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             ));
             std::fs::create_dir_all(&dir).unwrap();
+            // The registry names roots without the prefix of Windows' canonical paths.
             let dir = std::fs::canonicalize(dir).unwrap();
+            let dir = prefrontal_process::strip_windows_verbatim_prefix(&dir).into_owned();
             let home = dir.join("home");
             let second = dir.join("second");
             let mut reply: Value = serde_json::from_str(include_str!(
