@@ -9,7 +9,8 @@ use serde_json::Value;
 use super::{
     board, chat_switches, json_error,
     membership::{self, Record, Row, Table, ASK_ROUTING_COLUMNS},
-    rooms, ChatName, ChatSwitch, MoveBlob, MoveHeader, FORMAT_V2, FORMAT_V4, READ_FORMATS,
+    private_files, rooms, ChatName, ChatSwitch, MoveBlob, MoveHeader, PrivateFile, FORMAT_V2,
+    READ_FORMATS,
 };
 use crate::agent_configuration::{replay::StoredConfigurationReceipt, valid_tool_names};
 use crate::local_persona::{self, LocalPersonaBytes};
@@ -40,6 +41,7 @@ struct CarriedRow {
 }
 
 pub struct MoveContent {
+    private_files: Vec<PrivateFile>,
     rows: Vec<CarriedRow>,
     binding: usize,
     blobs: Vec<MoveBlob>,
@@ -50,7 +52,7 @@ pub struct MoveContent {
     chat_switches: Vec<ChatSwitch>,
 }
 
-fn invalid(reason: impl Into<String>) -> rusqlite::Error {
+pub(super) fn invalid(reason: impl Into<String>) -> rusqlite::Error {
     rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::new(
         std::io::ErrorKind::InvalidData,
         reason.into(),
@@ -144,9 +146,14 @@ impl MoveContent {
         let mut review_asks = BTreeSet::new();
         let mut binding = None;
         let mut blobs = BTreeMap::new();
+        let mut files = private_files::Rows::new(header)?;
         let agent = &header.agent_id;
         for frame in frames {
             let Record { table, mut row } = serde_json::from_slice(frame).map_err(json_error)?;
+            if table == super::PRIVATE_FILES {
+                files.push(row, &mut counts)?;
+                continue;
+            }
             let table = membership::table(&table)?;
             let scoped = match table.name {
                 "persona_active_revision" => matches(&row, "target", &format!("agent:{agent}")),
@@ -183,7 +190,7 @@ impl MoveContent {
                         && matches(&row, "notice_state", "unnamed")
                         && null(&row, "attempt_id")
                         && null(&row, "notice_attempt_id")
-                        && (header.format == FORMAT_V4 && matches(&row, "family", "room_lifecycle")
+                        && (header.carries_v4_rows() && matches(&row, "family", "room_lifecycle")
                             || !rooms::is_room(
                                 text(&row, "family")?,
                                 &serde_json::from_str(text(&row, "source_json")?)
@@ -206,8 +213,8 @@ impl MoveContent {
                 | "agent_legacy_flow_rewrite" => {
                     header.carries_configuration() && matches(&row, "agent_id", agent)
                 }
-                "agent_purpose" => header.format == FORMAT_V4 && matches(&row, "agent_id", agent),
-                "user_notice_mute" => header.format == FORMAT_V4 && mutes_own(&row, agent)?,
+                "agent_purpose" => header.carries_v4_rows() && matches(&row, "agent_id", agent),
+                "user_notice_mute" => header.carries_v4_rows() && mutes_own(&row, agent)?,
                 "agent_local_persona" => {
                     header.carries_configuration()
                         && matches(&row, "agent_id", agent)
@@ -412,11 +419,13 @@ impl MoveContent {
                 }
             }
         }
+        let private_files = files.finish(&blobs)?;
         let blobs = blobs
             .into_iter()
             .map(|(digest, byte_count)| MoveBlob { digest, byte_count })
             .collect();
         Ok(Self {
+            private_files,
             rows,
             binding,
             blobs,
@@ -426,6 +435,10 @@ impl MoveContent {
             frozen_at_ms: header.frozen_at_ms,
             chat_switches: header.chat_switches.clone(),
         })
+    }
+
+    pub fn private_files(&self) -> &[PrivateFile] {
+        &self.private_files
     }
 
     /// Wire-column values for composing the destination runner plan.
