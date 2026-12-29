@@ -318,6 +318,9 @@ impl CampaignService {
                     ),
                 );
             }
+            Ok(Err(error)) if error.is_final_send_unknown() => {
+                self.end_unknown_seat(ports.as_ref(), attempt, now);
+            }
             Ok(Err(error)) => {
                 if self.hold_refused_seat_send(ports.as_ref(), attempt_for_send, &error) {
                     return;

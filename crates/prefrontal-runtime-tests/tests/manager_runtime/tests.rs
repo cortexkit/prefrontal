@@ -9055,6 +9055,74 @@ async fn thalamus_opencode_missed_terminal_probe_selects_the_tasks_substrate() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn final_unknown_send_worker_launch_never_replays_or_keeps_polling() {
+    use crate::llm_runner_consumer::first_send_probe::test_broca::{Answer, FirstSendBroca};
+    for from_status in [false, true] {
+        let broca = FirstSendBroca::new(
+            [if from_status {
+                Answer::OutcomeUnknown
+            } else {
+                Answer::FinalUnknown
+            }],
+            from_status.then_some(Answer::FinalUnknown),
+            None,
+        );
+        let id = "bg_final_unknown_first_send";
+        let (rt, started, send_id, _, outcome) = dispatch_first_send_for_probe(id, &broca).await;
+        if from_status {
+            assert_eq!(outcome, DispatchOutcome::OutcomeUnknown);
+            rt.work
+                .worker_liveness_probe_unconfirmed_first_sends(
+                    rt.work_context().ports,
+                    started + 30_000,
+                )
+                .await;
+            let task = rt.store.get_task(id).unwrap().unwrap();
+            assert_ne!(task.task_state.as_deref(), Some("running"));
+        } else {
+            assert!(
+                matches!(outcome, DispatchOutcome::Terminal { error_code: Some(code), .. } if code == "outcome_unknown")
+            );
+            assert_eq!(broca.send_params().len(), 1);
+        }
+        let task = rt.store.get_task(id).unwrap().unwrap();
+        let state = parse_llm_runner_run_state(&task);
+        assert!(state.unknown_send_ids.contains(&send_id));
+        let calls = broca.calls();
+        if from_status {
+            rt.work
+                .worker_liveness_probe_unconfirmed_first_sends(
+                    rt.work_context().ports,
+                    started + 60_000,
+                )
+                .await;
+        }
+        let recorded = state.last_send.as_ref().unwrap();
+        assert!(rt
+            .work
+            .llm_runner_effect_executor(broca.consumer())
+            .resend_recorded_send(task.session_id.as_deref().unwrap(), recorded)
+            .await
+            .is_err());
+        assert_eq!(broca.calls(), calls);
+        assert_eq!(
+            first_send_calls(&broca)
+                .iter()
+                .filter(|(method, _)| method == "session.send")
+                .count(),
+            1
+        );
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|(method, _)| method == "session.send_status")
+                .count(),
+            usize::from(from_status)
+        );
+    }
+}
+
 // Paused time lets core's keyed-send retries after a lost reply run instantly.
 #[tokio::test(start_paused = true)]
 async fn unknown_outcome_first_send_never_received_is_resent_under_its_id_and_confirms() {

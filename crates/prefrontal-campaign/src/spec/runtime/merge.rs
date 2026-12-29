@@ -529,6 +529,10 @@ impl CampaignService {
                     return false;
                 }
                 Ok(Err(error)) => {
+                    if error.is_final_send_unknown() {
+                        self.end_unknown_seat(ports, attempt, now);
+                        return true;
+                    }
                     if self.settle_continuation_account_refusal(ports, attempt, &error, now) {
                         return true;
                     }
@@ -756,6 +760,12 @@ impl CampaignService {
             // warning until an in-memory strike counter (reset by every restart)
             // happened to terminalize it, while refire refused the campaign as not
             // parked. They park the campaign for its owner instead.
+            LlmAttemptState::Failed | LlmAttemptState::Dead
+                if crate::consult::runtime::consult_send_is_final_unknown(attempt) =>
+            {
+                self.park_spec_merge_exhausted(ports.as_ref(), snapshot, attempt,
+                    prefrontal_base::llm_runner_consumer::SEND_OUTCOME_UNKNOWN)
+            }
             LlmAttemptState::Failed | LlmAttemptState::Dead
                 if attempt_error_code(attempt).as_deref()
                     == Some("aggregator_tool_budget_exhausted") =>

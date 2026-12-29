@@ -664,6 +664,9 @@ impl CampaignService {
             .store()
             .get_llm_attempt_lean(&attempt.attempt_id)
             .map_err(|error| LlmRunnerConsumerError::Message(error.to_string()))?;
+        if current.as_ref().is_some_and(consult_send_is_final_unknown) {
+            return Ok(prefrontal_base::llm_runner_consumer::LlmRunnerSendResponse::Unknown);
+        }
         if self.consult_is_paused(ports, &attempt.consult_id) {
             let scope = repository_session::stored_selector(ports.store(), &attempt.session_id)?;
             let scope = scope
@@ -690,9 +693,9 @@ impl CampaignService {
             .as_ref()
             .filter(|current| catalog_hold::follows_by_status_only(current))
         {
-            return Ok(self
+            return self
                 .follow_seat_by_status(ports, root, consumer, current)
-                .await);
+                .await;
         }
         if let Some(current) = current
             .as_ref()
@@ -725,6 +728,7 @@ impl CampaignService {
             .await
             {
                 Ok(response) => response,
+                Err(error) if error.is_final_send_unknown() => return Err(error),
                 Err(_) => return Ok(saved),
             };
             if self.names_catalog_refusal(&response) {
@@ -936,8 +940,16 @@ impl CampaignService {
                 .send_recorded(root, &attempt.session_id, &recorded)
                 .await
                 .inspect_err(|error| {
-                    self.settle_continuation_account_refusal(ports, attempt, error, now_ms());
+                    if error.is_final_send_unknown() {
+                        self.end_unknown_seat(ports, attempt, now_ms());
+                    } else {
+                        self.settle_continuation_account_refusal(ports, attempt, error, now_ms());
+                    }
                 })?,
+            Err(error) if error.is_final_send_unknown() => {
+                self.end_unknown_seat(ports, attempt, now_ms());
+                return Err(error);
+            }
             _ if held.is_some() => return Ok(held.expect("saved runner wait")),
             Err(error) => return Err(error),
             _ => {
@@ -1166,6 +1178,10 @@ impl CampaignService {
             .follow_consult_attempt(ports, root, consumer, attempt)
             .await
         {
+            Err(error) if error.is_final_send_unknown() => {
+                self.end_unknown_seat(ports, attempt, now_ms());
+                return Err(error);
+            }
             Err(error)
                 if attempt_runner_continuation_marker(attempt).is_some()
                     && run_status_error_shows_session_gone(&error) =>
@@ -1459,7 +1475,9 @@ impl CampaignService {
         predecessor: &LlmAttemptRecord,
         selected: Option<SelectedSuccessorRoute<'_>>,
     ) -> Result<Option<LlmAttemptRecord>, ManagerOpError> {
-        if crate::consult::panel_seating::host_refused(predecessor) {
+        if consult_send_is_final_unknown(predecessor)
+            || crate::consult::panel_seating::host_refused(predecessor)
+        {
             return Ok(None);
         }
         let frozen_payload = ports
@@ -2884,6 +2902,11 @@ impl CampaignService {
                         attempt,
                     )
                     .await;
+                if matches!(&status, Err(error @ LlmRunnerConsumerError::Module { method, .. })
+                    if matches!(method.as_str(), "session.send" | "session.send_status") && error.is_final_send_unknown())
+                {
+                    return;
+                }
                 if let Some(wait) = status
                     .as_ref()
                     .ok()
@@ -3556,6 +3579,17 @@ pub fn consult_send_outcome_unknown(attempt: &LlmAttemptRecord) -> bool {
         .as_deref()
         .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
         .is_some_and(|error| error["send_outcome"] == "unknown")
+}
+
+pub(crate) fn consult_send_is_final_unknown(attempt: &LlmAttemptRecord) -> bool {
+    attempt.state == LlmAttemptState::Dead
+        && attempt
+            .error_json
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+            .is_some_and(|error| {
+                error["runner_code"] == prefrontal_base::llm_runner_consumer::SEND_OUTCOME_UNKNOWN
+            })
 }
 
 #[cfg(any(test, feature = "test-support"))]

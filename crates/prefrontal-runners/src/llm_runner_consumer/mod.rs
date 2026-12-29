@@ -114,6 +114,8 @@ impl WorkerFitError {
 /// Core's own module id: the owner of every scope a worker send goes under.
 pub const CORE_MODULE_ID: &str = prefrontal_core::MODULE_ID;
 pub const OP_SESSION_SEND: &str = "session.send";
+/// A runner remembers the send but cannot prove what happened. It must not be repeated.
+pub const SEND_OUTCOME_UNKNOWN: &str = "outcome_unknown";
 pub const OP_SESSION_RETRACT: &str = "session.retract";
 pub const OP_RUN_CANCEL: &str = "run.cancel";
 pub const OP_RUN_STATUS: &str = "run.status";
@@ -153,6 +155,13 @@ pub enum LlmRunnerConsumerError {
     },
     RunPaused(RunPausedRefusal),
     Json(serde_json::Error),
+}
+
+impl LlmRunnerConsumerError {
+    pub fn is_final_send_unknown(&self) -> bool {
+        matches!(self, Self::Module { method, code, .. } if code == SEND_OUTCOME_UNKNOWN
+            && matches!(method.as_str(), OP_SESSION_SEND | "session.send_status" | "send.status"))
+    }
 }
 
 impl std::fmt::Display for LlmRunnerConsumerError {
@@ -6714,6 +6723,9 @@ pub struct LlmRunnerRunState {
     /// including after core restarts or the effect reconciler redrives them.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub unknown_send_ids: BTreeSet<String>,
+    /// Runner refusals for which even a status lookup cannot settle delivery.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub final_unknown_send_ids: BTreeSet<String>,
     /// Last control frame received from Broca, independent of manager writes and status polls.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_control_event_at: Option<i64>,
@@ -8729,6 +8741,22 @@ impl LlmRunnerEffectExecutor {
             .await;
             let reply = match response {
                 Ok(reply) => reply,
+                Err(error) if error.is_final_send_unknown() => {
+                    let effect_id = state.effect_for_admission(&send_id).to_owned();
+                    self.settle_final_unknown_effect(&task, &effect_id, &send_id, &mut state)
+                        .map_err(|error| error.to_string())?;
+                    self.store
+                        .resolve_reconciled_intent(
+                            &effect_id,
+                            &IntentOutcome::Terminal {
+                                error_code: Some(SEND_OUTCOME_UNKNOWN.into()),
+                                error_json: None,
+                            },
+                            now_ms(),
+                        )
+                        .map_err(|error| error.to_string())?;
+                    continue;
+                }
                 Err(error) => {
                     if let LlmRunnerConsumerError::Module { code, detail, .. } = &error {
                         self.store.record_owned_send_refusal(session, &send_id, &json!({"code":code,"class":detail.as_ref().and_then(|d|d.get("class"))}))
@@ -9069,120 +9097,6 @@ impl LlmRunnerEffectExecutor {
             Ok(None)
         }
     }
-
-    /// Re-send a worker's recorded `session.send` verbatim: same send id, same request bytes.
-    /// For an auth-paused run this can resume it under the same id. A graceful-restart
-    /// pause can instead acknowledge the same send while still waiting for boot recovery.
-    /// Only the current run's admitting request may be replayed, never a joined steer.
-    pub async fn resend_recorded_send(
-        &self,
-        session: &str,
-        recorded: &RecordedSend,
-    ) -> Result<(), String> {
-        let initial_task = self.task_for_session(session).map_err(|e| e.to_string())?;
-        let state_lock = self.run_state_lock(&initial_task.background_task_id).await;
-        let _state_guard = state_lock.lock().await;
-        let task = self.task_for_session(session).map_err(|e| e.to_string())?;
-        let project_root = recorded
-            .project_root
-            .clone()
-            .unwrap_or_else(|| task_project_root(&self.default_project_root, &task));
-        if !recorded.request.get("plan").is_some_and(Value::is_object) {
-            if let Some(reason) = mason_plan_wake_refusal(
-                &task,
-                self.store
-                    .work_item_for_execution(&task.background_task_id)
-                    .ok()
-                    .flatten()
-                    .as_deref(),
-            ) {
-                return Err(reason);
-            }
-        }
-        let mut state = parse_run_state(&task);
-        if state.unknown_send_ids.contains(&recorded.send_id) {
-            return Err(
-                "outcome_unknown: Broca cannot confirm delivery; the send must not be repeated"
-                    .into(),
-            );
-        }
-        let run_id = state
-            .current_run_id()
-            .ok_or("the task has no current Broca run")?;
-        if state.send_for_run(&project_root, session, run_id) != Some(recorded) {
-            return Err(
-                "the current run's admitting send changed; not repeating another run".to_string(),
-            );
-        }
-        // A recorded first send repeats its plan byte for byte; the plan model rule holds for
-        // it as for the original.
-        crate::fetch_plan::admission::check_send(&recorded.request).map_err(|mismatch| {
-            format!(
-                "{}: {mismatch:?}",
-                crate::fetch_plan::admission::PLAN_MODEL_MISMATCH
-            )
-        })?;
-        let scope = self
-            .frozen_send_scope(recorded.scope.as_ref(), state.scoped_sends, &task)
-            .await
-            .map_err(|reason| format!("{}: {reason}", crate::scope_owner::SEND_SCOPE_NOT_SYNCED))?;
-        let bytes = self
-            .consumer
-            .send_call(
-                &project_root,
-                session,
-                scope.as_ref(),
-                OP_SESSION_SEND,
-                recorded.request.as_ref().clone(),
-            )
-            .await;
-        let bytes = match bytes {
-            Ok(bytes) => bytes,
-            Err(CallError::Module(body)) => {
-                if let Some(reason) =
-                    record_session_open_refusal(&mut state, &body.code, body.detail.as_ref())
-                {
-                    self.update_run_state(&task.background_task_id, state)
-                        .map_err(|e| e.to_string())?;
-                    return Err(reason);
-                }
-                return Err(format!("{}: {}", body.code, body.message));
-            }
-            Err(other) => return Err(other.to_string()),
-        };
-        let response: LlmRunnerSendResponse = self
-            .consumer
-            .decode_live_reply(OP_SESSION_SEND, &bytes)
-            .await
-            .map_err(|e| e.to_string())?;
-        self.note_session_readable(session);
-        if recorded.request.get("plan").is_some_and(Value::is_object) {
-            self.record_plan_baseline(
-                &mut state,
-                &recorded.request["plan"],
-                &bytes,
-                &project_root,
-                session,
-                scope.as_ref(),
-            )
-            .await?;
-        }
-        // Broca accepted the send, so an earlier refusal no longer describes the worker.
-        state.last_send_refusal = None;
-        state.permanent_open_refusal = None;
-        state.run_paused_failure = None;
-        // The recorded request carries the original `delivery`, so the resend repeats it.
-        // Replaying an admitting send is not a new submission: a queued later send
-        // must not become the auth recovery anchor.
-        state.record_resend_response(
-            &recorded.send_id,
-            SendDelivery::of_request(&recorded.request),
-            response,
-        );
-        self.update_run_state(&task.background_task_id, state)
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
 }
 
 impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
@@ -9499,6 +9413,9 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                     }
                 }
                 let mut state = parse_run_state(&task);
+                if state.final_unknown_send_ids.contains(effect_id) {
+                    return Ok((send_confirmation::final_unknown_effect(), None));
+                }
                 if state.retired_sends.contains(effect_id) {
                     return Ok((admission_refusal::obsolete_worker_message(), None));
                 }
@@ -10611,6 +10528,15 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                         // The send may be queued or running; its identity stays recorded so a
                         // later abort retracts or cancels it by deterministic id.
                         Ok((DispatchOutcome::OutcomeUnknown, None))
+                    }
+                    Err(CallError::Module(body)) if body.code == SEND_OUTCOME_UNKNOWN => {
+                        let outcome = self.settle_final_unknown_effect(
+                            &task,
+                            effect_id,
+                            &wire_send_id,
+                            &mut state,
+                        )?;
+                        Ok((outcome, None))
                     }
                     // Capability refusal is pre-dispatch and deterministic (subc capability
                     // lanes): terminal executor error, never a retryable transport shape.

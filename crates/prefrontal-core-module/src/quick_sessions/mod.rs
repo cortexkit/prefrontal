@@ -527,6 +527,7 @@ impl Service {
                 selection_facts(refusal("host_unavailable"), &row.harness, &row.model_id),
             ),
             Err(FirstSendError::Uncertain) => Err(refusal(OPEN_UNCONFIRMED)),
+            Err(FirstSendError::FinalUnknown) => self.finish_uncertain_open(&key, &row.id),
             Err(FirstSendError::SpendingWaitPending(kind, wait)) => {
                 Err(ErrorBody::new(
                     OPEN_UNCONFIRMED,
@@ -551,6 +552,19 @@ impl Service {
                 .with_detail(json!({"retryable": true})))
             }
         }
+    }
+
+    fn finish_uncertain_open(&self, key: &str, id: &str) -> Reply {
+        let error = ErrorBody::new(
+            OPEN_UNCONFIRMED,
+            "It isn't known whether your first message arrived, because the data of the program that runs this chat was replaced by a restore in the meantime. The message isn't sent again by itself. If you still need an answer, start a new quick session.",
+        )
+        .with_detail(json!({"id":id}));
+        self.store
+            .save_quick_session_reply(key, &encoded_reply(&Err(error.clone())))
+            .map_err(store_error)?;
+        self.first_sends().remove(key);
+        Err(error)
     }
 
     /// Put the session whose first message the runner took in the list.
@@ -697,6 +711,7 @@ enum FirstSendError {
     SpendingWaitRefused(SpendingWait),
     Refused(ErrorBody),
     Uncertain,
+    FinalUnknown,
     BackupUnsupported,
 }
 

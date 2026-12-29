@@ -123,6 +123,84 @@ impl Lost {
     }
 }
 
+#[tokio::test]
+async fn final_unknown_send_quick_open_is_cached_and_a_different_request_opens() {
+    let (handler, root) = initialized_handler_at();
+    let state = handler.state().unwrap();
+    let catalog = install_session_catalog(&state, &root).await;
+    let quick = service(&state);
+    let fixture = Fixture {
+        first_send_error: Mutex::new(Some(FirstSendError::FinalUnknown)),
+        ..Default::default()
+    };
+    let request = without_project("uncertain");
+    let first = quick
+        .open(request.clone(), &fixture, Some(&catalog))
+        .await
+        .unwrap_err();
+    assert_eq!(first.code, OPEN_UNCONFIRMED);
+    assert_eq!(first.detail, Some(json!({"id":"qs_uncertain"})));
+    let next = Service::new(Arc::clone(&state.store));
+    let again = next
+        .open(request, &fixture, Some(&catalog))
+        .await
+        .unwrap_err();
+    assert_eq!(encoded_reply(&Err(first)), encoded_reply(&Err(again)));
+    assert!(state
+        .store
+        .pending_quick_session_opens()
+        .unwrap()
+        .is_empty());
+    assert_eq!(fixture.sent.lock().unwrap().len(), 1);
+    let opened = next
+        .open(without_project("different"), &fixture, Some(&catalog))
+        .await
+        .unwrap();
+    assert_eq!(opened["session"]["id"], "qs_different");
+    assert_eq!(fixture.sent.lock().unwrap().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn final_unknown_send_quick_open_status_preserves_the_folder_until_deletion() {
+    use prefrontal_base::llm_runner_consumer::first_send_probe::test_broca::FINAL_UNKNOWN_SEND_ERROR;
+    let final_status = lost_opens::read_fate(Err(subc_client_rs::CallError::Module(
+        serde_json::from_str(FINAL_UNKNOWN_SEND_ERROR).unwrap(),
+    )));
+    let (lost, request) = Lost::start([final_status], false).await;
+    let file = lost.folder.join("work.txt");
+    std::fs::write(&file, "keep until deletion").unwrap();
+    tokio::time::timeout(Duration::from_secs(1), lost.settle())
+        .await
+        .unwrap();
+    assert!(!lost.pending());
+    assert!(file.is_file());
+    let next = Service::new(Arc::clone(&lost.state.store));
+    let reply = next
+        .open(request.clone(), &lost.fixture, None)
+        .await
+        .unwrap_err();
+    assert_eq!(reply.detail, Some(json!({"id":"qs_lost"})));
+    lost.fixture
+        .erase_samples
+        .lock()
+        .unwrap()
+        .push_back(EraseSample(ERASED));
+    assert_eq!(
+        next.delete(
+            json!({"id":"qs_lost","request_key":"delete-lost"}),
+            &lost.fixture
+        )
+        .await
+        .unwrap(),
+        json!({"deleted":true})
+    );
+    next.cleanup_delete("qs_lost", &lost.fixture).await;
+    assert!(!lost.folder.exists());
+    let repeated = next.open(request, &lost.fixture, None).await.unwrap_err();
+    assert_eq!(encoded_reply(&Err(reply)), encoded_reply(&Err(repeated)));
+    assert_eq!(lost.sends(), 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn unfinished_work_is_read_again_when_the_first_read_fails() {
     static DENIED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);

@@ -15,6 +15,8 @@ pub(super) enum SendFate {
     NotTaken,
     /// The runner gave no answer that tells.
     Unknown,
+    /// The runner cannot prove delivery and will not come to a different answer.
+    FinalUnknown,
 }
 
 pub(super) fn read_fate(answer: Result<Value, CallError>) -> SendFate {
@@ -35,6 +37,11 @@ pub(super) fn read_fate(answer: Result<Value, CallError>) -> SendFate {
             Some(states::NOT_DELIVERED) => SendFate::NotTaken,
             _ => SendFate::Unknown,
         },
+        Err(CallError::Module(error))
+            if error.code == prefrontal_base::llm_runner_consumer::SEND_OUTCOME_UNKNOWN =>
+        {
+            SendFate::FinalUnknown
+        }
         Err(CallError::Module(error))
             if matches!(error.code.as_str(), UNKNOWN_SEND | "unknown_session") =>
         {
@@ -140,6 +147,10 @@ impl Service {
         let send_id = send["send_id"].as_str().unwrap_or_default();
         let sends = self.first_sends().get(key).copied().unwrap_or_default();
         match port.first_send_fate(&row, send_id).await {
+            SendFate::FinalUnknown => match self.finish_uncertain_open(key, &row.id) {
+                Err(error) if error.code == OPEN_UNCONFIRMED => Ok(true),
+                result => result.map(|_| true),
+            },
             SendFate::Taken => {
                 row.context_provider = Some(context_provider(&send)?);
                 let plan_id = self.describe_plan(&row, &send, port.now_ms())?;

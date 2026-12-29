@@ -70,6 +70,7 @@ pub enum WorkerCatalogDisposition {
     /// The input landed, but not as a turn this hold can follow.
     Delivered,
     Unknown,
+    FinalUnknown,
 }
 
 /// One sent attempt, as the run lifecycle needs it to find who owns a stop.
@@ -769,12 +770,18 @@ impl AlfonsoCoreStore {
                     ReceiptOutcome::Landed
                 }
                 WorkerCatalogDisposition::Delivered => ReceiptOutcome::Landed,
-                WorkerCatalogDisposition::Unknown => ReceiptOutcome::Unknown,
+                WorkerCatalogDisposition::Unknown | WorkerCatalogDisposition::FinalUnknown => {
+                    ReceiptOutcome::Unknown
+                }
             };
             holds.pending = None;
             save(&tx, &task_id, &holds, now)?;
-            attempt::receipt_tx(&tx, attempt_id, &outcome, now, "catalog_receipt")?;
-            attempt::stamp_returned_with_outcome(&tx, attempt_id, now);
+            if *disposition == WorkerCatalogDisposition::FinalUnknown {
+                attempt::final_unknown_send_tx(&tx, attempt_id, now)?;
+            } else {
+                attempt::receipt_tx(&tx, attempt_id, &outcome, now, "catalog_receipt")?;
+                attempt::stamp_returned_with_outcome(&tx, attempt_id, now);
+            }
             tx.commit_input()?;
             Ok(Applied)
         })

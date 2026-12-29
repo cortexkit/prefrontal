@@ -2356,6 +2356,38 @@ async fn broca_first_send_installs_the_saved_plan_only_after_acceptance_and_repl
 }
 
 #[tokio::test]
+async fn final_unknown_send_releases_the_fonso_first_send_gate_without_applying_the_plan() {
+    use crate::llm_runner_consumer::first_send_probe::test_broca::FINAL_UNKNOWN_SEND_ERROR;
+    let (runtime, backend, params, _dir) = broca_fixture();
+    runtime.runner_head_start_using(params.clone(), &backend).await.unwrap();
+    let agent = params["agent_id"].as_str().unwrap();
+    let port = StandInRunner {
+        store: backend.store.clone(),
+        agent_id: agent.into(),
+        calls: backend.calls.clone(),
+        fail_adopt_once: backend.fail_adopt_once.clone(),
+        refusal_once: Arc::new(Mutex::new(Some((OP_SESSION_SEND, subc_client_rs::CallError::Module(
+            serde_json::from_str(FINAL_UNKNOWN_SEND_ERROR).unwrap(),
+        ))))),
+    };
+    let first = json!({"send_id":"first","prompt":"may already be there"});
+    for _ in 0..2 {
+        let error = runtime.runner_head_send_using(agent, first.clone(), &port, &captured_describe()).await.unwrap_err();
+        assert_eq!(error.code, "outcome_unknown");
+    }
+    assert_eq!(backend.calls.lock().unwrap().len(), 1);
+    let pending = backend.store.runner_head_binding(agent).unwrap().unwrap();
+    assert!(pending.adopted_at_ms.is_none());
+    // Broca accepts the same plan on an existing session without applying it twice.
+    runtime.runner_head_send_using(agent, json!({"send_id":"second","prompt":"different"}), &port, &captured_describe()).await.unwrap();
+    let calls = backend.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[1].1["plan"], calls[0].1["plan"]);
+    assert_eq!(calls[1].1["send_id"], "second");
+    assert!(backend.store.runner_head_binding(agent).unwrap().unwrap().adopted_at_ms.is_some());
+}
+
+#[tokio::test]
 async fn plan_stale_broca_first_send_replaces_the_saved_plan_and_recomposes_once() {
     use crate::fetch_plan::{plan::FetchPlan, step_transform::tests::ChangingDeclaration};
     use prefrontal_core_store::runner_head::RunnerHeadBinding;

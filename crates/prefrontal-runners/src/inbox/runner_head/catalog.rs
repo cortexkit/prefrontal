@@ -228,6 +228,10 @@ impl RunnerHeadAdapter {
         repeat: bool,
         now: i64,
     ) -> Result<bool, CoreStoreError> {
+        if final_unknown_send(error) {
+            self.settle_final_unknown_send(attempt, &Self::queued_send_id(attempt), now)?;
+            return Ok(true);
+        }
         if matches!(
             error.code.as_str(),
             FOLDER_NOT_APPROVED | PROJECT_FOLDER_CHANGING
@@ -505,6 +509,27 @@ impl RunnerHeadAdapter {
         }
         self.catalog_ambiguous(id, now, true)?;
         Ok(true)
+    }
+
+    pub(super) fn settle_final_unknown_send(
+        &self,
+        attempt: &InboxAttempt,
+        send_id: &str,
+        now: i64,
+    ) -> Result<(), CoreStoreError> {
+        let id = &attempt.attempt_id;
+        if let Some(hold) = self.store.inbox_head_catalog_bound_hold(id, send_id)? {
+            if self.store.inbox_head_catalog_dispose(
+                &hold,
+                send_id,
+                &HeadCatalogDisposition::FinalUnknown,
+                now,
+            )? == HeadCatalogChange::Applied
+            {
+                return Ok(());
+            }
+        }
+        self.store.inbox_final_unknown_send(id, now)
     }
 
     pub(super) fn catalog_unreadable(

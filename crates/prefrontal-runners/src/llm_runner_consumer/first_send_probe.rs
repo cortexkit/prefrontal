@@ -457,6 +457,9 @@ impl LlmRunnerEffectExecutor {
     ) -> Result<FirstSendProbeOutcome, String> {
         let session = task.session_id.as_deref().unwrap_or_default();
         let send_id = recorded.send_id.as_str();
+        if state.final_unknown_send_ids.contains(send_id) {
+            return Ok(FirstSendProbeOutcome::Failed(SEND_OUTCOME_UNKNOWN.into()));
+        }
         let root = recorded
             .project_root
             .clone()
@@ -488,6 +491,12 @@ impl LlmRunnerEffectExecutor {
             }
             Err(error) => {
                 probe.last_answer = format!("answered with an error ({error})");
+                if error.is_final_send_unknown() {
+                    let effect = state.effect_for_admission(send_id).to_owned();
+                    self.settle_final_unknown_effect(task, &effect, send_id, state)
+                        .map_err(|error| error.to_string())?;
+                    return Ok(FirstSendProbeOutcome::Failed(error.to_string()));
+                }
                 if let Some(wait) = waiting_on_runner(state, now) {
                     return Ok(wait);
                 }
@@ -694,9 +703,19 @@ impl LlmRunnerEffectExecutor {
                     call_failure_log::call_error_kind(&error)
                 ));
                 if let CallError::Module(body) = &error {
+                    let effect_id = state.effect_for_admission(&recorded.send_id).to_owned();
+                    if body.code == SEND_OUTCOME_UNKNOWN {
+                        self.settle_final_unknown_effect(
+                            task,
+                            &effect_id,
+                            &recorded.send_id,
+                            state,
+                        )
+                        .map_err(|error| error.to_string())?;
+                        return Ok(FirstSendProbeOutcome::Failed(error.to_string()));
+                    }
                     // The first call may still arrive, so the same request waits for the
                     // catalog under the same send ID.
-                    let effect_id = state.effect_for_admission(&recorded.send_id).to_owned();
                     self.hold_direct_refusal(
                         task, session, &effect_id, true, recorded, body, state, None,
                     )
@@ -868,6 +887,8 @@ pub mod test_broca {
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
+    pub const FINAL_UNKNOWN_SEND_ERROR: &str = r#"{"code":"outcome_unknown","message":"This chat was replaced. The message may already have run.","detail":{"class":"permanent"}}"#;
+
     /// One scripted answer to a call.
     #[derive(Clone, Debug)]
     pub enum Answer {
@@ -877,6 +898,7 @@ pub mod test_broca {
         UnknownSend,
         /// The call went out, and no reply came back before its deadline.
         OutcomeUnknown,
+        FinalUnknown,
         /// The call never reached Broca.
         Unreachable,
     }
@@ -981,6 +1003,9 @@ pub mod test_broca {
             )),
             Answer::OutcomeUnknown => Err(CallError::OutcomeUnknown(
                 "request on channel 7 timed out at its deadline".into(),
+            )),
+            Answer::FinalUnknown => Err(CallError::Module(
+                serde_json::from_str(FINAL_UNKNOWN_SEND_ERROR).unwrap(),
             )),
             Answer::Unreachable => Err(CallError::NotSent("connection lost".into())),
         }

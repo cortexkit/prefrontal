@@ -2854,6 +2854,9 @@ impl CampaignService {
         snapshot: &ConsultSnapshot,
         predecessor: &LlmAttemptRecord,
     ) -> Result<Option<LlmAttemptRecord>, ManagerOpError> {
+        if crate::consult::runtime::consult_send_is_final_unknown(predecessor) {
+            return Ok(None);
+        }
         let available_models = serde_json::from_str(&snapshot.consult.available_models_json)
             .map_err(|error| ManagerOpError::corrupt(error.to_string()))?;
         let mut excluded: BTreeSet<String> =

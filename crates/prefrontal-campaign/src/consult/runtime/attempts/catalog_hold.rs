@@ -418,7 +418,13 @@ impl CampaignService {
             .read_seat_send(ports, root, consumer, &current, &sent)
             .await
         {
-            Some(LlmRunnerSendFollow::Reply(reply)) => policy.queued_refusal(&sent, &sent, &reply),
+            Ok(Some(LlmRunnerSendFollow::Reply(reply))) => {
+                policy.queued_refusal(&sent, &sent, &reply)
+            }
+            Err(_) => {
+                self.end_unknown_seat(ports, &current, now);
+                return true;
+            }
             _ => None,
         };
         if !block.is_some_and(|block| self.hold_seat(ports, policy, &current, block, None)) {
@@ -465,12 +471,19 @@ impl CampaignService {
             run_id: Some(run.to_owned()),
             ..catalog_send(&current)
         };
-        let Some(LlmRunnerSendFollow::Reply(reply)) = self
+        let reply = match self
             .read_seat_send(ports, root, consumer, &current, &sent)
             .await
-        else {
-            self.ask_seat_later(ports, &current, now);
-            return CatalogStop::Waits;
+        {
+            Ok(Some(LlmRunnerSendFollow::Reply(reply))) => reply,
+            Err(_) => {
+                self.end_unknown_seat(ports, &current, now);
+                return CatalogStop::Waits;
+            }
+            _ => {
+                self.ask_seat_later(ports, &current, now);
+                return CatalogStop::Waits;
+            }
         };
         if let Some(block) = policy.queued_refusal(&sent, &sent, &reply) {
             if !self.hold_seat(ports, policy, &current, block, None) {
@@ -604,6 +617,23 @@ impl CampaignService {
         };
         if attempt_write_applied(&current.attempt_id, "end held seat", ended) {
             self.kick_consult(ports, current.consult_id.clone());
+        }
+    }
+
+    pub(crate) fn end_unknown_seat(
+        &self,
+        ports: &dyn CampaignPorts,
+        attempt: &LlmAttemptRecord,
+        now: i64,
+    ) {
+        if attempt_write_applied(
+            &attempt.attempt_id,
+            "end uncertain send",
+            ports
+                .store()
+                .settle_final_unknown_consult_send(&attempt.attempt_id, now),
+        ) {
+            self.kick_consult(ports, attempt.consult_id.clone());
         }
     }
 
@@ -972,6 +1002,9 @@ impl CampaignService {
         )
         .await;
         match sent {
+            Ok(Err(error)) if error.is_final_send_unknown() => {
+                self.end_unknown_seat(ports, claimed, now)
+            }
             Ok(Err(error)) => {
                 if let Some(block) = policy.direct_send_refusal(&catalog_send(claimed), &error) {
                     self.hold_seat(ports, policy, claimed, block, None);
@@ -1022,7 +1055,7 @@ impl CampaignService {
     }
 
     /// Read a send's status once. This never sends, also when the runner doesn't advertise
-    /// the status call. `None` means the answer is not readable now.
+    /// the status call. Only a final unknown outcome is returned as an error.
     async fn read_seat_send(
         &self,
         ports: &dyn CampaignPorts,
@@ -1030,11 +1063,12 @@ impl CampaignService {
         consumer: &LlmRunnerConsumer,
         attempt: &LlmAttemptRecord,
         send: &CatalogSend,
-    ) -> Option<LlmRunnerSendFollow> {
-        let scope = repository_session::stored_selector(ports.store(), &attempt.session_id)
-            .ok()?
-            .as_ref()
-            .map(RecordedScope::capture);
+    ) -> Result<Option<LlmRunnerSendFollow>, LlmRunnerConsumerError> {
+        let Ok(scope) = repository_session::stored_selector(ports.store(), &attempt.session_id)
+        else {
+            return Ok(None);
+        };
+        let scope = scope.as_ref().map(RecordedScope::capture);
         let read = tokio::time::timeout(
             SEND_WAIT,
             prefrontal_base::bus::broca_run_events::read_as(
@@ -1049,12 +1083,13 @@ impl CampaignService {
         )
         .await;
         match read {
-            Ok(Ok(follow)) => follow,
+            Ok(Ok(follow)) => Ok(follow),
+            Ok(Err(error)) if error.is_final_send_unknown() => Err(error),
             Ok(Err(error)) => {
                 tracing::debug!(attempt = %attempt.attempt_id, %error, "a held seat's send status is unreadable");
-                None
+                Ok(None)
             }
-            Err(_) => None,
+            Err(_) => Ok(None),
         }
     }
 
@@ -1066,18 +1101,20 @@ impl CampaignService {
         root: &Path,
         consumer: &LlmRunnerConsumer,
         attempt: &LlmAttemptRecord,
-    ) -> LlmRunnerSendResponse {
+    ) -> Result<LlmRunnerSendResponse, LlmRunnerConsumerError> {
         if let Some(reason) = parked_refusal(attempt) {
-            return LlmRunnerSendResponse::NotDelivered { reason };
+            return Ok(LlmRunnerSendResponse::NotDelivered { reason });
         }
         let send = catalog_send(attempt);
-        match self
-            .read_seat_send(ports, root, consumer, attempt, &send)
-            .await
-        {
-            Some(LlmRunnerSendFollow::Reply(reply)) => reply.response,
-            _ => LlmRunnerSendResponse::Unknown,
-        }
+        Ok(
+            match self
+                .read_seat_send(ports, root, consumer, attempt, &send)
+                .await?
+            {
+                Some(LlmRunnerSendFollow::Reply(reply)) => reply.response,
+                _ => LlmRunnerSendResponse::Unknown,
+            },
+        )
     }
 
     /// Record where a released send went. With `repeat`, a runner that has no record of the
@@ -1098,16 +1135,19 @@ impl CampaignService {
             .read_seat_send(ports, root, consumer, current, &sent)
             .await
         {
-            Some(LlmRunnerSendFollow::Reply(reply))
+            Ok(Some(LlmRunnerSendFollow::Reply(reply)))
                 if policy.status_matches(&sent, &sent, &reply) =>
             {
                 reply
             }
-            Some(LlmRunnerSendFollow::UnknownSend) if repeat && !release_was_accepted(current) => {
+            Ok(Some(LlmRunnerSendFollow::UnknownSend))
+                if repeat && !release_was_accepted(current) =>
+            {
                 return self
                     .send_seat_release(ports, policy, root, consumer, current, now)
                     .await;
             }
+            Err(_) => return self.end_unknown_seat(ports, current, now),
             _ => return self.ask_seat_later(ports, current, now),
         };
         if let Some(block) = policy

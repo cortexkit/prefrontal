@@ -94,7 +94,7 @@ impl Service {
     pub(super) async fn finish_delete(&self, key: &str, id: &str, port: &dyn SessionPort) -> Reply {
         let _session = self.lock("session", id).await;
         let deleted = Ok(json!({"deleted":true}));
-        let Some(mut row) = self.store.quick_session(id).map_err(store_error)? else {
+        let Some(mut row) = self.session_for_deletion(id)? else {
             return self.save(key, deleted);
         };
         if row.restore_folder.is_some() {
@@ -114,7 +114,7 @@ impl Service {
                 })?;
                 prefrontal_core_module::scope_owner::scope_set_changed();
             }
-            row = match self.store.quick_session(id).map_err(store_error)? {
+            row = match self.session_for_deletion(id)? {
                 Some(row) => row,
                 None => return self.save(key, deleted),
             };
@@ -153,7 +153,7 @@ impl Service {
     }
 
     async fn cleanup(&self, id: &str, port: &dyn SessionPort) -> Result<(), ErrorBody> {
-        let Some(row) = self.store.quick_session(id).map_err(store_error)? else {
+        let Some(row) = self.session_for_deletion(id)? else {
             return Ok(());
         };
         match self
@@ -239,6 +239,28 @@ impl Service {
                 .map_err(|_| refusal("session_store_unavailable"))?;
         }
         Ok(())
+    }
+
+    fn session_for_deletion(&self, id: &str) -> Result<Option<StoredSession>, ErrorBody> {
+        let Some(mut row) = self
+            .store
+            .quick_session_for_deletion(id)
+            .map_err(store_error)?
+        else {
+            return Ok(None);
+        };
+        if row.context_provider.is_none() {
+            if let Some(send) = self
+                .store
+                .saved_quick_session_first_send(id)
+                .map_err(store_error)?
+            {
+                let send = serde_json::from_str(&send)
+                    .map_err(|_| refusal("session_store_unavailable"))?;
+                row.context_provider = Some(context_provider(&send)?);
+            }
+        }
+        Ok(Some(row))
     }
 }
 

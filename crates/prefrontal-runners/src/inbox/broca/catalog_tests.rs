@@ -719,6 +719,48 @@ async fn worker_catalog_unknown_outcomes_never_start_another_attempt() {
 }
 
 #[tokio::test]
+async fn final_unknown_send_worker_stops_at_the_answer_and_stays_settled_after_restart() {
+    use crate::llm_runner_consumer::{
+        first_send_probe::test_broca::FINAL_UNKNOWN_SEND_ERROR, mapped_module_error,
+    };
+    let refusal = |method| {
+        mapped_module_error(
+            method,
+            serde_json::from_str(FINAL_UNKNOWN_SEND_ERROR).unwrap(),
+        )
+    };
+    for after_lost_reply in [false, true] {
+        let mut rig = Rig::running();
+        let first = rig.post("uncertain");
+        if after_lost_reply {
+            rig.runner.answer(lost());
+            rig.runner.status(Err(refusal("session.send_status")));
+        } else {
+            rig.runner.answer(Err(refusal(OP_SESSION_SEND)));
+        }
+        rig.pass().await;
+        if after_lost_reply && rig.state(&first) == ItemState::InFlight {
+            rig.pass_at(START + FOLLOW_AFTER_SILENCE_MS).await;
+        }
+        assert_eq!(rig.state(&first), ItemState::Unconfirmed);
+        let id = rig.attempt_by_send(&rig.runner.send_ids()[0]).attempt_id;
+        assert!(!rig.adapter.follows(&id));
+        let next_poll = rig.now() + FOLLOW_AFTER_SILENCE_MS;
+        rig.runner.status(no_record());
+        rig.restart(true);
+        rig.pass_at(next_poll).await;
+        assert_eq!(rig.runner.statuses.lock().unwrap().len(), 1);
+        assert_eq!(rig.runner.sent().len(), 1);
+        let next = rig.post("next");
+        rig.runner.answer(Ok(turn("next-turn")));
+        rig.pass_at(next_poll + 10).await;
+        assert_eq!(rig.state(&next), ItemState::Landed);
+        assert_eq!(rig.runner.sent().len(), 2);
+        assert_ne!(rig.runner.send_ids()[0], rig.runner.send_ids()[1]);
+    }
+}
+
+#[tokio::test]
 async fn worker_catalog_status_that_does_not_match_the_send_settles_nothing() {
     let rig = Rig::running();
     let item = rig.post("message");

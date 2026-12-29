@@ -721,6 +721,10 @@ impl CampaignService {
                 waiting = true;
                 continue;
             };
+            if crate::consult::runtime::consult_send_is_final_unknown(current) {
+                dropped.push((slot, current));
+                continue;
+            }
             if matches!(
                 current.state,
                 LlmAttemptState::Failed | LlmAttemptState::Dead

@@ -837,6 +837,31 @@ pub(super) fn record_attempt_refusal(
     Ok(())
 }
 
+pub(super) fn final_unknown_send_tx(
+    tx: &Transaction<'_>,
+    id: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    tx.execute(
+        "INSERT OR REPLACE INTO inbox_target_refusal(item_id,code,reason,permanent,created_at_ms)
+         SELECT i.item_id,'outcome_unknown','outcome_unknown',0,?2
+         FROM inbox_item i JOIN inbox_attempt_member m USING(item_id)
+         WHERE m.attempt_id=?1 AND m.kept=1 AND i.attempt_id=?1
+           AND i.state IN ('in_flight','unconfirmed')",
+        params![id, now],
+    )?;
+    receipt_tx_with_rpc(
+        tx,
+        id,
+        &ReceiptOutcome::Unknown,
+        now,
+        "runner_adapter",
+        "outcome_unknown",
+    )?;
+    stamp_returned_with_outcome(tx, id, now);
+    Ok(())
+}
+
 impl AlfonsoCoreStore {
     pub fn inbox_record_attempt_refusal(
         &self,
@@ -1008,6 +1033,30 @@ impl AlfonsoCoreStore {
     ) -> Result<ReceiptReport, CoreStoreError> {
         let (branch, rpc_outcome) = evidence.unwrap_or(("runner_adapter", "no_rpc_evidence"));
         self.record_receipt(id, outcome, now, branch, rpc_outcome, true)
+    }
+
+    /// Keep delivery uncertain, but stop asking the runner once it has given its final answer.
+    pub fn inbox_final_unknown_send(&self, id: &str, now: i64) -> Result<(), CoreStoreError> {
+        self.with_inbox_writer("final_unknown_send", |c| {
+            let tx = crate::board_generations::transaction_with_behavior(
+                c,
+                TransactionBehavior::Immediate,
+            )?;
+            final_unknown_send_tx(&tx, id, now)?;
+            tx.commit_input()?;
+            Ok(())
+        })
+    }
+
+    pub fn inbox_send_is_final_unknown(&self, id: &str) -> Result<bool, CoreStoreError> {
+        self.with_read(|c| {
+            c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM inbox_item i JOIN inbox_target_refusal r USING(item_id)
+                   WHERE i.attempt_id=?1 AND r.code='outcome_unknown')",
+                [id],
+                |row| row.get(0),
+            )
+        })
     }
 
     fn record_receipt(

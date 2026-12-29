@@ -532,6 +532,15 @@ impl WorkService {
             return InitialPromptOutcome::RetryLater;
         }
         let outcome = match dispatch {
+            Ok(DispatchOutcome::Terminal {
+                error_code: Some(code),
+                ..
+            }) if code == crate::llm_runner_consumer::SEND_OUTCOME_UNKNOWN => {
+                InitialPromptOutcome::SendFailure {
+                    code: "plan_baseline_unconfirmed".into(),
+                    message: format!("{code}: The program that runs this worker can't tell whether the worker ever got its instructions, because its data was replaced by a restore in the meantime. The worker was ended, so that nothing runs twice. Look into its checkout before you start it again."),
+                }
+            }
             Ok(DispatchOutcome::RunnerNotSent) => self
                 .initial_prompt_outage(task)
                 .unwrap_or(InitialPromptOutcome::RetryLater),
@@ -1272,6 +1281,7 @@ impl WorkService {
         if check_session_refusal
             && named.as_ref().is_none_or(|(code, _)| {
                 code != crate::llm_runner_consumer::refusal_rule::SPENDING_PLACEMENT_CHANGED
+                    && code != "plan_baseline_unconfirmed"
             })
             && self
                 .handle_session_open_refusal(ports, session_id, provider_id)

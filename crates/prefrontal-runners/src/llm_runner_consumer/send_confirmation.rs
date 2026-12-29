@@ -18,7 +18,172 @@ pub(super) enum SendStanding {
     CannotAsk,
 }
 
+pub(super) fn final_unknown_effect() -> DispatchOutcome {
+    DispatchOutcome::Terminal {
+        error_code: Some(SEND_OUTCOME_UNKNOWN.into()),
+        error_json: None,
+    }
+}
+
+impl LlmRunnerRunState {
+    pub(super) fn mark_final_unknown(&mut self, effect_id: &str, send_id: &str) {
+        let folded = self
+            .folded_sends
+            .iter()
+            .filter(|(_, carrier)| *carrier == effect_id)
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        for id in folded
+            .into_iter()
+            .chain([effect_id.to_owned(), send_id.to_owned()])
+        {
+            self.final_unknown_send_ids.insert(id.clone());
+            self.unknown_send_ids.insert(id.clone());
+            self.forget_queued_send(&id);
+            self.pending_steers.remove(&id);
+            self.pending_answer_ids.retain(|pending| pending != &id);
+        }
+    }
+}
+
 impl LlmRunnerEffectExecutor {
+    /// Re-send a worker's recorded `session.send` verbatim: same send id, same request bytes.
+    /// For an auth-paused run this can resume it under the same id. A graceful-restart
+    /// pause can instead acknowledge the same send while still waiting for boot recovery.
+    /// Only the current run's admitting request may be replayed, never a joined steer.
+    pub async fn resend_recorded_send(
+        &self,
+        session: &str,
+        recorded: &RecordedSend,
+    ) -> Result<(), String> {
+        let initial_task = self.task_for_session(session).map_err(|e| e.to_string())?;
+        let state_lock = self.run_state_lock(&initial_task.background_task_id).await;
+        let _state_guard = state_lock.lock().await;
+        let task = self.task_for_session(session).map_err(|e| e.to_string())?;
+        let project_root = recorded
+            .project_root
+            .clone()
+            .unwrap_or_else(|| task_project_root(&self.default_project_root, &task));
+        if !recorded.request.get("plan").is_some_and(Value::is_object) {
+            if let Some(reason) = mason_plan_wake_refusal(
+                &task,
+                self.store
+                    .work_item_for_execution(&task.background_task_id)
+                    .ok()
+                    .flatten()
+                    .as_deref(),
+            ) {
+                return Err(reason);
+            }
+        }
+        let mut state = parse_run_state(&task);
+        if state.unknown_send_ids.contains(&recorded.send_id) {
+            return Err(
+                "outcome_unknown: Broca cannot confirm delivery; the send must not be repeated"
+                    .into(),
+            );
+        }
+        let run_id = state
+            .current_run_id()
+            .ok_or("the task has no current Broca run")?;
+        if state.send_for_run(&project_root, session, run_id) != Some(recorded) {
+            return Err(
+                "the current run's admitting send changed; not repeating another run".to_string(),
+            );
+        }
+        // A recorded first send repeats its plan byte for byte; the plan model rule holds for
+        // it as for the original.
+        crate::fetch_plan::admission::check_send(&recorded.request).map_err(|mismatch| {
+            format!(
+                "{}: {mismatch:?}",
+                crate::fetch_plan::admission::PLAN_MODEL_MISMATCH
+            )
+        })?;
+        let scope = self
+            .frozen_send_scope(recorded.scope.as_ref(), state.scoped_sends, &task)
+            .await
+            .map_err(|reason| format!("{}: {reason}", crate::scope_owner::SEND_SCOPE_NOT_SYNCED))?;
+        let bytes = self
+            .consumer
+            .send_call(
+                &project_root,
+                session,
+                scope.as_ref(),
+                OP_SESSION_SEND,
+                recorded.request.as_ref().clone(),
+            )
+            .await;
+        let bytes = match bytes {
+            Ok(bytes) => bytes,
+            Err(CallError::Module(body)) if body.code == SEND_OUTCOME_UNKNOWN => {
+                let effect_id = state.effect_for_admission(&recorded.send_id).to_owned();
+                self.settle_final_unknown_effect(&task, &effect_id, &recorded.send_id, &mut state)
+                    .map_err(|error| error.to_string())?;
+                return Err(format!("{}: {}", body.code, body.message));
+            }
+            Err(CallError::Module(body)) => {
+                if let Some(reason) =
+                    record_session_open_refusal(&mut state, &body.code, body.detail.as_ref())
+                {
+                    self.update_run_state(&task.background_task_id, state)
+                        .map_err(|e| e.to_string())?;
+                    return Err(reason);
+                }
+                return Err(format!("{}: {}", body.code, body.message));
+            }
+            Err(other) => return Err(other.to_string()),
+        };
+        let response: LlmRunnerSendResponse = self
+            .consumer
+            .decode_live_reply(OP_SESSION_SEND, &bytes)
+            .await
+            .map_err(|e| e.to_string())?;
+        self.note_session_readable(session);
+        if recorded.request.get("plan").is_some_and(Value::is_object) {
+            self.record_plan_baseline(
+                &mut state,
+                &recorded.request["plan"],
+                &bytes,
+                &project_root,
+                session,
+                scope.as_ref(),
+            )
+            .await?;
+        }
+        // Broca accepted the send, so an earlier refusal no longer describes the worker.
+        state.last_send_refusal = None;
+        state.permanent_open_refusal = None;
+        state.run_paused_failure = None;
+        // The recorded request carries the original `delivery`, so the resend repeats it.
+        // Replaying an admitting send is not a new submission: a queued later send
+        // must not become the auth recovery anchor.
+        state.record_resend_response(
+            &recorded.send_id,
+            SendDelivery::of_request(&recorded.request),
+            response,
+        );
+        self.update_run_state(&task.background_task_id, state)
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub(super) fn settle_final_unknown_effect(
+        &self,
+        task: &ManagerTaskRecord,
+        effect_id: &str,
+        send_id: &str,
+        state: &mut LlmRunnerRunState,
+    ) -> Result<DispatchOutcome, DispatchError> {
+        state.mark_final_unknown(effect_id, send_id);
+        self.update_run_state(&task.background_task_id, state.clone())?;
+        self.end_catalog_hold(
+            &task.background_task_id,
+            effect_id,
+            Some(SEND_OUTCOME_UNKNOWN),
+        )?;
+        self.drop_kept_send(task, effect_id)?;
+        Ok(final_unknown_effect())
+    }
     pub(super) fn settle_host_refused(
         &self,
         task: &ManagerTaskRecord,
@@ -102,6 +267,9 @@ impl LlmRunnerEffectExecutor {
         recorded: &RecordedSend,
         state: &mut LlmRunnerRunState,
     ) -> Result<SendStanding, DispatchError> {
+        if state.final_unknown_send_ids.contains(&recorded.send_id) {
+            return Ok(SendStanding::Settled(final_unknown_effect()));
+        }
         let continuation = refused_continuation::effect_of(&recorded.send_id) == Some(effect_id);
         let delivery = SendDelivery::of_request(&recorded.request);
         let root = recorded
@@ -122,6 +290,11 @@ impl LlmRunnerEffectExecutor {
             Ok(Some(follow)) => follow,
             // No session.send_status to ask.
             Ok(None) => return Ok(SendStanding::CannotAsk),
+            Err(error) if error.is_final_send_unknown() => {
+                return self
+                    .settle_final_unknown_effect(task, effect_id, &recorded.send_id, state)
+                    .map(SendStanding::Settled);
+            }
             // A failed read proves nothing, so the ambiguous answer stands.
             Err(_) => return Ok(SendStanding::Unknown),
         };

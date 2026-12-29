@@ -315,7 +315,9 @@ impl AlfonsoCoreStore {
                   JOIN inbox_attempt a ON a.attempt_id=i.attempt_id
                   WHERE i.state IN ('pending','in_flight','unconfirmed') AND i.state='unconfirmed'
                     AND i.target_kind='worker'
-                    AND a.adapter='broca' AND a.phase='settled'",
+                     AND a.adapter='broca' AND a.phase='settled'
+                     AND NOT EXISTS(SELECT 1 FROM inbox_target_refusal r
+                         WHERE r.item_id=i.item_id AND r.code='outcome_unknown')",
             )?
             .query_map([], |r| r.get(0))?
             .collect()

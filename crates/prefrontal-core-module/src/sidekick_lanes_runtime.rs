@@ -3068,6 +3068,10 @@ impl BrocaSession {
                     LlmRunnerSendResponse::DeliveredStepWithoutRun => return turn_answer(&[]),
                 }
             }
+            Err(error) if error.is_final_send_unknown() => {
+                abandon.disarm();
+                return Err(self.outcome_unknown(index)?);
+            }
             Err(error) if consumer.recovery_for(&error) == Some(RunnerRecovery::Gone) => {
                 abandon.disarm();
                 return Err(outage::runner_gone());
@@ -3305,6 +3309,10 @@ impl BrocaSession {
                     result = observe_turn_reply(tokio::time::timeout_at(restart_deadline.map_or(poll_deadline, |deadline| deadline.min(poll_deadline)), crate::bus::broca_run_events::read_as("sidekick_turn", follow))) => result,
                     () = until_cancelled(&mut cancellation) => continue,
                 };
+                if matches!(&response, Ok(Err(error)) if error.is_final_send_unknown()) {
+                    abandon.disarm();
+                    return Err(self.outcome_unknown(index)?);
+                }
                 if let Ok(Ok(reply)) = &response {
                     if !matches!(reply, LlmRunnerSendResponse::Unknown) {
                         abandon.admitted(reply);

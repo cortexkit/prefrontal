@@ -619,7 +619,10 @@ impl BrocaSession {
         self.catalog.refusal_unread || self.journal.turns[index].pending_hold().is_some()
     }
 
-    async fn latest_send_status(&self, index: usize) -> Option<LlmRunnerSendFollow> {
+    async fn latest_send_status(
+        &mut self,
+        index: usize,
+    ) -> Result<Option<LlmRunnerSendFollow>, StageError> {
         let turn = &self.journal.turns[index];
         let scope = turn
             .latest_request()
@@ -639,12 +642,13 @@ impl BrocaSession {
             )
             .await;
         match read {
-            Ok(Ok(follow)) => follow,
+            Ok(Ok(follow)) => Ok(follow),
+            Ok(Err(error)) if error.is_final_send_unknown() => Err(self.outcome_unknown(index)?),
             Ok(Err(error)) => {
                 tracing::debug!(session = %self.session_id, %error, "held sidekick send status unreadable");
-                None
+                Ok(None)
             }
-            Err(_) => None,
+            Err(_) => Ok(None),
         }
     }
 
@@ -656,7 +660,7 @@ impl BrocaSession {
         let Some(policy) = self.shared.catalog_policy() else {
             return Ok(CatalogRead::Unresolved);
         };
-        let reply = match self.latest_send_status(index).await {
+        let reply = match self.latest_send_status(index).await? {
             Some(LlmRunnerSendFollow::Reply(reply)) => reply,
             // Only a released request may go out again; a refusal read elsewhere is about
             // a send the runner did have.
@@ -706,6 +710,7 @@ impl BrocaSession {
         match sent {
             // The next status read has the receipt this answer lacks.
             Ok(_) | Err(LlmRunnerConsumerError::Unavailable(_)) => Ok(CatalogRead::Unresolved),
+            Err(error) if error.is_final_send_unknown() => Err(self.outcome_unknown(index)?),
             Err(error) => match self.hold_failed_send(index, &error)? {
                 Some(held) => Err(held),
                 None => Err(session_send::direct_admission_refusal(&error)
@@ -743,7 +748,7 @@ impl BrocaSession {
 
     /// The runner cannot say where the latest request went. Remember that for this slot, so
     /// no other session sends the turn's words again.
-    fn outcome_unknown(&mut self, index: usize) -> Result<StageError, StageError> {
+    pub(super) fn outcome_unknown(&mut self, index: usize) -> Result<StageError, StageError> {
         self.journal.turns[index]
             .catalog
             .get_or_insert_with(Default::default)
@@ -815,7 +820,7 @@ impl BrocaSession {
         if full.withdrawal_cause().is_none() {
             return Ok(CatalogStop::Other);
         }
-        let Some(LlmRunnerSendFollow::Reply(reply)) = self.latest_send_status(index).await else {
+        let Some(LlmRunnerSendFollow::Reply(reply)) = self.latest_send_status(index).await? else {
             return Ok(CatalogStop::Unresolved);
         };
         let sent = CatalogSend {

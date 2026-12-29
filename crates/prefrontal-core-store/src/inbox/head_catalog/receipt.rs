@@ -35,6 +35,7 @@ pub enum HeadCatalogDisposition {
     },
     DeliveredStep,
     Unknown,
+    FinalUnknown,
     TerminalRefusal,
 }
 
@@ -423,7 +424,10 @@ impl AlfonsoCoreStore {
             }
             if !expected.snapshot_supported()
                 && !(expected.policy.state == HeadCatalogState::Released
-                    && matches!(disposition, HeadCatalogDisposition::Unknown))
+                    && matches!(
+                        disposition,
+                        HeadCatalogDisposition::Unknown | HeadCatalogDisposition::FinalUnknown
+                    ))
             {
                 return Ok(Ineligible);
             }
@@ -473,7 +477,9 @@ impl AlfonsoCoreStore {
                     ReceiptOutcome::Landed
                 }
                 HeadCatalogDisposition::DeliveredStep => ReceiptOutcome::Landed,
-                HeadCatalogDisposition::Unknown => ReceiptOutcome::Unknown,
+                HeadCatalogDisposition::Unknown | HeadCatalogDisposition::FinalUnknown => {
+                    ReceiptOutcome::Unknown
+                }
                 HeadCatalogDisposition::TerminalRefusal => {
                     ReceiptOutcome::Unsent(ReturnCause::Unblocked)
                 }
@@ -481,8 +487,12 @@ impl AlfonsoCoreStore {
             if !delete(&tx, expected)? {
                 return Ok(Stale);
             }
-            attempt::receipt_tx(&tx, id, &outcome, now, "catalog_receipt")?;
-            attempt::stamp_returned_with_outcome(&tx, id, now);
+            if matches!(disposition, HeadCatalogDisposition::FinalUnknown) {
+                attempt::final_unknown_send_tx(&tx, id, now)?;
+            } else {
+                attempt::receipt_tx(&tx, id, &outcome, now, "catalog_receipt")?;
+                attempt::stamp_returned_with_outcome(&tx, id, now);
+            }
             if let HeadCatalogDisposition::DeliveredTurn {
                 run_id, episode, ..
             } = disposition
@@ -504,7 +514,9 @@ impl AlfonsoCoreStore {
                 )?;
             } else if matches!(
                 disposition,
-                HeadCatalogDisposition::Unknown | HeadCatalogDisposition::TerminalRefusal
+                HeadCatalogDisposition::Unknown
+                    | HeadCatalogDisposition::FinalUnknown
+                    | HeadCatalogDisposition::TerminalRefusal
             ) {
                 if let Some(item) = &expected.continuation_item_id {
                     if let Some(item) = crate::inbox::load_item(&tx, item)? {

@@ -6,6 +6,7 @@ use crate::llm_runner_consumer::catalog_policy::{
     CatalogContinuationTexts, CatalogHoldKind, CatalogHoldState, CatalogPolicy, CatalogTrust,
     CatalogTrustReader,
 };
+use crate::llm_runner_consumer::first_send_probe::test_broca::FINAL_UNKNOWN_SEND_ERROR;
 use crate::runtime_tests::runner::llm_runner_consumer_ephemeral_route::{
     ScriptedBroca, ScriptedBrocaRuntime,
 };
@@ -36,6 +37,8 @@ enum Answer {
     SubmitThenStop,
     /// The turn stops, and the runner cannot say where the send went.
     StopUnknown,
+    FinalUnknown,
+    FinalUnknownStatus,
     /// The run waits for its provider rather than its caller.
     StopForProvider,
     /// The turn runs until the test ends it.
@@ -135,6 +138,14 @@ impl RunnerState {
                 json!({"state":"unknown"}),
                 stopped_run(&run, Some(1), None, "caller"),
             ),
+            Answer::FinalUnknown => {
+                return Err(serde_json::from_str(FINAL_UNKNOWN_SEND_ERROR).unwrap())
+            }
+            Answer::FinalUnknownStatus => (
+                json!({"state":"pending", "submission_id":format!("sub-{run}")}),
+                serde_json::from_str(FINAL_UNKNOWN_SEND_ERROR).unwrap(),
+                json!({"state":"unknown", "run_id":run}),
+            ),
             Answer::StopForProvider => (
                 delivered(&run, "active", ""),
                 delivered(&run, "finished", "error"),
@@ -229,6 +240,13 @@ fn runner() -> (Arc<ScriptedBroca>, Runner) {
                         .find(|(known, _)| known == id)
                         .map(|(_, sent)| sent.status.clone())
                         .ok_or_else(|| json!({"code":"unknown_send", "message":"no such send"}))
+                        .and_then(|status| {
+                            if status["code"] == "outcome_unknown" {
+                                Err(status)
+                            } else {
+                                Ok(status)
+                            }
+                        })
                 }
                 "session.read" => Ok(state.page(&session)),
                 "session.head" => {
@@ -767,6 +785,25 @@ async fn an_unknown_receipt_ends_the_lane_without_a_hold_or_another_send() {
     f.pass(3_600_000).await;
     assert_eq!(f.calls().len(), 1);
     assert_eq!(f.picks(), 1);
+}
+
+#[tokio::test]
+async fn final_unknown_send_lookup_journals_uncertainty_without_another_attempt() {
+    for (answer, queries) in [(Answer::FinalUnknown, 0), (Answer::FinalUnknownStatus, 1)] {
+        let f = Fixture::new(&[answer]);
+        tokio::time::timeout(std::time::Duration::from_secs(3), f.start(1, true))
+            .await
+            .unwrap()
+            .unwrap();
+        let turn = f.turn(0);
+        assert!(matches!(&turn.reply, Some(Err(error)) if error.code == "outcome_unknown"));
+        assert!(turn.hold().is_none());
+        f.verify();
+        f.pass(3_600_000).await;
+        assert_eq!(f.calls().len(), 1);
+        assert_eq!(f.runner.lock().unwrap().status_reads, queries);
+        assert_eq!(f.picks(), 1);
+    }
 }
 
 #[tokio::test]

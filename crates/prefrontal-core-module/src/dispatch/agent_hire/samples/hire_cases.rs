@@ -141,6 +141,56 @@ fn assert_reply(value: &Value, state: &str, code: &str, step: &str) {
 }
 
 #[tokio::test]
+async fn final_unknown_send_hire_finishes_without_replaying_the_note() {
+    let f = Fixture::new();
+    let route = paired_desktop();
+    let mut input = params("hire-uncertain-note", json!({"project_id":PROJECT}));
+    input["start_folder"] = json!(f.root.join("project"));
+    let hire = |reply| {
+        let f = &f;
+        let route = &route;
+        let input = input.clone();
+        async move {
+            capture(
+                f,
+                &mut Samples::new(),
+                "uncertain-note",
+                route,
+                input,
+                reply,
+            )
+            .await
+        }
+    };
+    let started = hire(RunnerReply::NoteOutcomeUnknown).await;
+    assert_reply(&started, "started", "", "");
+    let head = started["agent_id"].as_str().unwrap();
+    let binding = f.store().runner_head_binding(head).unwrap().unwrap();
+    let note = f
+        .store()
+        .typed_runner_head_first_send(&binding)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        note.final_unknown_send_id.as_deref(),
+        Some("hire-note:hire-uncertain-note")
+    );
+    assert_eq!(hire(RunnerReply::RefuseSend).await, started);
+    assert!(f
+        .store()
+        .replay_typed_runner_head_first_send(&binding, "hire-note:hire-uncertain-note")
+        .unwrap()
+        .is_none());
+    sample_runner::send_after_hire(
+        f.manager(),
+        &binding,
+        json!({"send_id":"next","prompt":"a different message"}),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn spending_wait_hire_keeps_the_pending_note_then_renews_only_its_expired_send_id() {
     for (reason, code, deadline_ms) in [
         ("spend_check", "spend_check_unavailable", 60_123),

@@ -657,20 +657,29 @@ impl ManagerRuntime {
             })?
             .filter(|binding| launch_matches_binding(launch, binding))
             .ok_or("note_failed")?;
-        let saved_id = self
+        let first = self
             .store
             .typed_runner_head_first_send(&binding)
             .map_err(|error| {
                 tracing::warn!(%error, "could not read the recorded hire note");
                 "note_failed"
-            })?
+            })?;
+        let is_hire_note = |id: &str| {
+            id == initial_id
+                || id
+                    .strip_prefix(&initial_id)
+                    .is_some_and(|tail| tail.starts_with(":spend-check:"))
+        };
+        if first
+            .as_ref()
+            .and_then(|first| first.final_unknown_send_id.as_deref())
+            .is_some_and(is_hire_note)
+        {
+            return Ok(());
+        }
+        let saved_id = first
             .and_then(|first| first.send_id)
-            .filter(|id| {
-                id == &initial_id
-                    || id
-                        .strip_prefix(&initial_id)
-                        .is_some_and(|tail| tail.starts_with(":spend-check:"))
-            });
+            .filter(|id| is_hire_note(id));
         if saved_id.is_none() && binding.adopted_at_ms.is_none() {
             // A Broca start only reserves its chat. The note can still create
             // the session, so recheck the folder before recording that send.
@@ -687,6 +696,15 @@ impl ManagerRuntime {
             json!({"send_id": send_id, "prompt": prompt, "model": launch.model}),
         )
         .await;
+        if reply
+            .as_ref()
+            .is_err_and(|body| body.code == crate::llm_runner_consumer::SEND_OUTCOME_UNKNOWN)
+        {
+            self.store
+                .end_unknown_runner_head_first_send(&binding, &send_id)
+                .map_err(|_| HireFailure::from("note_failed"))?;
+            return Ok(());
+        }
         let unavailable = |wait| {
             HireFailure {
             code: "note_failed".into(),

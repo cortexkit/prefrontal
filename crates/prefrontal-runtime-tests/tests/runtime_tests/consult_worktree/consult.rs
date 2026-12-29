@@ -8930,6 +8930,130 @@ async fn expired_consult_retract_checkpoints_settled_in_one_pass() {
 }
 
 #[tokio::test]
+async fn final_unknown_send_gather_applies_the_dead_seat_fallback_without_reseating() {
+    assert_final_unknown_review_seat(ConsultPhase::Gather, "", false).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn final_unknown_send_panel_records_a_dead_seat_without_polling_it_again() {
+    assert_final_unknown_review_seat(ConsultPhase::Fanout, "slot0:mock/model", true).await;
+}
+
+async fn assert_final_unknown_review_seat(phase: ConsultPhase, subject: &str, from_status: bool) {
+    use crate::llm_runner_consumer::first_send_probe::test_broca::FINAL_UNKNOWN_SEND_ERROR;
+    let (rt, attempt, payload) = repository_scope_fixture(ConsultKind::Verdict, phase, subject);
+    if phase == ConsultPhase::Fanout {
+        rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap().execute(
+            "INSERT INTO panel_round(consult_id,round,panel_json,runner_up_json,admission_snapshot_ref,evidence_watermark,created_at)
+             VALUES(?1,0,'[{\"routeKey\":\"mock/model\",\"promptParams\":{}}]','[]','fixture',0,1)",
+            [&attempt.consult_id],
+        ).unwrap();
+    }
+    let broca =
+        crate::runtime_tests::runner::llm_runner_consumer_ephemeral_route::ScriptedBroca::new(
+            Arc::new(move |_, request| {
+                Box::pin(async move {
+                    match request["method"].as_str().unwrap() {
+                        "session.send" if from_status => std::future::pending().await,
+                        "session.send" | "session.send_status" => {
+                            Err(serde_json::from_str(FINAL_UNKNOWN_SEND_ERROR).unwrap())
+                        }
+                        "session.baseline" => Ok(json!({"state":"not_yet"})),
+                        method => panic!("unexpected call {method}"),
+                    }
+                })
+            }),
+        );
+    *broca.description.lock().unwrap() = json!({"majors":[{"version":"llm-runner/v1","ops":["session.send","session.send_status","session.baseline"]}],"capabilities":["plans","send_status"]});
+    let consumer = broca.consumer_with_store(rt.store.clone());
+    rt.work.set_llm_runner_consumer_for_test(consumer.clone());
+    let read = || {
+        rt.store
+            .get_llm_attempt(&attempt.attempt_id)
+            .unwrap()
+            .unwrap()
+    };
+    let root = &rt.core_ctx.project_root;
+    if from_status {
+        // Start with the frozen request already going out. This test is about
+        // the recovered send's status, not recomposing a fresh panelist plan.
+        let recorded = crate::llm_runner_consumer::RecordedSend {
+            send_id: attempt.send_id.clone(),
+            project_root: Some(root.clone()),
+            request: payload.into(),
+            scope: None,
+        };
+        assert!(tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            consumer.send_recorded(root, &attempt.session_id, &recorded),
+        )
+        .await
+        .is_err());
+        rt.store
+            .record_attempt_unknown_send(&attempt.attempt_id)
+            .unwrap();
+        rt.store
+            .transition_llm_attempt(
+                &attempt.attempt_id,
+                prefrontal_core::consult::AttemptTrigger::SendAcknowledged,
+                now_ms(),
+            )
+            .unwrap();
+        let error = rt
+            .campaign
+            .consult_send_status(rt.campaign_ports(), root, Some(&consumer), None, &read())
+            .await
+            .unwrap_err();
+        assert!(error.is_final_send_unknown());
+    } else {
+        rt.campaign
+            .drive_due_consult_attempt(rt.owned_campaign_ports(), &attempt, attempt.next_action_at)
+            .await;
+    }
+    let dead = read();
+    assert_eq!(dead.state, LlmAttemptState::Dead, "{:?}", dead.error_json);
+    if from_status {
+        let state = rt
+            .store
+            .get_consult_snapshot(&dead.consult_id)
+            .unwrap()
+            .unwrap();
+        assert!(state
+            .member_verdicts
+            .iter()
+            .any(|row| row.attempt_id == dead.attempt_id));
+        assert_eq!(state.attempts.len(), 1);
+    } else {
+        assert!(
+            rt.store
+                .get_consult(&dead.consult_id)
+                .unwrap()
+                .unwrap()
+                .gatherer_failed
+        );
+    }
+    rt.campaign
+        .consult_send_status(rt.campaign_ports(), root, Some(&consumer), None, &dead)
+        .await
+        .unwrap();
+    let calls = broca.calls.lock().unwrap();
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|(_, _, req)| req["method"] == "session.send")
+            .count(),
+        1
+    );
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|(_, _, req)| req["method"] == "session.send_status")
+            .count(),
+        usize::from(from_status)
+    );
+}
+
+#[tokio::test]
 async fn consult_unknown_delivery_with_run_is_persisted_and_not_resent() {
     let rt = runtime();
     let attempt_id = "attempt-unknown-delivery";

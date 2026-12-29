@@ -12,6 +12,7 @@ use crate::{runner_head::RunnerHeadBinding, AlfonsoCoreStore, CoreStoreError, St
 pub struct FirstSend {
     pub awaited_identity: Option<String>,
     pub send_id: Option<String>,
+    pub final_unknown_send_id: Option<String>,
     pub plan_key: Option<String>,
 }
 
@@ -72,12 +73,17 @@ impl PreparedFirstSend {
 
 fn read(conn: &Connection, agent: &str) -> rusqlite::Result<Option<FirstSend>> {
     conn.query_row(
-        "SELECT awaited_identity,send_id,plan_key FROM runner_head_first_send WHERE agent_id=?1",
+        "SELECT awaited_identity,send_id,plan_key,
+                COALESCE(json_extract(request_json,'$._final_outcome_unknown'),0)
+         FROM runner_head_first_send WHERE agent_id=?1",
         [agent],
         |r| {
+            let send: Option<String> = r.get(1)?;
+            let final_unknown: bool = r.get(3)?;
             Ok(FirstSend {
                 awaited_identity: r.get(0)?,
-                send_id: r.get(1)?,
+                send_id: if final_unknown { None } else { send.clone() },
+                final_unknown_send_id: if final_unknown { send } else { None },
                 plan_key: r.get(2)?,
             })
         },
@@ -357,7 +363,8 @@ impl AlfonsoCoreStore {
             let agent=&binding.agent_id;
             if !BoundHead::read(conn,agent)?.is_some_and(|b|b.same_incarnation(binding)) { return Ok(None); }
             let parts: Option<(Map<String,Value>,String)>=conn.query_row(
-                "SELECT request_json,plan_key FROM runner_head_first_send WHERE agent_id=?1 AND send_id=?2",
+                "SELECT request_json,plan_key FROM runner_head_first_send WHERE agent_id=?1 AND send_id=?2
+                    AND json_extract(request_json,'$._final_outcome_unknown') IS NOT 1",
                 params![agent,send_id], |r|Ok((super::json(r,0)?,r.get(1)?)),
             ).optional()?;
             let Some((mut fields,key))=parts else { return Ok(None); };
@@ -621,6 +628,30 @@ impl AlfonsoCoreStore {
             candidates.collect(&tx)?;
             tx.commit()?;
             Ok(true)
+        }).map_err(error)
+    }
+
+    /// Discard the request body without marking the creating plan applied. The send id
+    /// names the final answer so a repeated hire or first-send recovery can't send it again.
+    pub fn end_unknown_runner_head_first_send(
+        &self,
+        binding: &RunnerHeadBinding,
+        send_id: &str,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_conn(|conn| {
+            let tx = transaction(conn)?;
+            let agent = &binding.agent_id;
+            if !BoundHead::read(&tx, agent)?.is_some_and(|head| head.matches_plan(binding))
+                || !read(&tx, agent)?.is_some_and(|first| first.send_id.as_deref() == Some(send_id))
+            {
+                return Ok(false);
+            }
+            let changed = tx.execute(
+                "UPDATE runner_head_first_send SET request_json='{\"_final_outcome_unknown\":true}' WHERE agent_id=?1",
+                [agent],
+            )?;
+            tx.commit()?;
+            Ok(changed != 0)
         }).map_err(error)
     }
 

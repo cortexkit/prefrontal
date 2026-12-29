@@ -248,6 +248,7 @@ pub enum BrocaVerdict {
     InCustody,
     /// Broca answered but proved nothing about delivery.
     Unconfirmed,
+    FinalUnknown,
     /// Broca proved the send was not delivered and will not be.
     Unsent(UnsentCause),
     /// No answer that says anything: the poll follows by `send_id`.
@@ -275,6 +276,7 @@ pub fn reply_verdict(reply: &LlmRunnerSendReply) -> BrocaVerdict {
 /// retracted, lets the items return to pending.
 pub fn send_error_verdict(error: &LlmRunnerConsumerError) -> BrocaVerdict {
     match error {
+        _ if error.is_final_send_unknown() => BrocaVerdict::FinalUnknown,
         LlmRunnerConsumerError::RunPaused(_) => BrocaVerdict::Unsent(UnsentCause::Backoff),
         _ if send_retracted(error) => BrocaVerdict::Unsent(UnsentCause::Backoff),
         LlmRunnerConsumerError::Module { code, .. }
@@ -324,6 +326,7 @@ pub fn follow_verdict(
     match follow {
         Ok(LlmRunnerSendFollow::Reply(reply)) => reply_verdict(reply),
         Ok(LlmRunnerSendFollow::UnknownSend) => BrocaVerdict::Unsent(UnsentCause::Backoff),
+        Err(error) if error.is_final_send_unknown() => BrocaVerdict::FinalUnknown,
         Err(
             error @ LlmRunnerConsumerError::Module {
                 code,
@@ -777,6 +780,7 @@ impl BrocaWorkerAdapter {
                 }
                 reply_verdict(&reply)
             }
+            Err(error) if error.is_final_send_unknown() => send_error_verdict(&error),
             Err(error) => {
                 if self.catalog_send_error(&attempt, &error, false)? {
                     return Ok(true);
@@ -856,6 +860,10 @@ impl BrocaWorkerAdapter {
                 prefrontal_core_store::relay_record::RESULT_NO_LONGER_HELD.into(),
             ));
         }
+        if self.store.inbox_send_is_final_unknown(attempt_id)? {
+            self.state().followed.remove(attempt_id);
+            return Ok(false);
+        }
         let sending = attempt.phase == AttemptPhase::Sending;
         let receipt_only = followed.unconfirmed;
         if !sending
@@ -917,6 +925,11 @@ impl BrocaWorkerAdapter {
             let follow = tokio::time::timeout(CALL_TIMEOUT, probe)
                 .await
                 .unwrap_or(Ok(LlmRunnerSendFollow::TimedOut));
+            let verdict = follow_verdict(&follow);
+            if matches!(verdict, BrocaVerdict::FinalUnknown) {
+                self.apply(&attempt, verdict, now_ms)?;
+                return Ok(true);
+            }
             let catalog_handled = match &follow {
                 Ok(LlmRunnerSendFollow::Reply(reply)) => {
                     self.catalog_reply(&attempt, reply, now_ms)?
@@ -982,7 +995,7 @@ impl BrocaWorkerAdapter {
             if !catalog_handled
                 && (!receipt_only || follow.as_ref().err().is_none_or(send_retracted))
             {
-                self.apply(&attempt, follow_verdict(&follow), now_ms)?;
+                self.apply(&attempt, verdict, now_ms)?;
             }
             polled = true;
         }
@@ -1019,6 +1032,10 @@ impl BrocaWorkerAdapter {
         let id = attempt.attempt_id.as_str();
         let outcome = match verdict {
             BrocaVerdict::Landed => Some(ReceiptOutcome::Landed),
+            BrocaVerdict::FinalUnknown => {
+                self.settle_final_unknown_send(attempt, now_ms)?;
+                return Ok(());
+            }
             BrocaVerdict::Unconfirmed => {
                 if attempt.phase == AttemptPhase::Sending {
                     self.store

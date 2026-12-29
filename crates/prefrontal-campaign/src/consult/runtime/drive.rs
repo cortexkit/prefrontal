@@ -1673,7 +1673,8 @@ impl CampaignService {
                         .union(&replacement_families)
                         .cloned()
                         .collect::<BTreeSet<_>>();
-                    let replacement = if !crate::consult::panel_seating::host_refused(current)
+                    let replacement = if !consult_send_is_final_unknown(current)
+                        && !crate::consult::panel_seating::host_refused(current)
                         && (replacement_enabled
                             || pause_exceeds_deadline
                             || seating::seat_needs_another_model(current))

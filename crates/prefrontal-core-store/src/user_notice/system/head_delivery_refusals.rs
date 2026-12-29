@@ -46,6 +46,7 @@ const DUE_HOLDS: &str = "SELECT r.agent_id,r.host_refused,r.creating_plan_identi
     JOIN inbox_target_refusal t ON t.item_id=(
         SELECT i.item_id FROM inbox_item i JOIN inbox_target_refusal l ON l.item_id=i.item_id
         WHERE i.target_kind='head' AND i.target_id=r.agent_id
+          AND l.code IS NOT 'outcome_unknown'
           AND (i.state='pending' OR r.host_refused=1 OR r.creating_plan_identity IS NOT NULL)
         ORDER BY l.created_at_ms DESC,i.insert_seq DESC LIMIT 1)
     WHERE r.first_refused_at_ms<=?1 AND r.module_hold IS NULL

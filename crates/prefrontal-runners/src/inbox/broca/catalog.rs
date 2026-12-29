@@ -398,6 +398,31 @@ impl BrocaWorkerAdapter {
         Ok(true)
     }
 
+    pub(super) fn settle_final_unknown_send(
+        &self,
+        attempt: &InboxAttempt,
+        now_ms: i64,
+    ) -> Result<(), InboxError> {
+        let id = &attempt.attempt_id;
+        let held = match self.store.inbox_worker_catalog_bound_hold(id)? {
+            Some(row) => {
+                self.store.inbox_worker_catalog_dispose(
+                    &row,
+                    &attempt.send_id,
+                    &WorkerCatalogDisposition::FinalUnknown,
+                    now_ms,
+                )? == WorkerCatalogChange::Applied
+            }
+            None => false,
+        };
+        if !held {
+            self.store.inbox_final_unknown_send(id, now_ms)?;
+        }
+        self.clear_owned_send(attempt)?;
+        self.state().followed.remove(id);
+        Ok(())
+    }
+
     /// The runner has no record of the send, which may still be on its way.
     /// Repeat the recorded request once under the same send ID while that is
     /// safe, and again when the runner refuses the repeat only for now.
@@ -475,6 +500,9 @@ impl BrocaWorkerAdapter {
             Err(_) => return Ok(()),
         };
         match reply {
+            Err(error) if error.is_final_send_unknown() => {
+                self.apply(attempt, send_error_verdict(&error), now_ms)?;
+            }
             Err(error) => {
                 // Any other refusal is about the repeat, not the first call. The
                 // withdrawal gets here only when no hold can be taken for it.

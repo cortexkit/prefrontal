@@ -430,7 +430,8 @@ pub fn verdict(reply: &Result<Value, ErrorBody>) -> Verdict {
                 "session.send answered an unexpected state: {reply}"
             )),
         },
-        Err(body) if body.code == "runner_head_outcome_unknown" && !is_prewrite(body) => {
+        Err(body) if body.code == crate::llm_runner_consumer::SEND_OUTCOME_UNKNOWN
+            || body.code == "runner_head_outcome_unknown" && !is_prewrite(body) => {
             Verdict::Unknown(body.message.clone())
         }
         Err(body) => Verdict::Refused(format!("{}: {}", body.code, body.message)),
@@ -626,7 +627,10 @@ fn temporary_refusal(code: &str) -> bool {
 }
 
 pub fn final_refusal(reply: &Result<Value, ErrorBody>) -> Option<&ErrorBody> {
-    reply.as_ref().err().filter(|body| !refused_for_now(body))
+    reply
+        .as_ref()
+        .err()
+        .filter(|body| !final_unknown_send(body) && !refused_for_now(body))
 }
 
 /// The runner took nothing, and the same request may be accepted later.
@@ -1278,7 +1282,18 @@ impl RunnerHeadAdapter {
             };
             let id = &attempt.attempt_id;
             let send_id = Self::queued_send_id(&attempt);
+            if self.store.inbox_send_is_final_unknown(id)? {
+                self.store
+                    .inbox_apply_expired_runner_receipt(id, &ReceiptOutcome::Unknown, now)?;
+                continue;
+            }
             let status = bounded_receipt_rpc(self.sender.queued_status(head, &send_id)).await;
+            if status.as_ref().is_err_and(final_unknown_send) {
+                self.settle_final_unknown_send(&attempt, &send_id, now)?;
+                self.store
+                    .inbox_apply_expired_runner_receipt(id, &ReceiptOutcome::Unknown, now)?;
+                continue;
+            }
             if let Some(wait) = status
                 .as_ref()
                 .ok()
@@ -1458,6 +1473,9 @@ impl RunnerHeadAdapter {
         let Some(attempt) = self.store.inbox_attempt(id)? else {
             return Ok(None);
         };
+        if self.store.inbox_send_is_final_unknown(id)? {
+            return Ok(None);
+        }
         if attempt.send_returned_at_ms.is_none() {
             return Ok(Some(send_still_open("the send call hasn't returned yet")));
         }
@@ -1476,7 +1494,11 @@ impl RunnerHeadAdapter {
         match &status {
             Ok(None) => return Ok(None),
             // The question failed, which proves nothing about the send.
-            Err(error) if error.code != UNKNOWN_SEND && !send_retracted(&error.code) => {
+            Err(error)
+                if error.code != UNKNOWN_SEND
+                    && !send_retracted(&error.code)
+                    && !final_unknown_send(error) =>
+            {
                 return Ok(Some(error.clone()));
             }
             Ok(Some(value)) if delivery_pending(value) => {
@@ -1592,6 +1614,9 @@ impl RunnerHeadAdapter {
         let id = &attempt.attempt_id;
         let status = match status {
             Ok(status) => status,
+            Err(error) if final_unknown_send(&error) => {
+                return self.settle_final_unknown_send(attempt, send_id, now);
+            }
             Err(error) if upgrade_transient(&error) => {
                 self.report_unanswered_send_wait(id, now)?;
                 return Ok(());
@@ -2095,6 +2120,10 @@ impl RunnerHeadAdapter {
             }
             let send_id = Self::queued_send_id(attempt);
             let status = bounded_receipt_rpc(self.sender.queued_status(head, &send_id)).await;
+            if status.as_ref().is_err_and(final_unknown_send) {
+                self.settle_final_unknown_send(attempt, &send_id, now)?;
+                continue;
+            }
             if self.catalog.is_some() {
                 match &status {
                     Err(error) if error.code == cortexkit_role_llm_runner::errors::UNKNOWN_SEND => {
@@ -2812,6 +2841,16 @@ impl RunnerHeadAdapter {
         let verdict = verdict(&reply);
         if receipt.is_none() {
             if let Verdict::Unknown(reason) = &verdict {
+                if reply.as_ref().is_err_and(final_unknown_send) {
+                    if let Err(error) = self.settle_final_unknown_send(
+                        &attempt,
+                        &Self::queued_send_id(&attempt),
+                        now,
+                    ) {
+                        tracing::error!(attempt_id = id, %error, "runner head receipt could not be recorded");
+                    }
+                    return;
+                }
                 // No receipt is not an unsent receipt. Follow the same send ID.
                 self.stamp_for_followup(id, now).await;
                 tracing::warn!(attempt_id = id, agent_id, %reason, "runner head send outcome unknown");
@@ -2950,6 +2989,10 @@ impl RunnerHeadAdapter {
             tracing::error!(attempt_id = id, %error, "runner head receipt could not be recorded");
         })
     }
+}
+
+fn final_unknown_send(error: &ErrorBody) -> bool {
+    error.code == crate::llm_runner_consumer::SEND_OUTCOME_UNKNOWN
 }
 
 /// Record the most urgent delivery group represented in the prompt, as of the

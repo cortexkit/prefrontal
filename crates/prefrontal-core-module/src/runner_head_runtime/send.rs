@@ -445,6 +445,14 @@ impl ManagerRuntime {
         }
         let saved_id = first.as_ref().and_then(|first| first.send_id.as_deref());
         let send_id = request["send_id"].as_str().map(str::to_owned);
+        if send_id.as_deref().is_some_and(|id| {
+            first
+                .as_ref()
+                .and_then(|first| first.final_unknown_send_id.as_deref())
+                == Some(id)
+        }) {
+            return Err(refuse(crate::llm_runner_consumer::SEND_OUTCOME_UNKNOWN, ""));
+        }
         let inbox_attempt =
             if let Some(send_id) = send_id.as_deref().filter(|_| catalog_send_error.is_some()) {
                 RuntimeRunnerHeadSender::require_inbox_send_scope(
@@ -645,6 +653,7 @@ impl ManagerRuntime {
             crate::message_marks::refused_field,
             |first, retry| {
                 if awaiting && crate::runner_head::plan_stale(&retry)
+                    || retry.code == crate::llm_runner_consumer::SEND_OUTCOME_UNKNOWN
                     || catalog_send_error.is_some() && retry.code == "catalog_withdrawn"
                     || retry.code == prefrontal_core_store::fonso_admission::WAIT_CODE
                 {
@@ -720,6 +729,17 @@ impl ManagerRuntime {
         {
             // A local wait says nothing about an earlier dispatch and must
             // not erase its first-send journal.
+            return reply;
+        }
+        if reply
+            .as_ref()
+            .is_err_and(|body| body.code == crate::llm_runner_consumer::SEND_OUTCOME_UNKNOWN)
+        {
+            if let Some(send_id) = send_id.as_deref().filter(|_| awaiting || hire_note) {
+                self.store
+                    .end_unknown_runner_head_first_send(&binding, send_id)
+                    .map_err(|error| refuse("runner_head_store", error.to_string()))?;
+            }
             return reply;
         }
         if let Some(send_id) = send_id.as_deref().filter(|_| awaiting) {

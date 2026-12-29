@@ -496,6 +496,9 @@ impl SessionPort for QuickRuntime<'_> {
                 }
             }
             Err(CallError::Module(error)) => {
+                if error.code == prefrontal_base::llm_runner_consumer::SEND_OUTCOME_UNKNOWN {
+                    return Err(FirstSendError::FinalUnknown);
+                }
                 if let Some(kind) = SpendingWait::from_code(&error.code) {
                     return Err(FirstSendError::SpendingWaitRefused(kind));
                 }

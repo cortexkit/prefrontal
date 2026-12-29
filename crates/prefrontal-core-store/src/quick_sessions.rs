@@ -271,7 +271,8 @@ impl AlfonsoCoreStore {
     ) -> Result<Option<StoredSession>, CoreStoreError> {
         self.with_read(|conn| {
             conn.query_row(
-                &format!("{SELECT} WHERE open_request_key=?1 AND opened=0"),
+                &format!("{SELECT} WHERE open_request_key=?1 AND opened=0 AND NOT EXISTS (
+                    SELECT 1 FROM quick_session_requests r WHERE r.request_key=?1 AND r.reply_json IS NOT NULL)"),
                 [key],
                 decode,
             )
@@ -282,7 +283,8 @@ impl AlfonsoCoreStore {
     /// The request keys of all opens that have no outcome yet.
     pub fn pending_quick_session_opens(&self) -> Result<Vec<String>, CoreStoreError> {
         self.with_read(|conn| {
-            conn.prepare("SELECT open_request_key FROM quick_sessions WHERE opened=0")?
+            conn.prepare("SELECT open_request_key FROM quick_sessions q WHERE opened=0 AND NOT EXISTS (
+                SELECT 1 FROM quick_session_requests r WHERE r.request_key=q.open_request_key AND r.reply_json IS NOT NULL)")?
                 .query_map([], |row| row.get(0))?
                 .collect()
         })

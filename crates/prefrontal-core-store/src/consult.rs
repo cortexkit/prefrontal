@@ -1094,126 +1094,7 @@ fn inherit_route_outcome_report_tx(
     Ok(())
 }
 
-fn apply_phase_fallback(
-    tx: &Transaction<'_>,
-    attempt: &LlmAttemptRecord,
-    now: i64,
-) -> rusqlite::Result<()> {
-    match attempt.phase {
-        ConsultPhase::Classify => {
-            tx.execute(
-                "INSERT OR IGNORE INTO classify_attempt
-                 (consult_id, failure_json, applied_default, attempt_id, created_at)
-                 VALUES (?1,'{\"code\":\"attempts_exhausted\"}',1,?2,?3)",
-                params![attempt.consult_id, attempt.attempt_id, now],
-            )?;
-            tx.execute(
-                "UPDATE consult SET classified_plan_json=NULL, updated_at=?2 WHERE consult_id=?1",
-                params![attempt.consult_id, now],
-            )?;
-        }
-        ConsultPhase::Gather => {
-            tx.execute(
-                "UPDATE consult SET gatherer_failed=1, updated_at=?2 WHERE consult_id=?1",
-                params![attempt.consult_id, now],
-            )?;
-        }
-        ConsultPhase::Fanout => {
-            // Only a panel seat has a verdict to stand in for. The spec ruling
-            // application pass also runs in fanout; a dead-member row for it would
-            // read as a member verdict of round 0.
-            if !is_panel_member_subject(&attempt.subject_key) {
-                return Ok(());
-            }
-            let watermark: i64 = tx
-                .query_row(
-                    "SELECT evidence_watermark FROM panel_round WHERE consult_id=?1 AND round=?2",
-                    params![attempt.consult_id, attempt.round],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .unwrap_or(0);
-            tx.execute(
-                "INSERT OR IGNORE INTO member_verdict
-                 (consult_id,round,member_key,attempt_id,verdict_json,based_on,ingest_flags_json,created_at)
-                 VALUES (?1,?2,?3,?4,'{\"dead_member\":true}',?5,'{}',?6)",
-                params![
-                    attempt.consult_id,
-                    attempt.round,
-                    attempt.subject_key,
-                    attempt.attempt_id,
-                    watermark,
-                    now
-                ],
-            )?;
-        }
-        ConsultPhase::Merge => {
-            if !attempt.subject_key.is_empty() {
-                tx.execute(
-                    "UPDATE request_execution SET state='failed', error_json='{\"code\":\"attempts_exhausted\"}', settled_at=?4
-                     WHERE consult_id=?1 AND round=?2 AND request_key=?3 AND state='pending'",
-                    params![attempt.consult_id, attempt.round, attempt.subject_key, now],
-                )?;
-            }
-        }
-        ConsultPhase::Synthesize => {
-            let verdict_refs = {
-                let mut stmt = tx.prepare(
-                    "SELECT attempt_id FROM member_verdict WHERE consult_id=?1 ORDER BY round,member_key",
-                )?;
-                let rows = stmt
-                    .query_map(params![attempt.consult_id], |row| row.get::<_, String>(0))?
-                    .collect::<Result<Vec<_>, _>>()?;
-                rows
-            };
-            let mut fallback = attempt
-                .registry_context_json
-                .as_deref()
-                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
-                .filter(Value::is_object)
-                .unwrap_or_else(|| {
-                    json!({
-                        "matrix": {
-                            "stance_edges": [],
-                            "evidence_overlap": [],
-                            "citation_health": []
-                        },
-                        "sentinels": [],
-                        "verdict_refs": verdict_refs,
-                    })
-                });
-            let object = fallback
-                .as_object_mut()
-                .ok_or_else(|| invariant("mechanical synthesis payload is not an object"))?;
-            object.insert("mechanical".into(), Value::Bool(true));
-            object.insert("aggregator_failed".into(), Value::Bool(true));
-            object
-                .entry("verdict_refs")
-                .or_insert_with(|| json!(verdict_refs));
-            let fallback_json = serde_json::to_string(&fallback).map_err(invariant)?;
-            tx.execute(
-                "INSERT OR IGNORE INTO synthesis_result
-                 (consult_id,attempt_id,result_json,mechanical,created_at)
-                 VALUES (?1,?2,?3,1,?4)",
-                params![attempt.consult_id, attempt.attempt_id, fallback_json, now],
-            )?;
-        }
-        ConsultPhase::Clarify
-        | ConsultPhase::Discuss
-        | ConsultPhase::Plan
-        | ConsultPhase::AwaitChildren
-        | ConsultPhase::Approval
-        | ConsultPhase::Acquire
-        | ConsultPhase::MintPending
-        | ConsultPhase::Mint
-        | ConsultPhase::Dispatch
-        | ConsultPhase::Close
-        | ConsultPhase::Done
-        | ConsultPhase::Failed
-        | ConsultPhase::Superseded => {}
-    }
-    Ok(())
-}
+use attempt_writes::{apply_phase_fallback, unknown_attempt_code};
 
 fn write_once_unit_ids(value: Option<String>) -> Vec<String> {
     value
@@ -4316,13 +4197,7 @@ impl ConsultStore for AlfonsoCoreStore {
                 | ProbeDisposition::NoMatchingRun => (
                     AttemptTrigger::GraceExpiredWithoutProof,
                     LlmAttemptState::Dead,
-                    if attempt.phase == ConsultPhase::Fanout
-                        && is_panel_member_subject(&attempt.subject_key)
-                    {
-                        json!({"code":"member_outcome_unknown"}).to_string()
-                    } else {
-                        json!({"code":"outcome_unknown_active"}).to_string()
-                    },
+                    json!({"code":unknown_attempt_code(&attempt)}).to_string(),
                 ),
             };
             if !matches!(

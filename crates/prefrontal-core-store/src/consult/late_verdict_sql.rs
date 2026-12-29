@@ -31,6 +31,7 @@ const ELIGIBLE: &str = "FROM llm_attempt a INDEXED BY idx_llm_attempt_late_verdi
     WHERE c.consult_kind='verdict' AND c.phase IN ('done','failed','superseded') AND c.updated_at>=?1-?2
       AND a.phase='fanout' AND a.subject_key GLOB 'slot[0-9]*:*' AND a.state='dead'
       AND a.error_json LIKE '%member_outcome_unknown%'
+      AND a.error_json NOT LIKE '%\"runner_code\":\"outcome_unknown\"%'
       AND (a.late_recovery_status IS NULL OR a.late_recovery_status='probing')";
 
 pub(super) fn candidates(conn: &Connection) -> rusqlite::Result<Cow<'static, str>> {

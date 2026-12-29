@@ -89,6 +89,29 @@ impl ManagerRuntime {
         method: &str,
         request: Value,
     ) -> Result<Option<Value>, ErrorBody> {
+        use crate::llm_runner_consumer::SEND_OUTCOME_UNKNOWN;
+        let first = if method == cortexkit_role_llm_runner::ops::SESSION_SEND_STATUS {
+            self.store
+                .runner_head_binding(&binding.agent_id)
+                .map_err(|error| refuse("runner_head_store", error.to_string()))?
+                .filter(|first| {
+                    first.native_session == binding.native_session
+                        && first.runner_module == binding.runner_module
+                })
+        } else {
+            None
+        };
+        let send_id = request["send_id"].as_str().map(str::to_owned);
+        if let (Some(first), Some(send_id)) = (&first, &send_id) {
+            if self
+                .store
+                .typed_runner_head_first_send(first)
+                .map_err(|error| refuse("runner_head_store", error.to_string()))?
+                .is_some_and(|saved| saved.final_unknown_send_id.as_ref() == Some(send_id))
+            {
+                return Err(refuse(SEND_OUTCOME_UNKNOWN, ""));
+            }
+        }
         let (mut port, _) = self
             .runner_head_port(
                 &binding.agent_id,
@@ -111,6 +134,17 @@ impl ManagerRuntime {
         if !advertised {
             return Ok(None);
         }
-        port.call(method, request).await.map(Some)
+        let reply = port.call(method, request).await.map(Some);
+        if reply
+            .as_ref()
+            .is_err_and(|error| error.code == SEND_OUTCOME_UNKNOWN)
+        {
+            if let (Some(first), Some(send_id)) = (&first, &send_id) {
+                self.store
+                    .end_unknown_runner_head_first_send(first, send_id)
+                    .map_err(|error| refuse("runner_head_store", error.to_string()))?;
+            }
+        }
+        reply
     }
 }

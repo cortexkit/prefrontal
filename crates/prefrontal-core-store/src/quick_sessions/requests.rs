@@ -77,10 +77,31 @@ impl AlfonsoCoreStore {
         self.with_conn(|conn| {
             conn.execute(
                 "UPDATE quick_sessions SET delete_request_key=?1
-                 WHERE id=?2 AND opened=1 AND delete_request_key IS NULL",
+                 WHERE id=?2 AND delete_request_key IS NULL AND (opened=1 OR EXISTS (
+                    SELECT 1 FROM quick_session_requests r WHERE r.request_key=open_request_key
+                    AND r.reply_json IS NOT NULL))",
                 params![key, id],
             )?;
             Ok(())
+        })
+    }
+
+    /// An open with a final reply can be deleted even if delivery was never proved.
+    pub fn quick_session_for_deletion(
+        &self,
+        id: &str,
+    ) -> Result<Option<StoredSession>, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.query_row(
+                &format!(
+                    "{SELECT} WHERE id=?1 AND (opened=1 OR EXISTS (
+                SELECT 1 FROM quick_session_requests r WHERE r.request_key=open_request_key
+                AND r.reply_json IS NOT NULL))"
+                ),
+                [id],
+                decode,
+            )
+            .optional()
         })
     }
 

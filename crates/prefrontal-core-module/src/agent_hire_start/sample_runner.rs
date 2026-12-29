@@ -18,6 +18,7 @@ pub enum RunnerReply {
     WithoutHostStart,
     RefuseStart,
     RefuseSend,
+    NoteOutcomeUnknown,
     /// A module doesn't answer the runner when the first message goes out.
     NoteWaitsForModule,
     NoteWaitsForSpending(&'static str, i64),
@@ -187,6 +188,25 @@ async fn send_note(
     };
     manager
         .runner_head_hire_note_using(&binding, note, &port, &describe(&binding.harness, reply))
+        .await
+}
+
+pub async fn send_after_hire(
+    manager: &ManagerRuntime,
+    binding: &RunnerHeadBinding,
+    send: Value,
+) -> Result<Value, ErrorBody> {
+    let reply = RunnerReply::Accept;
+    manager
+        .runner_head_send_using(
+            &binding.agent_id,
+            send,
+            &Port {
+                digest: binding.plan_identity.clone(),
+                reply,
+            },
+            &describe(&binding.harness, reply),
+        )
         .await
 }
 
@@ -405,6 +425,9 @@ impl RunnerHeadPort for Port {
                 Err(late)
             }
             OP_SESSION_SEND => match self.reply {
+                RunnerReply::NoteOutcomeUnknown => Err(serde_json::from_str(
+                    crate::llm_runner_consumer::first_send_probe::test_broca::FINAL_UNKNOWN_SEND_ERROR,
+                ).unwrap()),
                 RunnerReply::NoteWaitsForSpending(reason, deadline_ms) => {
                     Ok(json!({"state":"pending", "send_awaits":{
                     "party":"runner", "reason":reason, "since_ms":123, "deadline_ms":deadline_ms}}))

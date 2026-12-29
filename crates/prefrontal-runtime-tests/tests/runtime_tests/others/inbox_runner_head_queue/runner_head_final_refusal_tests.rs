@@ -31,6 +31,7 @@ const ROUTING_REFUSALS: [&[u8]; 3] = [
 struct RefusingSender {
     reply: Mutex<Result<Value, ErrorBody>>,
     status: Mutex<Option<Value>>,
+    status_error: Mutex<Option<ErrorBody>>,
     sent_to: Mutex<Vec<String>>,
     result: Mutex<Result<Value, ErrorBody>>,
     run_status_ids: Mutex<Vec<String>>,
@@ -46,6 +47,9 @@ impl RunnerHeadSender for RefusingSender {
 
     async fn queued_status(&self, _: &str, send: &str) -> Result<Option<Value>, ErrorBody> {
         self.status_ids.lock().unwrap().push(send.into());
+        if let Some(error) = self.status_error.lock().unwrap().clone() {
+            return Err(error);
+        }
         Ok(self.status.lock().unwrap().clone())
     }
 
@@ -69,6 +73,7 @@ fn setup_on_runner(harness: &str, runner: &str) -> (Fixture, Arc<RefusingSender>
     let sender = Arc::new(RefusingSender {
         reply: Mutex::new(Err(ErrorBody::new("session_unconverted", "refused"))),
         status: Mutex::new(None),
+        status_error: Mutex::default(),
         sent_to: Mutex::new(vec![]),
         result: Mutex::new(Err(ErrorBody::new("transient", "unavailable"))),
         run_status_ids: Mutex::default(),
@@ -186,6 +191,45 @@ async fn a_missing_sign_in_is_named_and_its_messages_go_out_right_after_routings
     send_at(&f, &clock, "head", early).await.unwrap();
     assert_eq!(f.item(&item).state, ItemState::Landed);
     assert!(notice(&f, "head").unwrap().resolved_at.is_some());
+}
+
+#[tokio::test]
+async fn final_unknown_send_head_keeps_uncertainty_without_a_refusal_or_another_probe() {
+    use crate::llm_runner_consumer::first_send_probe::test_broca::FINAL_UNKNOWN_SEND_ERROR;
+    for after_lost_reply in [false, true] {
+        let (f, sender, clock) = setup();
+        let first = f.notice("uncertain");
+        let refusal = || serde_json::from_str(FINAL_UNKNOWN_SEND_ERROR).unwrap();
+        *sender.reply.lock().unwrap() = Err(if after_lost_reply {
+            ErrorBody::new("runner_head_outcome_unknown", "reply lost")
+        } else {
+            refusal()
+        });
+        let attempt = send_at(&f, &clock, "head", 10).await.unwrap();
+        if after_lost_reply {
+            *sender.status_error.lock().unwrap() = Some(refusal());
+            f.adapter.follow_queued(&attempt, 11, false).await.unwrap();
+        }
+        assert_eq!(f.item(&first).state, ItemState::Unconfirmed);
+        assert!(streak(&f, "head").is_none());
+        assert!(notice(&f, "head").is_none());
+        let queries = sender.status_ids.lock().unwrap().len();
+        assert_eq!(queries, usize::from(after_lost_reply));
+        let next = f.notice("next");
+        *sender.reply.lock().unwrap() =
+            Ok(json!({"state":"active","delivered":{"as":"turn","ref":"next"}}));
+        let sent = send_at(&f, &clock, "head", 12).await.unwrap();
+        assert_ne!(attempt.send_id, sent.send_id);
+        assert_eq!(f.item(&next).state, ItemState::Landed);
+        assert_eq!(sender.sent_to.lock().unwrap().len(), 2);
+        let restarted = RunnerHeadAdapter::new(f.store.clone(), sender.clone());
+        restarted
+            .reconcile_queued(12 + prefrontal_core_store::inbox::UNCONFIRMED_BOUND_MS)
+            .await
+            .unwrap();
+        assert_eq!(sender.status_ids.lock().unwrap().len(), queries);
+        assert_eq!(f.item(&first).state, ItemState::Retired);
+    }
 }
 
 #[tokio::test]
