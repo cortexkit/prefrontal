@@ -12,6 +12,8 @@ mod timed_retry;
 pub(crate) const RESTRICTED_SEAT: &str = "restrictedSpendSeat";
 pub(crate) const REFUSE_SPEND: &str = "refuseSpendLimit";
 pub(super) const SPEND_REFUSAL: &str = "consultSpendLimit";
+pub(super) const NO_RUNNER_WITHOUT_EXTRA_COST: &str =
+    "A spending limit is reached, and the program for this model can't promise that it uses only models without extra cost.";
 
 /// A selection is committed for the whole refused group, before any seat starts.
 /// A restart reuses the saved decisions and prepares only the missing attempts.
