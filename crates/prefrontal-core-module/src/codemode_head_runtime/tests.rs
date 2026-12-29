@@ -804,16 +804,17 @@ fn result_text(reply: &Value) -> &str {
 #[tokio::test]
 async fn available_models_program_gets_routing_rows_and_pins() {
     use prefrontal_core_module::routing_cooldown::s09_tests::{bytes, describe, recorder};
-    const VECTORS: [&str; 4] = [
-        include_str!("../../../../test-vectors/tool-views-available-models-v1/matches.json"),
-        include_str!("../../../../test-vectors/tool-views-available-models-v1/nothing-found.json"),
-        include_str!(
-            "../../../../test-vectors/tool-views-available-models-v1/routing-without-group.json"
-        ),
-        include_str!("../../../../test-vectors/tool-views-available-models-v1/second-page.json"),
-    ];
-    for vector in VECTORS {
-        let vector: Value = serde_json::from_str(vector).unwrap();
+    let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-vectors/tool-views-available-models-v1");
+    for case in [
+        "matches",
+        "nothing-found",
+        "routing-without-group",
+        "second-page",
+    ] {
+        let file = format!("{case}.json");
+        let mut vector: Value =
+            serde_json::from_slice(&std::fs::read(folder.join(&file)).unwrap()).unwrap();
         let mut description = describe();
         if vector.get("routing_result").is_some() {
             description["result"]["capabilities"]
@@ -839,8 +840,15 @@ async fn available_models_program_gets_routing_rows_and_pins() {
         let route = fixture.bind(&mut module).await;
         let args = vector["arguments"].clone();
         let reply = call(&mut module, route, "available_models", args.clone()).await;
-        assert_eq!(reply, vector["reply"], "available_models({args})");
         module.shutdown().await;
+        // Set UPDATE_AVAILABLE_MODELS_VECTORS to a folder to record the replies there.
+        if let Some(output) = std::env::var_os("UPDATE_AVAILABLE_MODELS_VECTORS") {
+            vector["reply"] = reply;
+            let recorded = format!("{}\n", serde_json::to_string_pretty(&vector).unwrap());
+            std::fs::write(std::path::Path::new(&output).join(file), recorded).unwrap();
+            continue;
+        }
+        assert_eq!(reply, vector["reply"], "available_models({args})");
     }
 }
 
