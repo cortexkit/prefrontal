@@ -377,7 +377,11 @@ mod tests {
         assert!(!may_switch_for_spend_limit(false, &routing, None));
         assert!(!may_end_run_waiting_at_limit(None));
         assert!(!may_end_run_waiting_at_limit(Some(&description)));
-        let withdraws = json!({"capabilities": [CARD_WITHDRAWAL]});
+        let mut withdraws = description.clone();
+        withdraws["capabilities"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(CARD_WITHDRAWAL));
         assert!(may_end_run_waiting_at_limit(Some(&withdraws)));
         for missing in [ON_SPEND_LIMIT, DECISION_ACCOUNTS_ONLY] {
             let mut description = description.clone();
