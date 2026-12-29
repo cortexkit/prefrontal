@@ -34,6 +34,7 @@ pub struct SidekickItem {
     pub opened_at_ms: i64,
     pub ended_at_ms: Option<i64>,
     pub delivered_at_ms: Option<i64>,
+    pub result_dropped_at_ms: Option<i64>,
     pub inline: bool,
 }
 
@@ -505,7 +506,7 @@ fn read_for_caller(
 ) -> rusqlite::Result<SidekickRead> {
     let item = conn.query_row(
         "SELECT owner_kind, owner_id, state, summary, opened_at_ms, ended_at_ms, delivered_at_ms, sidekick_inline, more,
-             COALESCE(request_json,(SELECT request FROM agent_sidekick_work WHERE request_id=?1))
+             COALESCE(request_json,(SELECT request FROM agent_sidekick_work WHERE request_id=?1)),result_dropped_at_ms
          FROM awaited_work WHERE module_id='prefrontal' AND work_key=?1",
         [key],
         |r| {
@@ -516,6 +517,7 @@ fn read_for_caller(
                 ended_at_ms: r.get(5)?, delivered_at_ms: r.get(6)?, inline: r.get(7)?,
                 more: r.get(8)?, worker_owned: owner_kind == "worker",
                 context: SidekickRequestContext::new(&owner_kind, &owner_id, r.get(9)?),
+                result_dropped_at_ms: r.get(10)?,
             };
             Ok(((owner_kind, owner_id), item))
         },

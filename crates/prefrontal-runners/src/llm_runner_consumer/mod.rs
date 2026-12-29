@@ -8988,11 +8988,10 @@ impl LlmRunnerEffectExecutor {
                 request.clone(),
             )
         })
-        .await
-        .map_err(|error| match error {
-            CallError::Module(body) => mapped_module_error(OP_SESSION_SEND, body),
-            other => msg(format!("{OP_SESSION_SEND}: {other}")),
-        })?;
+        .await;
+        let bytes = self
+            .worker_inbox_send_result(task_id, &session, request, bytes)
+            .await?;
         let mut reply: LlmRunnerSendReply = self
             .consumer
             .decode_live_reply(OP_SESSION_SEND, &bytes)

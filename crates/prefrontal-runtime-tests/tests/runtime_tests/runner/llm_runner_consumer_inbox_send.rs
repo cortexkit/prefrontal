@@ -1410,6 +1410,12 @@ async fn inbox_worker_send_retries_proven_prewrite_refusal_after_backoff() {
         let calls = f.broca.wire_calls();
         assert_eq!(calls.len(), first.len() + 1);
         assert_ne!(calls.last().unwrap().1["send_id"], first[0].1["send_id"]);
+        if !queued {
+            let first_id = first[0].1["send_id"].as_str().unwrap();
+            let state = f.run_state();
+            assert!(!state.inbox_queued_sends.contains_key(first_id));
+            assert!(!state.inbox_queued_submissions.contains_key(first_id));
+        }
     }
 }
 
@@ -1431,6 +1437,41 @@ async fn inbox_retracted_send_reply_allows_a_fresh_attempt() {
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[1].0, OP_SESSION_SEND);
     assert_ne!(calls[1].1["send_id"], calls[0].1["send_id"]);
+    let first_id = calls[0].1["send_id"].as_str().unwrap();
+    let state = f.run_state();
+    assert!(!state.inbox_queued_sends.contains_key(first_id));
+    assert!(!state.inbox_queued_submissions.contains_key(first_id));
+}
+
+#[tokio::test]
+async fn inbox_worker_retries_queue_cleanup_after_a_failed_write() {
+    let retracted = json!({"error":{"code":"send_retracted","message":"submission was retracted"}});
+    let f = Fixture::new(Broca::new([retracted.clone(), retracted])).await;
+    let conn = rusqlite::Connection::open(f.scratch.path().join("store.sqlite")).unwrap();
+    conn.execute_batch(
+        "CREATE TRIGGER reject_queue_cleanup BEFORE UPDATE OF substrate_run_json ON manager_task
+        WHEN EXISTS(SELECT 1 FROM json_each(OLD.substrate_run_json, '$.inbox_queued_sends'))
+         AND NOT EXISTS(SELECT 1 FROM json_each(NEW.substrate_run_json, '$.inbox_queued_sends'))
+        BEGIN SELECT RAISE(ABORT, 'queue cleanup unavailable'); END;",
+    )
+    .unwrap();
+    let id = f.post("retracted-with-store-error");
+    f.step(10).await;
+    assert_ne!(
+        f.item_state(&id),
+        ItemState::Pending,
+        "do not replace the attempt before cleanup commits"
+    );
+    let calls = f.broca.wire_calls();
+    let first = calls[0].1["send_id"].as_str().unwrap();
+    assert!(f.run_state().inbox_queued_sends.contains_key(first));
+
+    conn.execute_batch("DROP TRIGGER reject_queue_cleanup")
+        .unwrap();
+    f.adapter.tick(60_010).await.unwrap();
+    assert!(!f.run_state().inbox_queued_sends.contains_key(first));
+    assert_eq!(f.item_state(&id), ItemState::Pending);
+    assert_eq!(f.broca.wire_calls()[1].1["send_id"], first);
 }
 
 #[tokio::test]

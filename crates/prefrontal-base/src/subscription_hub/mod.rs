@@ -75,8 +75,8 @@ pub struct SubscriptionRetries {
 }
 
 impl SubscriptionRetries {
-    /// Delay a head read that failed while processing a frame on an open stream.
-    pub fn next_head_read_delay(&mut self) -> Duration {
+    /// Delay a failed store operation while processing a frame on an open stream.
+    pub fn next_frame_retry_delay(&mut self) -> Duration {
         self.next_delay(
             subscription_retry_jitter(),
             LLM_RUNNER_SUBSCRIPTION_UNREACHABLE_MAX_MS,
@@ -556,6 +556,14 @@ struct LlmRunnerSubscriptionTask {
 
 struct HeadSubscriptionFlushGuard(Arc<dyn SubscriptionConsumer>, String);
 
+struct SubscriptionRegistration<'a>(&'a SubscriptionHub, &'a str, tokio::task::Id);
+
+impl Drop for SubscriptionRegistration<'_> {
+    fn drop(&mut self) {
+        self.0.finish_subscription(self.1, self.2);
+    }
+}
+
 impl Drop for HeadSubscriptionFlushGuard {
     fn drop(&mut self) {
         self.0.subscription_disconnected(&self.1);
@@ -895,14 +903,19 @@ impl SubscriptionHub {
         }
     }
 
-    fn finish_subscription(&self, session_id: &str) {
-        if let Some(task) = self
+    fn finish_subscription(&self, session_id: &str, id: tokio::task::Id) {
+        let mut subscriptions = self
             .subscriptions
             .lock()
-            .expect("llm_runner_subscriptions poisoned")
-            .remove(session_id)
+            .expect("llm_runner_subscriptions poisoned");
+        // A stopped poll can still finish after a replacement was registered.
+        if subscriptions
+            .get(session_id)
+            .is_some_and(|task| task.handle.id() == id)
         {
-            task.disarm();
+            if let Some(task) = subscriptions.remove(session_id) {
+                task.disarm();
+            }
         }
     }
 
@@ -981,6 +994,7 @@ impl SubscriptionHub {
 
     async fn run_subscription(self, session_id: String, consumer: Arc<dyn SubscriptionConsumer>) {
         let _flush_on_cancel = HeadSubscriptionFlushGuard(consumer.clone(), session_id.clone());
+        let _registration = SubscriptionRegistration(&self, &session_id, tokio::task::id());
         let mut resume = SubscriptionResume::default();
         let mut primary = self.primary.clone();
         while let Some(closed) = primary.ready().await {
@@ -996,7 +1010,6 @@ impl SubscriptionHub {
                 () = self.run_subscription_on_wire(&session_id, &consumer, &mut resume) => break,
             }
         }
-        self.finish_subscription(&session_id);
     }
 
     async fn run_subscription_on_wire(
@@ -1225,7 +1238,7 @@ impl SubscriptionHub {
             // Slow usage and lifecycle store writes run behind a byte-bounded frame queue,
             // never on the shared socket. On saturation, process every queued frame before
             // resubscribing to Broca after the last control this consumer finished ingesting.
-            loop {
+            'frames: loop {
                 let flush_after = consumer.head_stream().and_then(|head| head.flush_after());
                 let bytes = tokio::select! {
                     bytes = subscription.events().recv() => match bytes {
@@ -1295,42 +1308,48 @@ impl SubscriptionHub {
                     }
                     continue;
                 }
-                let current_abort_initiated = match subscription_frame_context(&bytes, || {
-                    consumer.subscription_frame_eligibility(&session_id)
-                }) {
-                    Ok(SubscriptionFrameContext::Display) => {
-                        match parse_subscription_event(&session_id, &bytes, false) {
-                            Ok(event) => {
-                                if let Some(display) = event.display {
-                                    consumer.consume_display(&session_id, display);
+                let mut reads = SubscriptionRetries::default();
+                let current_abort_initiated = loop {
+                    match subscription_frame_context(&bytes, || {
+                        consumer.subscription_frame_eligibility(&session_id)
+                    }) {
+                        Ok(SubscriptionFrameContext::Display) => {
+                            match parse_subscription_event(&session_id, &bytes, false) {
+                                Ok(event) => {
+                                    if let Some(display) = event.display {
+                                        consumer.consume_display(&session_id, display);
+                                    }
                                 }
+                                Err(error) => eprintln!(
+                                    "[{PREFRONTAL_MODULE_ID}] WARN: Broca display decode failed for {session_id}: {}",
+                                    decode_failure(&error)
+                                ),
                             }
-                            Err(error) => eprintln!(
-                                "[{PREFRONTAL_MODULE_ID}] WARN: Broca display decode failed for {session_id}: {}",
- decode_failure(&error)
-                            ),
+                            // Display frames never request lifecycle context or task rows.
+                            continue 'frames;
                         }
-                        // Display frames never request lifecycle context or task rows.
-                        continue;
-                    }
-                    Ok(SubscriptionFrameContext::Ignored) => continue,
-                    Ok(SubscriptionFrameContext::Ready(abort_initiated)) => abort_initiated,
-                    Ok(SubscriptionFrameContext::Unknown(error)) => {
-                        eprintln!(
-                            "[{PREFRONTAL_MODULE_ID}] WARN: Broca subscription context read failed for {session_id}: {error}; keeping the stream and retrying on the next frame"
-                        );
-                        continue;
-                    }
-                    Ok(SubscriptionFrameContext::Stop) => {
-                        stop_subscription = true;
-                        break;
-                    }
-                    Err(error) => {
-                        eprintln!(
-                            "[{PREFRONTAL_MODULE_ID}] WARN: Broca subscribe decode failed for {session_id}: {}",
- decode_failure(&error)
-                        );
-                        continue;
+                        Ok(SubscriptionFrameContext::Ignored) => continue 'frames,
+                        Ok(SubscriptionFrameContext::Ready(abort_initiated)) => {
+                            break abort_initiated
+                        }
+                        Ok(SubscriptionFrameContext::Unknown(error)) => {
+                            // A disconnect can cancel the retry before a cursor
+                            // exists. Reopen from the start rather than skipping the control.
+                            *replay_required |= cursor.is_none();
+                            tracing::warn!(%error, session_id, "retrying worker control eligibility");
+                            tokio::time::sleep(reads.next_frame_retry_delay()).await;
+                        }
+                        Ok(SubscriptionFrameContext::Stop) => {
+                            stop_subscription = true;
+                            break 'frames;
+                        }
+                        Err(error) => {
+                            eprintln!(
+                                "[{PREFRONTAL_MODULE_ID}] WARN: Broca subscribe decode failed for {session_id}: {}",
+                                decode_failure(&error)
+                            );
+                            continue 'frames;
+                        }
                     }
                 };
                 match parse_subscription_event(
@@ -1342,6 +1361,7 @@ impl SubscriptionHub {
                         if !run_cause {
                             event.run_started = None;
                         }
+                        *replay_required |= cursor.is_none();
                         if let Some(next_cursor) = ingest_subscription_control_at(consumer.as_ref(), &session_id, Some(&context.project_root), event).await {
                             *cursor = Some(next_cursor);
                             progressed = true;
