@@ -32,8 +32,8 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::{AlfonsoCoreStore, CoreConnection, CoreStoreError, CoreStoreErrorKind};
 
+pub(crate) use crate::folder_binding::forget_head_folder;
 pub use chats::{RestoreChatAgent, RestoreChatRoute};
-pub(crate) use folders::forget_head_folder;
 pub use folders::{RestoredHeadFolder, RestoredQuickFolder};
 pub(crate) use marker::forget_arriving_fonso;
 pub(crate) use marker::read as read_marker;
