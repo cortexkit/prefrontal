@@ -207,10 +207,14 @@ impl ResearchModel {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RouteChoice {
+    #[serde(default, skip_serializing_if = "SpendMode::is_automatic")]
+    pub spend: SpendMode,
     pub service_tier: Option<String>,
     pub model: ResearchModel,
     pub family: Option<String>,
     pub decision_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_expires_at_ms: Option<u64>,
     /// Runner target and optional account named by selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner: Option<crate::routing_wire::RunnerModel>,
@@ -218,6 +222,23 @@ pub struct RouteChoice {
     /// anthropic/model. Preserve the original names for account selection.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_route: Option<cortexkit_role_llm_runner::send::AccountRoute>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SpendMode {
+    #[default]
+    Automatic,
+    Pinned,
+    Restricted,
+    Wait,
+    WaitRestricted,
+}
+
+impl SpendMode {
+    fn is_automatic(&self) -> bool {
+        *self == Self::Automatic
+    }
 }
 
 impl RouteChoice {
@@ -286,6 +307,10 @@ pub struct SessionSpec {
 #[async_trait]
 pub trait LaneSession: Send {
     async fn send(&mut self, message: String) -> Result<String, StageError>;
+
+    fn take_spend_retry_route(&mut self) -> Option<RouteChoice> {
+        None
+    }
 
     /// A replacement reserved before stopping a run in provider backoff.
     fn take_provider_retry_route(&mut self) -> Option<RouteChoice> {

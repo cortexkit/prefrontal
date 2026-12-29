@@ -79,6 +79,8 @@ mod queued_refusal_tests {
             "a routing retry hint is authoritative"
         );
         let route = RouteChoice {
+            spend: Default::default(),
+            decision_expires_at_ms: None,
             runner: None,
             account_route: None,
             model: super::super::ResearchModel {
@@ -134,6 +136,8 @@ mod queued_refusal_tests {
             assert!(!stage.caller_or_content_failure());
             assert!(!stage.runner_interruption());
             let route = RouteChoice {
+                spend: Default::default(),
+                decision_expires_at_ms: None,
                 runner: None,
                 account_route: None,
                 model: super::super::ResearchModel {
@@ -777,8 +781,12 @@ impl RoutePlan {
         }
     }
 
-    pub(super) fn exclusions(&self) -> Vec<String> {
-        self.excluded.clone()
+    pub(super) fn exclusions_before_route(&self) -> Vec<String> {
+        self.excluded
+            .iter()
+            .take(self.prior_exclusions)
+            .cloned()
+            .collect()
     }
 
     /// Give the last route back after the usual pause if only this request's

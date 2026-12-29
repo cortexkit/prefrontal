@@ -98,6 +98,17 @@ pub(super) fn ordered_admission_refusal(status: &LlmRunnerStatusSnapshot) -> Opt
 
 #[async_trait]
 impl LaneSession for BrocaSession {
+    fn take_spend_retry_route(&mut self) -> Option<RouteChoice> {
+        let last = (self.turns.load(Ordering::SeqCst) as usize).checked_sub(1)?;
+        self.journal
+            .turns
+            .get_mut(last)?
+            .spend
+            .as_mut()?
+            .replacement
+            .take()
+    }
+
     fn take_provider_retry_route(&mut self) -> Option<RouteChoice> {
         let last = (self.turns.load(Ordering::SeqCst) as usize).checked_sub(1)?;
         self.journal
@@ -193,6 +204,9 @@ impl LaneSession for BrocaSession {
             );
         }
         let result = turn_reply(result, submitted);
+        if result.is_ok() && self.journal.turns.get(turn).is_some() {
+            self.answered_while_waiting(turn)?;
+        }
         if !shared.suspension.load(Ordering::SeqCst)
             && result.as_ref().is_err_and(|error| {
                 error
