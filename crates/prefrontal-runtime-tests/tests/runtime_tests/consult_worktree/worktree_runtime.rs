@@ -6105,7 +6105,14 @@ async fn materialization_cas_loss_requeues_the_start_attempt() {
 async fn cancelled_readiness_waiter_keeps_the_checkout_until_blocking_work_ends() {
     let rt = runtime();
     let task_id = "bg_cancel_ready";
-    record_cancel_test_task(&rt, task_id, "running", Some("ses_cancel_ready"));
+    let mut worktree = record_cancel_test_task(&rt, task_id, "running", Some("ses_cancel_ready"));
+    let admission = crate::execution_binding::tests::bind(&mut worktree);
+    rt.core_ctx.projects_consumer.store(Arc::new(
+        crate::execution_binding::tests::ReadinessAuthority(
+            admission,
+            worktree.execution_binding.unwrap(),
+        ),
+    ));
     let task = rt.store.get_task(task_id).unwrap().unwrap();
     let (reached, entered) = tokio::sync::oneshot::channel();
     let (release, resume) = tokio::sync::oneshot::channel();

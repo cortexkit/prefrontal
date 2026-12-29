@@ -230,7 +230,7 @@ impl WorkService {
             // poll confirms activity. Once a previous stall release cools down, seed candidacy once
             // so monitoring resumes without requiring another event.
             let started = task.started_at.unwrap_or(task.time_created);
-            self.insert_candidacy(
+            if self.insert_candidacy_if_absent(
                 ports,
                 session_id,
                 SessionCandidacy::new(
@@ -238,8 +238,9 @@ impl WorkService {
                     task.owner_provider_id.clone().unwrap_or_default(),
                     task_session_directory(task),
                 ),
-            );
-            seeded += 1;
+            ) {
+                seeded += 1;
+            }
         }
         seeded
     }

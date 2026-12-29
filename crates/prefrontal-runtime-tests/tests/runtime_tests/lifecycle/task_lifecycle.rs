@@ -16984,7 +16984,7 @@ async fn complete_snapshot_delivery_with_paths(
         .finalize_completed_task_with_source(
             rt.work_context().ports,
             &completing,
-            "ses_snapshot_delivery",
+            completing.session_id.as_deref().unwrap(),
             Some(format!(
                 "<alfonso_background_result>{report}</alfonso_background_result>"
             )),
@@ -17249,7 +17249,7 @@ async fn delivery_snapshot_separates_dispatched_and_manual_attempts() {
         ("bg_dispatched", "first report"),
         ("bg_manual", "manual report"),
     ] {
-        let wt = record_cancel_test_task(&rt, id, "running", Some("ses_snapshot_delivery"));
+        let wt = record_cancel_test_task(&rt, id, "running", Some(&format!("ses_{id}")));
         rt.store.link_execution(&item.id, id).unwrap();
         if attempts.is_empty() {
             connection.execute("INSERT INTO work_dispatch_intent (intent_id,item_id,campaign_id,bg_task_id,launch_payload_json,launch_payload_hash,state,created_at,ordinal) VALUES ('wdi_first',?1,'ct_retry_fixture',?2,'{}','h','launched',1,1)", [&item.id, id]).unwrap();
@@ -17260,7 +17260,14 @@ async fn delivery_snapshot_separates_dispatched_and_manual_attempts() {
         complete_snapshot_delivery(&rt, id, &wt.base_sha, text).await;
         attempts.push((id, text, wt));
     }
-    for (id, text, wt) in attempts {
+    for (id, text, mut wt) in attempts {
+        // The helper installs authority for the latest checkout it creates.
+        let admission = crate::execution_binding::tests::bind(&mut wt);
+        rt.core_ctx
+            .projects_consumer
+            .store(Arc::new(crate::execution_binding::tests::Authority(
+                admission,
+            )));
         let shown = rt
             .work_show_composite_op(
                 json!({"id":id,"callerDirectory":wt.repo_root,"delivery":"full"}),
