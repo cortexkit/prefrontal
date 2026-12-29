@@ -152,10 +152,10 @@ fonso_files_stayed = { $computer ->
 fonso_files_stayed_more = They are in { $folder }. Copy the ones that it needs to its new computer, and ask { $fonso } there which folder it works in.
 
 # The text below the title of `fonso_files_stayed_some`, or of `fonso_files_not_archived` when only some are missing. `files` names up to five of them and ends with … when there are more.
-fonso_files_left_more = { $count ->
-        [1] Left out: { $files }.
-       *[other] { $count } files were left out: { $files }.
-    } All the files are still in { $folder }.
+fonso_files_left_more = All the files are still in { $folder }. { $count ->
+        [1] Left out: { $files }
+       *[other] { $count } files were left out: { $files }
+    }
 
 # A Fonso was archived, but all or some of the files that it made for itself aren't in the archive.
 fonso_files_not_archived = { $how ->
@@ -174,10 +174,10 @@ fonso_files_not_written = { $computer ->
     }
 
 # The text below the title of `fonso_files_not_written`. `files` names up to five of them and ends with … when there are more.
-fonso_files_not_written_more = { $count ->
-        [1] Left out: { $files }.
-       *[other] { $count } files were left out: { $files }.
-    } All the files are still on the computer that { $fonso } came from.
+fonso_files_not_written_more = All the files are still on the computer that { $fonso } came from. { $count ->
+        [1] Left out: { $files }
+       *[other] { $count } files were left out: { $files }
+    }
 
 # A Fonso moved with the files that it made for itself, but some of them stayed on the old computer.
 fonso_files_stayed_some = { $computer ->
