@@ -161,7 +161,7 @@ fn an_open_send_keeps_its_answer_when_the_folder_moves() {
     store
         .with_board_write_for_test(|conn| {
             head(conn)?;
-            for (id, phase) in [("open", "sending"), ("done", "settled")] {
+            for (id, phase) in [("inbox-open", "sending"), ("inbox-done", "settled")] {
                 conn.execute(
                     "INSERT INTO inbox_attempt(attempt_id,send_id,target_kind,target_id,trigger,adapter,address_json,
                          residence_epoch,delivery_mode,phase,created_at_ms)
@@ -188,8 +188,8 @@ fn an_open_send_keeps_its_answer_when_the_folder_moves() {
     assert_eq!(
         addresses,
         [
-            ("done".into(), "/a/b/head".into(), "ses_head".into()),
-            ("open".into(), "/new/head".into(), "ses_head".into()),
+            ("inbox-done".into(), "/a/b/head".into(), "ses_head".into()),
+            ("inbox-open".into(), "/new/head".into(), "ses_head".into()),
         ]
     );
 }

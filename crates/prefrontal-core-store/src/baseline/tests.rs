@@ -1156,6 +1156,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             .map(|(name, version, _)| (name.as_str(), *version))
             .collect::<Vec<_>>(),
         [
+            ("accepted_before", 1),
             ("agent_ability_flow", 1),
             ("agent_configuration", 16),
             ("agent_configuration", 17),
