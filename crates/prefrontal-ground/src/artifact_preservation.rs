@@ -115,10 +115,8 @@ pub fn read_manifest(root: &Path, task_id: &str) -> Option<PreservedArtifactMani
 pub fn declared_artifacts_for_task(
     store: &prefrontal_core_store::AlfonsoCoreStore,
     task_id: &str,
-) -> Vec<String> {
-    let Ok(results) = store.list_task_result_declarations(task_id) else {
-        return Vec::new();
-    };
+) -> Result<Vec<String>, prefrontal_core::manager::store::ManagerStoreError> {
+    let results = store.list_task_result_declarations(task_id)?;
     let mut paths = results
         .iter()
         .filter_map(|result| result.result_text.as_deref())
@@ -126,7 +124,7 @@ pub fn declared_artifacts_for_task(
         .collect::<Vec<_>>();
     paths.sort();
     paths.dedup();
-    paths
+    Ok(paths)
 }
 
 /// Read the task's declarations and preserve the declared artifacts inside the directories about
@@ -142,7 +140,18 @@ pub fn preserve_for_task_before_removal(
     if removing.is_empty() {
         return PreservationOutcome::default();
     }
-    let declared = declared_artifacts_for_task(store, task_id);
+    let declared = match declared_artifacts_for_task(store, task_id) {
+        Ok(paths) => paths,
+        Err(error) => {
+            let outcome = PreservationOutcome {
+                retain: removing.iter().map(|(name, _)| name.clone()).collect(),
+                notices: vec![format!("read declared artifacts: {error}")],
+                ..Default::default()
+            };
+            log_outcome(task_id, &outcome);
+            return outcome;
+        }
+    };
     let outcome = preserve_declared_artifacts(
         &preserved_artifacts_root(),
         task_id,
@@ -253,28 +262,26 @@ pub fn preserve_declared_artifacts_with_cap(
         })
         .collect();
     manifest.worktree_path = worktree_root.to_string_lossy().into_owned();
-    let replacing = doomed
-        .iter()
-        .map(|(path, _, _)| path.as_str())
-        .collect::<HashSet<_>>();
     let mut retained = manifest
         .artifacts
         .values()
-        .filter(|entry| !replacing.contains(entry.original_path.as_str()))
         .filter_map(|entry| {
             let path = Path::new(entry.preserved_path.as_deref()?);
-            Some((path, entry.bytes))
+            Some((path.to_path_buf(), entry.bytes))
         })
         .collect::<Vec<_>>();
     // A retained directory copy already includes the bytes of its separately declared children.
     // Sort by path components so each copy root comes before all rows it covers.
-    retained.sort_unstable_by_key(|&(path, bytes)| (path, std::cmp::Reverse(bytes)));
+    retained.sort_unstable_by(|(left, lb), (right, rb)| left.cmp(right).then_with(|| rb.cmp(lb)));
     let mut total = 0_u64;
-    let mut last_root = None;
+    let mut kept = BTreeMap::<PathBuf, u64>::new();
     for (path, bytes) in retained {
-        if !last_root.is_some_and(|root: &Path| path.starts_with(root)) {
+        if !kept
+            .last_key_value()
+            .is_some_and(|(root, _)| path.starts_with(root))
+        {
             total = total.saturating_add(bytes);
-            last_root = Some(path);
+            kept.insert(path, bytes);
         }
     }
     let mut copied_roots: Vec<(PathBuf, PathBuf)> = Vec::new();
@@ -318,8 +325,7 @@ pub fn preserve_declared_artifacts_with_cap(
         if metadata.file_type().is_symlink() {
             let notice = "declared artifact is a symbolic link; only regular files and directories are preserved".to_string();
             outcome.notices.push(format!("{original}: {notice}"));
-            entry.notice = Some(notice);
-            manifest.artifacts.insert(original, entry);
+            manifest.artifacts.entry(original).or_insert(entry).notice = Some(notice);
             continue;
         }
         let bytes = match regular_bytes(source) {
@@ -333,14 +339,36 @@ pub fn preserve_declared_artifacts_with_cap(
             }
         };
         entry.bytes = bytes;
-        if total.saturating_add(bytes) > cap_bytes {
+        // Only a successful copy replaces bytes already charged to this task. A missing source
+        // or a refusal leaves its old copy charged, even when the cache directory was recreated.
+        let parent_copy = destination
+            .ancestors()
+            .skip(1)
+            .find(|parent| kept.contains_key(*parent));
+        let replaced_bytes = if parent_copy.is_some() {
+            match regular_bytes(&destination) {
+                Ok(bytes) => bytes,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => 0,
+                Err(error) => {
+                    outcome
+                        .notices
+                        .push(format!("{original}: measure previous copy: {error}"));
+                    outcome.retain.insert(removed_with);
+                    continue;
+                }
+            }
+        } else {
+            kept.range(destination.clone()..)
+                .take_while(|(path, _)| path.starts_with(&destination))
+                .fold(0_u64, |total, (_, bytes)| total.saturating_add(*bytes))
+        };
+        let projected = total.saturating_sub(replaced_bytes).saturating_add(bytes);
+        if projected > cap_bytes {
             let notice = format!(
-                "{OVER_CAP_NOTICE}: {bytes} bytes would bring this task's preserved artifacts to {} bytes, above the {cap_bytes}-byte cap; not preserved",
-                total.saturating_add(bytes)
+                "{OVER_CAP_NOTICE}: {bytes} bytes would bring this task's preserved artifacts to {projected} bytes, above the {cap_bytes}-byte cap; not preserved"
             );
             outcome.notices.push(format!("{original}: {notice}"));
-            entry.notice = Some(notice);
-            manifest.artifacts.insert(original, entry);
+            manifest.artifacts.entry(original).or_insert(entry).notice = Some(notice);
             continue;
         }
         let copied = (|| {
@@ -354,7 +382,22 @@ pub fn preserve_declared_artifacts_with_cap(
         })();
         match copied {
             Ok(()) => {
-                total = total.saturating_add(bytes);
+                total = projected;
+                if let Some(parent) = parent_copy {
+                    if let Some(size) = kept.get_mut(parent) {
+                        *size = size.saturating_sub(replaced_bytes).saturating_add(bytes);
+                    }
+                    if let Some(parent_entry) = manifest
+                        .artifacts
+                        .values_mut()
+                        .find(|row| row.preserved_path.as_deref().map(Path::new) == Some(parent))
+                    {
+                        parent_entry.bytes = kept[parent];
+                    }
+                } else {
+                    kept.retain(|path, _| !path.starts_with(&destination));
+                    kept.insert(destination.clone(), bytes);
+                }
                 prefrontal_core::write_ledger::credit(
                     prefrontal_core::write_ledger::Domain::Artifacts,
                     task_id,
@@ -572,6 +615,50 @@ mod tests {
         assert_eq!(saved[1].parent(), Some(saved[0]));
         assert_eq!(std::fs::read(saved[1]).unwrap(), [b'a'; 40]);
         assert_eq!(std::fs::read(saved[2]).unwrap(), [b'b'; 20]);
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn recreating_a_cache_does_not_reset_the_tasks_artifact_cap() {
+        let base = scratch("recreated-cache-cap");
+        let worktree = base.join("worktree");
+        let cache = worktree.join("node_modules/.cache");
+        let (first, second) = (cache.join("first.log"), cache.join("second.log"));
+        let root = base.join("preserved");
+        let declared = [&first, &second].map(|path| path.display().to_string());
+        let purge = |now| {
+            preserve_declared_artifacts_with_cap(
+                &root,
+                "bg_recreated",
+                &worktree,
+                &[("node_modules/.cache".into(), cache.clone())],
+                &declared,
+                now,
+                64,
+            )
+        };
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(&first, [b'a'; 40]).unwrap();
+        assert_eq!(purge(1).preserved, declared[..1]);
+        std::fs::remove_dir_all(&cache).unwrap();
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::write(&second, [b'b'; 25]).unwrap();
+
+        let outcome = purge(2);
+        assert!(
+            outcome
+                .notices
+                .iter()
+                .any(|notice| notice.contains(OVER_CAP_NOTICE)),
+            "{outcome:?}"
+        );
+        assert_eq!(
+            std::fs::read(root.join("bg_recreated/files/node_modules/.cache/first.log")).unwrap(),
+            [b'a'; 40]
+        );
+        assert!(!root
+            .join("bg_recreated/files/node_modules/.cache/second.log")
+            .exists());
         std::fs::remove_dir_all(base).unwrap();
     }
 

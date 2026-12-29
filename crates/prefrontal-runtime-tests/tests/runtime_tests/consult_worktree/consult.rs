@@ -19508,13 +19508,55 @@ async fn evidence_range_tracked_symbol_follow_up_uses_full_source_locations() {
         package.contains("placed: excerpt (lines 2-3, 10-12 of 12)"),
         "{package}"
     );
-    runtime
-        .campaign
-        .reclaim_consult_evidence_worktree(&snapshot.consult)
-        .await;
+    let consult = runtime
+        .store
+        .get_consult(&snapshot.consult.consult_id)
+        .unwrap()
+        .unwrap();
+    let now = now_ms();
+    assert!(matches!(
+        runtime
+            .store
+            .fail_consult(
+                &consult.consult_id,
+                ConsultPhase::parse(consult.phase.token()).unwrap(),
+                consult.phase_epoch,
+                "terminal before eager cleanup",
+                now
+            )
+            .unwrap(),
+        prefrontal_core::consult::types::ConsultCasOutcome::Applied { .. }
+    ));
+    let config = runtime.core_ctx.worktrees.lock().unwrap().clone();
+    let container = config.root.as_deref().unwrap();
+    let candidates = prefrontal_base::checkouts::reclaim::enumerate_reclaim_sweep(
+        Some(container),
+        PathBuf::from(container),
+        &[],
+        now,
+    )
+    .evidence_candidates;
+    assert_eq!(
+        runtime
+            .worktree_runtime_sweep_evidence_candidates(candidates, now)
+            .await,
+        1
+    );
     assert!(
         !source_root.exists(),
         "clean source checkout must be reclaimed"
+    );
+    let repo = consult.repository_root();
+    let git_checks = || crate::worktree::git_command_count_for_test(&repo, "rev-parse");
+    let before = git_checks();
+    runtime
+        .campaign
+        .reclaim_consult_evidence_worktree(&consult)
+        .await;
+    assert_eq!(
+        git_checks() - before,
+        2,
+        "resolve the repository and pin once for both paths"
     );
     assert_eq!(
         std::fs::read_to_string(root.join("ranges.rs")).unwrap(),

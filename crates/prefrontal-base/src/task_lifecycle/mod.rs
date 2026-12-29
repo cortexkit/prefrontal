@@ -4,6 +4,7 @@ mod boot_recovery;
 pub mod brief_validation;
 pub mod broca_provider_retry;
 pub mod broca_resume;
+mod capture_wait;
 mod checkout_state;
 mod closed_execution_reclaim;
 #[cfg(any(test, feature = "test-support"))]

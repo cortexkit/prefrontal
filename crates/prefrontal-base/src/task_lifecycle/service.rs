@@ -2598,10 +2598,32 @@ impl WorkService {
         repo_path: &str,
         live_worktree: Option<&str>,
         internal_doc_left_out: &[String],
-    ) -> Result<Option<crate::internal_docs::PreparedDocs>, ManagerOpError> {
+        explicit_without_capture: bool,
+    ) -> Result<(Option<crate::internal_docs::PreparedDocs>, bool), ManagerOpError> {
         let Some(task_id) = task_id else {
-            return Ok(None);
+            return Ok((None, false));
         };
+        use prefrontal_core_store::delivery_snapshot::CaptureStatus;
+        match self
+            .ctx
+            .store
+            .delivery_capture_status(task_id)
+            .map_err(ManagerOpError::store)?
+        {
+            Some(CaptureStatus::Pending) => {
+                return Err(super::capture_wait::pending());
+            }
+            Some(CaptureStatus::Failed { .. }) if explicit_without_capture => {
+                return Ok((None, true));
+            }
+            Some(CaptureStatus::Failed { reason }) => {
+                return Err(ManagerOpError {
+                    code: "delivery_capture_failed",
+                    message: format!("This worker's report files couldn't be saved ({reason}), so settling would lose them. Copy what you need from its checkout, which work(action=\"show\") names. Then settle again with merged_ref and notes that say so; the checkout stays."),
+                })
+            }
+            _ => {}
+        }
         let snapshot = self
             .ctx
             .store
@@ -2659,6 +2681,7 @@ impl WorkService {
                 Ok(prepared)
             })
             .transpose()
+            .map(|docs| (docs, false))
     }
 
     pub fn prepare_discard_internal_docs(

@@ -85,6 +85,8 @@ fn automatic_changes_note(paths: &[String]) -> String {
     note
 }
 
+const REPORTS_NOT_SAVED: &str = "The worker's report files weren't saved, because reading its checkout had failed. The checkout is kept.";
+
 impl WorkService {
     /// Verify a delivery, reserve its item while applying Git effects, then commit
     /// acceptance and schedule worker cleanup. Failed effects never record acceptance.
@@ -813,6 +815,9 @@ impl WorkService {
             delivery_tip: provenance_ref.clone(),
             delivery_base: worktree.base_sha.clone(),
         };
+        if !self.delivery_capture_done(task_id).await? {
+            return Err(super::capture_wait::pending());
+        }
         // Preparing internal docs, verifying the Git effect and reading both
         // commit trees run on the blocking pool, not an async worker.
         let comparison_note = Arc::new(std::sync::OnceLock::new());
@@ -826,6 +831,15 @@ impl WorkService {
             let internal_doc_left_out = internal_doc_left_out.clone();
             let declared_delivery_paths = declared_delivery_paths.clone();
             let owner_attested = owner_attestation.is_some();
+            let explicit_without_capture = has_notes
+                && merged_ref_param
+                    .as_deref()
+                    .is_some_and(|reference| !reference.trim().is_empty())
+                && matches!(
+                    policy,
+                    crate::worktree::GitEffectPolicy::VerifyOnly
+                        | crate::worktree::GitEffectPolicy::Partial
+                );
             let landing_gap = landing_gap.clone();
             let provenance_ref = provenance_ref.clone();
             let merged_ref = merged_ref.clone();
@@ -835,12 +849,13 @@ impl WorkService {
                 settlement_threads::record(&task_id, "verify");
                 let mut marks = Vec::new();
                 crate::execution_binding::recheck_local(&worktree)?;
-                let internal_docs = runtime.prepare_accepted_delivery_internal_docs(
+                let (internal_docs, capture_failed) = runtime.prepare_accepted_delivery_internal_docs(
                     Some(task_id.as_str()),
                     &work_id,
                     &git.repo_path,
                     Some(&worktree.path),
                     &internal_doc_left_out,
+                    explicit_without_capture,
                 )?;
                 marks.push(("internal_docs_prepare", std::time::Instant::now()));
                 let verified = crate::worktree::prepare_settlement_git_effect(
@@ -923,7 +938,7 @@ impl WorkService {
                     )
                     .map_err(|error| ManagerOpError::invalid(error.to_string()))?;
                 marks.push(("candidate_identity", std::time::Instant::now()));
-                Ok::<_, ManagerOpError>((internal_docs, verified, candidate_identity, marks))
+                Ok::<_, ManagerOpError>((internal_docs, capture_failed, verified, candidate_identity, marks))
             })
             .await?
         };
@@ -963,7 +978,7 @@ impl WorkService {
                 });
             }
         }
-        let (internal_docs, verified, candidate_identity, marks) = preparation?;
+        let (internal_docs, capture_failed, verified, candidate_identity, marks) = preparation?;
         let mut merged_with_changes = merged_with_changes;
         let mut recheck_preparation = false;
         let automatic = match verified.derived_merged_with_changes {
@@ -1000,6 +1015,12 @@ impl WorkService {
         }
         let absent_manifest_noise = verified.absent_manifest_noise.clone();
         let mut settlement_notes = opt_str(&params, "notes");
+        if capture_failed {
+            settlement_notes = Some(match settlement_notes {
+                Some(notes) => format!("{notes}\n{REPORTS_NOT_SAVED}"),
+                None => REPORTS_NOT_SAVED.into(),
+            });
+        }
         let integration_notes = [
             landing_note,
             verified.integration_note,
@@ -1290,7 +1311,7 @@ impl WorkService {
                         }
                         settlement_input.git_receipt = effect.git_receipt;
                         marks.push(("uncarried_files_listing", std::time::Instant::now()));
-                        let settled = store
+                        let mut settled = store
                             .complete_work_settlement(&settlement_input, &operation_id)
                             .map_err(ManagerOpError::store)?;
                         diagnostics.request_if_settlement_in_window(
@@ -1298,12 +1319,15 @@ impl WorkService {
                             &settlement_input.item_id,
                             Some(&settled.operation_id),
                         );
-                        if let Some(copied) = copied_docs.take() {
-                            copied.commit();
-                        }
-                        if let Some(copied) = worktree_docs.take() {
-                            copied.commit();
-                        }
+                        let retained = [copied_docs.take(), worktree_docs.take()]
+                            .into_iter()
+                            .flatten()
+                            .flat_map(|copied| copied.commit())
+                            .collect();
+                        settled.notes = crate::internal_docs::notes_with_retained_saves(
+                            settled.notes.take(),
+                            retained,
+                        );
                         Ok::<_, ManagerOpError>(settled)
                     })();
                     let applied = applied.map_err(|error| {
@@ -2214,6 +2238,9 @@ impl WorkService {
             timing.item_id(&item_id);
         }
         timing.phase("store_context");
+        if !self.delivery_capture_done(&task_id).await? {
+            return Err(super::capture_wait::pending());
+        }
         let slice_demand = self.rejected_slice_demand(&task_id, &params)?;
 
         if self
@@ -2617,7 +2644,7 @@ impl WorkService {
                 }
             }
         }
-        docs.commit();
+        let notes = crate::internal_docs::notes_with_retained_saves(notes, docs.commit());
         timing.phase("store_release");
         let state = task
             .task_state
@@ -2680,6 +2707,15 @@ impl WorkService {
         timing: &mut crate::task_lifecycle::settlement_timing::SettlementTiming,
     ) -> Result<Value, ManagerOpError> {
         let task_id = task.background_task_id.clone();
+        if matches!(
+            self.ctx
+                .store
+                .delivery_capture_status(&task_id)
+                .map_err(ManagerOpError::store)?,
+            Some(prefrontal_core_store::delivery_snapshot::CaptureStatus::Pending)
+        ) {
+            return Err(super::capture_wait::pending());
+        }
         // A task that never started has no worker delivery to observe and its branch holds no
         // work of its own: no tip is captured and the branch is kept when the worktree goes.
         let never_started = task.started_at.is_none();
@@ -2819,9 +2855,12 @@ impl WorkService {
                 }
             }
         }
-        if let Some(docs) = internal_docs {
-            docs.commit();
-        }
+        let internal_docs_notes = match internal_docs {
+            Some(docs) => {
+                crate::internal_docs::notes_with_retained_saves(internal_docs_notes, docs.commit())
+            }
+            None => internal_docs_notes,
+        };
         if let Some(session_id) = task.session_id.as_deref() {
             crate::persona::role::pin::store::release_spawn_session(session_id);
         }

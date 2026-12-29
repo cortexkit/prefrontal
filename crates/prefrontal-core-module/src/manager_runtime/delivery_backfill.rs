@@ -63,6 +63,10 @@ impl ManagerRuntime {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .is_empty()
+            || self
+                .store
+                .pending_delivery_captures(1)
+                .is_ok_and(|tasks| !tasks.is_empty())
     }
 
     /// Launch the delivery-backfill driver when due. After a complete() pass this owner stays

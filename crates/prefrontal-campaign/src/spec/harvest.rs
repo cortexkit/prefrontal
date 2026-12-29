@@ -1218,11 +1218,9 @@ impl CampaignService {
             SpecFoldBudgetAction::Park(mut refusal) => {
                 refusal.recovered_bytes =
                     prior_over_budget_total.map(|prior| prior.saturating_sub(refusal.total_bytes));
-                match persist_spec_fold_candidate(
-                    &snapshot.consult.caller_directory,
-                    &attempt.consult_id,
-                    &fold.document,
-                ) {
+                let folder = self.report_folder(ports, &snapshot.consult).await;
+                match persist_spec_fold_candidate(&folder.path, &attempt.consult_id, &fold.document)
+                {
                     Ok(path) => refusal.candidate_path = Some(path),
                     Err(error) => {
                         return reject("fold_candidate_write_failed", error);
@@ -1825,9 +1823,16 @@ impl CampaignService {
         let _ = plan_json;
         match record_result {
             Ok(MutationOutcome::Applied | MutationOutcome::ExistingIdentical) => {
-                if let Err(error) =
-                    publish_spec_round_fold(&snapshot.consult, snapshot.consult.round, &document)
-                {
+                let folder = self.report_folder(ports, &snapshot.consult).await;
+                let directory = folder
+                    .path
+                    .join(format!("consult-{}", snapshot.consult.consult_id));
+                if let Err(error) = publish_spec_round_fold(
+                    &directory,
+                    &snapshot.consult.consult_id,
+                    snapshot.consult.round,
+                    &document,
+                ) {
                     eprintln!(
                         "[{PREFRONTAL_MODULE_ID}] WARN: could not write the merged spec for campaign {}, round {} to the task-outputs folder; the merge is stored, and work show writes the file again when it lists the campaign: {error}",
                         snapshot.consult.consult_id, snapshot.consult.round,

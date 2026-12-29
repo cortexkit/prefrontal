@@ -429,6 +429,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
             statements: include_str!("../migrations/952_room_hub_mention_coverage.sql"),
         }],
     ),
+    (
+        "delivery_capture",
+        &[Migration {
+            version: 1,
+            statements: include_str!("../migrations/957_delivery_capture.sql"),
+        }],
+    ),
 ];
 
 /// A namespace whose recorded version differs from what this build expects.

@@ -2298,8 +2298,7 @@ impl CampaignService {
 
     pub fn tracked_follow_up_owner(consult: &ConsultRecord) -> ConsultRecord {
         let mut owner = consult.clone();
-        // A source cache is not a consult row; keep it out of the evidence-ct-*
-        // namespace that the disk janitor resolves back to stored consults.
+        // Distinguish the clean source from the panel's edited evidence overlay.
         owner.consult_id = format!("source-{}", consult.consult_id);
         owner
     }
@@ -2325,21 +2324,11 @@ impl CampaignService {
     }
 
     pub async fn reclaim_consult_evidence_worktree(&self, consult: &ConsultRecord) {
-        // The source checkout holds no attachment bytes, so nothing in it is
-        // needed when the consult is started again from the same evidence.
-        self.reclaim_evidence_checkout(&Self::tracked_follow_up_owner(consult))
-            .await;
         // Included files can be untracked or ignored, so the evidence checkout is their only
         // durable byte source for later refires. Keep that checkout while its manifest is nonempty.
-        if serde_json::from_str::<Vec<EvidenceIncludeRecord>>(&consult.evidence_includes_json)
-            .is_ok_and(|includes| !includes.is_empty())
-        {
-            return;
-        }
-        self.reclaim_evidence_checkout(consult).await;
-    }
-
-    pub async fn reclaim_evidence_checkout(&self, consult: &ConsultRecord) {
+        let keep_panel_overlay =
+            !serde_json::from_str::<Vec<EvidenceIncludeRecord>>(&consult.evidence_includes_json)
+                .is_ok_and(|includes| includes.is_empty());
         let Some(evidence_head) = consult.evidence_head_sha.clone() else {
             return;
         };
@@ -2349,38 +2338,26 @@ impl CampaignService {
             .lock()
             .expect("worktrees config poisoned")
             .clone();
-        let Ok(path) = prefrontal_base::worktree::evidence_worktree_path(
-            &config,
-            &consult.consult_id,
-            &consult.repository_root(),
-            &evidence_head,
-        ) else {
-            return;
-        };
-        if !Path::new(&path).exists() {
-            return;
-        }
         let consult_id = consult.consult_id.clone();
         let repository = consult.repository_root();
         let result = tokio::task::spawn_blocking(move || {
-            prefrontal_base::worktree::reclaim_evidence_worktree(
+            prefrontal_base::worktree::reclaim_consult_evidence_worktrees(
                 &config,
                 &consult_id,
                 &repository,
                 &evidence_head,
+                keep_panel_overlay,
             )
         })
         .await;
         match result {
-            Ok(result) if result.removed => {}
-            Ok(result) => eprintln!(
-                "[{PREFRONTAL_MODULE_ID}] WARN: evidence worktree reclaim failed for {}: {}",
-                consult.consult_id,
-                result
-                    .error
-                    .as_deref()
-                    .unwrap_or("worktree remained present")
-            ),
+            Ok(Ok(results)) => {
+                for result in results.into_iter().filter(|result| !result.removed) {
+                    eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: evidence worktree reclaim failed for {}: {}",
+                        consult.consult_id, result.error.as_deref().unwrap_or("worktree remained present"));
+                }
+            }
+            Ok(Err(error)) => eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: evidence checkout lookup failed for {}: {error}", consult.consult_id),
             Err(error) => eprintln!(
                 "[{PREFRONTAL_MODULE_ID}] WARN: evidence worktree reclaim task failed for {}: {error}",
                 consult.consult_id

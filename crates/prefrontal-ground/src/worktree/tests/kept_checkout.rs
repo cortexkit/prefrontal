@@ -65,6 +65,28 @@ fn a_save_after_the_work_was_kept_keeps_the_checkout() {
 }
 
 #[test]
+fn a_new_ignored_script_after_preservation_keeps_the_checkout() {
+    let fixture = Fixture::new("kept-late-script");
+    std::fs::write(
+        Path::new(&fixture.wt.repo_root).join(".git/info/exclude"),
+        ".cortexkit/\n",
+    )
+    .unwrap();
+    let kept = KeptCheckout::observe(&fixture.wt);
+    let script = fixture.checkout().join(".cortexkit/scripts/check.py");
+    std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+    save(&script, "saved by hand\n");
+
+    let refused = remove_kept_worktree_after_teardown(&kept, true);
+    assert!(!refused.removed, "{refused:?}");
+    assert!(refused
+        .error
+        .unwrap()
+        .starts_with("checkout_changed_during_removal: "));
+    assert_eq!(std::fs::read_to_string(script).unwrap(), "saved by hand\n");
+}
+
+#[test]
 fn a_commit_after_the_tip_was_kept_keeps_its_branch() {
     let fixture = Fixture::new("kept-late-commit");
     let tip = branch_head_sha(&fixture.wt.repo_root, &fixture.wt.branch).unwrap();

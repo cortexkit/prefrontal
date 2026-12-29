@@ -18,7 +18,7 @@
             "session": "quick-session-chat"
           },
           "supersedes": null,
-          "task": "prefrontal.session.@cortexkit/persona-session-chat",
+          "task": "prefrontal.session.persona-session-chat",
           "workload": "session"
         }
       ],
