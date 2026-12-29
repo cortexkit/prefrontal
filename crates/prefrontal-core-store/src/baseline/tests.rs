@@ -1211,6 +1211,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("stored_work_ownership", 4),
             ("unshipped_work_told", 1),
             ("user_notice", 12),
+            ("user_notice", 13),
             ("worker_control", 1),
             ("worker_prompt", 1),
         ]

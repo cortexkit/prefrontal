@@ -161,7 +161,8 @@ impl AlfonsoCoreStore {
             };
             crate::agent_move::mute_write(&tx, &row.sender_kind, &row.sender_id)?;
             // Scope participates in identity: a sender mute and an empty prefix coexist.
-            let mute = tx.query_row("INSERT INTO user_notice_mute(sender_kind,sender_id,scope,prefix,until) VALUES (?1,?2,?3,?4,?5)
+            let mute = tx.query_row("INSERT INTO user_notice_mute(id,sender_kind,sender_id,scope,prefix,until)
+                VALUES ((SELECT last_id+1 FROM user_notice_id_floor WHERE table_name='user_notice_mute'),?1,?2,?3,?4,?5)
                 ON CONFLICT DO UPDATE SET until=CASE WHEN user_notice_mute.until IS NULL OR excluded.until IS NULL THEN NULL
                     ELSE max(user_notice_mute.until,excluded.until) END RETURNING *",
                 params![row.sender_kind,row.sender_id,scope,prefix,until],mute_row)?;

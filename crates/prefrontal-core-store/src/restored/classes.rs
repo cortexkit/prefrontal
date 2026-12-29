@@ -555,6 +555,7 @@ pub(super) const TABLES: &[(Class, &[&str])] = &[
             "user_notice",
             "user_notice_attention",
             "user_notice_client_reply",
+            "user_notice_id_floor",
             "user_notice_mute",
             "user_notice_send_charge",
             "wake_fire_tombstone",
