@@ -11657,7 +11657,26 @@ async fn owner_cancelled_standalone_retry_preserves_dirt_but_starts_fresh() {
                 && !notice.contains("WARNING"),
             "{notice}"
         );
+        assert!(notice.ends_with("To go on from those changes instead, cancel this run and send work(action=\"run\", id=\"bg_failed_retry\", continue_from=\"bg_failed_retry\")."), "{notice}");
     }
+}
+
+#[tokio::test]
+async fn owner_cancelled_standalone_retry_omits_continue_command_without_edits() {
+    let rt = runtime();
+    let f = crate::task_lifecycle::launch_admission::tests::Fixture::new();
+    rt.core_ctx.projects_consumer.store(f.authority.clone());
+    let (item, previous, _) =
+        seed_standalone_retry_shaped(&rt, &f.home, "cancelled", "cancelled", None, false);
+    for path in ["committed.txt", "dirty.txt"] {
+        std::fs::remove_file(Path::new(&previous.path).join(path)).unwrap();
+    }
+    let reply = launch_standalone_retry(&rt, &item, &f.home).await;
+    let notice = reply["retryContinuityNotice"].as_str().unwrap();
+    assert!(
+        notice.contains("starts fresh") && !notice.contains("continue_from="),
+        "{notice}"
+    );
 }
 
 #[tokio::test]
@@ -11988,6 +12007,9 @@ async fn failed_standalone_retry_reports_unpreservable_state_without_launching_f
     });
     rt.launch_reply_budget_ms
         .store(120_000, std::sync::atomic::Ordering::Relaxed);
+    rt.work
+        .retry_checkout_wait_ms
+        .store(80, std::sync::atomic::Ordering::Relaxed);
     let error = rt.launch(json!({"backgroundTaskId":"bg_retry_proposal", "providerId":"prov", "parentSessionId":"parent", "parentAgent":"alfonso", "agent":"mason", "directory":f.home, "model":"mock/model", "prompt":"Continue previous work", "workItemId":item_id, "workExecutionGeneration":2})).await.unwrap_err();
     assert!(
         error.message.contains("retry_preservation_failed"),
@@ -12011,6 +12033,7 @@ async fn failed_standalone_retry_reports_unpreservable_state_without_launching_f
         committed_tip
     );
     assert!(Path::new(&previous.path).join("dirty.txt").exists());
+    assert_eq!(std::fs::read_to_string(&lock).unwrap(), "held by test\n");
     let notices = parent_notices(&rt, "retry-preservation-failed-");
     assert_eq!(notices.len(), 1);
     let notice = notice_text(&notices[0].1);
@@ -12022,6 +12045,83 @@ async fn failed_standalone_retry_reports_unpreservable_state_without_launching_f
         assert!(notice.contains(location), "{location} missing: {notice}");
     }
     std::fs::remove_file(lock).unwrap();
+}
+
+#[tokio::test]
+async fn standalone_retry_waits_for_checkout_removal_or_index_lock() {
+    for checkout_busy in [true, false] {
+        let rt = runtime();
+        let f = crate::task_lifecycle::launch_admission::tests::Fixture::new();
+        rt.core_ctx.projects_consumer.store(f.authority.clone());
+        let (item, previous, tip) = seed_standalone_retry(&rt, &f.home, "cancelled", "cancelled");
+        let guard = checkout_busy.then(|| {
+            rt.checkouts
+                .slots()
+                .claim("bg_failed_retry", "worktree removal")
+                .unwrap()
+        });
+        let lock = if checkout_busy {
+            crate::worktree::preserve_reclaimed_delivery(&f.home, "bg_failed_retry", &tip).unwrap();
+            None
+        } else {
+            let git_dir = retry_fixture_git(&previous.path, &["rev-parse", "--absolute-git-dir"]);
+            let lock = Path::new(&git_dir).join("index.lock");
+            std::fs::write(&lock, "held by test\n").unwrap();
+            Some(lock)
+        };
+        let launch = launch_standalone_retry(&rt, &item, &f.home);
+        tokio::pin!(launch);
+        tokio::select! {
+            reply = &mut launch => panic!("retry did not wait: {reply}"),
+            () = rt.work.retry_checkout_waiting.notified() => {},
+            () = tokio::time::sleep(Duration::from_secs(4)) => panic!("retry did not reach the wait"),
+        }
+        assert_eq!(rt.store.executions(&item).unwrap().len(), 1);
+        if let Some(lock) = lock {
+            let free = rt
+                .checkouts
+                .slots()
+                .claim("bg_failed_retry", "test while Git is busy");
+            assert!(free.is_some(), "the Git lock wait held the checkout slot");
+            std::fs::remove_file(lock).unwrap();
+        } else {
+            retry_fixture_git(&f.home, &["worktree", "remove", "--force", &previous.path]);
+            retry_fixture_git(&f.home, &["branch", "-D", &previous.branch]);
+        }
+        drop(guard);
+        assert_eq!(launch.await["retryDecision"]["action"], "fresh");
+        assert_eq!(rt.store.executions(&item).unwrap().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn standalone_retry_reports_checkout_removal_that_outlasts_wait() {
+    let rt = runtime();
+    let f = crate::task_lifecycle::launch_admission::tests::Fixture::new();
+    rt.core_ctx.projects_consumer.store(f.authority.clone());
+    let (item, _, _) = seed_standalone_retry(&rt, &f.home, "cancelled", "cancelled");
+    let _removing = rt
+        .checkouts
+        .slots()
+        .claim("bg_failed_retry", "worktree removal")
+        .unwrap();
+    rt.work
+        .retry_checkout_wait_ms
+        .store(40, std::sync::atomic::Ordering::Relaxed);
+    let error = rt.launch(json!({"backgroundTaskId":"bg_retry_proposal", "providerId":"prov", "parentSessionId":"parent", "parentAgent":"alfonso", "agent":"mason", "directory":f.home, "model":"mock/model", "prompt":"Retry after cancel", "workItemId":item, "workExecutionGeneration":2})).await.unwrap_err();
+    assert!(
+        error.message.starts_with(
+            "worktree operation 'worktree removal' is in progress for bg_failed_retry (age "
+        ),
+        "{error:?}"
+    );
+    assert!(
+        error
+            .message
+            .ends_with("; worker releases the slot on return or unwind; retry after it finishes"),
+        "{error:?}"
+    );
+    assert_eq!(rt.store.executions(&item).unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -18255,16 +18355,21 @@ async fn settle_carries_capture_when_worktree_was_reclaimed_before_settle() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn settle_publishes_internal_docs_before_immediate_attach() {
     let rt = runtime();
+    let launch_projects = rt.core_ctx.projects_consumer.load();
     let (worktree, item) = internal_docs_delivery_fixture(&rt, "bg_settle_attach_order");
-    let relative = ".cortexkit/internal-docs/audits/r.md";
-    let destination = Path::new(&worktree.repo_root).join(relative);
-    let attach_path = destination.to_string_lossy().into_owned();
+    let root = Path::new(&worktree.repo_root);
+    let owner_copy = root.join(".cortexkit/internal-docs/audits/r.md");
+    std::fs::create_dir_all(owner_copy.parent().unwrap()).unwrap();
+    std::fs::write(&owner_copy, "keep the owner's report\n").unwrap();
+    let relative = format!(".cortexkit/internal-docs/audits/r.{item}.md");
+    let destination = root.join(&relative);
+    std::fs::write(root.join(".git/info/exclude"), ".cortexkit/\n").unwrap();
     let (staged_tx, staged_rx) = std::sync::mpsc::channel();
     let (release_tx, release_rx) = std::sync::mpsc::channel();
     let release_rx = Arc::new(std::sync::Mutex::new(release_rx));
     crate::internal_docs::set_copy_before_write_hook_for_test(
         Path::new(&worktree.repo_root),
-        Some(relative.into()),
+        Some(relative.clone()),
         Some(Arc::new(move || {
             staged_tx.send(()).unwrap();
             release_rx.lock().unwrap().recv().unwrap();
@@ -18281,21 +18386,48 @@ async fn settle_publishes_internal_docs_before_immediate_attach() {
             }))
             .await
     });
-    let reached_copy = tokio::task::spawn_blocking(move || {
-        staged_rx.recv_timeout(std::time::Duration::from_secs(10))
-    })
-    .await
-    .unwrap();
-    let attach_while_copy_is_staged = if reached_copy.is_ok() {
-        crate::task_lifecycle::work_attachments::read(
-            Path::new(&worktree.repo_root),
-            &json!([attach_path]),
-        )
-        .err()
-        .map(|error| error.code)
-    } else {
-        None
+    tokio::task::spawn_blocking(move || staged_rx.recv_timeout(std::time::Duration::from_secs(10)))
+        .await
+        .unwrap()
+        .expect("settle never reached the staged file copy");
+
+    rt.core_ctx.projects_consumer.store(launch_projects);
+    let launch_request = |task, item, paths| {
+        let mut params = attachment_launch_tests::request(&rt, task, item, paths);
+        params["directory"] = json!(root);
+        params
     };
+    let missing = tokio::time::timeout(
+        Duration::from_secs(4),
+        rt.launch(launch_request(
+            "bg_attach_missing",
+            "wi_attach_missing",
+            json!([relative, ".cortexkit/internal-docs/absent.md"]),
+        )),
+    )
+    .await
+    .expect("an attachment nobody is copying must not wait")
+    .unwrap_err();
+    assert_eq!(missing.code, "attach_missing");
+    assert!(missing.message.contains("absent.md"), "{missing:?}");
+
+    let held = crate::manager_runtime::tests::hold_fixture_project_pools(&rt);
+    let launch = rt.launch(launch_request(
+        "bg_attach_carried",
+        "wi_attach_carried",
+        json!([relative]),
+    ));
+    tokio::pin!(launch);
+    tokio::select! {
+        reply = &mut launch => panic!("the launch did not wait for the missing report: {reply:?}"),
+        () = async {
+            while !crate::internal_docs::publication_has_waiter_for_test(root, Path::new(&relative)) {
+                tokio::task::yield_now().await;
+            }
+        } => {},
+        () = tokio::time::sleep(Duration::from_secs(4)) => panic!("launch did not reach attachment preflight"),
+    }
+    assert!(!destination.exists());
 
     release_tx.send(()).unwrap();
     let settled = tokio::time::timeout(std::time::Duration::from_secs(20), settle)
@@ -18307,12 +18439,6 @@ async fn settle_publishes_internal_docs_before_immediate_attach() {
         None,
     );
     let settled = settled.unwrap().unwrap();
-
-    assert!(
-        reached_copy.is_ok(),
-        "settle never reached the staged file copy"
-    );
-    assert_eq!(attach_while_copy_is_staged, Some("attach_missing"));
     assert_eq!(settled["internalDocsRollup"]["carriedCount"], 1);
     // This is the next launch's attachment read: settlement must publish the
     // frozen bytes before returning its reply, without a caller-side delay.
@@ -18328,6 +18454,18 @@ async fn settle_publishes_internal_docs_before_immediate_attach() {
         std::fs::read(destination).unwrap(),
         b"frozen audit report\n"
     );
+    let reply = launch.await.unwrap();
+    assert_eq!(reply["ok"], true, "{reply}");
+    let task = rt
+        .store
+        .get_task(reply["backgroundTaskId"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        crate::task_lifecycle::work_attachments::recorded_list(&task),
+        Some(json!([root.join(&relative).canonicalize().unwrap()])),
+    );
+    drop(held);
 }
 
 #[tokio::test]
