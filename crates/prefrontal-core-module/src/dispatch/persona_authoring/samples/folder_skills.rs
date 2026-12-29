@@ -80,6 +80,21 @@ async fn persona_folder_skill_samples_match_real_handlers() {
         .unwrap();
     assert_eq!(pinned["delivery"], "pinned", "{page}");
     assert_eq!(folder_rows(&page)[0]["pin"], json!({"skill":"checklists"}));
+    // The page that apps draw is the inventory; it names the missing folder, too.
+    let inventory = page["result"]["skillInventory"]["items"]
+        .as_array()
+        .unwrap();
+    assert!(
+        inventory.iter().any(|row| row["title"] == "Release Notes"),
+        "{page}"
+    );
+    assert!(
+        inventory
+            .iter()
+            .any(|row| row["reasonCode"] == "not_installed"
+                && row.to_string().contains("never-here")),
+        "{page}"
+    );
 
     let release = json!({"request_key":"release-folders", "digest":digest,
         "scope":"fixture", "license":"MIT", "source":"https://example.test/personas"});
@@ -103,7 +118,20 @@ async fn persona_folder_skill_samples_match_real_handlers() {
     // Keep the skills portion of the pages and replace their per-home row ids.
     for case in ["add-list", "page-after"] {
         let result = &mut capture.samples.get_mut(case).unwrap()["reply"]["result"];
+        let inventory = result["skillInventory"]["items"].take();
         *result = json!({"skills":result["skills"], "other":{"skills":result["other"]["skills"]}});
+        if case == "page-after" {
+            result["skillInventory"] = json!({"items":inventory, "revision":"<revision>"});
+        }
+    }
+    for (index, row) in capture.samples.get_mut("page-after").unwrap()["reply"]["result"]
+        ["skillInventory"]["items"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .enumerate()
+    {
+        row["id"] = json!(format!("skill/v1/{:064x}", index + 1));
     }
     for (index, row) in capture.samples.get_mut("add-list").unwrap()["reply"]["result"]["other"]
         ["skills"]

@@ -63,7 +63,10 @@ page, along with saving, reading and refusing to publish a private persona
 that names folders. An Add row with `local: true` gives the skill name to write
 in the entry as `pin.skill`; don't use the row's `id` for that. Add the chosen
 `need` and, for a nonmandatory entry, `delivery`. No package requirement is
-needed. The recorder replaces the Add list's per-home row ids. Set
+needed. The page after
+saving also holds its `skillInventory`, with one folder that is there and one that
+isn't (`never-here`). The recorder replaces per-home row ids and the inventory's
+revision. Set
 `PERSONA_FOLDER_SKILL_VECTORS_OUTPUT` and run
 `persona_folder_skill_samples_match_real_handlers` to regenerate the file.
 
