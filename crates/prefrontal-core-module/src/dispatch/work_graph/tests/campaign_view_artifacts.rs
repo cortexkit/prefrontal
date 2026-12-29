@@ -2,8 +2,9 @@
 
 use super::*;
 
-#[test]
-fn work_show_restores_and_names_only_the_latest_stored_spec_fold() {
+#[tokio::test]
+async fn work_show_restores_only_the_latest_stored_spec_fold_in_an_approved_folder() {
+    use prefrontal_base::task_lifecycle::launch_admission::tests::FixtureRootAuthority;
     let (store, database_path) = fresh_store_with_path("work-campaign-fold-backfill");
     let caller = database_path.with_extension("caller");
     std::fs::create_dir_all(&caller).unwrap();
@@ -17,7 +18,8 @@ fn work_show_restores_and_names_only_the_latest_stored_spec_fold() {
 
     let conn = rusqlite::Connection::open(&database_path).unwrap();
     conn.execute(
-        "UPDATE consult SET caller_directory=?1, phase='merge', round=3, consult_kind='spec' WHERE consult_id=?2",
+        "UPDATE consult SET caller_directory=?1, phase='merge', round=3, consult_kind='spec',
+            caller_project_id='original-project',caller_project_id_provisional=0 WHERE consult_id=?2",
         rusqlite::params![caller.to_string_lossy(), id],
     ).unwrap();
     let folded_body = "é".repeat(49_812);
@@ -40,9 +42,24 @@ fn work_show_restores_and_names_only_the_latest_stored_spec_fold() {
     std::fs::create_dir_all(&outputs).unwrap();
     std::fs::write(&old, "The previous fold").unwrap();
     assert!(!current.exists());
+    let runtime = crate::ManagerRuntime::new_with_sqlite_path(
+        store.clone(),
+        database_path.with_extension("nats"),
+        database_path.clone(),
+        caller.clone(),
+    );
+    runtime
+        .core_ctx
+        .projects_consumer
+        .store(std::sync::Arc::new(FixtureRootAuthority(
+            "original-project".into(),
+            Some(true),
+        )));
 
     for delivery in [None, Some("full")] {
-        let view = campaign_view_here(&json!({"id": id}), &store).unwrap();
+        let view = checked_campaign_view(&json!({"id": id}), &runtime, None)
+            .await
+            .unwrap();
         let mut input = json!({"value": view, "now_ms": now_ms()});
         if let Some(delivery) = delivery {
             input["delivery"] = json!(delivery);
@@ -72,9 +89,31 @@ fn work_show_restores_and_names_only_the_latest_stored_spec_fold() {
         }
     }
     assert_eq!(
-        std::fs::read_to_string(current).unwrap(),
+        std::fs::read_to_string(&current).unwrap(),
         "Already published"
     );
+
+    let moved = caller.with_extension("moved");
+    std::fs::rename(&caller, &moved).unwrap();
+    std::fs::create_dir(&caller).unwrap();
+    runtime
+        .core_ctx
+        .projects_consumer
+        .store(std::sync::Arc::new(FixtureRootAuthority(
+            "replacement-project".into(),
+            Some(true),
+        )));
+    let view = checked_campaign_view(&json!({"id": id}), &runtime, None)
+        .await
+        .unwrap();
+    assert!(!caller.join(".cortexkit").exists());
+    let private = view["campaign"]["reviewArtifacts"][0].as_str().unwrap();
+    assert!(Path::new(private)
+        .starts_with(prefrontal_campaign::consult::runtime::default_task_output_directory()));
+    assert!(std::fs::read_to_string(private)
+        .unwrap()
+        .contains(&folded_body));
+    std::fs::remove_file(private).unwrap();
 }
 
 #[test]
@@ -145,8 +184,7 @@ fn parked_campaign_view_names_existing_review_artifacts_and_running_view_stays_u
         .unwrap();
     drop(connection);
 
-    let view_for =
-        |id: &str| campaign_view_op(&json!({"id": id}), &store, Some(&project_root)).unwrap();
+    let view_for = |id: &str| campaign_view_for_id(id.into(), &store, Some(&task_outputs)).unwrap();
     let view = view_for(with_report);
     assert_eq!(view["campaign"]["phase"], "escalation_parked");
     let absolute = |path: &Path| path.canonicalize().unwrap().to_string_lossy().into_owned();

@@ -106,7 +106,7 @@ fn apply_delivery_facts(
         entry.has_declaration,
         delivery,
     ));
-    entry.ready_to_settle = delivery == "merged";
+    entry.ready_to_settle = probed.as_ref().is_some_and(|probed| probed.ready_to_settle);
     entry.launch_base_comparison = probed
         .as_ref()
         .is_some_and(|probed| probed.against_launch_base);
@@ -1096,6 +1096,65 @@ mod launch_base_tests {
             .unwrap_or_else(|| panic!("no list line for {item} in:\n{rendered}"));
         let after = line.split_once(" · delivery: ").unwrap().1;
         after.split_once(" · delivered").unwrap().0.to_owned()
+    }
+
+    #[test]
+    fn list_does_not_promise_settlement_when_a_merged_path_was_reverted() {
+        let scratch = ScratchDir::new("work-list-reverted-delivery");
+        let root = scratch.path();
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        for args in [
+            vec!["init", "-q", "-b", "main"],
+            vec!["config", "user.name", "Test"],
+            vec!["config", "user.email", "test@example.test"],
+        ] {
+            git_with("git", &repo, &args);
+        }
+        commit_file("git", &repo, "base.txt", "base\n", "base");
+        let base = git_with("git", &repo, &["rev-parse", "HEAD"]);
+        for (branch, path) in [("w_kept", "kept.txt"), ("w_reverted", "reverted.txt")] {
+            git_with("git", &repo, &["checkout", "-qb", branch]);
+            commit_file("git", &repo, path, "delivery\n", "delivery");
+            git_with("git", &repo, &["checkout", "-q", "main"]);
+            git_with("git", &repo, &["merge", "--ff-only", branch]);
+        }
+        git_with("git", &repo, &["revert", "--no-edit", "w_reverted"]);
+        commit_file(
+            "git",
+            &repo,
+            "kept.txt",
+            "delivery\ncontinued work\n",
+            "build on the delivery",
+        );
+        let store = store_for(root);
+        let directory = root.to_string_lossy();
+        fill_store(
+            &store,
+            &directory,
+            &repo,
+            &[
+                ItemSpec {
+                    item: "wi_kept",
+                    branch: "w_kept",
+                    base_sha: &base,
+                    base_name: None,
+                },
+                ItemSpec {
+                    item: "wi_reverted",
+                    branch: "w_reverted",
+                    base_sha: &base,
+                    base_name: None,
+                },
+            ],
+        );
+
+        let (entries, body) = read_list(&store, &directory);
+        let row = |id| entries.iter().find(|row| row["id"] == id).unwrap();
+        assert_eq!(row("wi_reverted")["delivery"], "merged");
+        assert_eq!(row("wi_reverted")["readyToSettle"], false);
+        assert!(!detail_of(&body, "wi_reverted").contains("ready to settle"));
+        assert_eq!(row("wi_kept")["readyToSettle"], true);
     }
 
     #[test]

@@ -9,6 +9,9 @@ use std::collections::BTreeSet;
 use crate::AlfonsoCoreStore;
 use crate::{CoreConnection, CoreStoreError};
 
+mod capture;
+pub use capture::*;
+
 pub const HYDRATION_RETENTION_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 const HYDRATION_RETENTION_BATCH_MAX: usize = 128;
 
@@ -368,7 +371,7 @@ impl AlfonsoCoreStore {
         &self,
         input: &NewDeliverySnapshot,
     ) -> Result<DeliverySnapshotRow, DeliverySnapshotStoreError> {
-        self.write_delivery_snapshot(input, false)
+        self.write_delivery_snapshot(input, false, None)
     }
 
     /// Freeze the latest accepted delivery, replacing the previous capture for the
@@ -378,13 +381,14 @@ impl AlfonsoCoreStore {
         &self,
         input: &NewDeliverySnapshot,
     ) -> Result<DeliverySnapshotRow, DeliverySnapshotStoreError> {
-        self.write_delivery_snapshot(input, true)
+        self.write_delivery_snapshot(input, true, None)
     }
 
     fn write_delivery_snapshot(
         &self,
         input: &NewDeliverySnapshot,
         replace: bool,
+        capture: Option<&CaptureRequest>,
     ) -> Result<DeliverySnapshotRow, DeliverySnapshotStoreError> {
         let conflict = if replace {
             " ON CONFLICT(work_item_id, execution_generation) DO UPDATE SET
@@ -405,6 +409,9 @@ impl AlfonsoCoreStore {
         };
         let write = self.with_conn(|connection| {
             let tx = connection.unchecked_transaction()?;
+            if let Some(request) = capture {
+                request.publish(&tx, input)?;
+            }
             if replace && same_frozen_inputs(&tx, input)? {
                 return tx.commit();
             }
@@ -516,6 +523,7 @@ impl AlfonsoCoreStore {
                                WHERE work_item_id=wi.id ORDER BY created_at DESC LIMIT 1)
                      )
                      LEFT JOIN manager_task_result r ON r.background_task_id=t.background_task_id
+                       AND r.declaration_ordinal=(SELECT MAX(declaration_ordinal) FROM manager_task_result WHERE background_task_id=t.background_task_id)
                      WHERE wi.id=?1",
                     params![work_item_id, execution_generation],
                     |row| {
@@ -536,25 +544,34 @@ impl AlfonsoCoreStore {
         .map_err(store_err)
     }
 
-    /// Locate the work execution that just completed. A dispatch ordinal is its
-    /// generation; a directly linked legacy execution uses generation one.
+    /// Old rows predate the execution binding. Don't borrow a slot that has
+    /// since been assigned to a different execution.
     pub fn delivery_snapshot_key_for_execution(
         &self,
         background_task_id: &str,
     ) -> Result<Option<(String, i64)>, DeliverySnapshotStoreError> {
         self.with_read(|connection| {
-            connection
+            let binding = connection
                 .query_row(
-                    "SELECT item_id, ordinal FROM work_dispatch_intent WHERE bg_task_id=?1
-                     UNION ALL
-                     SELECT work_item_id, 1 FROM work_item_executions
-                     WHERE background_task_id=?1
-                       AND NOT EXISTS (SELECT 1 FROM work_dispatch_intent WHERE bg_task_id=?1)
-                     ORDER BY 2 DESC LIMIT 1",
+                    "SELECT work_item_id,execution_generation,state='captured' AND run_start=(
+                         SELECT COALESCE(started_at,time_created) FROM manager_task WHERE background_task_id=?1
+                     ) FROM delivery_capture WHERE background_task_id=?1",
                     params![background_task_id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
+                    |row| Ok(((row.get(0)?, row.get(1)?), row.get::<_, bool>(2)?)),
                 )
-                .optional()
+                .optional()?;
+            if let Some((key, captured)) = binding {
+                return Ok(captured.then_some(key));
+            }
+            let Some((item, slot)) = capture::execution_slot(connection, background_task_id)? else {
+                return Ok(None);
+            };
+            let assigned: bool = connection.query_row(
+                "SELECT EXISTS (SELECT 1 FROM delivery_capture WHERE work_item_id=?1 AND execution_generation=?2)",
+                params![item, slot], |r| r.get(0),
+            )?;
+            Ok((!assigned && !capture::legacy_slot_ambiguous(connection, &item, slot, background_task_id)?)
+                .then_some((item, slot)))
         })
         .map_err(store_err)
     }

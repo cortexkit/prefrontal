@@ -195,46 +195,87 @@ pub fn validate_destination(
     worktree: &Path,
     attachments: &[Attachment],
 ) -> Result<(), ManagerOpError> {
+    if attachments.is_empty() {
+        return Ok(());
+    }
+    let mut command = Command::git();
+    command
+        .current_dir(worktree)
+        .args(["--literal-pathspecs", "ls-files", "-z", "--"])
+        .args(attachments.iter().map(|attachment| &attachment.relative));
+    #[cfg(test)]
+    DESTINATION_GIT_CALLS.set(DESTINATION_GIT_CALLS.get() + 1);
+    let tracked =
+        crate::call_keepalive::blocking::output(command).map_err(ManagerOpError::store)?;
+    if !tracked.status.success() {
+        return Err(ManagerOpError::store(
+            "cannot inspect tracked attachment path",
+        ));
+    }
+    let mut input = Vec::new();
+    let mut checks = Vec::with_capacity(attachments.len());
     for attachment in attachments {
         let path = &attachment.relative;
-        let mut command = Command::git();
-        command
-            .current_dir(worktree)
-            .args(["--literal-pathspecs", "ls-files", "-z", "--"])
-            .arg(path);
-        let tracked =
-            crate::call_keepalive::blocking::output(command).map_err(ManagerOpError::store)?;
-        if !tracked.status.success() {
-            return Err(ManagerOpError::store(
-                "cannot inspect tracked attachment path",
-            ));
-        }
-        if !tracked.stdout.is_empty() {
-            return Err(refusal("attach_tracked_path", path.display()));
+        let name = path.as_os_str().as_encoded_bytes();
+        if tracked.stdout.split(|byte| *byte == 0).any(|tracked| {
+            tracked == name
+                || tracked
+                    .strip_prefix(name)
+                    .is_some_and(|rest| rest.starts_with(b"/"))
+        }) {
+            checks.push(Err(refusal("attach_tracked_path", path.display())));
+            continue;
         }
         // A symlink or the repository's `.git` directory must never become a copy target:
         // writing private text there could alter files outside the worker's checkout.
         let mut target = worktree.to_path_buf();
-        for component in path.components() {
+        let unsafe_path = path.components().any(|component| {
             target.push(component);
-            if component.as_os_str() == ".git"
+            component.as_os_str() == ".git"
                 || fs::symlink_metadata(&target).is_ok_and(|m| m.file_type().is_symlink())
-            {
-                return Err(unsafe_target(path));
-            }
+        });
+        if unsafe_path {
+            checks.push(Err(unsafe_target(path)));
+            continue;
         }
-        let mut command = Command::new("git");
+        // Prefix with `./` so a leading ':' is a filename, not Git pathspec magic.
+        // Unlike `ls-files`, `check-ignore` rejects the global literal-pathspec option.
+        input.extend_from_slice(b"./");
+        input.extend_from_slice(name);
+        input.push(0);
+        checks.push(Ok(path));
+    }
+    let mut output = Vec::new();
+    if !input.is_empty() {
+        let mut command = Command::git();
         command
             .current_dir(worktree)
-            .args(["check-ignore", "--quiet", "--"])
-            .arg(path);
-        let ignored =
-            crate::call_keepalive::blocking::output(command).map_err(ManagerOpError::store)?;
-        if !ignored.status.success() {
+            .args(["check-ignore", "-z", "--stdin"]);
+        #[cfg(test)]
+        DESTINATION_GIT_CALLS.set(DESTINATION_GIT_CALLS.get() + 1);
+        let ignored = crate::call_keepalive::blocking::output_with_input(command, &input)
+            .map_err(ManagerOpError::store)?;
+        if ignored.status.success() {
+            output = ignored.stdout;
+        }
+    }
+    let ignored = output
+        .split(|byte| *byte == 0)
+        .filter_map(|line| line.strip_prefix(b"./"))
+        .collect::<BTreeSet<_>>();
+    // Keep refusals in attachment order, independent of Git's index order.
+    for check in checks {
+        let path = check?;
+        if !ignored.contains(path.as_os_str().as_encoded_bytes()) {
             return Err(not_ignored(path));
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    static DESTINATION_GIT_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn unsafe_target(path: &Path) -> ManagerOpError {
@@ -437,5 +478,37 @@ mod rename_tests {
             read(&root, &serde_json::json!([new])).is_err(),
             "a new path must not fall back to the old file"
         );
+    }
+}
+
+#[cfg(test)]
+mod copy_tests {
+    use super::*;
+
+    #[test]
+    fn copying_two_ignored_attachments_checks_git_twice_per_pass_not_per_file() {
+        let root = prefrontal_test_support::ScratchDir::new("attach-batched-checks");
+        let source = root.join("source");
+        let worker = root.join("worker");
+        fs::create_dir(&source).unwrap();
+        fs::create_dir(&worker).unwrap();
+        assert!(Command::git()
+            .current_dir(&worker)
+            .args(["init", "-q"])
+            .status()
+            .unwrap()
+            .success());
+        // Spaces and glob metacharacters must survive Git's NUL-delimited answers literally.
+        let files = ["notes a.txt", "notes [b].txt"];
+        fs::write(worker.join(".git/info/exclude"), "notes*.txt\n").unwrap();
+        for name in files {
+            fs::write(source.join(name), name).unwrap();
+        }
+        let files = read(&source, &serde_json::json!(files)).unwrap();
+        assert!(copy(&worker, &files).unwrap().is_empty());
+        assert_eq!(DESTINATION_GIT_CALLS.get(), 4);
+        for name in ["notes a.txt", "notes [b].txt"] {
+            assert_eq!(fs::read_to_string(worker.join(name)).unwrap(), name);
+        }
     }
 }

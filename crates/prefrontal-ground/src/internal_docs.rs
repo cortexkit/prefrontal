@@ -43,7 +43,7 @@ mod rollback;
 #[cfg(all(unix, test))]
 pub(crate) use rollback::test_hooks;
 #[cfg(unix)]
-use rollback::undo_exchange;
+use rollback::{undo_exchange, ReplacementBackup};
 use rollback::{NotReplaced, OwnFile, PublishedDoc};
 
 static COPY_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -1484,6 +1484,8 @@ impl Drop for StagedFile {
 /// dropping this takes them back, except where somebody saved a newer version meanwhile.
 pub struct CopiedDocs {
     published: Vec<PublishedDoc>,
+    #[cfg(unix)]
+    backup_root: Option<File>,
     /// Ends the names of versions that rollback has to keep beside their path.
     kept_id: String,
     updated: Vec<String>,
@@ -1522,16 +1524,26 @@ impl CopiedDocs {
 
     /// Take over another batch of the same settlement.
     fn append(&mut self, mut more: Self) {
+        #[cfg(unix)]
+        if self.backup_root.is_none() {
+            self.backup_root = more.backup_root.take();
+        }
         self.published.append(&mut more.published);
         self.updated.append(&mut more.updated);
         self.kept_both.append(&mut more.kept_both);
         self.recovered.append(&mut more.recovered);
     }
 
-    pub fn commit(mut self) {
-        for doc in self.published.drain(..) {
-            doc.commit();
-        }
+    pub fn commit(mut self) -> Vec<String> {
+        self.published
+            .drain(..)
+            .filter_map(|doc| {
+                doc.commit(
+                    #[cfg(unix)]
+                    self.backup_root.as_ref(),
+                )
+            })
+            .collect()
     }
 
     /// Take the files back now. Returns one sentence for each path where a newer save or
@@ -1556,6 +1568,22 @@ impl Drop for CopiedDocs {
             eprintln!("[prefrontal] WARN: {kept}");
         }
     }
+}
+
+pub fn notes_with_retained_saves(notes: Option<String>, paths: Vec<String>) -> Option<String> {
+    if paths.is_empty() {
+        return notes;
+    }
+    let mut lines = paths
+        .into_iter()
+        .map(|path| format!("Another program was still writing one of these files while it was replaced. What it wrote is kept in {path}."))
+        .collect::<Vec<_>>();
+    cap_display_rows(&mut lines);
+    let saves = lines.join("\n");
+    Some(match notes {
+        Some(notes) => format!("{notes}\n{saves}"),
+        None => saves,
+    })
 }
 
 /// Disposal preserves each safe document independently; a carry failure cannot veto deletion.
@@ -1584,6 +1612,8 @@ impl DisposalDocs {
         let mut result = Self {
             copied: CopiedDocs {
                 published: Vec::new(),
+                #[cfg(unix)]
+                backup_root: None,
                 kept_id: short_item_id(work_item_id),
                 updated: Vec::new(),
                 kept_both: Vec::new(),
@@ -1755,8 +1785,8 @@ impl DisposalDocs {
         self.copied.settlement_notes(notes)
     }
 
-    pub fn commit(self) {
-        self.copied.commit();
+    pub fn commit(self) -> Vec<String> {
+        self.copied.commit()
     }
 
     pub fn set_capture_warning(&mut self, warning: Option<String>) {
@@ -2656,6 +2686,8 @@ impl PreparedDocs {
         })?;
         let mut copied = CopiedDocs {
             published: Vec::new(),
+            #[cfg(unix)]
+            backup_root: self.root.try_clone().ok(),
             kept_id: short_item_id(&self.work_item_id),
             updated: Vec::new(),
             kept_both: Vec::new(),
@@ -3040,14 +3072,6 @@ fn rename_exchange(directory: &File, left: &OsStr, right: &OsStr) -> std::io::Re
     }
 }
 
-#[cfg(unix)]
-type ReplacementBackup = OsString;
-
-#[cfg(unix)]
-fn delete_backup(directory: &File, backup: ReplacementBackup) {
-    unlink_at(directory, &backup);
-}
-
 // Unix exchanges the names and verifies the displaced file. Windows denies write and delete
 // sharing on the verified handle, moves that exact file aside, then publishes without replacement.
 // The Windows name can briefly be absent, but a concurrent name occupant is never overwritten.
@@ -3077,20 +3101,9 @@ fn replace_unchanged(
     })?;
     // rename_exchange leaves the displaced destination at temporary. Read that file instead
     // of trusting plan_destination's earlier read, restoring concurrent main edits if needed.
-    // CopiedDocs::commit removes the backup; Drop restores it if closing the task fails.
-    let matches = (|| {
-        let previous = inspect_child(directory, temporary)?;
-        let metadata = previous.metadata()?;
-        if !metadata.is_file() {
-            return Ok(false);
-        }
-        let mut bytes = Vec::new();
-        previous.take(size_cap as u64 + 1).read_to_end(&mut bytes)?;
-        let executable = script_is_executable(&metadata);
-        Ok::<_, std::io::Error>(is_launch_version(launch_hash, &bytes, executable))
-    })();
-    if matches.as_ref().is_ok_and(|matches| *matches) {
-        return Ok(temporary.to_owned());
+    let backup = ReplacementBackup::new(temporary, launch_hash, size_cap);
+    if backup.unchanged(directory) {
+        return Ok(backup);
     }
     Err(undo_exchange(directory, temporary, name, own, id))
 }
@@ -3101,6 +3114,16 @@ fn rename_noreplace(
     temporary: &OsStr,
     destination: &OsStr,
 ) -> std::io::Result<()> {
+    rename_noreplace_between(directory, temporary, directory, destination)
+}
+
+#[cfg(unix)]
+fn rename_noreplace_between(
+    directory: &File,
+    temporary: &OsStr,
+    target: &File,
+    destination: &OsStr,
+) -> std::io::Result<()> {
     let temporary = CString::new(temporary.as_bytes())?;
     let destination = CString::new(destination.as_bytes())?;
     #[cfg(target_os = "linux")]
@@ -3109,7 +3132,7 @@ fn rename_noreplace(
             libc::SYS_renameat2,
             directory.as_raw_fd(),
             temporary.as_ptr(),
-            directory.as_raw_fd(),
+            target.as_raw_fd(),
             destination.as_ptr(),
             libc::RENAME_NOREPLACE,
         )
@@ -3119,7 +3142,7 @@ fn rename_noreplace(
         libc::renameatx_np(
             directory.as_raw_fd(),
             temporary.as_ptr(),
-            directory.as_raw_fd(),
+            target.as_raw_fd(),
             destination.as_ptr(),
             libc::RENAME_EXCL,
         )

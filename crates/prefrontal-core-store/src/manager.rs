@@ -3321,44 +3321,13 @@ impl ManagerTaskStore for AlfonsoCoreStore {
         source_session_id: &str,
         now: i64,
     ) -> Result<bool, ManagerStoreError> {
-        self.with_conn(|c| {
-            let tx = crate::board_generations::transaction(c)?;
-            // Late transcript harvests and cancellation captures are declarations too.
-            // Append changed content so the previously reviewed bytes remain auditable;
-            // an exact retry of the newest declaration stays idempotent.
-            let changed = tx.execute(
-                "INSERT INTO manager_task_result(
-                   background_task_id,declaration_ordinal,result_text,result_summary,
-                   output_file_path,snapshot_error,snapshotted_at,source_session_id
-                 )
-                 SELECT ?1,
-                        COALESCE((SELECT MAX(result.declaration_ordinal)+1
-                                  FROM manager_task_result result
-                                  WHERE result.background_task_id=?1),1),
-                        ?2,NULL,NULL,NULL,?3,?4
-                 WHERE EXISTS (
-                   SELECT 1 FROM manager_task
-                   WHERE background_task_id=?1
-                     AND task_state IN ('completed','error','cancelled','interrupt')
-                 )
-                   AND (SELECT newest.result_text
-                        FROM manager_task_result newest
-                        WHERE newest.background_task_id=?1
-                        ORDER BY newest.declaration_ordinal DESC LIMIT 1) IS NOT ?2",
-                params![background_task_id, result_text, now, source_session_id],
-            )?;
-            if changed > 0 {
-                tx.execute(
-                    "UPDATE manager_task SET time_updated=MAX(time_updated,?2)
-                     WHERE background_task_id=?1",
-                    params![background_task_id, now],
-                )?;
-                delivery_backfill::refresh_candidate(&tx, background_task_id)?;
-            }
-            tx.commit()?;
-            Ok(changed > 0)
-        })
-        .map_err(err)
+        self.append_terminal_delivery(
+            background_task_id,
+            result_text,
+            source_session_id,
+            now,
+            false,
+        )
     }
 
     fn set_worktree(
@@ -4234,7 +4203,8 @@ impl AlfonsoCoreStore {
             if !task.is_some_and(|task| task.can_follow_up() || (infrastructure_dispatch.is_some() && campaign_infrastructure_failure(&task))) {
                 return Ok(TaskCasOutcome::Lost);
             }
-            if !follow_up_cas_tx(&tx, background_task_id, expected_row_version, now)? {
+            if crate::delivery_snapshot::capture_pending(&tx, background_task_id)?
+                || !follow_up_cas_tx(&tx, background_task_id, expected_row_version, now)? {
                 return Ok(TaskCasOutcome::Lost);
             }
             crate::held_worker_ask::supersede_unanswered_for_task_conn(&tx, background_task_id, now)?;
@@ -4341,6 +4311,72 @@ impl AlfonsoCoreStore {
 }
 
 impl AlfonsoCoreStore {
+    pub fn record_backfilled_delivery(
+        &self,
+        background_task_id: &str,
+        result_text: &str,
+        source_session_id: &str,
+        now: i64,
+    ) -> Result<bool, ManagerStoreError> {
+        self.append_terminal_delivery(
+            background_task_id,
+            result_text,
+            source_session_id,
+            now,
+            true,
+        )
+    }
+
+    fn append_terminal_delivery(
+        &self,
+        background_task_id: &str,
+        result_text: &str,
+        source_session_id: &str,
+        now: i64,
+        capture: bool,
+    ) -> Result<bool, ManagerStoreError> {
+        self.with_conn(|c| {
+            let tx = crate::board_generations::transaction(c)?;
+            // Transcript harvests and cancellation captures are declarations too. Preserve
+            // earlier declarations for review, but don't append an exact retry.
+            let changed = tx.execute(
+                "INSERT INTO manager_task_result(
+                   background_task_id,declaration_ordinal,result_text,result_summary,
+                   output_file_path,snapshot_error,snapshotted_at,source_session_id
+                 )
+                 SELECT ?1,
+                         COALESCE((SELECT MAX(result.declaration_ordinal)+1
+                                   FROM manager_task_result result
+                                   WHERE result.background_task_id=?1),1),
+                         ?2,NULL,NULL,NULL,?3,?4
+                  WHERE EXISTS (
+                    SELECT 1 FROM manager_task
+                    WHERE background_task_id=?1
+                      AND task_state IN ('completed','error','cancelled','interrupt')
+                  )
+                    AND (SELECT newest.result_text
+                         FROM manager_task_result newest
+                         WHERE newest.background_task_id=?1
+                         ORDER BY newest.declaration_ordinal DESC LIMIT 1) IS NOT ?2",
+                params![background_task_id, result_text, now, source_session_id],
+            )?;
+            if changed > 0 {
+                tx.execute(
+                    "UPDATE manager_task SET time_updated=MAX(time_updated,?2)
+                     WHERE background_task_id=?1",
+                    params![background_task_id, now],
+                )?;
+                delivery_backfill::refresh_candidate(&tx, background_task_id)?;
+                if capture {
+                    crate::delivery_snapshot::request_capture(&tx, background_task_id)?;
+                }
+            }
+            tx.commit()?;
+            Ok(changed > 0)
+        })
+        .map_err(err)
+    }
+
     /// `terminalize_with_intents`, also inserting the worker's completion
     /// notice for its parent into the inbox in the same transaction. The
     /// notice's outcome is returned with the CAS outcome; no inbox outcome
@@ -4411,6 +4447,11 @@ impl AlfonsoCoreStore {
             } else {
                 ""
             };
+            let capture_delivery = update.task_state.as_deref() == Some("completed")
+                && tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM manager_task WHERE background_task_id=?1 AND status_snapshot<>'completed')",
+                    [background_task_id], |r| r.get::<_, bool>(0),
+                )?;
             let changed = tx.execute(
                 &format!("UPDATE manager_task SET
                     task_state = COALESCE(?1, task_state),
@@ -4553,6 +4594,9 @@ impl AlfonsoCoreStore {
             // A terminal the worker cannot resume from retires its pending
             // inbox items in this commit; the counts go on its completion notice.
             let counts = run_close::settle_task_state_update_tx(&tx, background_task_id, update, now)?;
+            if capture_delivery {
+                crate::delivery_snapshot::request_capture(&tx, background_task_id)?;
+            }
             // The parent's completion notice is an inbox item committed with
             // the terminal row. It carries the counts above, taken now and
             // never corrected later.

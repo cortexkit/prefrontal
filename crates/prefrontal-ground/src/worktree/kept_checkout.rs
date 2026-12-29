@@ -20,6 +20,13 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 const IGNORED: [u8; 2] = *b"!!";
+pub const LATE_CARRIED_FILE: &str = "checkout_changed_during_removal: carried file ";
+
+fn is_carried_path(path: &Path) -> bool {
+    crate::internal_docs::CARRIED_ROOTS
+        .iter()
+        .any(|root| path.starts_with(root))
+}
 
 /// Enough of a file's metadata to notice a save, without reading files that can be large. Moving
 /// the checkout or committing its files changes none of it.
@@ -90,6 +97,11 @@ impl<'a> KeptCheckout<'a> {
             .find(|(path, state)| kept.get(path.as_path()) != Some(*state))
         {
             None => Ok(()),
+            Some((path, (code, _))) if *code == IGNORED && is_carried_path(path) => Err(format!(
+                "{LATE_CARRIED_FILE}{} in {}",
+                path.display(),
+                self.worktree.path
+            )),
             Some((path, _)) => Err(self.changed(&path.display().to_string())),
         }
     }
@@ -111,28 +123,8 @@ impl<'a> KeptCheckout<'a> {
         let submodules = submodule_files(&worker, path)?;
         let now = changed_files(&worker, path, "--ignore-submodules=none")?;
         self.refuse_later_changes(&now)?;
-        if now.values().all(|(code, _)| *code == IGNORED) {
-            // Git looks once more itself and refuses a checkout with a changed or new file. The
-            // person's settings may hide new files from its status, so name that option here.
-            let removed = git(
-                repo,
-                &[
-                    "-c",
-                    "status.showUntrackedFiles=all",
-                    "worktree",
-                    "remove",
-                    "--",
-                    &prefrontal_process::git_path_str(&self.worktree.path),
-                ],
-            );
-            // Git also refuses every checkout with a submodule, so its refusal alone doesn't
-            // say that something changed. If the registration is gone, Git failed half-way.
-            match removed {
-                Ok(_) => return Ok(()),
-                Err(error) => worker.validate().map_err(|_| error)?,
-            }
-        }
-
+        // Git's final check does not see ignored reports and scripts. Check again after
+        // moving the folder, even if the first walk saw nothing to keep.
         let aside = sibling(&self.worktree.path, MOVED_ASIDE);
         std::fs::rename(path, &aside)
             .map_err(|error| format!("move {} aside: {error}", path.display()))?;
@@ -280,7 +272,11 @@ fn record_files(
         if is_folder && !name.ends_with('/') {
             name.push('/');
         }
-        if !is_authored_reclaim_path(&name) {
+        let carried_ancestor = is_folder
+            && crate::internal_docs::CARRIED_ROOTS
+                .iter()
+                .any(|root| Path::new(root).starts_with(relative));
+        if !is_authored_reclaim_path(&name) && !is_carried_path(relative) && !carried_ancestor {
             return Ok(());
         }
     }
