@@ -34,7 +34,7 @@ impl OwnNotice for WorkerFolderNotJoined {
                 p::worker_folder_not_joined(),
             ),
             Some(Line::new(
-                format!("All its files are still in {folder}. This is tried again every minute. To repair it yourself, open the project’s new folder in a terminal and run: git worktree repair \"{folder}\""),
+                format!("All its files are still in {folder}. This is tried again every minute. To repair it yourself, open the project’s new folder in a terminal and run: git worktree repair"),
                 p::worker_folder_not_joined_more(&folder),
             )),
         )

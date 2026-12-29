@@ -822,8 +822,8 @@ work_waits_for_room_more = { $count ->
 # A project's folder was moved. The folder in which a coding worker did its work isn't connected to the new place yet.
 worker_folder_not_joined = A coding worker’s folder isn’t connected to its moved project.
 
-# The text below the title of `worker_folder_not_joined`. `folder` stands in a command that is typed as it is.
-worker_folder_not_joined_more = All its files are still in { $folder }. This is tried again every minute. To repair it yourself, open the project’s new folder in a terminal and run: git worktree repair "{ $folder }"
+# The text below the title of `worker_folder_not_joined`. The command at its end is typed as it is, so it stays in English.
+worker_folder_not_joined_more = All its files are still in { $folder }. This is tried again every minute. To repair it yourself, open the project’s new folder in a terminal and run: git worktree repair
 
 # Heading of a row on the Permissions page: the permission is about the person's chats.
 your_chats = Your chats
