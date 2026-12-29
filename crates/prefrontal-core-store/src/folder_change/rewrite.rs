@@ -152,6 +152,22 @@ const EVIDENCE: Seek = Seek {
     filter: "1",
 };
 
+#[cfg(test)]
+pub(in crate::folder_change) fn forced_index_plan_sql() -> Vec<String> {
+    [
+        (ITEMS, "origin_directory", true),
+        (CONSULTS, "caller_directory", true),
+        (EXECUTIONS, "origin_directory", true),
+        (ITEM_EXECUTIONS, "work_item_id", false),
+        (CAMPAIGN_ITEMS, "campaign_id", false),
+        (PROJECT_TASKS, "parent_project_id", false),
+        (EVIDENCE, "project_id", false),
+    ]
+    .into_iter()
+    .flat_map(|(seek, field, subtree)| seek.plan_sql(field, subtree))
+    .collect()
+}
+
 impl Cursor {
     fn next(
         &mut self,

@@ -28,12 +28,11 @@ pub(super) struct Seek {
 }
 
 impl Seek {
-    fn query(
-        &self,
-        conn: &Connection,
-        fixed: &[(&str, &str, &dyn ToSql)],
-        last: &[Key],
-    ) -> rusqlite::Result<Option<(String, Vec<Key>)>> {
+    fn queries<'a>(
+        &'a self,
+        fixed: &'a [(&str, &str, &dyn ToSql)],
+        cursor_len: usize,
+    ) -> impl Iterator<Item = (String, usize)> + 'a {
         let fields = self
             .fields
             .iter()
@@ -56,6 +55,33 @@ impl Seek {
             "SELECT {},{fields} FROM {} INDEXED BY {} WHERE {}",
             self.id, self.table, self.index, self.filter
         );
+        (0..cursor_len.max(1)).rev().map(move |at| {
+            let mut sql = base.clone();
+            for &(field, op, _) in fixed {
+                sql.push_str(&format!(" AND {field}{op}?"));
+            }
+            let key_count = (at + 1).min(cursor_len);
+            for (i, &(field, desc)) in self.fields.iter().take(key_count).enumerate() {
+                let op = if i < at {
+                    "="
+                } else if desc {
+                    "<"
+                } else {
+                    ">"
+                };
+                sql.push_str(&format!(" AND {field}{op}?"));
+            }
+            sql.push_str(&format!(" ORDER BY {order} LIMIT 1"));
+            (sql, key_count)
+        })
+    }
+
+    fn query(
+        &self,
+        conn: &Connection,
+        fixed: &[(&str, &str, &dyn ToSql)],
+        last: &[Key],
+    ) -> rusqlite::Result<Option<(String, Vec<Key>)>> {
         let read = |r: &Row<'_>| {
             let keys = (1..=self.fields.len())
                 .map(|i| {
@@ -68,29 +94,11 @@ impl Seek {
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             Ok((r.get(0)?, keys))
         };
-        for at in (0..=last.len()).rev() {
-            if at == last.len() && !last.is_empty() {
-                continue;
-            }
-            let mut sql = base.clone();
-            let mut bind: Vec<&dyn ToSql> = Vec::new();
-            for &(field, op, value) in fixed {
-                sql.push_str(&format!(" AND {field}{op}?"));
-                bind.push(value);
-            }
-            for (i, key) in last.iter().enumerate().take(at + 1) {
-                let (field, desc) = self.fields[i];
-                let op = if i < at {
-                    "="
-                } else if desc {
-                    "<"
-                } else {
-                    ">"
-                };
-                sql.push_str(&format!(" AND {field}{op}?"));
-                bind.push(key);
-            }
-            sql.push_str(&format!(" ORDER BY {order} LIMIT 1"));
+        for (sql, key_count) in self.queries(fixed, last.len()) {
+            let bind = fixed
+                .iter()
+                .map(|&(_, _, value)| value)
+                .chain(last[..key_count].iter().map(|key| key as &dyn ToSql));
             let candidate = conn
                 .prepare_cached(&sql)?
                 .query_row(params_from_iter(bind), read)
@@ -100,6 +108,22 @@ impl Seek {
             }
         }
         Ok(None)
+    }
+
+    #[cfg(test)]
+    pub(super) fn plan_sql(&self, field: &str, subtree: bool) -> Vec<String> {
+        let scope = [(field, "=", &"" as &dyn ToSql)];
+        let range = [(field, ">=", &"" as &dyn ToSql), (field, "<", &"")];
+        let render = |fixed| {
+            self.queries(fixed, 0)
+                .chain(self.queries(fixed, self.fields.len()))
+                .map(|(sql, _)| sql)
+        };
+        if subtree {
+            render(&scope[..]).chain(render(&range[..])).collect()
+        } else {
+            render(&scope[..]).collect()
+        }
     }
 
     pub fn scoped(

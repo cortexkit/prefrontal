@@ -502,8 +502,8 @@ fn batched_pin_sql(conn: &Connection, fresh_inbox: bool) -> rusqlite::Result<Str
     } else {
         String::new()
     };
-    // Both branches share a read snapshot. Read effect bodies only if some
-    // pin is still eligible after checking retained inbox items.
+    // CROSS JOIN keeps the eligibility gate outside the effect scan, so an
+    // empty set of eligible pins never opens that scan.
     Ok(format!(
         "WITH eligible(id) AS MATERIALIZED (
            SELECT pin.value FROM json_each(?1) AS pin
@@ -517,9 +517,10 @@ fn batched_pin_sql(conn: &Connection, fresh_inbox: bool) -> rusqlite::Result<Str
           )
           SELECT 0, id FROM unheld
           UNION ALL
-          SELECT 1, payload_json FROM effect_intent
-          WHERE EXISTS (SELECT 1 FROM unheld)
-            AND instr(payload_json, '\"attachment_id\":') > 0"
+           SELECT 1, payload_json
+           FROM (SELECT 1 WHERE EXISTS (SELECT 1 FROM unheld))
+           CROSS JOIN effect_intent
+           WHERE instr(payload_json, '\"attachment_id\":') > 0"
     ))
 }
 

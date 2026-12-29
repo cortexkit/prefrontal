@@ -27,6 +27,9 @@ fn room_list_journal_pages_for_named_and_shared_inputs() {
         )
     }).unwrap();
     store.prepare_room_unread_index().unwrap();
+    // Measure the keyed journal read after coverage is warm; otherwise the
+    // bounded warmup also publishes changes for unrelated cold rooms.
+    store.warm_all_room_person_mentions(&mut 240).unwrap();
     let fast = store.watch_journal_manually(JournalOp::RoomList);
     let full = store.watch_journal_manually_full_enumeration(JournalOp::RoomList);
     for watch in [&full, &fast] {

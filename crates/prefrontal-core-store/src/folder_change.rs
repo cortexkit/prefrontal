@@ -18,6 +18,11 @@ pub use chats::{FolderChangeChat, FolderChangeChatKind, HeldQuickScope};
 pub use checkout::CheckoutRepair;
 pub use rewrite::{FolderChangeBinding, FolderRewriteStep};
 
+#[cfg(test)]
+pub(crate) fn forced_index_plan_sql() -> Vec<String> {
+    rewrite::forced_index_plan_sql()
+}
+
 const HOLD_MS: i64 = 60_000;
 const SELECT: &str = "SELECT id,project_id,from_root,to_root,request_key,held_at_ms,held_until_ms,
                             ended_at_ms,outcome,chat_count,rewrite_cursor IS NOT NULL,rewrite_left,releasing,
