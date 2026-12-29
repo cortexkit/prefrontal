@@ -17306,14 +17306,16 @@ Add to constraints: The cookbook is at 1.2.0 (`packages/menu/package.json`). The
             );
             let recorded: Value = serde_json::from_str(input.context.as_deref().unwrap()).unwrap();
             assert_eq!(recorded, check);
+            // The record says how many repositories were tried, not where they are.
             let full_checks = recorded["offending"]["checks"].to_string();
-            for root in std::iter::once(&repo).chain(roots.iter()) {
-                let quoted = json!(root).to_string();
-                assert!(
-                    full_checks.contains(&quoted[1..quoted.len() - 1]),
-                    "{full_checks}"
-                );
-            }
+            assert!(
+                full_checks.contains("tried 7 repositories"),
+                "{full_checks}"
+            );
+            assert!(
+                !full_checks.contains(&sandbox.display().to_string()),
+                "{full_checks}"
+            );
             let reminder = crate::ask_reminder::format_full_ask_reminder(
                 "ask-render",
                 question,

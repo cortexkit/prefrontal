@@ -54,13 +54,13 @@ pub(crate) const PAUSED_PAGE_SQL: &str = concat!(
     include_str!("agent_details_owned_work.sql"),
     include_str!("agent_details_paused_page.sql")
 );
-const WAITING_COUNTS_SQL: &str = concat!(
+pub(crate) const WAITING_COUNTS_SQL: &str = concat!(
     include_str!("routing_launch_wait_candidates.sql"),
     include_str!("agent_details_waiting_candidates.sql"),
     include_str!("agent_details_work_states.sql"),
     "SELECT agent_id,kind,count(*) FROM work WHERE status='pending' GROUP BY agent_id,kind"
 );
-const WAITING_PAGE_SQL: &str = concat!(
+pub(crate) const WAITING_PAGE_SQL: &str = concat!(
     include_str!("routing_launch_wait_candidates.sql"),
     include_str!("agent_details_waiting_candidates.sql"),
     include_str!("agent_details_owned_work.sql"),
