@@ -13614,7 +13614,7 @@ async fn worker_liveness_broca_runner_wait_guard_reuses_backstop_status_reads() 
         );
         assert!(rt
             .work
-            .refresh_mason_nudge_contract(rt.work_context().ports, &task, &session)
+            .refresh_mason_nudge_contract_at(rt.work_context().ports, &task, &session, at)
             .await
             .is_none());
         assert_eq!(

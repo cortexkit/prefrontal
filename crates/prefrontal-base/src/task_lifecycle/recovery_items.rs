@@ -446,7 +446,7 @@ pub enum BrocaSessionErrorOutcome {
         error: Option<String>,
         class: Option<RetryableSessionErrorClass>,
         response_deadline: bool,
-        run_failure: Option<super::run_failure::RunFailure>,
+        run_failure: Option<Box<super::run_failure::RunFailure>>,
     },
     /// Handled here: rerouted, or failed as resumable (`terminal` says which).
     Handled { terminal: bool },

@@ -42,8 +42,10 @@ impl ManagerRuntime {
             && task.session_id.as_deref() == Some(session_id)
             && observation.started_at == task.started_at.unwrap_or(task.time_created)
             && observation.snapshot.run_id.as_deref() == run_id
-            && (0..crate::llm_runner_consumer::TERMINAL_BACKSTOP_SILENCE_MS)
-                .contains(&now.saturating_sub(observation.observed_at))
+            // A pass keeps the time of its start, so a status it read itself is a
+            // little newer than its clock. One far ahead means the clock went back.
+            && now.abs_diff(observation.observed_at)
+                < crate::llm_runner_consumer::TERMINAL_BACKSTOP_SILENCE_MS as u64
         {
             return Some(observation.snapshot.clone());
         }

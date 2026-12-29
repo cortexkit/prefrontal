@@ -217,7 +217,7 @@ impl WorkService {
         ports: &'a dyn WorkPorts,
         task: &'a ManagerTaskRecord,
         stop: PinnedQuotaStop,
-        run_failure: Option<super::run_failure::RunFailure>,
+        run_failure: Option<Box<super::run_failure::RunFailure>>,
         now: i64,
     ) -> BoxFuture<'a, Result<bool, ManagerOpError>> {
         Box::pin(async move {
@@ -231,7 +231,7 @@ impl WorkService {
         ports: &dyn WorkPorts,
         task: &ManagerTaskRecord,
         stop: PinnedQuotaStop,
-        run_failure: Option<super::run_failure::RunFailure>,
+        run_failure: Option<Box<super::run_failure::RunFailure>>,
         now: i64,
     ) -> Result<bool, ManagerOpError> {
         let reset = stop.reset(self, task, now).await;
@@ -285,7 +285,7 @@ impl WorkService {
                 Some(row_version),
                 false,
                 false,
-                run_failure.as_ref(),
+                run_failure.as_deref(),
             )
             .await?
         else {
