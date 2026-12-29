@@ -2014,6 +2014,11 @@ impl WorkService {
                 .store
                 .work_show_campaign(&campaign_id)
                 .map_err(ManagerOpError::store)?;
+            let spend_switches = self
+                .ctx
+                .store
+                .consult_spend_switches(&campaign_id)
+                .map_err(ManagerOpError::store)?;
             record.map(|record| {
                 let seating = record.round_zero.map(|round| {
                     let routing_policy = round.selection_meta_json.as_deref().filter(|raw| {
@@ -2023,7 +2028,11 @@ impl WorkService {
                     prefrontal_core::consult::panel_seating(&round.panel_json, round.classified_plan_json.as_deref(), routing_policy.unwrap_or(&record.panel_policy_json))
                 }).unwrap_or_else(|| json!({"requested":null,"seated":null}));
                 let campaign_label = Self::work_surface_label(record.epic_title.as_deref().unwrap_or(&item.title));
-                json!({"campaignID":campaign_id,"campaignLabel":campaign_label,"phase":record.phase,"roundsUsed":record.rounds_used,"roundsCap":record.rounds_cap,"seating":seating})
+                let mut rounds = json!({"campaignID":campaign_id,"campaignLabel":campaign_label,"phase":record.phase,"roundsUsed":record.rounds_used,"roundsCap":record.rounds_cap,"seating":seating});
+                if !spend_switches.is_empty() {
+                    rounds["spendSwitches"] = json!(spend_switches);
+                }
+                rounds
             }).unwrap_or(Value::Null)
         } else if let Some(consult_id) = self
             .ctx
@@ -2031,7 +2040,18 @@ impl WorkService {
             .consult_for_controller(&item_id)
             .map_err(|error| ManagerOpError::store(error))?
         {
-            ConsultStore::get_consult(self.ctx.store.as_ref(), &consult_id).map_err(|error| ManagerOpError::store(error))?.map(|consult| json!({"consultID":consult_id,"phase":consult.phase.token(),"round":consult.round,"failureReport":consult.terminal_reason})).unwrap_or(Value::Null)
+            let spend_switches = self
+                .ctx
+                .store
+                .consult_spend_switches(&consult_id)
+                .map_err(ManagerOpError::store)?;
+            ConsultStore::get_consult(self.ctx.store.as_ref(), &consult_id).map_err(|error| ManagerOpError::store(error))?.map(|consult| {
+                let mut rounds = json!({"consultID":consult_id,"phase":consult.phase.token(),"round":consult.round,"failureReport":consult.terminal_reason});
+                if !spend_switches.is_empty() {
+                    rounds["spendSwitches"] = json!(spend_switches);
+                }
+                rounds
+            }).unwrap_or(Value::Null)
         } else {
             Value::Null
         };

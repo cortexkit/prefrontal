@@ -2854,6 +2854,7 @@ impl CampaignService {
         snapshot: &ConsultSnapshot,
         predecessor: &LlmAttemptRecord,
     ) -> Result<Option<LlmAttemptRecord>, ManagerOpError> {
+        use crate::consult::runtime::spend_recovery;
         if crate::consult::runtime::consult_send_is_final_unknown(predecessor) {
             return Ok(None);
         }
@@ -2899,11 +2900,12 @@ impl CampaignService {
             ConsultPhase::Gather | ConsultPhase::Merge => Some(CompletionKind::SubmitTool),
             _ => None,
         };
+        let cost = spend_recovery::cost(&snapshot.consult, ports.recovery_clock().now_ms());
         let selection = self
             .ctx
             .route_cooldown_recorder
             .select_route(RouteSelectInput {
-                cost: None,
+                cost,
                 project_root: Some(snapshot.consult.caller_directory.clone()),
                 tier_consumer: None,
                 service_tier: None,
@@ -2931,7 +2933,7 @@ impl CampaignService {
                 concurrency_slots: None,
             })
             .await;
-        let (selected, decision_id, decision_surface) = match selection {
+        let (mut selected, decision_id, decision_surface) = match selection {
             Ok(selection) => (
                 selection.selected,
                 selection.decision_id,
@@ -2940,6 +2942,29 @@ impl CampaignService {
             Err(error) if route_selection_exhausted(&error) => return Ok(None),
             Err(error) => return Err(ManagerOpError::executor(error)),
         };
+        if cost.is_some() {
+            if !self.runner_honors_cost(&selected.prompt_params).await {
+                self.ctx
+                    .route_cooldown_recorder
+                    .cancel_route_decision(&decision_id)
+                    .await
+                    .map_err(ManagerOpError::executor)?;
+                return Ok(None);
+            }
+            selected.prompt_params[spend_recovery::RESTRICTED_SEAT] = json!(true);
+        } else if matches!(
+            predecessor.phase,
+            ConsultPhase::Gather | ConsultPhase::Merge
+        ) && self
+            .consult_spend_option(
+                selected.prompt_params["pin_outcome"].is_string(),
+                &selected.prompt_params,
+            )
+            .await
+            .is_some()
+        {
+            selected.prompt_params[spend_recovery::REFUSE_SPEND] = json!(true);
+        }
         self.create_consult_successor_with_payload(
             ports,
             &snapshot.consult,

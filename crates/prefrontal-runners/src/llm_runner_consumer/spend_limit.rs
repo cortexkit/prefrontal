@@ -429,6 +429,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn review_spend_scoped_frozen_send_preserves_the_refusal_option() {
+        let transport = Arc::new(Runner {
+            description: Some(example()["describe"].clone()),
+            sent: Mutex::default(),
+        });
+        let consumer =
+            crate::test_support::runner::consumer_with_raw_call_transport(transport.clone());
+        let scratch = prefrontal_core_store::ScratchDir::new("review-spend-scope");
+        let scope = subc_client_rs::ScopeSelector::new(
+            subc_protocol::Principal::Reserved {
+                module_id: prefrontal_core::MODULE_ID.into(),
+            },
+            "review-spend-scope",
+            Some(1),
+        );
+        let body = build_send_payload_with_spend_limit(
+            "seat",
+            "send",
+            json!({"prompt":"finish", "model":{"provider":"openai","model":"test"}}),
+            json!([]),
+            Some(OnSpendLimit::Refuse),
+        )
+        .unwrap();
+        consumer
+            .send_frozen_in(scratch.path(), "seat", &body, Some(&scope))
+            .await
+            .unwrap();
+        let sent = transport.sent.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0][ON_SPEND_LIMIT_FIELD], "refuse");
+    }
+
+    #[tokio::test]
     async fn spend_cost_recorded_refuse_is_sent_only_after_discovery_and_is_never_rewritten() {
         let payload = json!({"prompt":"finish", "model":{"provider":"openai","model":"test"}});
         let build = |value| {

@@ -136,7 +136,10 @@ pub(super) fn create(
             if partial_member_verdict::owns_partial(&tx, &predecessor)? {
                 return Err(partial_member_verdict::recovery_refusal());
             }
-            if predecessor.attempt_n >= MAX_ATTEMPT_N {
+            let spend_refused = predecessor.error_json.as_deref()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                .is_some_and(|error| error["consultSpendLimit"].is_object());
+            if predecessor.attempt_n >= MAX_ATTEMPT_N && !spend_refused {
                 let consult = get_consult_conn(&tx, &predecessor.consult_id)?
                     .ok_or_else(|| invariant("consult does not exist"))?;
                 if !consult.phase.is_terminal()
@@ -169,6 +172,16 @@ pub(super) fn create(
             inherit_route_outcome_report_tx(&tx, predecessor_id, successor)?;
             let stored = match inserted {
                 WriteOnceOutcome::Inserted(row) => {
+                    if spend_refused {
+                        // Keep the predecessor's authorized sections and tool budget
+                        // even if the runner session changed.
+                        tx.execute(
+                            "UPDATE llm_attempt SET (spec_merge_authorized_sections_json,spec_merge_tool_budget) =
+                                (SELECT spec_merge_authorized_sections_json,spec_merge_tool_budget
+                                 FROM llm_attempt WHERE attempt_id=?2) WHERE attempt_id=?1",
+                            params![row.attempt_id, predecessor_id],
+                        )?;
+                    }
                     if carry_recorded_items {
                         super::seat_recording::carry_live_items(
                             &tx,

@@ -409,6 +409,16 @@ impl CampaignService {
             }
             result["header"]["reviewShortfall"] = json!(line);
         }
+        let spend_switches = ports
+            .store()
+            .consult_spend_switches(&snapshot.consult.consult_id)
+            .map_err(ManagerOpError::store)?;
+        if !spend_switches.is_empty() {
+            if !result.is_object() {
+                result = json!({"body": result});
+            }
+            result["header"]["spendSwitches"] = json!(spend_switches);
+        }
         if matches!(reason, "member_died" | "panel_exhausted") {
             let events = output_ceiling_execution_events(&snapshot.attempts);
             if !events.is_empty() {
@@ -1873,6 +1883,13 @@ pub fn render_consult_markdown(result: &Value) -> (String, Option<Value>) {
         out.push_str(&format!("Panel: {summary}\n\n"));
     } else if !seated.is_empty() {
         out.push_str(&format!("Panel: {seated}\n\n"));
+    }
+    for seat in header["spendSwitches"].as_array().into_iter().flatten() {
+        if let Some(model) = seat["model"].as_str() {
+            let limit = seat["limitID"].as_str().unwrap_or("-");
+            // Name the actual model and the spending limit that led to the switch.
+            out.push_str(&format!("TODO_HEAD_TEXT: {model} ({limit})\n\n"));
+        }
     }
     if let Some(sentinels) = result["sentinels"].as_array().filter(|s| !s.is_empty()) {
         let names = sentinels

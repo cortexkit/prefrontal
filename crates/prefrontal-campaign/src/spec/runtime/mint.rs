@@ -386,7 +386,7 @@ impl CampaignService {
         } else {
             1
         };
-        let Some(admitted) = self
+        let Some(mut admitted) = self
             .admitted_spec_mint_only_route(
                 ports.as_ref(),
                 snapshot,
@@ -397,6 +397,14 @@ impl CampaignService {
         else {
             return Ok(None);
         };
+        let round_zero = self.consult_round_zero(ports.as_ref(), &snapshot.consult.consult_id)?;
+        self.mark_chair_spend_option(
+            ports.as_ref(),
+            &snapshot.consult,
+            round_zero.as_ref(),
+            &mut admitted.prompt_params,
+        )
+        .await;
         let campaign =
             self.ensure_campaign_lease(ports.as_ref(), &snapshot.consult.consult_id, now_ms())?;
         let mut prompt = spec_mint_only_aggregator_prompt(&campaign)?;
@@ -461,6 +469,18 @@ impl CampaignService {
         ports: Arc<dyn CampaignPorts>,
         snapshot: &ConsultSnapshot,
     ) -> Result<bool, ManagerOpError> {
+        if let Some(attempt) = slice_plan_reask_attempts(snapshot)
+            .into_iter()
+            .filter(|attempt| attempt.phase_epoch == snapshot.consult.phase_epoch)
+            .max_by_key(|attempt| attempt.attempt_n)
+        {
+            if self
+                .recover_chair_spend(ports.as_ref(), snapshot, attempt, CompletionKind::FinalText)
+                .await?
+            {
+                return Ok(false);
+            }
+        }
         let Some(result) = snapshot.synthesis_result.as_ref() else {
             return Err(ManagerOpError::corrupt(
                 "spec synthesis phase has no final aggregator result",
@@ -741,7 +761,7 @@ impl CampaignService {
         if attempt_n > MAX_SLICE_PLAN_REASK_ATTEMPT_N {
             return Ok(false);
         }
-        let admitted = if let Some(chair) = recovered {
+        let mut admitted = if let Some(chair) = recovered {
             AdmittedSpecAggregator::from_chair(chair)
         } else {
             let Some((route_key, variant)) = slice_plan_reask_pin(ports.as_ref(), snapshot)? else {
@@ -761,6 +781,14 @@ impl CampaignService {
             };
             admitted
         };
+        let round_zero = self.consult_round_zero(ports.as_ref(), &snapshot.consult.consult_id)?;
+        self.mark_chair_spend_option(
+            ports.as_ref(),
+            &snapshot.consult,
+            round_zero.as_ref(),
+            &mut admitted.prompt_params,
+        )
+        .await;
         let (aggregator_material, dynamic_message) =
             crate::spec::campaign::spec_aggregator_role_leg(
                 ports.store().as_ref(),
