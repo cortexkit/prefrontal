@@ -167,6 +167,7 @@ fn cases() -> Vec<UserNoticeContent> {
             ChangeWhy::OlderMessagesNotSaved,
             ChangeWhy::OlderMessagesNotRead,
             ChangeWhy::MemoryLeftBehind,
+            ChangeWhy::SpendingLimit,
             ChangeWhy::Other,
         ]
         .map(|why| change_given_up(ChangeStop::NotPossible(why))),
