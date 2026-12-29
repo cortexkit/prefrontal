@@ -16,6 +16,7 @@ use subc_protocol::ErrorBody;
 
 use crate::codemode_head_runtime::{program_result, refusal, AttachmentBody, ProgramReply};
 
+mod ask;
 mod ask_attachment;
 mod available_models;
 pub(crate) mod hire_tool;
@@ -530,6 +531,7 @@ fn validate_ask_arguments(args: &Value) -> Result<(), ErrorBody> {
         "answer" | "escalate" if trimmed(&args["id"]).is_none() => Err(invalid_argument(
             "id is required to answer or escalate an ask routed to you.",
         )),
+        "park" | "unpark" => ask::validate_park_arguments(args),
         "create" | "read" | "append" | "dismiss" | "update" | "list" | "answer" | "escalate" => {
             Ok(())
         }
@@ -1155,6 +1157,7 @@ async fn ask_inner(
             render_ask(state, route, input, now).await
         }
         "list" => list_asks(state, route, args, now, program).await,
+        "park" | "unpark" => ask::park(state, route, args, now).await,
         "read" => {
             let id = id.ok_or_else(|| invalid_argument("id is required to read a question."))?;
             let request = ask_op(

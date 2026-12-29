@@ -1,0 +1,32 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "id": "ask-open-again-form",
+      "previous": {
+        "answers": {
+          "label": {
+            "source": "person",
+            "value": "Settings"
+          }
+        },
+        "at_ms": 20000,
+        "outcome": "answered"
+      },
+      "revision": 2
+    }
+  },
+  "request": {
+    "method": "ask.reopen",
+    "params": {
+      "id": "ask-open-again-form",
+      "revision": 1
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

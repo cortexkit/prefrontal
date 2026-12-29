@@ -339,7 +339,7 @@ fn kept_questions_sql(scope: AskListScope<'_>) -> String {
     format!(
         "SELECT k.request_id, asker_session_id, asker_agent_id, recipient_kind = 'user'
          FROM ask_kept_for_later k CROSS JOIN ask_requests USING (request_id)
-         WHERE ({audience}) AND {}
+         WHERE k.by='person' AND ({audience}) AND {}
          ORDER BY asked_at DESC, k.request_id DESC",
         state_filter("open")
     )

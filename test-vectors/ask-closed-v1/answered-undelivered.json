@@ -17,7 +17,9 @@
       "question": "When should I send the report?",
       "recipientKind": "user",
       "renudgeAttempts": 0,
+      "reopenable": true,
       "requestID": "ask-undelivered",
+      "revision": 1,
       "silencePolicy": {
         "effectiveAutonomy": 0.0,
         "mode": "block"

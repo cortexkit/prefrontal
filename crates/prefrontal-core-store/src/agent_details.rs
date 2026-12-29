@@ -1745,6 +1745,8 @@ pub struct ClosedAskRow {
     pub outcome: String,
     pub answer: Option<String>,
     pub closed_at_ms: i64,
+    pub revision: i64,
+    pub reopen_blocked: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2350,7 +2352,8 @@ impl AlfonsoCoreStore {
         limit: usize,
     ) -> Result<Vec<ClosedAskRow>, CoreStoreError> {
         self.with_read(|conn| {
-            conn.prepare(CLOSED_ASKS_SQL)?
+            let mut rows = conn
+                .prepare(CLOSED_ASKS_SQL)?
                 .query_map(
                     params![
                         agent,
@@ -2368,10 +2371,20 @@ impl AlfonsoCoreStore {
                             outcome: row.get(2)?,
                             answer: row.get(3)?,
                             closed_at_ms: row.get(4)?,
+                            revision: row.get(6)?,
+                            reopen_blocked: None,
                         })
                     },
                 )?
-                .collect()
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            if !rows.is_empty() {
+                let ids = serde_json::json!(rows.iter().map(|row| &row.ask_id).collect::<Vec<_>>());
+                let mut blocks = crate::ask::open_again::reopen_blocks_in(conn, &ids.to_string())?;
+                for row in &mut rows {
+                    row.reopen_blocked = blocks.remove(&row.ask_id).flatten();
+                }
+            }
+            Ok(rows)
         })
         .map_err(|e| CoreStoreError::new(e.to_string()))
     }

@@ -1,0 +1,29 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "ask_not_found",
+    "detail": {
+      "causes": [
+        {
+          "code": "question_gone",
+          "group": "not_found",
+          "started": "no"
+        }
+      ]
+    },
+    "message": "no ask has id missing"
+  },
+  "request": {
+    "method": "ask.reopen",
+    "params": {
+      "id": "missing",
+      "revision": 1
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

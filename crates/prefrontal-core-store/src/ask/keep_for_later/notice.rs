@@ -7,17 +7,19 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Map};
 
 use super::{ASK_KEPT_FOR_LATER_FAMILY as FAMILY, UNSETTLED_SQL};
+use crate::ask::open_again::PreviousOutcome;
 use crate::inbox::adopt_b;
 use crate::inbox::{bounded_notice, insert_tx, CoreNotice, InboxContext, InboxTarget};
 
 /// Post the notice for an open question that was just kept for later or given a new note.
 /// Like answers and other question notices, an inbox refusal or an unresolved asker never
 /// aborts the mark's transaction: the refusal is logged and counted in `inbox_alarm`.
-pub(crate) fn record_kept_for_later_notice_tx(
+pub(super) fn record_notice(
     conn: &Connection,
     id: &str,
     note: Option<&str>,
     now: i64,
+    reopened: Option<(InboxTarget, PreviousOutcome)>,
 ) -> rusqlite::Result<()> {
     let Some(ask) = crate::ask::get_ask_conn(conn, id)? else {
         return Ok(());
@@ -35,12 +37,16 @@ pub(crate) fn record_kept_for_later_notice_tx(
     // including one that moved sessions. An asker with no local head target (a module
     // session, or a Fonso that is no longer here) leaves no notice, as an unresolved
     // answer does. A worker target is left out: this notice speaks to a Fonso.
-    let target = match adopt_b::target(conn, &ask, false)? {
-        Some(target @ InboxTarget::Head(_)) => target,
-        Some(InboxTarget::Worker(_)) => return Ok(()),
-        None => {
-            adopt_b::unresolved(conn, FAMILY, id, now)?;
-            return Ok(());
+    let (target, previous) = if let Some((target, previous)) = reopened {
+        (target, Some(previous))
+    } else {
+        match adopt_b::target(conn, &ask, false)? {
+            Some(target @ InboxTarget::Head(_)) => (target, None),
+            Some(InboxTarget::Worker(_)) => return Ok(()),
+            None => {
+                adopt_b::unresolved(conn, FAMILY, id, now)?;
+                return Ok(());
+            }
         }
     };
     let mut text = format!(
@@ -53,17 +59,27 @@ pub(crate) fn record_kept_for_later_notice_tx(
     text.push_str(
         "\nIt stays open, and its default doesn't apply until they take it up again. Don't ask it again. If the note says when they want to look at it, plan by that.",
     );
+    if let Some(previous) = &previous {
+        text = format!(
+            "The user opened your question {id} again and keeps it for later: {}\n{}\nIt stays open, and silence never settles it. Don't ask it again. If you already acted on the old outcome, append to the ask what you did.",
+            ask.question,
+            previous.told()
+        );
+    }
     let attention = if note.is_some() {
         Attention::Wake
     } else {
         Attention::Ride
     };
-    let source = json!({
+    let mut source = json!({
         "key": id,
         "note": note,
         "full_text": text,
         "currentness": {"kind": "ask_kept_for_later", "request_id": id, "note": note},
     });
+    if let Some(previous) = previous {
+        source["previous"] = json!(previous);
+    }
     let core_notice = CoreNotice {
         family: FAMILY,
         idempotency_key: crate::mint_id(conn, FAMILY)?,
@@ -110,7 +126,7 @@ pub(crate) fn notice_current(
         &format!(
             "SELECT EXISTS(SELECT 1 FROM ask_kept_for_later k
               JOIN ask_requests a ON a.request_id=k.request_id
-              WHERE k.request_id=?1 AND k.note IS ?2 AND ({UNSETTLED_SQL}))"
+               WHERE k.request_id=?1 AND k.note IS ?2 AND k.by='person' AND ({UNSETTLED_SQL}))"
         ),
         params![request_id, note],
         |row| row.get(0),

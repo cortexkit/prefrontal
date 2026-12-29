@@ -1,0 +1,23 @@
+{
+  "frame": "error",
+  "reply": {
+    "code": "ask_not_reopenable",
+    "detail": {
+      "reason": "asker_gone"
+    },
+    "message": "TODO_HEAD_TEXT: Say the question cannot be reopened."
+  },
+  "request": {
+    "method": "ask.reopen",
+    "params": {
+      "id": "ask-open-again-gone",
+      "revision": 1
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

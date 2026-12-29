@@ -25,9 +25,11 @@
       "question": "Which build should I review?",
       "recipientKind": "user",
       "renudgeAttempts": 0,
+      "reopenable": true,
       "requestID": "ask-option",
       "resolution": "answered_delivered",
       "resolutionAtMs": 3000,
+      "revision": 1,
       "silencePolicy": {
         "effectiveAutonomy": 0.0,
         "mode": "block"

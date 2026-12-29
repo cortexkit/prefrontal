@@ -269,6 +269,7 @@ pub(super) const TABLES: &[(Class, &[&str])] = &[
         &[
             "ask_requests",
             "ask_kept_for_later",
+            "ask_previous_outcome",
             "ask_stale_nudge",
             "policy_parked_ask",
             "tool_permission_notice",

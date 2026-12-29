@@ -1048,6 +1048,12 @@ pub fn build(
         let mut value=serde_json::json!({"askId":row.ask_id,"question":row.question,"outcome":row.outcome,"closedAtMs":row.closed_at_ms});
         if let Some(answer)=row.answer { value["answer"]=Value::String(answer); }
         if let Some(question)=row.question_words { value["words"]=serde_json::json!({"question":question}); }
+        value["revision"] = row.revision.into();
+        if let Some(reason) = row.reopen_blocked {
+            value["reopen_blocked"] = reason.into();
+        } else {
+            value["reopenable"] = true.into();
+        }
         value
     }).collect();
     let statuses: Vec<Value> = store

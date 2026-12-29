@@ -63,7 +63,9 @@
         "question": "Does the label print correctly?",
         "recipientKind": "user",
         "renudgeAttempts": 0,
+        "reopenable": true,
         "requestID": "ask-photos",
+        "revision": 1,
         "urgency": "normal"
       }
     }

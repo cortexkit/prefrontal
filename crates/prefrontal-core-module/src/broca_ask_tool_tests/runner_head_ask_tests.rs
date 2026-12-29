@@ -565,6 +565,34 @@ async fn runner_head_ask_list_read_and_create_show_kept_for_later() {
         read3.text
     );
 
+    let parked = execute(
+        &state,
+        &route,
+        "ask",
+        &json!({"action":"park","id":q3,"note":"After review"}),
+        now,
+    )
+    .await
+    .unwrap();
+    assert!(parked.error_code().is_none(), "{}", parked.text);
+    let mark_author = || {
+        db.query_row(
+            "SELECT by FROM ask_kept_for_later WHERE request_id=?1",
+            [&q3],
+            |row| row.get::<_, String>(0),
+        )
+    };
+    assert_eq!(mark_author().unwrap(), "asker");
+    let denied = execute(
+        &state,
+        &route,
+        "ask",
+        &json!({"action":"unpark","id":q1}),
+        now,
+    )
+    .await;
+    assert!(matches!(denied, Err(error) if error.code == "ask_parked_by_person"));
+
     let second_create = execute(
         &state,
         &route,
@@ -600,6 +628,20 @@ async fn runner_head_ask_list_read_and_create_show_kept_for_later() {
         "{}",
         second_create.text
     );
+    let unparked = execute(
+        &state,
+        &route,
+        "ask",
+        &json!({"action":"unpark","id":q3}),
+        now,
+    )
+    .await
+    .unwrap();
+    assert!(unparked.error_code().is_none(), "{}", unparked.text);
+    assert!(matches!(
+        mark_author(),
+        Err(rusqlite::Error::QueryReturnedNoRows)
+    ));
 
     db.execute(
         "UPDATE ask_requests SET answer_kind='unreadable' WHERE request_id=?1",

@@ -17,6 +17,7 @@
       "question": "Release plan",
       "recipientKind": "user",
       "renudgeAttempts": 0,
+      "reopenable": true,
       "requestID": "ask-form",
       "resolution": "answered_delivered",
       "resolutionAtMs": 3000,

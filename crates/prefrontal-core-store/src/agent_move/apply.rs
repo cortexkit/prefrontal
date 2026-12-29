@@ -179,7 +179,10 @@ impl MoveContent {
                 }
                 "ask_requests" => matches(&row, "asker_agent_id", agent) && null(&row, "task_id"),
                 "ask_tool_completion" => null(&row, "state"),
-                "ask_artifact" | "ask_artifact_replacement" | "ask_photo_response" => true,
+                "ask_artifact"
+                | "ask_artifact_replacement"
+                | "ask_photo_response"
+                | "ask_previous_outcome" => true,
                 "ask_kept_for_later" | "ask_stale_nudge" => header.carries_configuration(),
                 "review_round" | "review_note" | "review_reply" | "review_send"
                 | "review_event" => true,
@@ -397,6 +400,7 @@ impl MoveContent {
                 "ask_artifact"
                 | "ask_artifact_replacement"
                 | "ask_photo_response"
+                | "ask_previous_outcome"
                 | "ask_tool_completion"
                 | "ask_kept_for_later"
                 | "ask_stale_nudge" => Some(("ask_requests", "request_id")),

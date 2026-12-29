@@ -1,0 +1,27 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "id": "ask-open-again-default",
+      "previous": {
+        "answer": "Keep the existing name",
+        "at_ms": 20000,
+        "outcome": "default"
+      },
+      "revision": 2
+    }
+  },
+  "request": {
+    "method": "ask.reopen",
+    "params": {
+      "id": "ask-open-again-default",
+      "revision": 1
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}

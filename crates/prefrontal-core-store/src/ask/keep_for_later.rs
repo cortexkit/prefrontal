@@ -9,6 +9,7 @@ use super::{
     ASK_NOT_USER_ASK,
 };
 use super::{
+    open_again::{check_revision, reopen_in},
     stored_policy::{Kept, StoredPolicy},
     veto_timer::resting_since,
 };
@@ -22,11 +23,21 @@ pub struct KeptForLater {
     pub at_ms: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<&'static str>,
 }
 
 pub enum KeepForLaterChange<'a> {
     Keep(Option<&'a str>),
     Clear,
+}
+
+enum Actor<'a> {
+    Person,
+    Asker {
+        session: &'a str,
+        agent: Option<&'a str>,
+    },
 }
 
 /// What a question has at least left once it's no longer kept for later, so that its default
@@ -51,7 +62,7 @@ impl CountdownClock<'static> {
 
 mod notice;
 
-pub(crate) use notice::{notice_current, record_kept_for_later_notice_tx};
+pub(crate) use notice::notice_current;
 
 /// Inbox family of the notice that tells the asker the person kept its question for later.
 pub const ASK_KEPT_FOR_LATER_FAMILY: &str = "ask_kept_for_later";
@@ -82,35 +93,105 @@ impl AlfonsoCoreStore {
         at_ms: i64,
         clock: &CountdownClock<'_>,
     ) -> Result<Option<KeptForLater>, AskWriteError> {
+        self.set_ask_keep_for_later_checked(id, change, None, at_ms, clock)
+    }
+
+    pub fn set_ask_keep_for_later_checked(
+        &self,
+        id: &str,
+        change: KeepForLaterChange<'_>,
+        revision: Option<i64>,
+        at_ms: i64,
+        clock: &CountdownClock<'_>,
+    ) -> Result<Option<KeptForLater>, AskWriteError> {
+        self.change_kept(id, change, revision, Actor::Person, at_ms, clock)
+    }
+
+    pub fn set_ask_parked_by_asker(
+        &self,
+        id: &str,
+        change: KeepForLaterChange<'_>,
+        session: &str,
+        agent: Option<&str>,
+        at_ms: i64,
+        clock: &CountdownClock<'_>,
+    ) -> Result<Option<KeptForLater>, AskWriteError> {
+        self.change_kept(
+            id,
+            change,
+            None,
+            Actor::Asker { session, agent },
+            at_ms,
+            clock,
+        )
+    }
+
+    fn change_kept(
+        &self,
+        id: &str,
+        change: KeepForLaterChange<'_>,
+        revision: Option<i64>,
+        actor: Actor<'_>,
+        at_ms: i64,
+        clock: &CountdownClock<'_>,
+    ) -> Result<Option<KeptForLater>, AskWriteError> {
         self.with_ask_conn(|conn| {
             let tx = crate::board_generations::transaction(conn)?;
             crate::agent_move::ask_write(&tx, id)?;
-            let Some((is_user, is_open)) = tx
+            let Some((is_user, is_open, current_revision, asker, asker_agent)) = tx
                 .query_row(
-                    &format!("SELECT a.recipient_kind = 'user', ({UNSETTLED_SQL})
+                    &format!("SELECT a.recipient_kind = 'user', ({UNSETTLED_SQL}), revision, asker_session_id, asker_agent_id
                         FROM ask_requests a WHERE a.request_id=?1"),
                     [id],
-                    |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?)),
+                    |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?, row.get(2)?, row.get::<_, String>(3)?, row.get::<_, Option<String>>(4)?)),
                 )
                 .optional()?
             else {
                 return Err(refuse(AskRefusal::new(ASK_NOT_FOUND, "No question with this id exists.")));
             };
+            let by_asker = match actor {
+                Actor::Person => false,
+                Actor::Asker { session, agent } => {
+                    if asker != session && (agent.is_none() || asker_agent.as_deref() != agent) {
+                        return Err(refuse(AskRefusal::new(ASK_NOT_FOUND, "You have no question with this id. You can park only your own.")));
+                    }
+                    true
+                }
+            };
             if !is_user {
-                return Err(refuse(AskRefusal::new(ASK_NOT_USER_ASK, "Only a question to the person can be kept for later.")));
+                let words = if by_asker {
+                    "Only a question to the user can be parked."
+                } else {
+                    "Only a question to the person can be kept for later."
+                };
+                return Err(refuse(AskRefusal::new(ASK_NOT_USER_ASK, words)));
             }
-            if !is_open {
+            // Legacy callers without a revision cannot inadvertently reopen a closed ask.
+            if !is_open && !by_asker && revision.is_none() {
                 return Err(refuse(AskRefusal::new(ASK_NOT_OPEN, "This question is already answered or closed, so it can't be kept for later.")));
             }
-            let previous_note: Option<Option<String>> = tx
+            check_revision(current_revision, revision)?;
+            let reopened_target = if !is_open {
+                let KeepForLaterChange::Keep(note) = change else {
+                    return Err(refuse(AskRefusal::new(ASK_NOT_OPEN, "This question is already answered or closed, so it can't be kept for later.")));
+                };
+                let (reopened, target) = reopen_in(&tx, id, revision, note, at_ms, by_asker)?;
+                Some((target, reopened.previous))
+            } else {
+                None
+            };
+            let previous_mark: Option<(Option<String>, bool)> = tx
                 .query_row(
-                    "SELECT note FROM ask_kept_for_later WHERE request_id=?1",
+                    "SELECT note, by='asker' FROM ask_kept_for_later WHERE request_id=?1",
                     [id],
-                    |row| row.get(0),
+                    |row| Ok((row.get(0)?, row.get(1)?)),
                 )
                 .optional()?;
-            let was_kept = previous_note.is_some();
-            let previous_note = previous_note.flatten();
+            let was_kept = previous_mark.is_some();
+            let (previous_note, was_by_asker) = previous_mark.unwrap_or_default();
+            if by_asker && was_kept && !was_by_asker {
+                return Err(refuse(AskRefusal::new("ask_parked_by_person", "The user parked this question, so only the user brings it back. You can add to its thread with append.")));
+            }
             let stored = StoredPolicy::read(&tx, id)?;
             let mut policy = stored.clone();
             let mut stands_still = policy.kept();
@@ -118,7 +199,7 @@ impl AlfonsoCoreStore {
             let kept = match change {
                 KeepForLaterChange::Keep(note) => {
                     // Pressing keep again with the same note tells the asker nothing new.
-                    if !was_kept || previous_note.as_deref() != note {
+                    if !by_asker && (!was_kept || was_by_asker || previous_note.as_deref() != note) {
                         notice_to_post = Some(note);
                     }
                     if !was_kept {
@@ -130,11 +211,11 @@ impl AlfonsoCoreStore {
                     // The schema deletes the mark when the question closes; the copy stays.
                     stands_still.note = note.map(str::to_owned);
                     tx.execute(
-                        "INSERT INTO ask_kept_for_later(request_id,at_ms,note) VALUES (?1,?2,?3)
-                         ON CONFLICT(request_id) DO UPDATE SET at_ms=excluded.at_ms,note=excluded.note",
-                        params![id, at_ms, note],
+                        "INSERT INTO ask_kept_for_later(request_id,at_ms,note,by) VALUES (?1,?2,?3,?4)
+                         ON CONFLICT(request_id) DO UPDATE SET at_ms=excluded.at_ms,note=excluded.note,by=excluded.by",
+                        params![id, at_ms, note, if by_asker { "asker" } else { "person" }],
                     )?;
-                    Some(KeptForLater { at_ms, note: note.map(str::to_owned) })
+                    Some(KeptForLater { at_ms, note: note.map(str::to_owned), by: by_asker.then_some("asker") })
                 }
                 KeepForLaterChange::Clear => {
                     if was_kept {
@@ -159,7 +240,7 @@ impl AlfonsoCoreStore {
                 policy.write(&tx, id)?;
             }
             if let Some(note) = notice_to_post {
-                record_kept_for_later_notice_tx(&tx, id, note, at_ms)?;
+                notice::record_notice(&tx, id, note, at_ms, reopened_target)?;
             }
             tx.commit()?;
             Ok(kept)
@@ -205,7 +286,7 @@ pub(super) fn add_to_projections_in(
     projections: &mut [Value],
 ) -> rusqlite::Result<()> {
     let mut statement = conn.prepare(
-        "SELECT request_id,at_ms,note FROM ask_kept_for_later
+        "SELECT request_id,at_ms,note,by='asker' FROM ask_kept_for_later
          WHERE request_id IN (SELECT value FROM json_each(?1))",
     )?;
     let marks = statement
@@ -215,6 +296,7 @@ pub(super) fn add_to_projections_in(
                 KeptForLater {
                     at_ms: row.get(1)?,
                     note: row.get(2)?,
+                    by: row.get::<_, bool>(3)?.then_some("asker"),
                 },
             ))
         })?

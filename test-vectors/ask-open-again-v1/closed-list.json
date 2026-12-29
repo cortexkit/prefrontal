@@ -1,0 +1,30 @@
+{
+  "frame": "response",
+  "reply": {
+    "result": {
+      "closedAsks": [
+        {
+          "answer": "Settings",
+          "askId": "ask-open-again-answered",
+          "closedAtMs": 20000,
+          "outcome": "answered",
+          "question": "Which name should we ship?",
+          "reopenable": true,
+          "revision": 1
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "agent.details",
+    "params": {
+      "agentId": "<asker-agent>"
+    }
+  },
+  "route": {
+    "harness": "ck-desktop",
+    "principal": "direct",
+    "scope": null,
+    "session": "ckdesk-install"
+  }
+}
