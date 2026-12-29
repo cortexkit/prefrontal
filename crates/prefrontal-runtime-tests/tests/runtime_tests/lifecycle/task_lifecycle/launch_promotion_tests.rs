@@ -247,6 +247,43 @@ async fn a_held_launch_keeps_its_turn_while_routing_is_asked() {
 }
 
 #[tokio::test]
+async fn due_account_hold_does_not_read_the_whole_row_under_a_full_cap() {
+    let rig = Rig::new(Some(1)).await;
+    let full = rig.rt.work.project_slots.reserve(PROJECT, Some(1)).unwrap();
+    let reads = AtomicUsize::new(0);
+    for _ in 0..10 {
+        assert_eq!(rig.rt.work.promote_queued_with_task_reader(rig.rt.owned_work_ports(), |id| {
+            reads.fetch_add(1, Ordering::SeqCst);
+            rig.rt.store.get_task(id)
+        }).await, 0);
+    }
+    assert_eq!(reads.load(Ordering::SeqCst), 0);
+    assert_eq!(rig.routing.selects.load(Ordering::SeqCst), 0);
+    drop(full);
+    rig.routing.open.send_replace(true);
+    assert_eq!(rig.rt.work.promote_queued(rig.rt.owned_work_ports()).await, 1);
+    wait_project_cap_running(&rig.rt, HELD).await;
+    assert_eq!(rig.state(READY), "pending");
+}
+
+#[tokio::test]
+async fn a_selection_that_aged_while_promotion_waited_is_refreshed_before_admission() {
+    let rig = Rig::new(Some(1)).await;
+    assert_eq!(rig.pass().await, 0);
+    rig.until_asked().await;
+    rig.routing.open.send_replace(true);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while !rig.rt.work.age_launch_answer_for_test(HELD) {
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    assert_eq!(rig.rt.work.promote_queued(rig.rt.owned_work_ports()).await, 1);
+    assert_eq!(rig.routing.selects.load(Ordering::SeqCst), 2);
+    wait_project_cap_running(&rig.rt, HELD).await;
+    assert_eq!(rig.state(READY), "pending");
+}
+
+#[tokio::test]
 async fn an_answer_for_a_cancelled_launch_starts_nothing() {
     let rig = Rig::new(Some(1)).await;
     assert_eq!(rig.pass().await, 0);

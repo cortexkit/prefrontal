@@ -365,13 +365,15 @@ impl AlfonsoCoreStore {
     pub fn running_task_progress_version(
         &self,
         task_id: &str,
+        only_with_key: Option<&str>,
     ) -> Result<Option<(Option<String>, i64)>, crate::CoreStoreError> {
         self.with_read(|conn| {
             conn.prepare_cached(
                 "SELECT progress_json,row_version FROM manager_task WHERE background_task_id=?1
-                 AND task_state='running' AND finalized_at IS NULL",
+                 AND task_state='running' AND finalized_at IS NULL
+                 AND (?2 IS NULL OR json_type(CASE WHEN json_valid(progress_json) THEN progress_json END, ?2) IS NOT NULL)",
             )?
-            .query_row([task_id], |row| Ok((row.get(0)?, row.get(1)?)))
+            .query_row(rusqlite::params![task_id, only_with_key.map(|key| format!("$.{key}"))], |row| Ok((row.get(0)?, row.get(1)?)))
             .optional()
         })
     }

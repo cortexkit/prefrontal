@@ -391,10 +391,11 @@ impl RunnerStatusPort for ManagerRuntime {
     fn cached_broca_status(
         &self,
         task: &ManagerTaskRecord,
+        run: &crate::llm_runner_consumer::LlmRunnerRunState,
         session_id: &str,
         now: i64,
     ) -> Option<LlmRunnerStatusSnapshot> {
-        ManagerRuntime::cached_broca_status(self, task, session_id, now)
+        self.cached_broca_status_for_run(task, run, session_id, now)
     }
 
     fn remember_broca_status(
@@ -455,8 +456,9 @@ impl NoticePort for ManagerRuntime {
     fn withdraw_terminal_tool_permissions(
         &self,
         task_id: &str,
+        terminal_at: Option<i64>,
     ) -> Option<tokio::task::JoinHandle<()>> {
-        ManagerRuntime::withdraw_terminal_tool_permissions(self, task_id)
+        ManagerRuntime::withdraw_terminal_tool_permissions(self, task_id, terminal_at)
     }
 
     fn try_lock_broca_ask_delivery(

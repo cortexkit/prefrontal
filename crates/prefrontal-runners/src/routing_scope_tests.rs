@@ -250,6 +250,48 @@ async fn panel_estimate_choice_and_replacement_scope_names_the_review_project() 
 }
 
 #[tokio::test]
+async fn decision_project_cache_stays_bounded_and_evicted_reports_keep_their_project() {
+    let fixture = Fixture::new(vec![
+        bytes(describe_estimates()),
+        bytes(json!({"result":{"decision_id":"old","report_id":"report","outcome":"cancelled"}})),
+    ]);
+    let store = Arc::new(
+        prefrontal_core_store::open_migrated_for_tests(&prefrontal_core_store::dev_descriptor(
+            "routing-cache",
+            fixture
+                ._scratch
+                .path()
+                .join("routing-cache.db")
+                .to_string_lossy(),
+        ))
+        .unwrap(),
+    );
+    store
+        .routing_report_register_decision("old", Some(REVIEW), 1)
+        .unwrap();
+    fixture.recorder.set_report_store(store);
+    fixture
+        .recorder
+        .restore_decision_project("old", Some(REVIEW));
+    for n in 0..(2 * MAX_DECISION_PROJECTS) {
+        fixture
+            .recorder
+            .restore_decision_project(&format!("dec-{n}"), Some(CORE));
+    }
+    assert!(fixture.recorder.decision_projects.0.lock().unwrap().len() <= MAX_DECISION_PROJECTS);
+    assert!(fixture.recorder.decision_project("old").is_none());
+    fixture
+        .recorder
+        .report(&json!({"decision_id":"old","outcome":"cancelled"}))
+        .await
+        .unwrap();
+    assert_eq!(
+        fixture.calls("route.report")[0].1.project_id.as_deref(),
+        Some(REVIEW)
+    );
+}
+
+#[tokio::test]
 async fn report_scope_names_its_decision_project_after_restart() {
     let fixture = Fixture::new(vec![
         bytes(describe_estimates()),

@@ -1647,12 +1647,14 @@ macro_rules! session_notice_manager_tests {
                     // Terminalize through the store so this test can await the
                     // bounded cleanup job without starting a second copy.
                     let task = rt.store.get_task("bg_permission").unwrap().unwrap();
-                    rt.store.terminalize_with_intents("bg_permission",&TaskStateUpdate {task_state:Some("error".into()),status_snapshot:Some("error".into()),..Default::default()},task.row_version,&[],false,false,now_ms()).unwrap();
-                    rt.withdraw_terminal_tool_permissions("bg_permission").unwrap().await.unwrap();
+                    let ended_at=now_ms();
+                    rt.store.terminalize_with_intents("bg_permission",&TaskStateUpdate {task_state:Some("error".into()),status_snapshot:Some("error".into()),..Default::default()},task.row_version,&[],false,false,ended_at).unwrap();
+                    assert_eq!(AskStore::get(rt.store.as_ref(),"acc_5").unwrap().unwrap().canceled_at,Some(ended_at));
+                    rt.withdraw_terminal_tool_permissions("bg_permission",Some(ended_at)).unwrap().await.unwrap();
                     let calls = withdraw_calls(&wire);
                     assert_eq!(calls.len(),if not_owner {1} else {3});
                     assert!(calls.iter().all(|call| *call == withdraw_vector("scope-owner-withdraw-request.json")));
-                    assert!(AskStore::get_active_for_task(rt.store.as_ref(),"bg_permission").unwrap().is_some(),"a refusal is not a provider withdrawal");
+                    assert!(rt.store.tool_permission_notice("acc_5","withdrawn").unwrap().is_none(),"a refusal is not a provider withdrawal");
                 }
             }
 

@@ -49,6 +49,22 @@ pub fn in_delivery_scope() -> bool {
     DEADLINE.get().is_some()
 }
 
+pub(crate) fn lock_probe(flight: &Mutex<()>) -> Option<std::sync::MutexGuard<'_, ()>> {
+    if !in_delivery_scope() {
+        return Some(flight.lock().unwrap_or_else(|e| e.into_inner()));
+    }
+    match flight.try_lock() {
+        Ok(guard) => Some(guard),
+        Err(std::sync::TryLockError::Poisoned(error)) => Some(error.into_inner()),
+        Err(std::sync::TryLockError::WouldBlock) => {
+            // A reclaimer does not share the listing's deadline, so let the
+            // listing retry later instead of waiting on the reclaim probe.
+            record_failure(GitFailure::TimedOut);
+            None
+        }
+    }
+}
+
 /// Also fences the pathspec-aware history read in patch-equivalence checking,
 /// whose non-UTF-8 arguments cannot pass through the string-only Git helper.
 pub fn command_output(

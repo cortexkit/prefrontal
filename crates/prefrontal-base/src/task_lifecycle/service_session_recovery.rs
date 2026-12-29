@@ -159,12 +159,15 @@ impl WorkService {
     pub fn edit_running_task_progress(
         &self,
         task_id: &str,
+        only_with_key: Option<&str>,
         now: i64,
         mut edit: impl FnMut(&mut serde_json::Map<String, Value>) -> bool,
     ) {
         for _ in 0..PROGRESS_CAS_ATTEMPTS {
-            let Ok(Some((progress, version))) =
-                self.ctx.store.running_task_progress_version(task_id)
+            let Ok(Some((progress, version))) = self
+                .ctx
+                .store
+                .running_task_progress_version(task_id, only_with_key)
             else {
                 return;
             };

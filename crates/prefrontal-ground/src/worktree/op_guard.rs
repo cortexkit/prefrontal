@@ -16,24 +16,32 @@ pub struct WorktreeOpInfo {
     pub preservation: Option<Arc<crate::worktree::RetryPreservationControl>>,
 }
 
-/// The owning worker releases its claim on return or unwind; process exit clears all claims.
-pub struct WorktreeOpGuard {
-    pub set: Arc<Mutex<HashMap<String, WorktreeOpInfo>>>,
-    pub task_id: String,
+/// A claim ends when its last owner returns or unwinds, even if a waiter was cancelled first.
+#[derive(Clone)]
+pub struct WorktreeOpGuard(Arc<WorktreeOpClaim>);
+
+struct WorktreeOpClaim {
+    set: Arc<Mutex<HashMap<String, WorktreeOpInfo>>>,
+    task_id: String,
 }
 
 impl WorktreeOpGuard {
+    pub fn new(set: Arc<Mutex<HashMap<String, WorktreeOpInfo>>>, task_id: String) -> Self {
+        Self(Arc::new(WorktreeOpClaim { set, task_id }))
+    }
+
     pub fn set_retry_preservation(&self, control: Arc<crate::worktree::RetryPreservationControl>) {
-        self.set
+        self.0
+            .set
             .lock()
             .expect("worktree ops poisoned")
-            .get_mut(&self.task_id)
+            .get_mut(&self.0.task_id)
             .expect("owned worktree slot")
             .preservation = Some(control);
     }
 }
 
-impl Drop for WorktreeOpGuard {
+impl Drop for WorktreeOpClaim {
     fn drop(&mut self) {
         {
             let mut set = self.set.lock().expect("worktree ops poisoned");

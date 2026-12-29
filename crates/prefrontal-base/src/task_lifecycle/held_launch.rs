@@ -238,6 +238,45 @@ pub(super) fn queued_campaign_paused(
 }
 
 impl WorkService {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn age_launch_answer_for_test(&self, task_id: &str) -> bool {
+        let mut open = self.launch_asks.open();
+        let Some((at, _)) = open
+            .launches
+            .get_mut(task_id)
+            .and_then(|ask| ask.answer.as_mut())
+        else {
+            return false;
+        };
+        *at -= LAUNCH_ANSWER_LIFETIME;
+        true
+    }
+
+    pub(super) fn held_launch_needs_row(
+        &self,
+        task_id: &str,
+        queued: &QueuedTask,
+        now: i64,
+    ) -> bool {
+        {
+            let open = self.launch_asks.open();
+            if let Some(ask) = open.launches.get(task_id) {
+                match ask.answer.as_ref() {
+                    None => return false,
+                    Some((_, RouteAnswer::Chosen(_))) => (),
+                    Some(_) => return true,
+                }
+            }
+        }
+        self.place_in_reach(task_id, queued)
+            || queued.routing_outage_deadline.is_some_and(|deadline| {
+                self.awake.clock_since(
+                    deadline.saturating_sub(crate::routing_wait::ROUTING_OUTAGE_LIMIT_MS),
+                    now,
+                ) >= deadline
+            })
+    }
+
     /// Whether an open question keeps the queued task `task_id` from starting, or with `None`
     /// whether any is open. `unanswered` counts only questions without their answer. A task that
     /// has left the queue waits for nothing.
@@ -329,18 +368,23 @@ impl WorkService {
         let still_queued =
             self.queued.lock().expect("queued poisoned").get(task_id) == Some(queued);
         match taken {
-            TakenAsk::Answered(ask) if still_queued && ask.about == about => {
+            TakenAsk::Answered(ask)
+                if still_queued
+                    && ask.about == about
+                    && !ask.answer.as_ref().is_some_and(|(at, answer)| {
+                        matches!(answer, RouteAnswer::Chosen(_))
+                            && at.elapsed() >= LAUNCH_ANSWER_LIFETIME
+                    }) =>
+            {
                 let (at, answer) = ask.answer?;
                 let mut slot = None;
                 if matches!(answer, RouteAnswer::Chosen(_)) {
                     match self.try_task_slot(task_id, queued) {
                         Ok(place) => slot = place,
                         Err(()) => {
-                            if at.elapsed() < LAUNCH_ANSWER_LIFETIME {
-                                let answer = Some((at, answer));
-                                self.launch_asks
-                                    .put_back(task_id, LaunchAsk { about, answer });
-                            }
+                            let answer = Some((at, answer));
+                            self.launch_asks
+                                .put_back(task_id, LaunchAsk { about, answer });
                             return None;
                         }
                     }
