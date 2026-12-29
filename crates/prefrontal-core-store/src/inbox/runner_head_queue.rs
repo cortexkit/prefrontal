@@ -123,6 +123,15 @@ mod last_send_tests {
     }
 }
 
+/// Whether an idle head can be waiting for just this before it goes on: a question
+/// that ended without an answer, or a lookup it started itself.
+fn head_waits_for(family: &str) -> bool {
+    matches!(
+        family,
+        "ask_auto_resolved" | "awaited_work_result" | "sidekick_answer"
+    )
+}
+
 pub(super) fn idle_coalescing_deadline(
     c: &Connection,
     target: &InboxTarget,
@@ -133,11 +142,10 @@ pub(super) fn idle_coalescing_deadline(
     let InboxTarget::Head(head) = target else {
         return Ok(None);
     };
-    // A head whose question ended without an answer has nothing else to do than wait for this.
     if items.is_empty()
         || items
             .iter()
-            .any(|item| !ordinary_queue_item(item) || item.family == "ask_auto_resolved")
+            .any(|item| !ordinary_queue_item(item) || head_waits_for(&item.family))
     {
         return Ok(None);
     }
