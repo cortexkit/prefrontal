@@ -3211,17 +3211,23 @@ fn mint_fence_citation_overlap_refusal_at(
     // A plan whose every fence names a path that does not exist yet is creating a
     // new module. Its citations are read-only evidence by construction (the code
     // it reads to pin facts is exactly the code it must not touch), so no overlap
-    // can ever exist and none is owed. The refusal targets the other shape: fences
-    // on code that exists while the spec cites only files nobody fences.
+    // can ever exist and none is owed. A plan that creates a whole directory is of
+    // the same kind, although it also edits files that every new module touches,
+    // such as the lockfile or the README. The refusal targets the other shape:
+    // fences on code that exists while the spec cites only files nobody fences.
     let any_fence_on_existing_code = fences
         .iter()
         .filter_map(|fence| fence_path_prefix(fence))
         .any(|prefix| repo_root.join(prefix).exists());
-    if !any_fence_on_existing_code {
+    let creates_a_directory = fences
+        .iter()
+        .filter_map(|fence| normalized_directory_fence(fence))
+        .any(|directory| !repo_root.join(directory.trim_end_matches('/')).exists());
+    if !any_fence_on_existing_code || creates_a_directory {
         return None;
     }
     Some(format!(
-        "fence-citation-overlap refusal: in-repo folded spec citations=[{}]; slice fences=[{}]; out-of-repo citations set aside as provenance=[{}]; read-only context set aside=[{}]",
+        "fence-citation-overlap refusal: in-repo folded spec citations=[{}]; slice fences=[{}]; out-of-repo citations set aside as provenance=[{}]; read-only context set aside=[{}]. If the slices only read the cited files, refire with front matter at the top of the prompt: a line `---`, then `read_only: [dir/, path/file.rs]`, then `---`. A ruling in prose doesn't mark a file as read-only.",
         citations.into_iter().collect::<Vec<_>>().join(", "),
         fences.into_iter().collect::<Vec<_>>().join(", "),
         provenance.into_iter().collect::<Vec<_>>().join(", "),
