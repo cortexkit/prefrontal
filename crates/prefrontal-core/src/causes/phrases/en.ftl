@@ -841,10 +841,7 @@ work_waits_for_any_room_more = { $count ->
 work_waits_for_paid_choice = Work waits for your decision about a pay-per-use key.
 
 # The text below the title of `work_waits_for_paid_choice`. The page is in Alfonso; use its name there.
-work_waits_for_paid_choice_more = { $plans ->
-        [missing] The only model that could do it runs on a key, where you pay for each use. Decide on the page “Sign-ins & keys” whether Fonsos may use it. Without your yes, the work goes on waiting.
-       *[other] The only model that could do it runs on { $plans }, where you pay for each use. Decide on the page “Sign-ins & keys” whether Fonsos may use it. Without your yes, the work goes on waiting.
-    }
+work_waits_for_paid_choice_more = The only model that could do it uses a key where you pay for each use. Decide on the page “Sign-ins & keys” whether Fonsos may use it. Without your yes, the work goes on waiting.
 
 # Work and Fonsos wait because every account of their model is used up or busy. They go on by themselves.
 work_waits_for_room = Work waits for room on { $model }.

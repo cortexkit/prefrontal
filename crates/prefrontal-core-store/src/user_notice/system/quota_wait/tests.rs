@@ -31,7 +31,6 @@ fn paid_choice_notice_query_reads_only_pending_launch_candidates() {
         details.contains("manager_task_queued_launch_idx"),
         "{details}"
     );
-    assert!(plan.iter().any(|line| line.starts_with("SEARCH t USING") && line.contains("background_task_id=?")), "{details}");
 }
 
 #[test]

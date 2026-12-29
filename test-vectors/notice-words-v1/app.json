@@ -5,7 +5,7 @@
       "attachments": null,
       "body": "Existing English",
       "createdAt": 1798365599999,
-      "id": 52,
+      "id": 53,
       "key": "fixture:old",
       "muted": false,
       "rateLimited": "none",
@@ -859,7 +859,7 @@
     "case": "fonso-turns-fail",
     "row": {
       "attachments": null,
-      "body": "This began at 27 Dec, 09:50. Its messages wait until a turn works again.\n\nThe provider did not answer.",
+      "body": "This began at 27 Dec, 10:50. Its messages wait until a turn works again.\n\nThe provider did not answer.",
       "createdAt": 1798365600019,
       "id": 20,
       "key": "fixture:fonso-turns-fail",
@@ -1394,7 +1394,7 @@
     "case": "records-set-back",
     "row": {
       "attachments": null,
-      "body": "What happened between 27 Dec, 09:50 and 27 Dec, 10:10 is missing: messages may be lost or arrive twice, finished work may look open, and questions that you answered are open again.\n\nMara, Sable, Wren and 4 more can’t answer, because they joined after that time. Retire them and hire them again.",
+      "body": "What happened between 27 Dec, 10:50 and 27 Dec, 11:10 is missing: messages may be lost or arrive twice, finished work may look open, and questions that you answered are open again.\n\nMara, Sable, Wren and 4 more can’t answer, because they joined after that time. Retire them and hire them again.",
       "createdAt": 1798365600032,
       "id": 33,
       "key": "fixture:records-set-back",
@@ -1447,7 +1447,7 @@
     "case": "spend-limit-too-little-left",
     "row": {
       "attachments": null,
-      "body": "It counts all paid work. $1.10 is left, and $3.90 is used or held for running work. It goes on by itself when other work has finished, when you raise the limit, or when the limit resets (27 Dec, 10:10).",
+      "body": "It counts all paid work. $1.10 is left, and $3.90 is used or held for running work. It goes on by itself when other work has finished, when you raise the limit, or when the limit resets (27 Dec, 11:10).",
       "createdAt": 1798365600033,
       "id": 34,
       "key": "fixture:spend-limit-too-little-left",
@@ -1497,7 +1497,7 @@
     "case": "spend-limit-used-up",
     "row": {
       "attachments": null,
-      "body": "It counts what the Fonso Mara spends. $5.00 is used or held for running work. Paid work is refused until you raise the limit or it resets (27 Dec, 10:10).",
+      "body": "It counts what the Fonso Mara spends. $5.00 is used or held for running work. Paid work is refused until you raise the limit or it resets (27 Dec, 11:10).",
       "createdAt": 1798365600034,
       "id": 35,
       "key": "fixture:spend-limit-used-up",
@@ -1589,7 +1589,7 @@
     "case": "work-waits-for-any-room",
     "row": {
       "attachments": null,
-      "body": "One task has waited since 27 Dec, 09:50, because every model that this work may use is used up or busy. The next try is at 27 Dec, 10:10, and the work goes on by itself.",
+      "body": "One task has waited since 27 Dec, 10:50, because every model that this work may use is used up or busy. The next try is at 27 Dec, 11:10, and the work goes on by itself.",
       "createdAt": 1798365600036,
       "id": 37,
       "key": "fixture:work-waits-for-any-room",
@@ -1622,12 +1622,43 @@
     }
   },
   {
+    "case": "work-waits-for-paid-choice",
+    "row": {
+      "attachments": null,
+      "body": "The only model that could do it uses a key where you pay for each use. Decide on the page “Sign-ins & keys” whether Fonsos may use it. Without your yes, the work goes on waiting.",
+      "createdAt": 1798365600037,
+      "id": 38,
+      "key": "fixture:work-waits-for-paid-choice",
+      "muted": false,
+      "rateLimited": "none",
+      "readAt": null,
+      "requestedSeverity": "attention",
+      "resolution": null,
+      "resolvedAt": null,
+      "senderId": "system",
+      "senderKind": "system",
+      "senderName": "system",
+      "severity": "attention",
+      "state": "unread",
+      "title": "Work waits for your decision about a pay-per-use key.",
+      "updatedAt": 1798365600037,
+      "words": {
+        "body": {
+          "code": "work_waits_for_paid_choice_more"
+        },
+        "title": {
+          "code": "work_waits_for_paid_choice"
+        }
+      }
+    }
+  },
+  {
     "case": "work-waits-for-room",
     "row": {
       "attachments": null,
-      "body": "2 tasks have waited since 27 Dec, 09:50. The next try is at 27 Dec, 10:10, and the work goes on by itself.",
-      "createdAt": 1798365600037,
-      "id": 38,
+      "body": "2 tasks have waited since 27 Dec, 10:50. The next try is at 27 Dec, 11:10, and the work goes on by itself.",
+      "createdAt": 1798365600038,
+      "id": 39,
       "key": "fixture:work-waits-for-room",
       "muted": false,
       "rateLimited": "none",
@@ -1641,7 +1672,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Work waits for room on Example Model.",
-      "updatedAt": 1798365600037,
+      "updatedAt": 1798365600038,
       "words": {
         "body": {
           "code": "work_waits_for_room_more",
@@ -1668,8 +1699,8 @@
     "row": {
       "attachments": null,
       "body": "Its messages wait until the change is finished. Open Mara’s page to see why it stopped, and try again there.",
-      "createdAt": 1798365600038,
-      "id": 39,
+      "createdAt": 1798365600039,
+      "id": 40,
       "key": "fixture:change-stuck",
       "muted": false,
       "rateLimited": "none",
@@ -1683,7 +1714,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Mara’s change to Claude Code stopped halfway.",
-      "updatedAt": 1798365600038,
+      "updatedAt": 1798365600039,
       "words": {
         "body": {
           "code": "change_stuck_more",
@@ -1715,8 +1746,8 @@
     "row": {
       "attachments": null,
       "body": "The chat is saved, and the change goes on by itself as soon as Claude Code answers. You don’t have to do anything.",
-      "createdAt": 1798365600039,
-      "id": 40,
+      "createdAt": 1798365600040,
+      "id": 41,
       "key": "fixture:change-waits",
       "muted": false,
       "rateLimited": "none",
@@ -1730,7 +1761,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Claude Code isn’t ready for Mara yet.",
-      "updatedAt": 1798365600039,
+      "updatedAt": 1798365600040,
       "words": {
         "body": {
           "code": "change_waits_more",
@@ -1762,8 +1793,8 @@
     "row": {
       "attachments": null,
       "body": "Saving its older messages made no progress for an hour, so the change to Claude Code was given up. Try again later.",
-      "createdAt": 1798365600040,
-      "id": 41,
+      "createdAt": 1798365600041,
+      "id": 42,
       "key": "fixture:change-stalled",
       "muted": false,
       "rateLimited": "none",
@@ -1777,7 +1808,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Mara stays on OpenCode 2.",
-      "updatedAt": 1798365600040,
+      "updatedAt": 1798365600041,
       "words": {
         "body": {
           "code": "change_stalled",
@@ -1810,8 +1841,8 @@
     "row": {
       "attachments": null,
       "body": "Its answer waits for your decision about a spending limit, and a change can only begin after an answer. Decide or stop the answer, then try again.",
-      "createdAt": 1798365600041,
-      "id": 42,
+      "createdAt": 1798365600042,
+      "id": 43,
       "key": "fixture:change-turn-paused",
       "muted": false,
       "rateLimited": "none",
@@ -1825,7 +1856,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Mara stays on OpenCode 2.",
-      "updatedAt": 1798365600041,
+      "updatedAt": 1798365600042,
       "words": {
         "body": {
           "code": "change_turn_paused",
@@ -1854,8 +1885,8 @@
     "row": {
       "attachments": null,
       "body": "It was still answering after 15 minutes, so the change to Claude Code was given up. Try again when it has answered.",
-      "createdAt": 1798365600042,
-      "id": 43,
+      "createdAt": 1798365600043,
+      "id": 44,
       "key": "fixture:change-turn-too-long",
       "muted": false,
       "rateLimited": "none",
@@ -1869,7 +1900,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Mara stays on OpenCode 2.",
-      "updatedAt": 1798365600042,
+      "updatedAt": 1798365600043,
       "words": {
         "body": {
           "code": "change_turn_too_long",
@@ -1901,8 +1932,8 @@
     "row": {
       "attachments": null,
       "body": "Key Guard gave no answer for ten minutes, so the change to Claude Code was given up and nothing moved.",
-      "createdAt": 1798365600043,
-      "id": 44,
+      "createdAt": 1798365600044,
+      "id": 45,
       "key": "fixture:change-part-failed",
       "muted": false,
       "rateLimited": "none",
@@ -1916,7 +1947,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Mara stays on OpenCode 2.",
-      "updatedAt": 1798365600043,
+      "updatedAt": 1798365600044,
       "words": {
         "body": {
           "code": "change_part_failed",
@@ -1953,8 +1984,8 @@
     "row": {
       "attachments": null,
       "body": "The change from OpenCode 2 to Claude Code was given up. The list of the Fonso’s older messages doesn’t match the one from its last change. Trying again won’t help before an update.",
-      "createdAt": 1798365600044,
-      "id": 45,
+      "createdAt": 1798365600045,
+      "id": 46,
       "key": "fixture:change-not-possible",
       "muted": false,
       "rateLimited": "none",
@@ -1968,7 +1999,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Mara stays on OpenCode 2.",
-      "updatedAt": 1798365600044,
+      "updatedAt": 1798365600045,
       "words": {
         "body": {
           "code": "change_not_possible",
@@ -2005,8 +2036,8 @@
     "row": {
       "attachments": null,
       "body": "Mara lives on Laptop, and that computer hasn’t been reachable for 7 days. Send your message again once Laptop is on.\n\nPlease look at the new plan.",
-      "createdAt": 1798365600045,
-      "id": 46,
+      "createdAt": 1798365600046,
+      "id": 47,
       "key": "fixture:message-not-delivered-offline",
       "muted": false,
       "rateLimited": "none",
@@ -2020,7 +2051,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Your message didn’t reach Mara.",
-      "updatedAt": 1798365600045,
+      "updatedAt": 1798365600046,
       "words": {
         "body": {
           "join": "paragraphs",
@@ -2061,8 +2092,8 @@
     "row": {
       "attachments": null,
       "body": "Mara lives on another computer, and a message with a file can’t be passed on there yet. Send it in Mara’s chat in Alfonso instead.",
-      "createdAt": 1798365600046,
-      "id": 47,
+      "createdAt": 1798365600047,
+      "id": 48,
       "key": "fixture:message-not-delivered-file",
       "muted": false,
       "rateLimited": "none",
@@ -2076,7 +2107,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Your message didn’t reach Mara.",
-      "updatedAt": 1798365600046,
+      "updatedAt": 1798365600047,
       "words": {
         "body": {
           "code": "message_not_delivered_file",
@@ -2104,8 +2135,8 @@
     "row": {
       "attachments": null,
       "body": "Mara lives on Laptop, and your message is too long to be passed on there. Split it, or send it in Mara’s chat in Alfonso instead.",
-      "createdAt": 1798365600047,
-      "id": 48,
+      "createdAt": 1798365600048,
+      "id": 49,
       "key": "fixture:message-not-delivered-long",
       "muted": false,
       "rateLimited": "none",
@@ -2119,7 +2150,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Your message didn’t reach Mara.",
-      "updatedAt": 1798365600047,
+      "updatedAt": 1798365600048,
       "words": {
         "body": {
           "code": "message_not_delivered_long",
@@ -2151,8 +2182,8 @@
     "row": {
       "attachments": null,
       "body": "The other computer accepted it in time, and this computer only heard of it now. Don’t send it again.",
-      "createdAt": 1798365600048,
-      "id": 49,
+      "createdAt": 1798365600049,
+      "id": 50,
       "key": "fixture:message-delivered-late",
       "muted": false,
       "rateLimited": "none",
@@ -2166,7 +2197,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Your message to Mara did arrive after all.",
-      "updatedAt": 1798365600048,
+      "updatedAt": 1798365600049,
       "words": {
         "body": {
           "code": "message_delivered_late_more"
@@ -2188,8 +2219,8 @@
     "row": {
       "attachments": null,
       "body": "The folder /workspace/example was taken out of its project, and no other folder took its place. The Fonsos and quick sessions that worked there wait. To let them go on, add this folder to the project again.",
-      "createdAt": 1798365600049,
-      "id": 50,
+      "createdAt": 1798365600050,
+      "id": 51,
       "key": "fixture:project-folder-gone",
       "muted": false,
       "rateLimited": "none",
@@ -2203,7 +2234,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "Some chats have lost their project’s folder.",
-      "updatedAt": 1798365600049,
+      "updatedAt": 1798365600050,
       "words": {
         "body": {
           "code": "project_folder_gone_more",
@@ -2222,8 +2253,8 @@
     "row": {
       "attachments": null,
       "body": "All its files are still in /workspace/checkouts/example. This is tried again every minute. To repair it yourself, open the project’s new folder in a terminal and run: git worktree repair",
-      "createdAt": 1798365600050,
-      "id": 51,
+      "createdAt": 1798365600051,
+      "id": 52,
       "key": "fixture:worker-folder-not-joined",
       "muted": false,
       "rateLimited": "none",
@@ -2237,7 +2268,7 @@
       "severity": "attention",
       "state": "unread",
       "title": "A coding worker’s folder isn’t connected to its moved project.",
-      "updatedAt": 1798365600050,
+      "updatedAt": 1798365600051,
       "words": {
         "body": {
           "code": "worker_folder_not_joined_more",
