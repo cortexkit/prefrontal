@@ -251,25 +251,25 @@ fn render_list(asks: &[Value], now_ms: i64, state: &str) -> Result<String, Rende
             .and_then(Value::as_str)
             .unwrap_or("block");
         let asked_age = format_age(asked_at, now_ms);
-        let line = if state == "open" {
-            let mut kept = String::new();
-            if let Some(mark) = ask
-                .get("kept_for_later")
-                .filter(|mark| !mark.is_null())
-                .and_then(Value::as_object)
-            {
-                if let Some(kept_at) = mark.get("at_ms").and_then(Value::as_i64) {
-                    let age = format_age(kept_at, now_ms);
-                    if mark.get("by").and_then(Value::as_str) == Some("asker") {
-                        kept.push_str(&format!(" · you parked it {age}"));
-                    } else {
-                        kept.push_str(&format!(" · the user kept it for later {age}"));
-                    }
-                    if let Some(note) = mark.get("note").and_then(Value::as_str) {
-                        kept.push_str(&format!(" (\"{note}\")"));
-                    }
+        let mut kept = String::new();
+        if let Some(mark) = ask
+            .get("kept_for_later")
+            .filter(|mark| !mark.is_null())
+            .and_then(Value::as_object)
+        {
+            if let Some(kept_at) = mark.get("at_ms").and_then(Value::as_i64) {
+                let age = format_age(kept_at, now_ms);
+                if mark.get("by").and_then(Value::as_str) == Some("asker") {
+                    kept.push_str(&format!(" · you parked it {age}"));
+                } else {
+                    kept.push_str(&format!(" · the user kept it for later {age}"));
+                }
+                if let Some(note) = mark.get("note").and_then(Value::as_str) {
+                    kept.push_str(&format!(" (\"{note}\")"));
                 }
             }
+        }
+        let line = if state == "open" {
             let answer = match ask.get("waitsOnYou") {
                 Some(waits) => format!(
                     " · {} asked you: answer it with ask(action=\"answer\")",
@@ -284,7 +284,7 @@ fn render_list(asks: &[Value], now_ms: i64, state: &str) -> Result<String, Rende
             )
         } else {
             format!(
-                "  {request_id} · {question}{options} · {} {asked_age} · on silence: {mode}",
+                "  {request_id} · {question}{options} · {} {asked_age}{kept} · on silence: {mode}",
                 ask_state(ask)
             )
         };
@@ -783,6 +783,17 @@ mod tests {
         assert_eq!(
             all["rendered_text"],
             "1 question(s):\n  ask_done · Done? · answered 1m ago · on silence: block"
+        );
+        // A list of all questions tells a parked one from an open one, too.
+        let parked = render(&json!({
+            "operation": "list", "now_ms": now, "state": "all",
+            "asks": [{"requestID": "ask_parked", "question": "Later?", "askedAt": now - 60_000,
+                "kept_for_later": {"at_ms": now, "note": "After release", "by": "asker"}}]
+        }))
+        .unwrap();
+        assert_eq!(
+            parked["rendered_text"],
+            "1 question(s):\n  ask_parked · Later? · open 1m ago · you parked it 0m ago (\"After release\") · on silence: block"
         );
 
         let read_noted = render(&json!({
