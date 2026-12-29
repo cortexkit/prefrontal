@@ -37,18 +37,16 @@ version is `1.0.3` unless a case supplies `version`.
 `SHA256SUMS` covers the original vector and README bytes. To verify from this
 directory, run `sha256sum -c SHA256SUMS`.
 
-## Replay archive pairs
+## Example packages
 
-In the repository of Agents and Projects (`entorhinal`), run:
+`archives/` holds one pair per kind: version 1.0.0 without a changelog and 1.0.1
+with one, otherwise the same package. Its `SHA256SUMS` covers the pairs. The
+module that installs a kind has opened its pair with its real reader: Agent
+Coordination (persona, role, skill), Automations (flow), Service Connections
+(plugin), Browser and Computer Use (ability), Context and Memory Manager
+(memory profile). The Catalog's side was simulated in these checks.
 
-```sh
-ENTO_WRITE_CHANGELOG_ARCHIVES=/absolute/output/path cargo nextest run --workspace --locked -E 'package(entorhinal-catalog) & test(=archives::per_kind_changelog_archive_pairs_publish_and_verify)'
-```
-
-The test writes the exact deterministic Catalog archive bytes it checks to
-`<kind>-1.0.0.tar` (no changelog) and `<kind>-1.0.1.tar` (with changelog). This
-produces all seven kinds. Both flow archives use the same `flow.json` and
-`flow.js`, with internal flow version `3`. The ability pair keeps the
-`ability.json` version equal to `ck.json.version`. The memory profile's second
-archive adds `cap/memory.changelog@1`. These fixtures are checked by Catalog and
-do not execute the included example code.
+- The installed prompt, text, code and access are the same with and without the
+  file; only the version differs.
+- A memory profile with the file lists `cap/memory.changelog@1`, because its
+  older readers refuse a file that they don't know.
