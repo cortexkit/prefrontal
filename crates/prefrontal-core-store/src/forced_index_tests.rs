@@ -782,6 +782,7 @@ pub(crate) fn variants(conn: &Connection, file: &Path, sql: &str) -> Vec<String>
         "effects.rs" if sql.contains("{UNDELIVERED_WAKE_PREDICATE}") => one(sql.replace("{UNDELIVERED_WAKE_PREDICATE}", crate::effects::UNDELIVERED_WAKE_PREDICATE)),
         "foreign_keys/background.rs" if sql.contains("INDEXED BY {}") => crate::foreign_keys::covered_probe_plan_sql(conn),
         "folder_change/rewrite/seek.rs" if sql.contains("INDEXED BY {}") => crate::folder_change::forced_index_plan_sql(),
+        "manager/slot_prompt.rs" if sql.trim_start().starts_with("FROM manager_task ") => one(format!("SELECT * {sql}")),
         "inbox/adopt_a.rs" if sql.starts_with("FROM inbox_item ") && sql.contains("inbox_worktree_overflow_notice_idx") => vec![
             format!("SELECT EXISTS(SELECT 1 {sql})"),
             format!("SELECT item_id {sql} ORDER BY insert_seq DESC LIMIT 1"),
