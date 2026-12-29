@@ -303,6 +303,21 @@ pub(crate) fn landed(conn: &Connection, agent: &str, now: i64) -> rusqlite::Resu
     Ok(())
 }
 
+/// The longest pause between two tries while no account can take a message. A change that Routing
+/// reports, or another model for the Fonso, ends the pause at once.
+const ACCOUNT_REFUSAL_PAUSE_MS: i64 = 5 * 60_000;
+
+/// When to try again after an account refusal. Routing has no proof of a block for an API key, so
+/// its check lets every due try through, and only this time spaces the tries. The pause grows with
+/// the time since the first refusal; `named` is the time that the refusal itself allows.
+fn next_account_try(first: i64, named: i64, now: i64) -> i64 {
+    let pause = now
+        .saturating_sub(first)
+        .div_euclid(2)
+        .clamp(0, ACCOUNT_REFUSAL_PAUSE_MS);
+    named.max(now.saturating_add(pause))
+}
+
 pub(crate) fn account_refused(
     conn: &Connection,
     agent: &str,
@@ -327,6 +342,10 @@ pub(crate) fn account_refused(
          RETURNING first_refused_at_ms",
         params![agent, now, epoch, model, retry_at, binding, serde_json::to_string(&codes).expect("error codes serialize")],
         |row| row.get(0),
+    )?;
+    conn.execute(
+        "UPDATE runner_head_delivery_refusals SET account_retry_at_ms=?2 WHERE agent_id=?1",
+        params![agent, next_account_try(first, retry_at, now)],
     )?;
     let key = SystemNoticePrefix::HeadDeliveryRefusals.key(agent);
     if new_episode {

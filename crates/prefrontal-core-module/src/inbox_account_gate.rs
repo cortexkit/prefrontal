@@ -1238,6 +1238,33 @@ mod tests {
             .is_none());
     }
 
+    /// Routing has no proof of a block for an API key, so every due check ends in a send.
+    #[tokio::test]
+    async fn refused_sends_on_a_key_without_credit_come_further_apart() {
+        let mut f = Fixture::new(true);
+        let head = f.bind("head", "opencode2");
+        let item = f.post(&head.agent_id, "a room post", "fixture_notice", 0);
+        f.pass().await;
+        let mut attempt = f.send().await;
+        let mut now = START;
+        let mut pauses = Vec::new();
+        while now < START + 3_600_000 {
+            f.refuse_account(&attempt, now + 5_000, now);
+            f.assert_pending(&item);
+            let due = f.pass().await.expect("the next try is planned");
+            pauses.push(due - now);
+            now = due;
+            f.advance(now);
+            f.pass().await;
+            f.read().await.reply.send(PoolCheck::NoProof).unwrap();
+            attempt = f.send().await;
+        }
+        assert_eq!(pauses[..3], [5_000, 5_000, 5_000]);
+        assert!(pauses.is_sorted(), "{pauses:?}");
+        assert_eq!(pauses.last(), Some(&300_000));
+        assert!(pauses.len() < 25, "{pauses:?}");
+    }
+
     #[tokio::test]
     async fn unsent_retraction_rearms_from_read_return_and_pending_continuation_still_carries() {
         use prefrontal_core_store::inbox::{ReceiptOutcome, ReturnCause};
