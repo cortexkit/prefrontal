@@ -1167,3 +1167,49 @@ async fn concurrency_full_panel_estimate_top_level_refusal_does_not_fallback() {
         .iter()
         .any(|call| call["method"] == "route.select" || call["method"] == "route.report"));
 }
+
+/// Routing's own recordings, read by the calls that this module makes.
+#[tokio::test]
+async fn spend_cost_reads_what_routing_recorded() {
+    let recorded: Value = serde_json::from_str(include_str!(
+        "../../../test-vectors/route-nothing-extra-v1/nothing_extra_frames.json"
+    ))
+    .unwrap();
+    let frame = |case: &str| {
+        let frames = recorded["frames"].as_array().unwrap();
+        let frame = frames.iter().find(|frame| frame["case"] == case).unwrap();
+        frame["reply"].clone()
+    };
+    let mut described = describe_estimates();
+    described["result"]["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(COST_NOTHING_EXTRA));
+    let restricted = RouteSelectPanelInput {
+        cost: Some(Cost::NothingExtra),
+        ..input()
+    };
+    for case in ["panel", "estimate"] {
+        let (reader, _) = recorder(vec![bytes(described.clone()), bytes(frame(case))], vec![]);
+        let chosen = if case == "estimate" {
+            reader.estimate_panel(restricted.clone()).await
+        } else {
+            reader.select_panel(restricted.clone()).await
+        };
+        assert!(!chosen.unwrap().members.is_empty(), "{case}");
+    }
+    let answer: cortexkit_role_routing::select::SelectAnswer =
+        serde_json::from_value(frame("select")["result"].clone()).unwrap();
+    assert_eq!(answer.cost.as_deref(), Some("nothing_extra"));
+    for (case, code, reason) in [
+        ("no_route", "no_route", "none_without_extra_cost"),
+        ("pin_unavailable", "pin_unavailable", "costs_extra"),
+    ] {
+        let refusal: cortexkit_role_routing::errors::Refusal =
+            serde_json::from_value(frame(case)).unwrap();
+        assert_eq!(refusal.code.as_str(), code);
+        assert_eq!(refusal.detail["reason"], reason);
+        // Without a time to try again: the caller has to end or go back to the first model.
+        assert!(!refusal.detail.contains_key("reset_at_ms"));
+    }
+}
