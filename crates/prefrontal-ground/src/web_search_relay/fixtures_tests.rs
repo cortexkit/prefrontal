@@ -71,7 +71,7 @@ pub fn assert_rendered(name: &str, rendered: &Value) {
             &json!({
                 "outcome": "refused",
                 "code": "web_search_code_lookup",
-                "text": "web_search was refused (web_search_code_lookup): web_search doesn't look up source code. For public repositories use code_search. For a dependency, read its source on disk (for Rust, ~/.cargo/registry/src). For a commit, use git."
+                "text": "web_search was refused (web_search_code_lookup): web_search doesn't look up source code. For public repositories use the code search tool, if you have one. For a dependency, read its source on disk (for Rust, ~/.cargo/registry/src). For a commit, use git."
             })
         ),
         _ => panic!("unexpected web search fixture: {name}"),

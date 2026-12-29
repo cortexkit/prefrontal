@@ -338,7 +338,7 @@ impl SearchRefusal {
             "{head} more than one plexus connection could serve this search, and plexus will not pick whose account pays. An operator must leave one; retrying fails the same way until then."
         ),
         "assertion_wrong_surface" => format!("{head} plexus did not accept this agent's signed assertion: agent assertion is for a different surface."),
-        "web_search_code_lookup" => format!("{head} web_search doesn't look up source code. For public repositories use code_search. For a dependency, read its source on disk (for Rust, ~/.cargo/registry/src). For a commit, use git."),
+        "web_search_code_lookup" => format!("{head} web_search doesn't look up source code. For public repositories use the code search tool, if you have one. For a dependency, read its source on disk (for Rust, ~/.cargo/registry/src). For a commit, use git."),
         "tool_schema_changed" | cortexkit_role_tool_provider::errors::TOOL_MAJOR_CHANGED =>
             format!("{head} the search provider changed this tool's definition, so the call didn't run. Retry it."),
         _ => format!("{head} the search provider refused this search with a code prefrontal doesn't recognise. Retrying may fail the same way."),

@@ -4581,6 +4581,29 @@ async fn lane_provider_items_never_preflight_unrelated_providers() {
     }
 }
 
+/// The daemon's catalog lists Plexus's tools without capability tags.
+#[tokio::test]
+async fn an_untagged_catalog_still_gives_a_lookup_the_code_search() {
+    use crate::fetch_plan::preflight::{ManifestCache, Preflighter};
+    let port = Arc::new(LaneCatalogPort::default());
+    let preflighter = Preflighter::new(Arc::new(ManifestCache::new()), port, "fixture");
+    let mut modules = reader_modules(false, true);
+    let plexus = modules
+        .iter_mut()
+        .find(|module| module["module_id"] == "plexus")
+        .unwrap();
+    for tool in plexus["roles"][0]["tools"].as_array_mut().unwrap() {
+        tool.as_object_mut().unwrap().remove("capabilities");
+    }
+    let (items, _) =
+        lane_plan::provider_items(&preflighter, &modules, Path::new("/repo"), true, None, true)
+            .await
+            .unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].item.provider, "plexus");
+    assert_eq!(items[0].tools[0].name, "code_search");
+}
+
 #[tokio::test]
 async fn lane_provider_items_skip_failed_search_discovery_but_require_selected_codemode() {
     use crate::fetch_plan::preflight::{ManifestCache, Preflighter};

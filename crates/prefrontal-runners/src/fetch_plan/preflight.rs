@@ -1855,6 +1855,14 @@ impl<P: PreflightPort> Preflighter<P> {
                     .is_some_and(|presets| presets.iter().any(|listed| listed == preset)))
     }
 
+    /// The capability tags in the module's own description, as last discovered.
+    pub fn role_capabilities(&self, module: &str) -> Vec<String> {
+        self.cache
+            .role_description(module)
+            .map(|role| role.tool_capabilities)
+            .unwrap_or_default()
+    }
+
     pub async fn relay_guide_manifest(&self, module: &str, cwd: &Path) -> Option<Manifest> {
         let params = Map::new();
         let default = self

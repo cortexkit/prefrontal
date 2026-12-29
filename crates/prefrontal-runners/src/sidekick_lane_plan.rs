@@ -22,7 +22,9 @@ use crate::fetch_plan::plan::{
     PlanItem, PlanSpec, RunnerCapabilities, SessionKind, ToolItem, AFT_PROVIDER, CORE_PROVIDER,
     DIRECT_WEB_SEARCH,
 };
-use crate::fetch_plan::preflight::{manifest_from_answer, PreflightPort, Preflighter};
+use crate::fetch_plan::preflight::{
+    catalog_claims_tool_provider, manifest_from_answer, PreflightPort, Preflighter,
+};
 use crate::fetch_plan::production::{add_allowed_modules, ComposeError};
 use crate::sidekick::lanes::{Lane, READ_TOOLS};
 
@@ -214,16 +216,27 @@ async fn code_search_items<P: PreflightPort>(
         let Some(module) = entry["module_id"].as_str() else {
             continue;
         };
-        // Discovery opens a provider route. Use the daemon's advertised tools
-        // to avoid contacting providers whose tools cannot enter this lane.
         if prefrontal_core::is_self(&module)
-            || !module_tools(entry).any(|tool| {
-                string_tags(&tool["capabilities"])
-                    .iter()
-                    .any(|tag| tag == PUBLIC_CODE_SEARCH)
-            })
+            || !catalog_claims_tool_provider(modules, module)
             || !seen.insert(module)
         {
+            continue;
+        }
+        // Asking a provider opens a route to it, so skip one whose tools in the daemon's
+        // catalog carry other tags. They needn't carry any (Plexus's don't); then only the
+        // provider's own description says whether it serves a code search.
+        let tags: Vec<_> = module_tools(entry)
+            .flat_map(|tool| string_tags(&tool["capabilities"]))
+            .collect();
+        if !tags.is_empty() && !tags.iter().any(|tag| tag == PUBLIC_CODE_SEARCH) {
+            continue;
+        }
+        let serves = preflighter.discover(modules, module, cwd).await == Ok(true)
+            && preflighter
+                .role_capabilities(module)
+                .iter()
+                .any(|tag| tag == PUBLIC_CODE_SEARCH);
+        if !serves {
             continue;
         }
         // Public search supplements repository reading. As in shared search
