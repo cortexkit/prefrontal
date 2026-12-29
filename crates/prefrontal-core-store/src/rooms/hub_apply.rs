@@ -971,6 +971,9 @@ pub(crate) fn insert_verbatim(
             body_to_text(&event.body)?,event.created_at,event.lane.map(BoardLane::as_str),event.deliver,
             record.history_event_id(),crate::sql_int::bind(hub_seq)?,inert.then_some("inert"),author_agent_id.unwrap_or("")],
     )?;
+    if !inert && event.kind == RoomEventKind::Post {
+        person_mentions::record(tx, &record.room_id, event.seq, &event.author, &event.body)?;
+    }
     Ok(())
 }
 

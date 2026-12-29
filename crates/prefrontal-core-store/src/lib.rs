@@ -1359,6 +1359,7 @@ pub struct AlfonsoCoreStore {
     // Declared after the connection so its directory is removed only after SQLite closes.
     test_scratch: Option<Arc<ScratchDir>>,
     room_snapshot_cache: Mutex<HashMap<String, rooms::CachedRoomSnapshot>>,
+    room_mention_warmup_after: Mutex<HashMap<&'static str, String>>,
     room_hub_link: Mutex<room_hub::RoomHubLink>,
     #[cfg(any(test, feature = "test-support"))]
     board_state_cache: Mutex<HashMap<rooms::BoardCacheKey, Arc<rooms::CachedBoardState>>>,
@@ -1817,6 +1818,7 @@ impl AlfonsoCoreStore {
             scan_path,
             test_scratch: None,
             room_snapshot_cache: Mutex::new(HashMap::new()),
+            room_mention_warmup_after: Mutex::new(HashMap::new()),
             room_hub_link: Mutex::new(room_hub::RoomHubLink::Starting),
             #[cfg(any(test, feature = "test-support"))]
             board_state_cache: Mutex::new(HashMap::new()),
