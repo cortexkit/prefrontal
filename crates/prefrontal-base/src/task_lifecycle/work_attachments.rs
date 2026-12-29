@@ -39,6 +39,7 @@ pub fn read(root: &Path, list: &Value) -> Result<Vec<Attachment>, ManagerOpError
         &BTreeMap::new(),
         &mut Vec::new(),
         &Default::default(),
+        None,
     )
 }
 
@@ -48,6 +49,7 @@ fn read_with_budget(
     named: &BTreeMap<PathBuf, u64>,
     skipped: &mut Vec<HydrationOmission>,
     carried: &crate::internal_docs::LaunchDocs,
+    waiting: Option<&mut Option<tokio::sync::watch::Receiver<()>>>,
 ) -> Result<Vec<Attachment>, ManagerOpError> {
     let mut remaining = LAUNCH_INPUT_TOTAL_CAP - named.values().sum::<u64>();
     let paths = list.as_array().ok_or_else(|| {
@@ -65,6 +67,7 @@ fn read_with_budget(
     let source_root = crate::internal_docs::open_root(&canonical_root)
         .map_err(|e| refusal("attach_outside_root", e))?;
     let mut attachments = Vec::new();
+    let mut deferred = None;
     for path in paths {
         crate::call_keepalive::blocking::check().map_err(ManagerOpError::store)?;
         let path = path.as_str().ok_or_else(|| {
@@ -91,9 +94,35 @@ fn read_with_budget(
                 (translated != relative).then(|| prefix.join(translated))
             })
             .unwrap_or_else(|| input.to_path_buf());
-        let source = resolved
-            .canonicalize()
-            .map_err(|e| refusal("attach_missing", format!("{resolved:?}: {e}")))?;
+        // Subscribe before opening so publication cannot finish between the failed read and
+        // finding its writer. Other missing files must still fail immediately.
+        let mut publication = waiting.as_ref().and_then(|_| {
+            let relative = resolved
+                .strip_prefix(&canonical_root)
+                .or_else(|_| resolved.strip_prefix(root))
+                .ok()?;
+            if !crate::internal_docs::is_carried_path(relative.to_str()?) {
+                return None;
+            }
+            crate::internal_docs::pending_publication(&source_root, relative)
+        });
+        let mut missing = |path: &Path, error: std::io::Error| {
+            let refused = refusal("attach_missing", format!("{path:?}: {error}"));
+            if error.kind() == std::io::ErrorKind::NotFound {
+                if let Some(publication) = publication.take() {
+                    deferred.get_or_insert((refused, publication));
+                    return Ok(());
+                }
+            }
+            Err(refused)
+        };
+        let source = match resolved.canonicalize() {
+            Ok(source) => source,
+            Err(error) => {
+                missing(&resolved, error)?;
+                continue;
+            }
+        };
         let relative = source
             .strip_prefix(&canonical_root)
             .map_err(|_| {
@@ -114,9 +143,15 @@ fn read_with_budget(
                 format!("{path:?} is not a regular file"),
             ));
         }
-        let metadata = crate::internal_docs::open_relative_file(&source_root, &relative)
+        let metadata = match crate::internal_docs::open_relative_file(&source_root, &relative)
             .and_then(|file| file.metadata())
-            .map_err(|e| refusal("attach_missing", format!("{source:?}: {e}")))?;
+        {
+            Ok(metadata) => metadata,
+            Err(error) => {
+                missing(&source, error)?;
+                continue;
+            }
+        };
         if !metadata.is_file() {
             return Err(refusal(
                 "attach_not_file",
@@ -145,6 +180,12 @@ fn read_with_budget(
             relative,
             size,
         });
+    }
+    if let Some((error, publication)) = deferred {
+        if let Some(waiting) = waiting {
+            *waiting = Some(publication);
+        }
+        return Err(error);
     }
     Ok(attachments)
 }
@@ -396,6 +437,7 @@ pub fn restore(
         &named,
         &mut skipped,
         &Default::default(),
+        None,
     )
     .map_err(|error| error.message)?;
     let copy_skipped = copy(Path::new(&worktree.path), &files).map_err(|error| error.message)?;
@@ -433,6 +475,7 @@ pub(crate) fn preflight(
     prompt: Option<&str>,
     addendum: Option<&str>,
     carried: &crate::internal_docs::LaunchDocs,
+    waiting: &mut Option<tokio::sync::watch::Receiver<()>>,
 ) -> Result<(Vec<Attachment>, Vec<HydrationOmission>), ManagerOpError> {
     crate::call_keepalive::blocking::check().map_err(ManagerOpError::store)?;
     let named = if list.as_array().is_some_and(|paths| !paths.is_empty()) {
@@ -452,6 +495,7 @@ pub(crate) fn preflight(
         &named,
         &mut skipped,
         carried,
+        Some(waiting),
     )?;
     commit_destination::validate(worktree, &attachments)?;
     Ok((attachments, skipped))

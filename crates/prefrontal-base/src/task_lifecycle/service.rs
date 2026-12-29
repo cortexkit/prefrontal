@@ -229,6 +229,11 @@ pub struct WorkService {
     /// planning timeout; a delay makes "planning got no budget" observable.
     #[cfg(any(test, feature = "test-support"))]
     pub worktree_plan_delay_ms: Arc<AtomicU64>,
+    /// Bounds runtime tests without spending the production wait on a held checkout.
+    #[cfg(any(test, feature = "test-support"))]
+    pub retry_checkout_wait_ms: Arc<AtomicU64>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub retry_checkout_waiting: Arc<tokio::sync::Notify>,
     /// Test-only interleave after a known prompt refusal and before its current-run terminal CAS.
     #[cfg(any(test, feature = "test-support"))]
     pub prompt_terminal_settle_hook: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>,
@@ -410,6 +415,10 @@ impl WorkService {
             prompt_eager_dispatch_delay_ms: Arc::new(AtomicU64::new(0)),
             #[cfg(any(test, feature = "test-support"))]
             worktree_plan_delay_ms: Arc::new(AtomicU64::new(0)),
+            #[cfg(any(test, feature = "test-support"))]
+            retry_checkout_wait_ms: Arc::new(AtomicU64::new(20_000)),
+            #[cfg(any(test, feature = "test-support"))]
+            retry_checkout_waiting: Arc::new(tokio::sync::Notify::new()),
             #[cfg(any(test, feature = "test-support"))]
             prompt_terminal_settle_hook: Arc::new(Mutex::new(None)),
             #[cfg(any(test, feature = "test-support"))]

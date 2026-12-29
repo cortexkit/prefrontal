@@ -978,7 +978,7 @@ impl WorkService {
                 });
             }
         }
-        let (internal_docs, capture_failed, verified, candidate_identity, marks) = preparation?;
+        let (mut internal_docs, capture_failed, verified, candidate_identity, marks) = preparation?;
         let mut merged_with_changes = merged_with_changes;
         let mut recheck_preparation = false;
         let automatic = match verified.derived_merged_with_changes {
@@ -1150,6 +1150,9 @@ impl WorkService {
         }
         // Finish fallback writes before claiming, but keep them private until the
         // claim fences competing settlements. A losing claimant only removes its temps.
+        if let Some(docs) = &mut internal_docs {
+            docs.announce_publication();
+        }
         let worktree_staging = internal_docs
             .as_ref()
             .map(|docs| docs.stage_worktree_fallback())
@@ -1172,9 +1175,7 @@ impl WorkService {
         // apply another Git effect after receiving its durable success record.
         if claim.outcome == "settled" {
             let mut value = serde_json::to_value(claim).map_err(ManagerOpError::store)?;
-            if let Some(docs) = &internal_docs {
-                value["internalDocsRollup"] = docs.settlement_display_rollup(&work_id);
-            }
+            // The durable notes describe what the winner copied, not what this caller prepared.
             value["alreadySettled"] = json!(true);
             if let Some(hold) = self
                 .ctx
@@ -1333,6 +1334,9 @@ impl WorkService {
                     let applied = applied.map_err(|error| {
                         with_document_rollback(error, [copied_docs, worktree_docs])
                     });
+                    if let Some(docs) = &mut internal_docs {
+                        docs.finish_publication();
+                    }
                     // Disarm beside the success record: if the settle future was
                     // dropped meanwhile, this guard is dropped with the result.
                     if applied.is_ok() {

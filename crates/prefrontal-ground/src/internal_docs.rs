@@ -32,9 +32,10 @@ pub(crate) use windows::{inspect_child, open_directory};
 mod launch_record;
 use launch_record::{is_launch_version, launch_record};
 mod publication;
-pub use publication::PublicationGuard;
+use publication::PendingPublication;
 #[cfg(any(test, feature = "test-support"))]
-pub use publication::{claim_checkout_for_test, WAITING_FOR_TEST};
+pub use publication::{claim_checkout_for_test, publication_has_waiter_for_test, WAITING_FOR_TEST};
+pub use publication::{pending_publication, PublicationGuard};
 mod references;
 use references::{References, LOST_REASON};
 mod retry;
@@ -1438,6 +1439,8 @@ fn content(doc: &InternalDoc) -> Result<Vec<u8>, String> {
 pub struct PreparedDocs {
     root: File,
     files: BTreeMap<String, CapturedFile>,
+    destinations: BTreeMap<String, std::path::PathBuf>,
+    pending: Option<PendingPublication>,
     /// Filename-safe form of the work item id, used only to suffix colliding
     /// destination names. It is not an id the work tool resolves.
     work_item_id: String,
@@ -2059,6 +2062,15 @@ fn existing_nested_git_repository_with(
 }
 
 impl PreparedDocs {
+    pub fn announce_publication(&mut self) {
+        self.pending =
+            PendingPublication::register(&self.root, std::mem::take(&mut self.destinations));
+    }
+
+    pub fn finish_publication(&mut self) {
+        self.pending = None;
+    }
+
     pub fn reclaim_holds(&self) -> Vec<SkippedDoc> {
         self.skipped
             .iter()
@@ -2200,8 +2212,13 @@ impl PreparedDocs {
                     self.launch_hashes.as_ref(),
                 )
             });
-            if let Err(error) = planned {
-                failures.push(format!("{path} · {} bytes · {error}", file.bytes.len()));
+            match planned {
+                Ok(destination) => {
+                    self.destinations.insert(path.clone(), destination.into());
+                }
+                Err(error) => {
+                    failures.push(format!("{path} · {} bytes · {error}", file.bytes.len()))
+                }
             }
         }
         if !failures.is_empty() {
@@ -2556,25 +2573,32 @@ impl PreparedDocs {
         }
         let display_item_id = work_item_id.to_string();
         let work_item_id = safe_work_item_id(work_item_id);
+        let mut destinations = BTreeMap::new();
         let mut collision_conflicts = Vec::new();
         for (path, captured) in &files {
-            if let Err(error) = plan_destination(
+            let planned = plan_destination(
                 &root,
                 path,
                 captured,
                 &work_item_id,
                 &files,
                 launch_hashes.as_ref(),
-            ) {
-                if best_effort {
-                    skipped.push(SkippedDoc {
-                        path: path.clone(),
-                        size: captured.bytes.len() as u64,
-                        reason: format!("unsafe or unwritable destination: {error}"),
-                    });
+            );
+            match planned {
+                Ok(destination) => {
+                    destinations.insert(path.clone(), destination.into());
                 }
-                collision_conflicts
-                    .push((path.clone(), destination_problem(path, captured, &error)));
+                Err(error) => {
+                    if best_effort {
+                        skipped.push(SkippedDoc {
+                            path: path.clone(),
+                            size: captured.bytes.len() as u64,
+                            reason: format!("unsafe or unwritable destination: {error}"),
+                        });
+                    }
+                    collision_conflicts
+                        .push((path.clone(), destination_problem(path, captured, &error)));
+                }
             }
         }
         if best_effort {
@@ -2592,6 +2616,8 @@ impl PreparedDocs {
         Ok(Self {
             root,
             files,
+            destinations,
+            pending: None,
             work_item_id,
             display_item_id,
             launch_hashes,
@@ -2684,6 +2710,11 @@ impl PreparedDocs {
                 }
             }
         })?;
+        if let Some(pending) = &self.pending {
+            for (source, destination) in &destinations {
+                pending.set_destination(source, destination);
+            }
+        }
         let mut copied = CopiedDocs {
             published: Vec::new(),
             #[cfg(unix)]
@@ -2701,6 +2732,9 @@ impl PreparedDocs {
                 let mut unchanged_plans = 0;
                 let mut beside = false;
                 loop {
+                    if let Some(pending) = &self.pending {
+                        pending.set_destination(source, &destination);
+                    }
                     let launch_hash = (destination == *source)
                         .then(|| {
                             self.launch_hashes

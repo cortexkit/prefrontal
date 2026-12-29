@@ -99,6 +99,12 @@ pub trait WorktreePort: Send + Sync {
         task_id: &str,
         deadline: Instant,
     ) -> Result<WorktreeOpGuard, String>;
+    async fn wait_for_named_worktree_op(
+        &self,
+        task_id: &str,
+        deadline: Instant,
+        operation: &'static str,
+    ) -> Result<WorktreeOpGuard, String>;
     /// Hold a finished worker's checkout against changes while its delivery is read. Any
     /// number of reads run side by side.
     async fn wait_for_delivery_read(
