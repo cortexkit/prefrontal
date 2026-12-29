@@ -14,6 +14,7 @@ hold deadline is repeatable.
 | `held.json` | Both chats have accepted the epoch without a working folder. |
 | `repeat.json` | The same request key returns the original commit deadline. |
 | `turn-running.json` | A turn starts before the runner hears the new epoch, so the hold is taken back. |
+| `turn-running-fonso.json` | One Fonso is working, so nothing is held. The row names it. |
 | `caller-forbidden.json` | A caller without the Agents and Projects identity cannot hold the folder. |
 
 To regenerate from the workspace root on Linux:

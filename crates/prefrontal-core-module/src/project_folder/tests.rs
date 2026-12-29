@@ -288,3 +288,54 @@ async fn operations_record_folder_follow_replies_and_replay_the_same_hold() {
         7
     );
 }
+
+#[tokio::test]
+async fn a_busy_fonso_is_named_when_its_folder_cannot_move() {
+    let (handler, route) = entorhinal_fixture(true).await;
+    let state = handler.state().unwrap();
+    state
+        .store
+        .with_board_write_for_test(|conn| {
+            conn.execute_batch(&format!(
+                r#"INSERT OR IGNORE INTO machine_binding(machine_id,binding_kind,pairing_state)
+                     VALUES('orchard-machine','local','local');
+                   INSERT INTO agent_identity_replica_agent(agent_id,name,name_version,name_normalization_version,
+                       tag,labels_json,role,project_id,workspace_id,created_at_ms,updated_at_ms,generation,row_json)
+                     VALUES('agent_0123456789abcdef','pearl',1,1,'pearl','[]','head','{PROJECT}',NULL,1,1,1,'{{}}');
+                   INSERT INTO agent_residence(agent_id,residence_machine_id,residence_harness,
+                       residence_address_json,residence_epoch,residence_state,updated_at_ms)
+                     SELECT 'agent_0123456789abcdef',machine_id,'opencode2',
+                       '{{"project_root":"{ROOT}","session":"ses_pearl"}}',1,'live',10
+                     FROM machine_binding WHERE binding_kind='local';
+                   INSERT INTO runner_head_binding(agent_id,runner_module,harness,native_session,project_root,
+                       model_json,plan_json,plan_identity,adopted_at_ms,created_at_ms,updated_at_ms)
+                     VALUES('agent_0123456789abcdef','thalamus-harness','opencode2','ses_pearl','{ROOT}',
+                       '{{}}','{{}}','plan',10,10,10);
+                   INSERT INTO session_scope(scope_ref,kind,scope_epoch,harness,agent_id,bound_session,created_at,updated_at)
+                     VALUES('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','head',1,'opencode2','agent_0123456789abcdef',
+                       'ses_pearl',1,1);"#
+            ))
+        })
+        .unwrap();
+    let runner = Runner {
+        describes: AtomicUsize::new(0),
+        capability: AtomicUsize::new(1),
+        running_epoch: AtomicU64::new(1),
+        unavailable_epoch: AtomicU64::new(0),
+    };
+    let busy = record(
+        &state,
+        Some(&route),
+        &runner,
+        "turn-running-fonso",
+        HOLD,
+        json!({"project_id":PROJECT,"root":ROOT,"request_key":"pearl-busy"}),
+    )
+    .await;
+    assert_eq!(
+        busy["result"]["blocked"],
+        json!([{"kind":"fonso","agent_id":"agent_0123456789abcdef","name":"pearl",
+            "causes":[{"code":"turn_running","group":"wait"}]}])
+    );
+    assert!(state.store.pending_folder_changes().unwrap().is_empty());
+}

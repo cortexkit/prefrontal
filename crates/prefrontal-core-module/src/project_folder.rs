@@ -138,7 +138,10 @@ async fn serve_with(
                     .expect("projects config poisoned")
                     .enabled;
                 if registry_enabled {
-                    hold(state, req, runner).await
+                    let project = req.project_id.clone();
+                    let reply = hold(state, req, runner).await;
+                    log_refused_hold(&project, &reply);
+                    reply
                 } else {
                     Err(ErrorBody::new(
                         "projects_unavailable",
@@ -154,6 +157,31 @@ async fn serve_with(
         Ok(body) => result_outcome(body),
         Err(error) => error_body_outcome(error),
     }
+}
+
+/// The app shows the person a sentence without the chat or the reason when it doesn't know them.
+fn log_refused_hold(project_id: &str, reply: &Result<Value, ErrorBody>) {
+    let reasons = match reply {
+        Ok(reply) if reply["held"] != true => reply["blocked"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|row| {
+                let chat = row["agent_id"].as_str().or(row["session_id"].as_str());
+                let code = row["causes"][0]["code"].as_str().unwrap_or("unknown");
+                format!("{}: {code}", chat.unwrap_or("work"))
+            })
+            .collect::<Vec<_>>()
+            .join(", "),
+        Err(error) if error.code == "busy" => error
+            .detail
+            .as_ref()
+            .and_then(|detail| detail["reason"].as_str())
+            .unwrap_or("busy")
+            .to_owned(),
+        _ => return,
+    };
+    tracing::info!(project_id, %reasons, "a project's folder was not held for a move");
 }
 
 struct CheckResult {
