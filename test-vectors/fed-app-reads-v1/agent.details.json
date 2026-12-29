@@ -8,14 +8,18 @@
           "askId": "ask-resolve",
           "closedAtMs": 2200,
           "outcome": "dismissed",
-          "question": "Do the release notes need another review?"
+          "question": "Do the release notes need another review?",
+          "reopenable": true,
+          "revision": 1
         },
         {
           "answer": "Yes, publish them.",
           "askId": "ask-release-status",
           "closedAtMs": 2000,
           "outcome": "answered",
-          "question": "Publish the release notes?"
+          "question": "Publish the release notes?",
+          "reopenable": true,
+          "revision": 1
         }
       ],
       "paused": [],
