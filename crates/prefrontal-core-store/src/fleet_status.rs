@@ -27,8 +27,7 @@ pub use boards::FleetBoardStamp;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum FleetGroup {
     /// Which agents are live, where each resides, and the workspace
-    /// placement that attributes asks to agents. Every
-    /// other group depends on it, so it is read on every pass.
+    /// placement that attributes asks to agents. Every other group depends on it.
     Residence,
     /// The head's status post and its lane summaries.
     Board,
@@ -197,6 +196,12 @@ pub fn fleet_status_input_tables() -> BTreeSet<&'static str> {
         .collect()
 }
 
+pub(crate) fn residence_touched(tables: &std::collections::HashSet<String>) -> bool {
+    FleetGroup::Residence
+        .wake_inputs()
+        .any(|table| tables.contains(table))
+}
+
 /// One live agent as the residence group reads it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FleetAgent {
@@ -283,6 +288,7 @@ pub struct FleetLastTurnFailure {
 #[derive(Clone, Debug, Default)]
 pub struct FleetRead {
     pub agents: Vec<FleetAgent>,
+    pub residence_stamp: Option<FleetResidenceStamp>,
     pub boards: Option<BTreeMap<String, FleetBoardPart>>,
     pub reused_boards: BTreeSet<String>,
     pub board_stamp: Option<Arc<FleetBoardStamp>>,
@@ -298,6 +304,13 @@ pub struct FleetRead {
     /// The task-state token ([`AlfonsoCoreStore::fleet_work_token`]) read in the
     /// same transaction as `work`; `None` when this read did not count work.
     pub work_token: Option<Vec<u8>>,
+}
+
+/// A residence reading that no observed residence commit raced.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FleetResidenceStamp {
+    revision: u64,
+    cut: bool,
 }
 
 /// A data-read failure attributed to an agent and group, not a store-wide failure.
@@ -377,19 +390,71 @@ impl AlfonsoCoreStore {
         held: Option<&[FleetAgent]>,
         board_stamp: Option<&FleetBoardStamp>,
     ) -> Result<FleetRead, FleetStatusReadError> {
+        self.read_fleet_status_retained(wanted, held, board_stamp, None)
+    }
+
+    /// Reuse residence only if its revision still holds over the whole group
+    /// read. A concurrent residence commit takes the ordinary snapshot path.
+    pub fn read_fleet_status_retained(
+        &self,
+        wanted: &BTreeSet<FleetGroup>,
+        held: Option<&[FleetAgent]>,
+        board_stamp: Option<&FleetBoardStamp>,
+        residence_stamp: Option<FleetResidenceStamp>,
+    ) -> Result<FleetRead, FleetStatusReadError> {
+        let before = self.fleet_residence_stamp();
+        let reuse_residence = held.is_some()
+            && before.is_some()
+            && before == residence_stamp
+            && !wanted.contains(&FleetGroup::Residence);
+        let read = self.read_fleet_snapshot(wanted, held, board_stamp, reuse_residence);
+        let after = self.fleet_residence_stamp();
+        if reuse_residence && before != after {
+            // Read the new membership and the dependent groups together.
+            return self.read_fleet_snapshot(wanted, held, board_stamp, false);
+        }
+        read.map(|mut read| {
+            if before == after {
+                read.residence_stamp = before;
+            }
+            read
+        })
+    }
+
+    fn fleet_residence_stamp(&self) -> Option<FleetResidenceStamp> {
+        if self.is_read_only() {
+            return None;
+        }
+        Some(FleetResidenceStamp {
+            revision: self.change_feed().fleet_residence_revision()?,
+            cut: self.fleet_status_cut(),
+        })
+    }
+
+    fn read_fleet_snapshot(
+        &self,
+        wanted: &BTreeSet<FleetGroup>,
+        held: Option<&[FleetAgent]>,
+        board_stamp: Option<&FleetBoardStamp>,
+        reuse_residence: bool,
+    ) -> Result<FleetRead, FleetStatusReadError> {
         let cut = self.fleet_status_cut();
         // The tokens and the data they validate come from one snapshot.
         self.with_read(|c| {
-            Ok(
-                fleet_status_in(c, cut, wanted, held, board_stamp, self).map(|mut read| {
-                    if read.work.is_some() {
-                        // A store without the token (an old test fixture) just
-                        // recounts work on every task commit, as before.
-                        read.work_token = work_token_in(c).unwrap_or(None);
-                    }
-                    read
-                }),
-            )
+            let read = match held.filter(|_| reuse_residence) {
+                Some(agents) => {
+                    fleet_groups_in(c, wanted, agents.to_vec(), false, board_stamp, self)
+                }
+                None => fleet_status_in(c, cut, wanted, held, board_stamp, self),
+            };
+            Ok(read.map(|mut read| {
+                if read.work.is_some() {
+                    // A store without the token (an old test fixture) just
+                    // recounts work on every task commit, as before.
+                    read.work_token = work_token_in(c).unwrap_or(None);
+                }
+                read
+            }))
         })
         .map_err(FleetStatusReadError::Storage)?
     }
@@ -449,6 +514,17 @@ pub(crate) fn fleet_status_in(
     }
     drop(residence_timing);
     let all = held.is_none_or(|held| held != agents.as_slice());
+    fleet_groups_in(c, wanted, agents, all, board_stamp, store)
+}
+
+fn fleet_groups_in(
+    c: &Connection,
+    wanted: &BTreeSet<FleetGroup>,
+    agents: Vec<FleetAgent>,
+    all: bool,
+    board_stamp: Option<&FleetBoardStamp>,
+    store: &AlfonsoCoreStore,
+) -> Result<FleetRead, FleetStatusReadError> {
     let wants = |group| all || wanted.contains(&group);
     let mut failures = Vec::new();
     let board_read = wants(FleetGroup::Board)
@@ -547,6 +623,7 @@ pub(crate) fn fleet_status_in(
         .transpose()?;
     Ok(FleetRead {
         agents,
+        residence_stamp: None,
         boards,
         reused_boards,
         board_stamp,

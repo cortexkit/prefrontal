@@ -28,7 +28,8 @@ use std::time::Duration;
 
 use prefrontal_core_store::{
     fleet_status_input_tables, AlfonsoCoreStore, FleetAgent, FleetAsksPart, FleetBoardPart,
-    FleetBoardStamp, FleetGroup, FleetGroupFailure, FleetRead, FleetStatusReadError,
+    FleetBoardStamp, FleetGroup, FleetGroupFailure, FleetRead, FleetResidenceStamp,
+    FleetStatusReadError,
 };
 use rand_core::{OsRng, RngCore};
 use serde::Deserialize;
@@ -439,6 +440,7 @@ struct DriftLog {
 struct HeldInputs {
     rows: BTreeMap<String, Inputs>,
     board_stamp: Option<Arc<FleetBoardStamp>>,
+    residence_stamp: Option<FleetResidenceStamp>,
 }
 
 /// The fleet view and its writer.
@@ -614,7 +616,7 @@ impl FleetView {
         let waker = Arc::clone(&notify);
         subscription.set_waker(Arc::new(move || waker.notify_one()));
         let mut activity = this.activity.subscribe_changes();
-        activity.borrow_and_update();
+        let mut activity_seen = *activity.borrow_and_update();
         let mut activity_open = true;
         // The view's publish channel closes when the view drops, which ends
         // this loop even while it is waiting.
@@ -649,30 +651,13 @@ impl FleetView {
                     if let Some(wake) = subscription.take() {
                         dirty.extend(wake.tables.iter().cloned());
                     }
-                    activity.borrow_and_update();
+                    let activity_latest = *activity.borrow_and_update();
+                    let activity_changed = activity_latest != activity_seen;
+                    activity_seen = activity_latest;
                     let tables = std::mem::take(&mut dirty);
-                    let groups = if full {
-                        BTreeSet::from(FleetGroup::ALL)
-                    } else {
-                        this.groups_to_read(&tables).await
-                    };
                     let was_full = std::mem::take(&mut full);
                     activity_dirty = false;
-                    let ok = if groups.is_empty() {
-                        // Only in-memory activity changed: no store read.
-                        this.apply(None, false);
-                        true
-                    } else {
-                        // Only tables that a board is read from decide whether the held
-                        // summaries still hold. A task or notice written meanwhile doesn't.
-                        let board_inputs = FleetGroup::Board.input_tables();
-                        let board_local = !was_full && tables.iter()
-                            .filter(|table| board_inputs.contains(&table.as_str()))
-                            .all(|table| {
-                                matches!(table.as_str(), "board_item" | "board_lane" | "board_block")
-                            });
-                        this.pass_with_board_reuse(groups, was_full, false, board_local).await
-                    };
+                    let ok = this.pass_after(&tables, was_full, activity_changed).await;
                     if ok {
                         not_before = Instant::now() + PASS_INTERVAL;
                     } else {
@@ -705,6 +690,43 @@ impl FleetView {
                 }
             }
         }
+    }
+
+    async fn pass_after(
+        self: &Arc<Self>,
+        tables: &BTreeSet<String>,
+        full: bool,
+        activity_changed: bool,
+    ) -> bool {
+        let groups = if full {
+            BTreeSet::from(FleetGroup::ALL)
+        } else {
+            self.groups_to_read(tables).await
+        };
+        if groups.is_empty() {
+            // Even without new row values, a pass can retire removal history
+            // that an older cursor still relies on.
+            let now = Instant::now();
+            let removal_expired = self
+                .snapshot()
+                .removed
+                .values()
+                .any(|(_, removed_at)| now.duration_since(*removed_at) >= REMOVAL_MEMORY);
+            if activity_changed || removal_expired {
+                self.apply(None, false);
+            }
+            return true;
+        }
+        // Only tables that a board is read from decide whether the held
+        // summaries still hold. A task or notice written meanwhile doesn't.
+        let board_inputs = FleetGroup::Board.input_tables();
+        let board_local = !full
+            && tables
+                .iter()
+                .filter(|table| board_inputs.contains(&table.as_str()))
+                .all(|table| matches!(table.as_str(), "board_item" | "board_lane" | "board_block"));
+        self.pass_with_board_reuse(groups, full, false, board_local)
+            .await
     }
 
     /// The groups a commit to `tables` may have changed. Task commits that only
@@ -758,8 +780,8 @@ impl FleetView {
         board_local: bool,
     ) -> bool {
         let _pass = self.pass.lock().await;
-        let (held, board_stamp) = if full {
-            (None, None)
+        let (held, board_stamp, residence_stamp) = if full {
+            (None, None, None)
         } else {
             let inputs = self.inputs.lock().unwrap_or_else(|e| e.into_inner());
             let agents = inputs
@@ -772,15 +794,16 @@ impl FleetView {
             } else {
                 None
             };
-            (Some(agents), stamp)
+            (Some(agents), stamp, inputs.residence_stamp)
         };
         let store = Arc::clone(&self.store);
         let result = tokio::task::spawn_blocking(move || {
             let seq_before = store.change_feed().current_seq();
-            let read = store.read_fleet_status_with_board_reuse(
+            let read = store.read_fleet_status_retained(
                 &groups,
                 held.as_deref(),
                 board_stamp.as_deref(),
+                residence_stamp,
             );
             let raced = store.change_feed().current_seq() != seq_before;
             (read, raced)
@@ -906,6 +929,7 @@ impl FleetView {
         let HeldInputs {
             rows: inputs,
             board_stamp: held_board_stamp,
+            residence_stamp: held_residence_stamp,
         } = &mut *held;
         let current = self.snapshot();
         let mut unread_notice_count = current.unread_notice_count;
@@ -918,6 +942,7 @@ impl FleetView {
             let groups = read.groups();
             let FleetRead {
                 agents,
+                residence_stamp,
                 boards,
                 reused_boards,
                 board_stamp,
@@ -932,6 +957,7 @@ impl FleetView {
                 failures,
                 work_token: _,
             } = read;
+            *held_residence_stamp = residence_stamp;
             if let Some((_, total)) = &notices {
                 unread_notice_count = *total;
             }
