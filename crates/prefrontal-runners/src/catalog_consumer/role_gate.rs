@@ -65,7 +65,14 @@ impl CatalogConsumer {
         if let Some(row) = row.filter(|row| !row.autonomy_only && row.persona_id.starts_with('@')) {
             if !store.agent_has_local_persona(agent).ok()? {
                 let installed = self.installed_packages();
-                let material = installed.persona(&row.persona_id)?;
+                let Some(material) = installed.persona(&row.persona_id) else {
+                    // Without an install number the package isn't installed here any more, and
+                    // the Fonso goes on without it. Its workers then use this computer's roles.
+                    return row
+                        .persona_incarnation
+                        .is_none()
+                        .then(|| Arc::new(delegates));
+                };
                 let revision = material.revision().payload.catalog_pin.as_ref()?;
                 for layer in revision.chain.iter().chain(std::iter::once(&revision.head)) {
                     let pin = installed.cache_pins().iter().find(|pin| {

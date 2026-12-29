@@ -585,16 +585,11 @@ async fn catalog_install_gate_gives_install_and_persona_one_budget() {
     advance(Duration::from_secs(3)).await;
     wire.answer_at(8, Value::Null, vec![]);
     consumer.read_install_target().await.unwrap();
-    assert_eq!(
-        store
-            .agent_configuration(agent)
-            .unwrap()
-            .unwrap()
-            .persona_id,
-        crate::persona::catalog::loader::DEFAULT_HEAD_PERSONA
-    );
-    assert!(poll!(&mut wait).is_pending());
-    assert_eq!(wait.await.unwrap_err().code, "catalog_roles_unavailable");
+    // The package is gone, but the Fonso keeps its persona and can still start workers.
+    let kept = store.agent_configuration(agent).unwrap().unwrap();
+    assert_eq!(kept.persona_id, "@example/persona");
+    assert_eq!(kept.persona_incarnation, None);
+    assert!(wait.await.is_ok());
 }
 
 #[tokio::test]

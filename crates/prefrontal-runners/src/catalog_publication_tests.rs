@@ -145,14 +145,16 @@ async fn catalog_reconcile_removing_a_root_keeps_its_dependent_root() {
     );
     install.refresh(&cache, &wire).await.unwrap();
     install.refresh(&cache, &wire).await.unwrap();
-    let detached = store.agent_configuration("on-p").unwrap().unwrap();
+    // `p` is only here for `r` now. The Fonso that uses it keeps it, but holds the package no more.
+    let kept = store.agent_configuration("on-p").unwrap().unwrap();
     assert_eq!(
-        (detached.persona_id.as_str(), detached.revision),
-        (crate::persona::catalog::loader::DEFAULT_HEAD_PERSONA, 2)
+        (kept.persona_id.as_str(), kept.persona_incarnation),
+        ("@example/p", None)
     );
     let kept = store.agent_configuration("on-r").unwrap().unwrap();
     assert_eq!((kept.persona_id, kept.revision), (r.name, 1));
-    assert_eq!(store.pending_catalog_plans().unwrap(), ["on-p"]);
+    // Its plan stays as it is, so there is nothing to apply.
+    assert!(store.pending_catalog_plans().unwrap().is_empty());
     drop(install);
     drop(store);
     let clears = self::store(&root).catalog_detach_clears().unwrap();

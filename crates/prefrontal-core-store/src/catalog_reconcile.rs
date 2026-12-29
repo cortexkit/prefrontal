@@ -191,6 +191,14 @@ pub(crate) fn hire_in_progress(c: &Connection, agent: &str) -> rusqlite::Result<
     )
 }
 
+fn hire_waits_to_start(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM catalog_hire_deferred_start WHERE agent_id=?1 AND state='waiting')",
+        [agent],
+        |r| r.get(0),
+    )
+}
+
 pub(crate) fn mark_sync_due(c: &Connection, agent: &str) -> rusqlite::Result<()> {
     c.execute(
         "INSERT OR IGNORE INTO catalog_use_sync_due VALUES (?1)",
@@ -290,8 +298,11 @@ fn reconcile_persona_and_skills(
                 .filter(|_| !selections.dependency_personas.contains(&persona))
         };
         let moved = stale(current, incarnation.as_deref());
+        // A hired Fonso whose chat never began has no instructions to go on with.
+        let waiting_hire_lost_it = current.is_none() && moved && hire_waits_to_start(c, agent)?;
         let detach = lost == LostPersona::DetachAlways
             || (lost == LostPersona::Detach && moved)
+            || waiting_hire_lost_it
             || selections.detach_personas.contains(&persona);
         if detach
             && (persona != SWE_HEAD_CATALOG_PERSONA || incarnation.as_ref() != default_incarnation)
