@@ -27254,6 +27254,16 @@ Read the following references.
             mint_fence_citation_overlap_refusal(&unrelated, spec, &root).is_some(),
             "a fence on existing uncited code with zero overlap still refuses"
         );
+        // A new module also updates files that exist, such as the lockfile.
+        std::fs::write(root.join("Cargo.lock"), "x").unwrap();
+        let mut new_module = unrelated.clone();
+        new_module.slices[0].file_fence =
+            vec!["Cargo.lock".to_string(), "crates/brand-new/".to_string()];
+        assert_eq!(
+            mint_fence_citation_overlap_refusal(&new_module, spec, &root),
+            None,
+            "a plan that creates a directory owes no overlap for the code it reads"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -27563,7 +27573,7 @@ Read the following references.
             "{refusal}"
         );
         assert!(
-            refusal.ends_with("read-only context set aside=[src/a.rs]"),
+            refusal.contains("read-only context set aside=[src/a.rs]. If the slices only read"),
             "{refusal}"
         );
         std::fs::remove_dir_all(root).unwrap();
