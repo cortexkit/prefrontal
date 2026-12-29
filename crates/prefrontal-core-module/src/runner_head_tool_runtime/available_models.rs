@@ -26,20 +26,27 @@ pub(super) async fn execute(
             }
             None => ErrorBody::new("routing_unavailable", error),
         })?;
-    Ok(render(page, query))
+    Ok(render(page, query, args["cursor"].is_string()))
 }
 
-fn render(page: PinnableModelsPage, query: Option<&str>) -> ProgramReply {
+fn render(page: PinnableModelsPage, query: Option<&str>, paged: bool) -> ProgramReply {
     let count = page.models.len();
     let mut text = match count {
-        0 => "No models match".into(),
-        1 => "1 model matches".into(),
-        _ => format!("{count} models match"),
+        0 => "No model".to_owned(),
+        1 => "1 model".to_owned(),
+        _ => format!("{count} models"),
     };
+    // A page's count isn't the number of matches.
+    if paged || page.next_cursor.is_some() {
+        text.push_str(" on this page");
+    }
     if let Some(query) = query {
-        text.push_str(&format!(" {}", json!(query)));
+        text.push_str(&format!(" for {}", json!(query)));
     }
     text.push('.');
+    if count == 0 && query.is_some() {
+        text.push_str(" Try fewer words, such as only the model's family.");
+    }
     if page.models.iter().any(|row| row.fields.pinnable) {
         text.push_str(" Pin one with work(action=\"run\", model=\"provider/model:variant\", …).");
     }
