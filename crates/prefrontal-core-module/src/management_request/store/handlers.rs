@@ -302,6 +302,7 @@ pub(crate) fn call(
         DebugHeapProfile => Err(unknown(op)),
         AgentHire
         | PersonaSave
+        | PersonaSaveForAgent
         | PersonaDelete
         | PersonaRequestStatus
         | PersonaRead

@@ -175,10 +175,29 @@ fn local(
     else {
         return Ok(None);
     };
+    let copied = copied(store, &local.digest)?;
     let package = local
         .checked_package()
         .ok_or_else(|| refusal("persona_unavailable"))?;
-    private_lists(&package, local.digest).map(Some)
+    private_lists(&package, local.digest, copied).map(Some)
+}
+
+/// Whether this private persona version was copied from a Catalog persona.
+fn copied(store: &AlfonsoCoreStore, digest: &str) -> Result<bool, ErrorBody> {
+    let row = store.private_persona(digest).map_err(store_refusal)?;
+    Ok(row.is_some_and(|row| row.forked_from.is_some()))
+}
+
+/// What a just compiled private persona offers the Fonso that gets it.
+pub(crate) fn private_offer(
+    package: &prefrontal_core_store::local_persona::LocalPersona,
+    copied: bool,
+) -> Result<prefrontal_core_store::local_persona::Offer, ErrorBody> {
+    let (_, lists) = private_lists(package, String::new(), copied)?;
+    Ok(prefrontal_core_store::local_persona::Offer {
+        flows: super::listed_private_flows(package)?,
+        uses_ability: Box::new(move |id| super::plan::uses_ability(&lists, id)),
+    })
 }
 
 /// A stored private persona version and its lists, named the way a
@@ -206,7 +225,8 @@ pub(super) fn private(
             refusal("store_error")
         }
     })?;
-    let (persona, lists) = private_lists(&package, version.digest)?;
+    let copied = copied(store, &version.digest)?;
+    let (persona, lists) = private_lists(&package, version.digest, copied)?;
     Ok(Some((persona, lists, package.title)))
 }
 
@@ -223,7 +243,7 @@ pub(super) fn came_along(
     };
     let (package, digest) = empty_on(Some(id), installed, sqlite_path).map_err(not_found)?;
     let version = package.closure["requires"][id].as_str().map(str::to_owned);
-    let (_, lists) = private_lists(&package, digest)?;
+    let (_, lists) = private_lists(&package, digest, false)?;
     let persona = PersonaId {
         id: id.to_owned(),
         version,
@@ -239,7 +259,7 @@ pub(super) fn on_base(
     sqlite_path: &std::path::Path,
 ) -> Result<PersonaLists, ErrorBody> {
     let (package, digest) = empty_on(extends, installed, sqlite_path)?;
-    Ok(private_lists(&package, digest)?.1)
+    Ok(private_lists(&package, digest, false)?.1)
 }
 
 fn empty_on(
@@ -275,12 +295,13 @@ fn empty_on(
 fn private_lists(
     package: &prefrontal_core_store::local_persona::LocalPersona,
     digest: String,
+    copied: bool,
 ) -> Result<(PersonaId, PersonaLists), ErrorBody> {
     // A pin can change before the new revision is activated, even for an
     // embedded base whose closure has no catalog dependency list.
     let payload = prefrontal_base::persona::private::revision(package)?.payload;
     let mut lists = from_revision(&payload)?;
-    local_defaults(package, &mut lists)?;
+    local_defaults(package, copied, &mut lists)?;
     Ok((
         PersonaId {
             id: package.name.clone(),
@@ -292,13 +313,16 @@ fn private_lists(
 
 fn local_defaults(
     package: &prefrontal_core_store::local_persona::LocalPersona,
+    copied: bool,
     lists: &mut PersonaLists,
 ) -> Result<(), ErrorBody> {
     let parent = package.body["extends"].as_str();
     let embedded = extends_builtin(parent);
     lists.protected_head_tools |= embedded;
     lists.private_catalog_defaults = !embedded;
-    lists.private_catalog_base = parent.is_some_and(super::model::is_catalog);
+    // Whoever changes the words of a Catalog persona keeps its tools: the copy treats
+    // the Fonso's own abilities as the original does, also if it builds on no other.
+    lists.private_catalog_base = copied || parent.is_some_and(super::model::is_catalog);
     if let Some(resolved) = prefrontal_base::persona::private::resolved_dependencies(package)? {
         lists.protected_head_tools |= resolved.packages.iter().any(|(name, version)| {
             prefrontal_base::fetch_plan::head_tool_groups::protected_catalog_base(name, version)
@@ -320,7 +344,7 @@ impl ManagerRuntime {
                     .bytes
                     .checked_package()
                     .ok_or_else(|| refusal("persona_unavailable"))?;
-                local_defaults(&package, &mut lists)?;
+                local_defaults(&package, row.forked_from.is_some(), &mut lists)?;
             }
             // `agent.hire` validates new composed bytes before storing them.
             None => lists.private_catalog_defaults = true,

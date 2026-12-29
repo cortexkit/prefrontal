@@ -296,6 +296,17 @@ impl Input {
         Ok((layer, origin, Some(snapshot)))
     }
 
+    /// The Catalog persona that this input copies.
+    pub(super) fn source_package(&self) -> Option<&str> {
+        match self {
+            Self::Fork {
+                from: FromLayer::Catalog { name, .. },
+                ..
+            } => Some(name),
+            _ => None,
+        }
+    }
+
     /// The private version this input starts from.
     pub(super) fn source_digest(&self) -> Option<&str> {
         match self {
