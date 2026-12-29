@@ -688,7 +688,7 @@ impl ManagerRuntime {
                     replacement.plan = fresh.value;
                     replacement.plan_identity = fresh.identity;
                     // The refusal didn't record the send id, so update the plan and send together.
-                    let mut request = sent.expect("a refused first send was dispatched");
+                    let mut request = sent.clone().expect("a refused first send was dispatched");
                     request["plan"] = replacement.plan.clone();
                     crate::message_marks::strip_creating_send(&mut request);
                     let prepared = PreparedFirstSend::new(&replacement.plan_identity, &request)
