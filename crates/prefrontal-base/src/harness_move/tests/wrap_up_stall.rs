@@ -218,6 +218,75 @@ async fn scheduled_wrap_up_waits_until_an_hour_after_the_owners_until_ms() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn wrap_up_stops_at_a_reached_spending_limit_without_an_early_reset() {
+    for offset in [None, Some(HOUR), Some(9 * HOUR)] {
+        let mut f = Fixture::new();
+        let task = f.schedule_wrap_up().await;
+        let hint = f.watch_wrap_up().await;
+        f.wrap_up_read(WrapUpStatus::Running, 0).await;
+        let deadline = f.app().wrap_up_stall_deadline_ms.unwrap();
+        let now = f.now();
+        let until_ms = offset.map(|offset| deadline - HOUR as i64 + offset as i64);
+        hint.send(()).unwrap();
+        f.wrap_up_read(WrapUpStatus::SpendLimit { until_ms }, 0)
+            .await;
+        f.confirm_abort().await;
+        f.given_up_notices().await;
+        done(task).await;
+
+        let row = f.row();
+        assert_eq!(
+            f.now(),
+            now,
+            "a reached limit must not wait for another read"
+        );
+        assert_eq!(row.state, SwitchState::Aborted);
+        assert!(row.destination.is_none());
+        assert!(!f.held());
+        let stopped = row.app.unwrap().stopped.unwrap();
+        assert_eq!(stopped.code, SwitchStopCode::SummarySpendLimit);
+        let cause = serde_json::to_value(crate::harness_move::stopped_cause(&stopped)).unwrap();
+        assert_eq!(cause["code"], "switch_summary_spend_limit");
+        assert_eq!(cause["values"]["resets"].as_i64(), until_ms);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn wrap_up_waits_for_a_spending_reset_inside_its_existing_budget() {
+    let mut f = Fixture::new();
+    let task = f.schedule_wrap_up().await;
+    let hint = f.watch_wrap_up().await;
+    f.wrap_up_read(WrapUpStatus::Running, 0).await;
+    let deadline = f.app().wrap_up_stall_deadline_ms.unwrap();
+    let until_ms = Some(deadline - (HOUR / 2) as i64);
+    hint.send(()).unwrap();
+    f.wrap_up_read(WrapUpStatus::SpendLimit { until_ms }, 0)
+        .await;
+    assert_eq!(f.app().until_ms, until_ms);
+    assert_eq!(f.app().wrap_up_stall_deadline_ms, Some(deadline));
+
+    advance(HOUR / 4).await;
+    crash(task).await;
+    let task = f.registry.spawn_or_signal(ID).unwrap();
+    let hint = f.watch_wrap_up().await;
+    f.wrap_up_read(WrapUpStatus::SpendLimit { until_ms }, 0)
+        .await;
+    assert_eq!(f.app().wrap_up_stall_deadline_ms, Some(deadline));
+    assert!(f.held());
+    advance(HOUR / 4).await;
+    hint.send(()).unwrap();
+    f.wrap_up_read(
+        WrapUpStatus::Finished {
+            through_message_id: Some("anchor".into()),
+        },
+        2,
+    )
+    .await;
+    f.translate("claude-code").await;
+    crash(task).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn scheduled_wrap_up_can_finish_while_the_driver_is_down() {
     let mut f = Fixture::new();
     let task = f.schedule_wrap_up().await;

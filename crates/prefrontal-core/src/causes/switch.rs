@@ -1,4 +1,4 @@
-use cortexkit_causes::{Cause, StaticCauseDefinition, StaticValueSpec, Value};
+use cortexkit_causes::{Cause, StaticCauseDefinition, StaticValueSpec, Value, ValueType};
 
 define_cause!(
     SWITCH_CHECK_STALLED,
@@ -53,6 +53,17 @@ define_cause!(
     "The change of program stopped, and nothing more exact is known."
 );
 define_cause!(SWITCH_SUMMARY_STALLED, switch_summary_stalled, "wait", "The summary of the chat made no progress for an hour, so the change was given up. Nothing changed.");
+pub const SWITCH_SUMMARY_SPEND_LIMIT: StaticCauseDefinition =
+    StaticCauseDefinition::new("switch_summary_spend_limit", "limit", "TODO_HEAD_TEXT")
+        .with_values(&[StaticValueSpec::new("resets", ValueType::Time).optional()]);
+
+pub fn switch_summary_spend_limit(resets_at_ms: Option<u64>) -> Cause {
+    let cause = super::make(SWITCH_SUMMARY_SPEND_LIMIT);
+    match resets_at_ms {
+        Some(resets) => cause.with_value("resets", Value::time(resets)),
+        None => cause,
+    }
+}
 define_cause!(
     SWITCH_TURN_PAUSED,
     switch_turn_paused,

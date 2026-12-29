@@ -63,7 +63,9 @@ pub(super) fn given_up_reason(stopped: &SwitchStopped) -> ChangeStop {
             ChangeWhy::Other
         }
         Cancelled | FreezeRefused | WrapUpStalled | SourceReceived | DestinationConflict
-        | TimedOut | AbortUnconfirmed | SourceAdvanced | SealStalled => ChangeWhy::Other,
+        | TimedOut | AbortUnconfirmed | SourceAdvanced | SealStalled | SummarySpendLimit => {
+            ChangeWhy::Other
+        }
     };
     ChangeStop::NotPossible(why)
 }

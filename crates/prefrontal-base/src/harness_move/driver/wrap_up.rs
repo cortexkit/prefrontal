@@ -10,6 +10,7 @@ const START_RETRY_WINDOW_MS: i64 = 15 * 60 * 1000;
 pub(super) enum WrapUpEnd {
     Finished(String),
     Failed,
+    SpendLimit { until_ms: Option<i64> },
 }
 
 enum NextRead {
@@ -99,7 +100,7 @@ impl Driver<'_> {
             next = match result {
                 Owner::Answer(read) => {
                     read_backoff = Backoff::default();
-                    if let Some(end) = self.record_read(read)? {
+                    if let Some(end) = self.record_read(read, deadline)? {
                         return self.finish_wrapup(row, end);
                     }
                     deadline = self
@@ -300,11 +301,30 @@ impl Driver<'_> {
     fn record_read(
         &self,
         read: ports::SummarizerRead,
+        stall_deadline: Option<i64>,
     ) -> Result<Option<WrapUpEnd>, CoreStoreError> {
         use SwitchStepState::*;
+        let now = self.now();
         let (state, until_ms, end) = match read.status {
             WrapUpStatus::Running => (Running, None, None),
             WrapUpStatus::Waiting { until_ms } => (Waiting, until_ms, None),
+            WrapUpStatus::SpendLimit { until_ms } => {
+                let deadline =
+                    stall_deadline.unwrap_or_else(|| now.saturating_add(STALL_WINDOW_MS));
+                if let Some(reset) = until_ms.filter(|reset| *reset < deadline) {
+                    self.store().record_app_runner_head_switch_spend_wait(
+                        self.id,
+                        &read.progress,
+                        reset,
+                        deadline,
+                        now,
+                    )?;
+                    return Ok(None);
+                }
+                let end = WrapUpEnd::SpendLimit { until_ms };
+                self.save(SwitchCall::SummarizerRead, &end)?;
+                return Ok(Some(end));
+            }
             WrapUpStatus::Finished {
                 through_message_id: Some(id),
             } if !id.is_empty() => (Running, None, Some(WrapUpEnd::Finished(id))),
@@ -317,7 +337,7 @@ impl Driver<'_> {
             &read.progress,
             state,
             until_ms,
-            self.now(),
+            now,
         )?;
         if let Some(end) = &end {
             self.save(SwitchCall::SummarizerRead, end)?;
@@ -332,6 +352,20 @@ impl Driver<'_> {
             }
             WrapUpEnd::Finished(_) => self.advance(SwitchStep::WrapUp, SwitchStep::Translate),
             WrapUpEnd::Failed => self.begin_abort(SwitchStep::WrapUp, SwitchStopCode::WrapUpFailed),
+            WrapUpEnd::SpendLimit { until_ms } => {
+                let mut detail = serde_json::json!({"reason": "spend_limit"});
+                if let Some(reset) = until_ms {
+                    detail["resets_at_ms"] = reset.into();
+                }
+                self.store().begin_app_runner_head_switch_wrap_up_abort(
+                    self.id,
+                    SwitchStopCode::SummarySpendLimit,
+                    "TODO_HEAD_TEXT",
+                    &detail,
+                    self.now(),
+                )?;
+                Ok(())
+            }
         }
     }
 
