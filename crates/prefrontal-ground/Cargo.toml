@@ -53,6 +53,8 @@ chrono-tz = { workspace = true }
 # socks: people behind a proxy may name a SOCKS one in the usual variables.
 reqwest = { workspace = true, features = ["socks"] }
 cortexkit-tls = "=0.1.4"
+# Notices and alerts show a message's display tags as words.
+cortexkit-rich-ui-syntax = "0.4.2"
 # GitHub skills arrive as a gzipped tar archive and are read as a stream.
 flate2 = "1.1"
 tar = { version = "0.4.47", default-features = false }

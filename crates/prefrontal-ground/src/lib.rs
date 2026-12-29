@@ -97,6 +97,7 @@ pub mod diagnostics_writes;
 pub mod digest_events;
 pub mod digest_hex;
 pub mod disk_truth;
+pub mod display_tags;
 pub mod engram_catalog;
 pub mod enqueue_gate;
 pub mod entorhinal_residence;

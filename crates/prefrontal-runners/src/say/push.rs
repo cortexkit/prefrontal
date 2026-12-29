@@ -56,7 +56,8 @@ pub fn excerpt(markdown: &str) -> String {
         Regex::new(r#"(?i)\b(?:label|title|text)\s*=\s*(?:"([^"]*)"|'([^']*)')"#).unwrap()
     });
     let links = LINKS.get_or_init(|| Regex::new(r"!?\[([^\[\]]*)\]\([^\s()]+\)").unwrap());
-    let readable = tags.replace_all(markdown, |capture: &regex::Captures<'_>| {
+    let message = prefrontal_ground::display_tags::plain(markdown);
+    let readable = tags.replace_all(&message, |capture: &regex::Captures<'_>| {
         labels
             .captures(&capture[0])
             .and_then(|label| label.get(1).or_else(|| label.get(2)))
