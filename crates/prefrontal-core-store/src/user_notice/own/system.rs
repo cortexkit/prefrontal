@@ -182,16 +182,10 @@ pub struct WorkWaitsForRoom {
 
 pub struct WorkWaitsForAnyRoom(pub RoomWait);
 
-pub struct WorkWaitsForPaidChoice {
-    pub plans: Option<Names>,
-}
+pub struct WorkWaitsForPaidChoice;
 
 impl OwnNotice for WorkWaitsForPaidChoice {
     fn content(&self) -> UserNoticeContent {
-        let body = self.plans.as_ref().map_or_else(
-            || "The only model that could do it runs on a key, where you pay for each use. Decide on the page “Sign-ins & keys” whether Fonsos may use it. Without your yes, the work goes on waiting.".to_owned(),
-            |plans| format!("The only model that could do it runs on {}, where you pay for each use. Decide on the page “Sign-ins & keys” whether Fonsos may use it. Without your yes, the work goes on waiting.", forms::names(plans)),
-        );
         content(
             "attention",
             Line::new(
@@ -199,8 +193,8 @@ impl OwnNotice for WorkWaitsForPaidChoice {
                 p::work_waits_for_paid_choice(),
             ),
             Some(Line::new(
-                body,
-                p::work_waits_for_paid_choice_more(self.plans.as_ref()),
+                "The only model that could do it uses a key where you pay for each use. Decide on the page “Sign-ins & keys” whether Fonsos may use it. Without your yes, the work goes on waiting.",
+                p::work_waits_for_paid_choice_more(),
             )),
         )
     }

@@ -21,18 +21,6 @@ fn quota_reason(reason: &str) -> bool {
         ))
 }
 
-fn record_paid_choice(plans: &mut Option<BTreeSet<String>>, evidence: Option<&str>) {
-    let plans = plans.get_or_insert_with(BTreeSet::new);
-    if let Some(evidence) = evidence {
-        plans.extend(crate::routing_cooldown::launch_wait_paid_plans(evidence));
-    }
-}
-
-fn record_paid_choice_error(plans: &mut Option<BTreeSet<String>>, raw: &str) {
-    let stored = parsed(raw);
-    record_paid_choice(plans, stored["refusal"].as_str());
-}
-
 pub fn route(value: &Value) -> Option<String> {
     if let Some(route) = value.as_str() {
         return crate::llm_runner_consumer::service_items::capacity_from_route_key(route);
@@ -121,10 +109,7 @@ pub async fn scan<T: Borrow<ManagerTaskRecord>>(
         .chain(inputs.pauses.iter().map(|pause| pause.0.clone()))
         .collect();
     let mut waits = Vec::new();
-    let mut paid_plans = None;
-    for evidence in inputs.paid_launches {
-        record_paid_choice(&mut paid_plans, evidence.as_deref());
-    }
+    let mut paid_choice = inputs.paid_launch_waits;
     let mut task_routes = BTreeMap::new();
     let mut task_records = BTreeMap::new();
     for projection in tasks.iter().map(Borrow::borrow) {
@@ -221,7 +206,7 @@ pub async fn scan<T: Borrow<ManagerTaskRecord>>(
         }
         if let Some(wait) = RoutingWait::from_error_json(Some(&error)) {
             if wait.reason == routing_wait::PAID_CHOICE {
-                record_paid_choice_error(&mut paid_plans, &error);
+                paid_choice = true;
                 continue;
             }
             if !quota_reason(&wait.reason) {
@@ -304,7 +289,7 @@ pub async fn scan<T: Borrow<ManagerTaskRecord>>(
             continue;
         };
         if wait.reason == routing_wait::PAID_CHOICE {
-            record_paid_choice_error(&mut paid_plans, &raw);
+            paid_choice = true;
             continue;
         }
         if !quota_reason(&wait.reason) {
@@ -336,7 +321,7 @@ pub async fn scan<T: Borrow<ManagerTaskRecord>>(
             continue;
         };
         if wait.reason == routing_wait::PAID_CHOICE {
-            record_paid_choice_error(&mut paid_plans, raw);
+            paid_choice = true;
             continue;
         }
         if !quota_reason(&wait.reason) {
@@ -371,7 +356,7 @@ pub async fn scan<T: Borrow<ManagerTaskRecord>>(
         };
         add(&mut waits, model, "head", &head.agent_id, head.since, next);
     }
-    store.reconcile_paid_choice_notice(paid_plans.as_ref(), now)?;
+    store.reconcile_paid_choice_notice(paid_choice, now)?;
     store.reconcile_quota_wait_notices(&waits, now)
 }
 
@@ -476,11 +461,6 @@ mod tests {
         let opened = notice();
         assert_eq!(opened.created_at, 321);
         assert!(opened.resolved_at.is_none());
-        let body = opened.body.as_deref().unwrap();
-        assert!(
-            body.contains("example-ai") && body.contains("example-other"),
-            "{body}"
-        );
         assert!(opened.words_json.is_some());
 
         let after_quota_threshold = 1_000_000;
@@ -513,11 +493,6 @@ mod tests {
         let still_waiting = notice();
         assert_eq!(still_waiting.id, opened.id);
         assert!(still_waiting.resolved_at.is_none());
-        let body = still_waiting.body.as_deref().unwrap();
-        assert!(
-            body.contains("example-other") && !body.contains("example-ai"),
-            "{body}"
-        );
         store
             .defer_consult_routing("ct_c_spec", None, None)
             .unwrap();

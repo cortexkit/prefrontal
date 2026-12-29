@@ -974,11 +974,9 @@ phrases! {
         "The only model that could do the waiting work needs a key that is paid per use, and the person hasn't said yet whether Fonsos may use it.",
         [];
 
-    work_waits_for_paid_choice_more(plans: Option<&Names>) => "sentence",
+    work_waits_for_paid_choice_more() => "sentence",
         "The text below the title of `work_waits_for_paid_choice`. The page is in Alfonso; use its name there.",
-        [
-            Spec::new("plans", ValueType::Names).optional() => plans.map(Names::value)
-        ];
+        [];
 
     work_waits_for_room(model: &Thing) => "title",
         "Work and Fonsos wait because every account of their model is used up or busy. They go on by themselves.",

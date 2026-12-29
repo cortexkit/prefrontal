@@ -406,6 +406,10 @@ pub fn notice_cases() -> Vec<(&'static str, UserNoticeContent)> {
             WorkWaitsForAnyRoom(wait(1)).content(),
         ),
         (
+            "work-waits-for-paid-choice",
+            WorkWaitsForPaidChoice.content(),
+        ),
+        (
             "work-waits-for-room",
             WorkWaitsForRoom {
                 model: Thing::new("example/model", "Example Model"),
