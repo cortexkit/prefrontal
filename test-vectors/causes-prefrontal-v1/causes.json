@@ -117,6 +117,37 @@
       ]
     },
     {
+      "code": "chat_moving",
+      "group": "wait",
+      "about": "The Fonso is moving to another computer or another chat program right now."
+    },
+    {
+      "code": "chat_program_not_running",
+      "group": "wait",
+      "about": "The program that runs the chat doesn't answer right now.",
+      "values": [
+        {
+          "name": "program",
+          "type": "thing",
+          "of": "program",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "chat_program_too_old",
+      "group": "update",
+      "about": "The installed version of the program that runs the chat can't follow a moved folder.",
+      "values": [
+        {
+          "name": "program",
+          "type": "thing",
+          "of": "program",
+          "optional": true
+        }
+      ]
+    },
+    {
       "code": "chat_state_unreadable",
       "group": "connection",
       "about": "The program that runs a Fonso's chat doesn't say whether it is busy, so its messages wait."
@@ -1108,6 +1139,11 @@
       ]
     },
     {
+      "code": "project_folder_changing",
+      "group": "wait",
+      "about": "The project's folder is being moved right now, so nothing new starts in it for a moment."
+    },
+    {
       "code": "project_folder_not_here",
       "group": "not_found",
       "about": "None of the project's folders is on this computer, or the chosen one isn't.",
@@ -1810,6 +1846,11 @@
       ]
     },
     {
+      "code": "turn_running",
+      "group": "wait",
+      "about": "The chat is answering right now."
+    },
+    {
       "code": "updates_waiting",
       "group": "wait",
       "about": "Updates to other parts and computers have been waiting for five minutes or more. They go out by themselves."
@@ -1844,6 +1885,17 @@
       "code": "work_records_differ",
       "group": "defect",
       "about": "What Agent Coordination knows about running work and what is stored differ."
+    },
+    {
+      "code": "work_running",
+      "group": "wait",
+      "about": "Workers, lookups, reviews or hires are at work in the folder.",
+      "values": [
+        {
+          "name": "count",
+          "type": "count"
+        }
+      ]
     },
     {
       "code": "worker_ended",
@@ -3394,6 +3446,22 @@
       ]
     },
     {
+      "code": "project_folder_gone",
+      "as": "title",
+      "about": "The folder of a project was taken out of it while chats worked there, and no other folder took its place."
+    },
+    {
+      "code": "project_folder_gone_more",
+      "as": "sentence",
+      "about": "The text below the title of `project_folder_gone`.",
+      "values": [
+        {
+          "name": "folder",
+          "type": "name"
+        }
+      ]
+    },
+    {
       "code": "records_set_back",
       "as": "title",
       "about": "An update was undone or a backup was put back, so what happened in between is missing in the records."
@@ -3843,6 +3911,22 @@
         {
           "name": "since",
           "type": "time"
+        }
+      ]
+    },
+    {
+      "code": "worker_folder_not_joined",
+      "as": "title",
+      "about": "A project's folder was moved. The folder in which a coding worker did its work isn't connected to the new place yet."
+    },
+    {
+      "code": "worker_folder_not_joined_more",
+      "as": "sentence",
+      "about": "The text below the title of `worker_folder_not_joined`. `folder` stands in a command that is typed as it is.",
+      "values": [
+        {
+          "name": "folder",
+          "type": "name"
         }
       ]
     },
