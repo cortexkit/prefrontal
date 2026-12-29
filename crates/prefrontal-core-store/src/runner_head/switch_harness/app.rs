@@ -120,8 +120,9 @@ switch_enum!(SwitchCall {
     InputLimit => "input_limit", Export => "export", AbortDestination => "abort_destination",
     Leave => "leave", SettleSends => "settle_sends", FreezeAgain => "freeze_again",
     PlanCompaction => "plan_compaction",
-    // Not a call: its reply is why the switch asked for a summary.
+    // Not calls: durable inputs for the next step or preparation.
     SummaryReason => "summary_reason",
+    RetryMemoryId => "retry_memory_id",
 });
 
 pub fn app_switch_steps(harness: &str) -> impl Iterator<Item = SwitchStep> + '_ {

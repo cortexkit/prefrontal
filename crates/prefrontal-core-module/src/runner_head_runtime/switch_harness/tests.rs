@@ -280,6 +280,7 @@ fn sealed_past_the_check(rig: &Rig, harness: &str, import: &Value) -> SealedHist
             },
         }],
         fits: true,
+        size: None,
         through: NewestMessage {
             mid: "m8".into(),
             source_entry: 8,

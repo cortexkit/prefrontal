@@ -28,6 +28,7 @@ fn answer_freeze(store: &AlfonsoCoreStore, reply: SealedFreezeReply<'_>) {
 
 fn history(fits: bool) -> SealedHistory {
     SealedHistory {
+        size: None,
         parts: vec![SealedPart {
             store: "thalamus-harness".into(),
             locator: "sample-part".into(),

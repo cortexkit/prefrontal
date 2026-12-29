@@ -249,7 +249,10 @@ pub(super) fn decode_move_check(reply: WireReply) -> CallResult<MoveCheck> {
         }),
         WireReply::Result(mut result) => match result["ok"].as_bool() {
             Some(true) if result["messages"].is_u64() && result["summaries"].is_u64() => {
-                Ok(MoveCheck::Ok)
+                Ok(match result["prompt_tokens"].as_u64() {
+                    Some(prompt_tokens) => MoveCheck::OkWithPromptTokens { prompt_tokens },
+                    None => MoveCheck::Ok,
+                })
             }
             Some(false) => match result.get_mut("obstacles").map(Value::take) {
                 Some(Value::Array(obstacles)) => Ok(MoveCheck::Refused(bound_obstacles(obstacles))),

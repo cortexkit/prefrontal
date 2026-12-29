@@ -16,6 +16,10 @@ pub(super) fn busy_pace() -> Backoff {
     Backoff::between(Duration::from_secs(2), Duration::from_secs(10))
 }
 
+pub(super) fn fresh_destination_name() -> String {
+    format!("ses_{:016x}{:016x}", OsRng.next_u64(), OsRng.next_u64())
+}
+
 impl Driver<'_> {
     pub(super) async fn hold(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
         // A sealed switch names the new chat for every harness. A copy names it
@@ -25,7 +29,7 @@ impl Driver<'_> {
         if (is_sealed(row) || matches!(row.target_harness.as_str(), "claude-code" | "broca"))
             && progress(row).destination_name.is_none()
         {
-            let name = format!("ses_{:016x}{:016x}", OsRng.next_u64(), OsRng.next_u64());
+            let name = fresh_destination_name();
             self.store()
                 .pin_app_runner_head_switch_destination_name(self.id, &name, self.now())?;
         }

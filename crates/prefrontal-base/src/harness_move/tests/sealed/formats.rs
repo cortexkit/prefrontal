@@ -182,6 +182,7 @@ async fn the_freeze_after_the_summary_is_compared_too() {
             history: Some(SealedHistory {
                 parts: vec![part("thalamus-harness", 1, 7)],
                 fits: true,
+                size: None,
                 through: NewestMessage {
                     mid: "m10".into(),
                     source_entry: 10,

@@ -125,6 +125,7 @@ async fn a_second_list_that_does_not_match_stops_the_switch() {
             history: Some(SealedHistory {
                 parts: vec![part(THALAMUS, 2, 7)],
                 fits: true,
+                size: None,
                 through: NewestMessage {
                     mid: "m10".into(),
                     source_entry: 10,

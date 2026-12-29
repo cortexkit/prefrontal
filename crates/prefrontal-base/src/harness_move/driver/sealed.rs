@@ -13,6 +13,7 @@ use super::{
 };
 
 const POLL: Duration = Duration::from_secs(2);
+const FIRST_REQUEST_OVERHEAD: u64 = 30_000;
 const SEAL_STALLED: &str = "The move stopped: saving the chat's older messages made no progress for an hour. Nothing moved, and the Fonso kept working where it is. Try the move again later.";
 const MISMATCH: &str = "The move stopped: the list of this chat's saved older messages doesn't match the one from its last move. Nothing moved, so no message is lost, and the Fonso stays where it is. Another try won't help until the cause is fixed.";
 const UNAVAILABLE: &str = "The move stopped: the harness this Fonso runs on can't save the chat's older messages for the new harness. Nothing moved, and the Fonso stays where it is.";
@@ -67,14 +68,28 @@ fn format_unreadable_detail(missing: &MissingFormat) -> Value {
 }
 
 impl Driver<'_> {
-    fn request_key(&self, call: SwitchCall) -> String {
-        format!("{}:{}", self.id, call.as_str())
+    fn request_key(&self, row: &HarnessSwitch, call: SwitchCall) -> String {
+        let key = format!("{}:{}", self.id, call.as_str());
+        if matches!(
+            call,
+            SwitchCall::Export
+                | SwitchCall::Import
+                | SwitchCall::AbortDestination
+                | SwitchCall::AbortSource
+        ) && progress(row)
+            .call_replies
+            .contains_key(&SwitchCall::RetryMemoryId)
+        {
+            format!("{key}:2")
+        } else {
+            key
+        }
     }
 
-    fn move_call(&self, call: SwitchCall) -> SealedMoveCall {
+    fn move_call(&self, row: &HarnessSwitch, call: SwitchCall) -> SealedMoveCall {
         SealedMoveCall {
             move_id: self.id.into(),
-            request_key: self.request_key(call),
+            request_key: self.request_key(row, call),
         }
     }
 
@@ -164,7 +179,7 @@ impl Driver<'_> {
     ) -> SealedFreezeRequest {
         SealedFreezeRequest {
             move_id: self.id.into(),
-            request_key: self.request_key(call),
+            request_key: self.request_key(row, call),
             to: Self::target(row),
             input_limit: limit.tokens,
         }
@@ -431,20 +446,18 @@ impl Driver<'_> {
         if let Err(reason) = check_list(saved.as_deref(), &sealed.parts) {
             return self.mismatch(SwitchStep::Hold, reason);
         }
-        if sealed.fits {
-            self.store()
-                .skip_sealed_switch_summary(self.id, self.now())?;
-            Ok(())
-        } else {
-            // The source says only that the messages don't fit. It says so too
-            // when it doesn't know the size of the chat's last request.
-            let limit: Option<InputLimit> = reply(&row, SwitchCall::InputLimit)?;
-            self.start_summary(if limit.is_some_and(|limit| limit.tokens.is_some()) {
-                "size_unknown_or_too_large"
-            } else {
-                "no_limit_known"
-            })
+        let limit: Option<InputLimit> = reply(&row, SwitchCall::InputLimit)?;
+        if !sealed.fits
+            && sealed
+                .size
+                .zip(limit.and_then(|limit| limit.tokens))
+                .is_some_and(|(size, limit)| size > limit)
+        {
+            return self.start_summary("measured_too_large");
         }
+        self.store()
+            .skip_sealed_switch_summary(self.id, self.now())?;
+        Ok(())
     }
 
     /// The source can't seal this chat. Thaw it and start over as a copy, unless
@@ -460,7 +473,7 @@ impl Driver<'_> {
         }
         let call = SwitchCall::AbortSource;
         if reply::<bool>(row, call)? != Some(true) {
-            let (chat, request) = (Chat::from(&row.source), self.move_call(call));
+            let (chat, request) = (Chat::from(&row.source), self.move_call(row, call));
             let mut backoff = Backoff::default();
             loop {
                 if !self.prepare(Path::Forward, call)? {
@@ -673,7 +686,7 @@ impl Driver<'_> {
     fn export_request(&self, row: &HarnessSwitch) -> Result<SealedExportRequest, CoreStoreError> {
         Ok(SealedExportRequest {
             move_id: self.id.into(),
-            request_key: self.request_key(SwitchCall::Export),
+            request_key: self.request_key(row, SwitchCall::Export),
             through_mid: sealed_history(row)?.through.mid.clone(),
             reader: runner_module(&row.target_harness).into(),
         })
@@ -718,14 +731,66 @@ impl Driver<'_> {
             reply(row, SwitchCall::Export)?.ok_or_else(|| inconsistent("sealed export"))?;
         Ok(SealedImportRequest {
             move_id: self.id.into(),
-            request_key: self.request_key(SwitchCall::Import),
+            request_key: self.request_key(row, SwitchCall::Import),
             runner: runner_module(&row.target_harness).into(),
             to: Self::target(row),
-            // Saved when the hold began, so a repeat asks for the same one.
+            // Pinned before staging so a replay asks for the same session.
             session_name: destination_name(row)?.into(),
             package,
             parts: sealed_history(row)?.parts.clone(),
         })
+    }
+
+    pub(super) fn exceeds_first_request_limit(
+        row: &HarnessSwitch,
+        prompt_tokens: u64,
+    ) -> Result<bool, CoreStoreError> {
+        let limit: Option<InputLimit> = reply(row, SwitchCall::InputLimit)?;
+        // The provider counts the carried prompt, but not the new runner's
+        // system prompt and tools. Leave room for both in the same window.
+        Ok(limit.and_then(|limit| limit.tokens).is_some_and(|limit| {
+            u128::from(prompt_tokens) + u128::from(FIRST_REQUEST_OVERHEAD) > u128::from(limit)
+        }))
+    }
+
+    pub(super) async fn retry_with_summary(
+        &self,
+        row: &HarnessSwitch,
+    ) -> Result<(), CoreStoreError> {
+        let call = SwitchCall::AbortDestination;
+        if reply::<bool>(row, call)? != Some(true) {
+            let (chat, request) = (destination_chat(row)?, self.move_call(row, call));
+            let mut backoff = Backoff::default();
+            loop {
+                if !self.prepare(Path::Forward, call)? {
+                    return Ok(());
+                }
+                let result = self
+                    .await_rpc(self.destination_runner(row).abort_sealed(&chat, &request))
+                    .await;
+                match self.owner_answer(Path::Forward, call, accepted(result))? {
+                    Owner::Answer(()) => {
+                        self.save(call, &true)?;
+                        break;
+                    }
+                    Owner::Retry => {
+                        if !self.owner_pause(call, backoff.next()).await? {
+                            return Ok(());
+                        }
+                    }
+                    Owner::Stop => return Ok(()),
+                }
+            }
+        }
+        if self.store().retry_sealed_switch_with_summary(
+            self.id,
+            &hold::fresh_destination_name(),
+            &crate::scenario::nonce().map_err(|error| CoreStoreError::new(format!("{error:?}")))?,
+            self.now(),
+        )? {
+            self.forget_owner_calls();
+        }
+        Ok(())
     }
 
     /// The check of a chat that was imported without a move list. There is no
@@ -812,7 +877,7 @@ impl Driver<'_> {
     /// stays, as it does for the release of a copied chat's source.
     pub(super) async fn leave(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
         let call = SwitchCall::Leave;
-        let request = self.move_call(call);
+        let request = self.move_call(row, call);
         let mut left = reply::<bool>(row, call)? == Some(true);
         if !left {
             self.release_package(row).await;
@@ -911,10 +976,10 @@ impl Driver<'_> {
         let refused = app.call_replies.get(&SwitchCall::Import) == Some(&json!(false));
         if app.attempted_calls.contains(&SwitchCall::Import)
             && !refused
-            && !app.call_replies.contains_key(&SwitchCall::AbortDestination)
+            && reply::<bool>(row, SwitchCall::AbortDestination)? != Some(true)
         {
             let call = SwitchCall::AbortDestination;
-            let request = self.move_call(call);
+            let request = self.move_call(row, call);
             if !self
                 .undo(row, call, &destination_chat(row)?, &request)
                 .await?
@@ -931,7 +996,7 @@ impl Driver<'_> {
             && reply::<bool>(row, SwitchCall::AbortSource)? != Some(true)
         {
             let call = SwitchCall::AbortSource;
-            let request = self.move_call(call);
+            let request = self.move_call(row, call);
             if !self
                 .undo(row, call, &Chat::from(&row.source), &request)
                 .await?
@@ -996,7 +1061,7 @@ impl Driver<'_> {
 
     pub(super) fn sealed_move_request(row: &HarnessSwitch) -> Result<MoveRequest, CoreStoreError> {
         Ok(MoveRequest {
-            switch_id: row.id.clone(),
+            switch_id: reply(row, SwitchCall::RetryMemoryId)?.unwrap_or_else(|| row.id.clone()),
             source: Chat::from(&row.source),
             destination: destination_chat(row)?,
             list: MoveListRef {

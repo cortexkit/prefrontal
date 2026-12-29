@@ -30,6 +30,7 @@ fn history(last: u64) -> SealedHistory {
     SealedHistory {
         parts: vec![part(1, last)],
         fits: true,
+        size: None,
         through: NewestMessage {
             mid: "newest".into(),
             source_entry: last + 5,
@@ -277,8 +278,8 @@ fn a_freeze_answer_after_a_cancel_is_kept_but_holds_nothing() {
     assert!(store.abort_runner_head_switch("app", 14).unwrap());
 }
 
-/// Neither kind of switch can enter the other's steps, and a summary is skipped
-/// only when the source says the chat fits.
+/// Sealed and copy switches cannot enter each other's steps. Skipping a summary
+/// requires a sealed freeze, though the source need not know the request fits.
 #[test]
 fn each_kind_of_switch_keeps_to_its_own_steps() {
     let go = |store: &AlfonsoCoreStore, from, to| {
@@ -295,12 +296,12 @@ fn each_kind_of_switch_keeps_to_its_own_steps() {
     let (_dir, store, source) = fixture();
     start_sealed(&store, &source, "claude-code");
     assert!(!go(&store, SwitchStep::Seal, SwitchStep::Hold));
+    assert!(!store.skip_sealed_switch_summary("app", 11).unwrap());
     let unfit = SealedHistory {
         fits: false,
         ..history(5)
     };
     answer(&store, SealedFreezeReply::Frozen(Some(&unfit)), 12);
-    assert!(!store.skip_sealed_switch_summary("app", 13).unwrap());
     assert!(go(&store, SwitchStep::Hold, SwitchStep::WrapUp));
     assert!(!go(&store, SwitchStep::WrapUp, SwitchStep::Translate));
     assert!(go(&store, SwitchStep::WrapUp, SwitchStep::Export));

@@ -3,6 +3,7 @@ use std::time::Duration;
 use prefrontal_base::harness_move::ports::{
     Answer, CallFailure, CallResult, Commit, ComposedPlan, FirstSend, Refused, Start,
 };
+use prefrontal_base::llm_runner_consumer::is_first_party_anthropic;
 use prefrontal_core_store::runner_head_typed::PreparedFirstSend;
 
 use super::*;
@@ -139,8 +140,8 @@ impl ManagerRuntime {
     }
 }
 
-/// Without a limit the chat is summarized before it moves, which takes minutes. So wait
-/// for the model list if it isn't loaded yet, as after a start or an update.
+/// A catalog limit lets the source report whether it measured a request that
+/// won't fit. Wait briefly for the list if it is still loading.
 async fn model_input_limit(
     routing: &dyn RouteCooldownRecorder,
     provider: &str,
@@ -159,7 +160,19 @@ async fn model_input_limit(
             tokio::time::sleep(wait).await;
         }
     }
-    let fact = routing.cached_budget_fact(&key)?;
+    let mut fact = routing.cached_budget_fact(&key)?;
+    if !fact.known {
+        // Paid first-party keys can have a routing name the catalog does not use.
+        let provider = match provider {
+            "openai-platform" => "openai",
+            key if key != "anthropic" && is_first_party_anthropic(key) => "anthropic",
+            _ => return None,
+        };
+        fact = routing.cached_budget_fact(&format!("{provider}/{model}"))?;
+        if !fact.known {
+            return None;
+        }
+    }
     input_tokens(fact.context_window?, fact.max_output_tokens)
 }
 
@@ -216,16 +229,15 @@ mod tests {
     #[derive(Default)]
     struct ColdRouting {
         refreshed: std::sync::atomic::AtomicBool,
-        lists_the_model: bool,
+        known_routes: &'static [&'static str],
     }
 
     impl RouteCooldownRecorder for ColdRouting {
         fn cached_budget_fact(&self, route: &str) -> Option<RouteModelFact> {
-            assert_eq!(route, "anthropic/claude-haiku-5-5");
             if !self.refreshed.load(std::sync::atomic::Ordering::SeqCst) {
                 return None;
             }
-            let known = self.lists_the_model;
+            let known = self.known_routes.contains(&route);
             Some(RouteModelFact {
                 known,
                 supports_vision: None,
@@ -265,7 +277,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_model_list_that_is_still_loading_does_not_cost_a_summary() {
         let routing = ColdRouting {
-            lists_the_model: true,
+            known_routes: &["anthropic/claude-haiku-5-5"],
             ..ColdRouting::default()
         };
         let limit = model_input_limit(&routing, "anthropic", "claude-haiku-5-5").await;
@@ -276,11 +288,40 @@ mod tests {
     async fn a_model_that_the_loaded_list_does_not_name_is_not_waited_for() {
         let routing = ColdRouting {
             refreshed: true.into(),
-            lists_the_model: false,
+            known_routes: &[],
         };
         let start = tokio::time::Instant::now();
         let limit = model_input_limit(&routing, "anthropic", "claude-haiku-5-5").await;
         assert_eq!((limit, start.elapsed()), (None, Duration::ZERO));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_paid_first_party_keys_borrow_the_catalog_provider_limit() {
+        let routing = ColdRouting {
+            refreshed: true.into(),
+            known_routes: &["anthropic/m", "openai/m"],
+        };
+        for (provider, expected) in [
+            ("anthropic-platform", Some(872_000)),
+            ("anthropic-platform-team", Some(872_000)),
+            ("openai-platform", Some(872_000)),
+            ("anthropic-gw-test", None),
+            ("openai-chatgpt", None),
+        ] {
+            assert_eq!(
+                model_input_limit(&routing, provider, "m").await,
+                expected,
+                "{provider}"
+            );
+        }
+        let direct = ColdRouting {
+            refreshed: true.into(),
+            known_routes: &["openai-platform/m"],
+        };
+        assert_eq!(
+            model_input_limit(&direct, "openai-platform", "m").await,
+            Some(872_000)
+        );
     }
 
     #[derive(Default)]

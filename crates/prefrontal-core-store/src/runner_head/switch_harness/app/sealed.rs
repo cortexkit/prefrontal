@@ -54,6 +54,9 @@ pub struct SealedHistory {
     pub parts: Vec<SealedPart>,
     /// Whether the messages in use fit the new model without another summary.
     pub fits: bool,
+    /// Measured input tokens for the last request, when the source knows them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<u64>,
     pub through: NewestMessage,
 }
 
@@ -352,9 +355,8 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// Go from `hold` straight to `export`. Only the source knows whether the
-    /// messages in use fit the new model, so this needs its `fits`. The summary
-    /// step leaves the step list, because it never ran.
+    /// Go from `hold` straight to `export` and let the destination check the
+    /// first request. The summary step leaves the step list until needed.
     pub fn skip_sealed_switch_summary(&self, id: &str, now: i64) -> Result<bool, CoreStoreError> {
         self.write_app_switch(now, |tx| {
             Ok(tx.execute(
@@ -364,9 +366,48 @@ impl AlfonsoCoreStore {
                    progress_json=nullif(json_remove(progress_json,'$.owner_transport'),'{}')
                  WHERE switch_id=?1 AND origin='app' AND history='sealed' AND phase='open'
                    AND state='running' AND step='hold' AND abort_code IS NULL
-                   AND json_extract(sealed_json,'$.fits')=1",
+                    AND sealed_json IS NOT NULL",
                 [id],
             )? == 1)
+        })
+    }
+
+    /// Drop the first staging scope only after the runner confirmed its abort.
+    /// The new name, summary reason, and empty receipts for the next preparation
+    /// must become visible together so a restart never replays to the wrong chat.
+    pub fn retry_sealed_switch_with_summary(
+        &self,
+        id: &str,
+        destination_name: &str,
+        memory_id: &str,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        self.write_app_switch(now, |tx| {
+            let Some(switch) = load_app(tx, id)? else {
+                return Ok(false);
+            };
+            let changed = tx.execute(
+                "UPDATE runner_head_harness_switch SET step='wrap_up',
+                    scope_staged=0, destination_binding_json=NULL, destination_name=?2,
+                    until_ms=NULL, retry_deadline_ms=NULL, progress_json=NULL,
+                    step_states_json=json_set(step_states_json,'$.wrap_up','running',
+                        '$.export','pending','$.import','pending','$.check','pending'),
+                    attempted_calls_json=(SELECT json_group_array(value) FROM json_each(attempted_calls_json)
+                        WHERE value NOT IN ('export','import','check','abort_destination')),
+                    call_replies_json=json_set(json_remove(call_replies_json,
+                        '$.export','$.import','$.check','$.abort_destination'),
+                        '$.summary_reason','first_request_too_large','$.retry_memory_id',?3)
+                 WHERE switch_id=?1 AND origin='app' AND history='sealed' AND phase='open'
+                    AND state='running' AND step='check' AND abort_code IS NULL
+                    AND point_of_no_return_at_ms IS NULL AND scope_staged=1 AND destination_name<>?2
+                    AND json_type(step_states_json,'$.wrap_up') IS NULL
+                    AND json_extract(call_replies_json,'$.abort_destination')=1",
+                params![id, destination_name, memory_id],
+            )? == 1;
+            if changed {
+                crate::session_scope::refresh_agent_scope_tx(tx, &switch.source.agent_id, now)?;
+            }
+            Ok(changed)
         })
     }
 

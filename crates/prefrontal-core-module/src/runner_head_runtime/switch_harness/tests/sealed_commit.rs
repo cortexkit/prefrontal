@@ -37,6 +37,7 @@ fn past_the_point_of_no_return(rig: &Rig, harness: &str) {
             },
         }],
         fits: true,
+        size: None,
         through: NewestMessage {
             mid: "m8".into(),
             source_entry: 8,
