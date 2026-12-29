@@ -202,6 +202,7 @@ fn legacy_unnested_slice_headings_survive_direct_validation_and_overlay() {
         .collect();
     let (overlaid, _) = spec_refire_edited_sections(
         &scratch.path().to_string_lossy(),
+        &[],
         &path.to_string_lossy(),
         &source,
     )
@@ -237,6 +238,7 @@ fn edited_refire_uses_the_same_known_heading_splitter_and_keeps_custom_sections(
 
     let (sections, _) = spec_refire_edited_sections(
         &scratch.path().to_string_lossy(),
+        &[],
         &path.to_string_lossy(),
         &source,
     )

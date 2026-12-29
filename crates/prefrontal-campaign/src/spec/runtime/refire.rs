@@ -226,21 +226,31 @@ impl CampaignService {
                 "work spec prompt_file is exclusive with prompt; pass one rulings source",
             ));
         }
+        let folders =
+            if params.prompt_file.is_some() || params.rulings.is_some() || params.draft.is_some() {
+                self.spec_project_folders(&params.caller_directory).await
+            } else {
+                Vec::new()
+            };
         let prompt_file_front_matter = params
             .prompt_file
             .as_deref()
-            .map(|path| read_spec_ruling_prompt_file(&params.caller_directory, path))
+            .map(|path| read_spec_ruling_prompt_file(&params.caller_directory, &folders, path))
             .transpose()?;
         let inline_front_matter = params
             .inline_refire_rulings
             .as_deref()
             .map(|text| parse_spec_ruling_file_parts(text, "work prompt"))
             .transpose()?;
-        let requested_front_matter = params
+        let rulings_file_front_matter = params
             .rulings
             .as_deref()
-            .map(read_spec_ruling_file_parts)
-            .transpose()?
+            .map(|path| {
+                read_spec_ruling_file_under_project(&params.caller_directory, &folders, path)
+            })
+            .transpose()?;
+        let requested_front_matter = rulings_file_front_matter
+            .clone()
             .or(prompt_file_front_matter.clone())
             .or(inline_front_matter.clone());
         if let Some(parts) = requested_front_matter.as_ref() {
@@ -423,7 +433,9 @@ impl CampaignService {
         let (edited_sections, edited_demand) = params
             .draft
             .as_deref()
-            .map(|path| spec_refire_edited_sections(&params.caller_directory, path, &document))
+            .map(|path| {
+                spec_refire_edited_sections(&params.caller_directory, &folders, path, &document)
+            })
             .transpose()?
             .unzip();
         if let Some(sections) = &edited_sections {
@@ -545,8 +557,14 @@ impl CampaignService {
         // for required sections that the newest-wins union no longer contains.
         ensure_spec_refire_required_sections(&mut document);
         let mut ledger = SpecRefireLedger::load(ports.store(), &source)?;
-        let mut current_supplies =
-            ledger.supply_rulings(&source, &stored_document, params.rulings.as_deref())?;
+        let mut current_supplies = ledger.supply_rulings(
+            &source,
+            &stored_document,
+            params
+                .rulings
+                .as_deref()
+                .zip(rulings_file_front_matter.map(|parts| parts.body)),
+        );
         if let Some(path) = params.prompt_file.as_deref() {
             // The prompt file's rulings enter the ledger under their own path,
             // like a rulings file's do. A front-matter-only file sets the
@@ -833,8 +851,18 @@ impl CampaignService {
             &fresh,
             &kept,
         );
+        let skipped_count = includes
+            .iter()
+            .filter(|record| record.skip_reason.is_some())
+            .count();
+        if skipped_count > 0 {
+            receipt["skippedFiles"] = json!(skipped_count);
+        }
         let skipped = includes.iter().filter_map(|record| {
             let reason = record.skip_reason.as_deref()?;
+            if record.spec_start_skip_reason().is_some() {
+                return None;
+            }
             let path = record
                 .foreign
                 .as_ref()
@@ -843,7 +871,6 @@ impl CampaignService {
         });
         let skipped_count = skipped.clone().count();
         if skipped_count > 0 {
-            receipt["skippedFiles"] = json!(skipped_count);
             let names = skipped
                 .take(20)
                 .map(|(path, reason)| format!("{path}: {reason}"))
@@ -2404,14 +2431,14 @@ pub struct SpecRulingFileParts {
 /// The file is read from disk on every refire; nothing is cached.
 pub fn read_spec_ruling_prompt_file(
     caller_directory: &str,
+    registered_folders: &[String],
     reference: &str,
 ) -> Result<SpecRulingFileParts, ManagerOpError> {
-    let (path, bytes) =
-        read_spec_file_under_caller(caller_directory, reference).map_err(|error| {
+    let (path, bytes) = read_spec_file_under_caller(caller_directory, registered_folders, reference)
+        .map_err(|error| {
             let message = match error {
-                SpecCallerFileError::OutsideCaller => {
-                    let example = Path::new(caller_directory).join("rulings.md");
-                    format!("prompt_file must be an absolute path inside the calling session's repository, for example {}. This path was refused so that nothing outside the repository is read.", example.display())
+                SpecCallerFileError::OutsideProject(folders) => {
+                    format!("the rulings file must be in one of this project's folders: {folders}")
                 }
                 SpecCallerFileError::CallerUnavailable(error) => {
                     format!("prompt_file can't be checked: this session's repository folder can't be read ({error}).")
@@ -2431,6 +2458,42 @@ pub fn read_spec_ruling_prompt_file(
         ManagerOpError::spec_refire_rulings_invalid(format!(
             "prompt_file {} is not UTF-8: {error}",
             path.display()
+        ))
+    })?;
+    parse_spec_ruling_file_parts(text, &path.display().to_string())
+}
+
+fn read_spec_ruling_file_under_project(
+    caller_directory: &str,
+    registered_folders: &[String],
+    reference: &str,
+) -> Result<SpecRulingFileParts, ManagerOpError> {
+    if !Path::new(reference).is_absolute() {
+        return Err(ManagerOpError::spec_refire_rulings_invalid(
+            "rulings path must be absolute",
+        ));
+    }
+    let (path, bytes) = read_spec_file_under_caller(
+        caller_directory,
+        registered_folders,
+        reference,
+    )
+    .map_err(|error| {
+        let message = match error {
+            SpecCallerFileError::OutsideProject(folders) => {
+                format!("the rulings file must be in one of this project's folders: {folders}")
+            }
+            SpecCallerFileError::CallerUnavailable(error)
+            | SpecCallerFileError::Unreadable(error)
+            | SpecCallerFileError::Unresolved { error, .. } => {
+                format!("cannot read rulings file {reference}: {error}")
+            }
+        };
+        ManagerOpError::spec_refire_rulings_invalid(message)
+    })?;
+    let text = std::str::from_utf8(&bytes).map_err(|error| {
+        ManagerOpError::spec_refire_rulings_invalid(format!(
+            "cannot read rulings file {reference}: {error}"
         ))
     })?;
     parse_spec_ruling_file_parts(text, &path.display().to_string())
@@ -3415,6 +3478,7 @@ pub fn spec_refire_source_document(
 /// source sections; the byte spans preserve these bodies across Markdown assembly.
 pub fn spec_refire_edited_sections(
     caller_directory: &str,
+    registered_folders: &[String],
     path: &str,
     source: &SpecDocument,
 ) -> Result<(BTreeMap<String, String>, SliceWorkerDemand), ManagerOpError> {
@@ -3424,7 +3488,7 @@ pub fn spec_refire_edited_sections(
         ));
     }
     let known_sections = spec_draft_known_section_names(source.sections.keys().map(String::as_str));
-    let (path, bytes) = read_spec_draft_under_caller(caller_directory, path)
+    let (path, bytes) = read_spec_draft_under_caller(caller_directory, registered_folders, path)
         .map_err(ManagerOpError::draft_invalid)?;
     let draft = validate_spec_draft_snapshot_for_fire_with_known_sections(
         path,
