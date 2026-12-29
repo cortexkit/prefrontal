@@ -221,14 +221,11 @@ fn selection_with_boundary(
                         ));
                     }
                 }
-                if to == Some(AskListTo::Me) {
-                    branches.push(branch(
-                        "ask_requests_list_supervisor_idx",
-                        "supervisor_agent_id = ?2 AND supervisor_agent_id IS NOT NULL
-                         AND asker_session_id != ?1",
-                    ));
-                } else if to.is_none() && state == "open" {
-                    // The unfiltered list still shows routed questions only while open.
+                // A question of a Fonso that reports to this head waits for the head's
+                // answer. Few are open at once, so this branch may sort. Closed ones
+                // belong to their filer's list only: finding them here would need an
+                // index whose build reads the whole table while the module starts.
+                if to != Some(AskListTo::User) && state == "open" {
                     branches.push(branch(
                         "ask_open_supervisor_idx",
                         "supervisor_agent_id = ?2 AND recipient_kind = 'supervisor'
@@ -1037,8 +1034,8 @@ mod tests {
                                         to != Some(AskListTo::User),
                                     ),
                                     (
-                                        "ask_requests_list_supervisor_idx (supervisor_agent_id=?",
-                                        to == Some(AskListTo::Me),
+                                        "ask_open_supervisor_idx (supervisor_agent_id=?",
+                                        to != Some(AskListTo::User) && state == "open",
                                     ),
                                 ] {
                                     assert_eq!(
