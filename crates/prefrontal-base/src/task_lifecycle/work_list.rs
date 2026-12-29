@@ -1168,7 +1168,9 @@ mod launch_base_tests {
             ],
         );
 
-        let (entries, body) = read_list(&store, &directory);
+        let (entries, body) = read_list_until(&store, &directory, |entries| {
+            entries.iter().all(|entry| entry["delivery"] == "merged")
+        });
         let row = |id| entries.iter().find(|row| row["id"] == id).unwrap();
         assert_eq!(row("wi_reverted")["delivery"], "merged");
         assert_eq!(row("wi_reverted")["readyToSettle"], false);
