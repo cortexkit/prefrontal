@@ -10453,7 +10453,10 @@ async fn partition_members_receive_parent_panel_context_in_every_prompt() {
             let payload: Value = serde_json::from_str(&attempt.send_payload_json).unwrap();
             let prompt = payload["prompt"].as_str().unwrap();
             let part = prompt.split("\n\n").next().unwrap();
-            assert!(part.contains(&format!("{} of 2", partition.partition_id)));
+            assert!(part.contains(&format!(
+                "split into 2 parts, each with its own reviewers. You have part {}.",
+                partition.partition_id
+            )));
             assert!(part.contains(&partition.file_fence[0]));
             assert!(part.contains("appendix.md"));
             assert!(paths
