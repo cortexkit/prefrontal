@@ -157,12 +157,15 @@ async fn persona_publish_samples_match_real_handlers() {
 
     collect_invalid(&mut capture, manager, &state.store, &root, &second).await;
     collect_catalog(&mut capture, manager, &root).await;
+    collect_changes(&mut capture, manager, &second).await;
     let releases = std::path::absolute(root).unwrap().join("persona-releases");
     // Check where each release was prepared before writing its example path.
     for (case, name, version) in [
         ("first", "fixture/persona-triage", "1.0.0"),
         ("replay", "fixture/persona-triage", "1.0.0"),
         ("patch", "fixture/persona-triage", "1.0.1"),
+        ("changes", "fixture/persona-triage", "1.0.2"),
+        ("changes-carried-forward", "fixture/persona-triage", "1.0.3"),
         ("second-scope", "other/persona-triage", "1.0.0"),
         ("catalog-child", "fixture/persona-child", "1.0.0"),
         ("edited-fork", "fixture/persona-fork", "1.0.0"),
@@ -186,6 +189,52 @@ async fn persona_publish_samples_match_real_handlers() {
         let expected: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         assert_eq!(actual, expected);
     }
+}
+
+/// What an app sends and gets when it asks the person what changed.
+async fn collect_changes(capture: &mut Capture, manager: &ManagerRuntime, second: &Value) {
+    let read = manager
+        .dispatch_persona_authoring(READ, json!({"digest":second}))
+        .unwrap();
+    let third = save(manager, edit("changes-seed", &read, "Triage by age.\n"));
+    for (case, changes, detail) in [
+        (
+            "changes-missing",
+            json!([]),
+            json!({"field":"changes", "reason":"missing"}),
+        ),
+        (
+            "changes-not-plain",
+            json!(["Sorts requests by age.", "See https://example.test/notes"]),
+            json!({"field":"changes[1]", "reason":"text_not_plain"}),
+        ),
+    ] {
+        let mut params = release(case, &third);
+        params["changes"] = changes;
+        refused(capture, case, params, "release_invalid", detail).await;
+    }
+    let mut params = release("changes", &third);
+    params["changes"] = json!(["Sorts requests by age.", "Answers in shorter sentences."]);
+    let prepared = capture.call("changes", PUBLISH_PREPARE, params).await;
+    let package = Path::new(prepared["result"]["path"].as_str().unwrap()).join("persona-triage");
+    assert_eq!(
+        fs::read_to_string(package.join("CHANGELOG.md")).unwrap(),
+        "## 1.0.2\n- Sorts requests by age.\n- Answers in shorter sentences.\n"
+    );
+
+    let read = manager
+        .dispatch_persona_authoring(READ, json!({"digest":third}))
+        .unwrap();
+    let fourth = save(
+        manager,
+        edit("changes-next-seed", &read, "Triage by age and size.\n"),
+    );
+    let mut params = release("changes-next", &fourth);
+    params["changes"] = json!(["Looks at the size of a request, too."]);
+    let next = capture
+        .call("changes-carried-forward", PUBLISH_PREPARE, params)
+        .await;
+    assert_eq!(next["result"]["changelog"][1]["version"], "1.0.2", "{next}");
 }
 
 async fn collect_invalid(
