@@ -14,6 +14,7 @@ impl CampaignService {
         &self,
         ports: &dyn CampaignPorts,
         attempt: &LlmAttemptRecord,
+        report_folder: &Path,
         text: Option<&str>,
         now: i64,
     ) -> bool {
@@ -128,7 +129,12 @@ impl CampaignService {
                         )
                     });
                 if !original_plan_rejected {
-                    let _ = self.park_spec_slice_plan_rejected(ports, &snapshot, &rejection);
+                    let _ = self.park_spec_slice_plan_rejected(
+                        ports,
+                        &snapshot,
+                        report_folder,
+                        &rejection,
+                    );
                 }
                 reject_error(&rejection.attempt_error_json(), Some(text))
             }
@@ -276,6 +282,7 @@ impl CampaignService {
         &self,
         ports: &dyn CampaignPorts,
         attempt: &LlmAttemptRecord,
+        report_folder: &Path,
         text: Option<&str>,
         now: i64,
     ) -> bool {
@@ -568,9 +575,15 @@ impl CampaignService {
             }
         }
         let ledger = json!({"ruling_dispositions": dispositions, "ruling_reasons": reasons});
-        if let Err(error) =
-            self.stage_spec_ruling_application_report(ports, &campaign, &document, &stored, &ledger)
-        {
+        let report_path = spec_ruling_application_report_path(report_folder, &attempt.consult_id);
+        if let Err(error) = self.stage_spec_ruling_application_report(
+            ports,
+            &report_path,
+            &campaign,
+            &document,
+            &stored,
+            &ledger,
+        ) {
             return record_error("ruling_application_report_failed", error.message);
         }
         match ports.store().settle_spec_ruling_application_with_ledger(
@@ -586,10 +599,12 @@ impl CampaignService {
             Ok(SpecRulingApplicationSettle::Applied) => {
                 // Failure leaves a complete candidate artifact. The phase driver
                 // retries finalization before releasing panel or generation work.
-                if let Ok(Some(consult)) = ports.store().get_consult(&attempt.consult_id) {
-                    if let Err(error) = finalize_spec_ruling_application_report(&consult, false) {
-                        eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: {}", error.message);
-                    }
+                if let Err(error) = finalize_spec_ruling_application_report(
+                    &report_path,
+                    &attempt.consult_id,
+                    false,
+                ) {
+                    eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: {}", error.message);
                 }
                 true
             }
@@ -1198,6 +1213,7 @@ impl CampaignService {
         );
         let prior_over_budget_total =
             spec_prior_fold_over_budget_total(&snapshot.attempts, attempt);
+        let mut report_folder = None;
         let fold_budget_park = match spec_fold_budget_action(
             spec_prior_fold_over_budget_refusals(&snapshot.attempts, attempt),
             &previous_bodies,
@@ -1233,6 +1249,7 @@ impl CampaignService {
                         return reject("fold_candidate_write_failed", error);
                     }
                 }
+                report_folder = Some(folder);
                 Some(refusal)
             }
         };
@@ -1739,14 +1756,28 @@ impl CampaignService {
             validation["evidence_drift"] = json!(drift.line);
         }
         if let Some(refusal) = fold_budget_park.as_ref() {
+            let folder = report_folder
+                .as_ref()
+                .expect("fold candidate has a report folder");
+            let report_path = match Self::owner_loop_decision_report_path(
+                ports,
+                &folder.path,
+                &snapshot.consult,
+                &campaign,
+                snapshot.consult.round,
+            ) {
+                Ok(path) => path,
+                Err(error) => return reject("owner_loop_report_write_failed", error.message),
+            };
             let current_revised_sections = aggregate_reply
                 .revised_sections
                 .iter()
                 .map(|section| section.trim().to_ascii_lowercase())
                 .collect::<BTreeSet<_>>();
-            let report_path = match self.write_owner_loop_round_report(
+            if let Err(error) = self.write_owner_loop_round_report(
                 ports,
                 &snapshot,
+                &report_path,
                 snapshot.consult.round,
                 Some(&owner_loop_context),
                 &findings,
@@ -1758,9 +1789,8 @@ impl CampaignService {
                 Some(refusal),
                 None,
             ) {
-                Ok(path) => path,
-                Err(error) => return reject("owner_loop_report_write_failed", error.message),
-            };
+                return reject("owner_loop_report_write_failed", error.message);
+            }
             if let Err(error) = self.create_fold_over_budget_ask(
                 ports,
                 &snapshot,
@@ -1776,6 +1806,7 @@ impl CampaignService {
             unexpired_grant_through,
         } = &owner_loop_action
         {
+            let folder = self.report_folder(ports, &snapshot.consult).await;
             let context = &owner_loop_context;
             let current_revised_sections = aggregate_reply
                 .revised_sections
@@ -1785,6 +1816,7 @@ impl CampaignService {
             if let Err(error) = self.create_owner_loop_escalation_ask(
                 ports,
                 &snapshot,
+                &folder.path,
                 snapshot.consult.round,
                 context,
                 &findings,
@@ -1799,6 +1831,7 @@ impl CampaignService {
             ) {
                 return reject("owner_loop_ask_write_failed", error.message);
             }
+            report_folder = Some(folder);
         }
         let Ok(aggregator_json) = serde_json::to_string(&aggregate_reply) else {
             return reject("aggregator_reply_serialize_failed", "reply".into());
@@ -1830,7 +1863,10 @@ impl CampaignService {
         let _ = plan_json;
         match record_result {
             Ok(MutationOutcome::Applied | MutationOutcome::ExistingIdentical) => {
-                let folder = self.report_folder(ports, &snapshot.consult).await;
+                let folder = match report_folder {
+                    Some(folder) => folder,
+                    None => self.report_folder(ports, &snapshot.consult).await,
+                };
                 let directory = folder
                     .path
                     .join(format!("consult-{}", snapshot.consult.consult_id));

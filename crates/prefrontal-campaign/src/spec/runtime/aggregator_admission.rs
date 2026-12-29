@@ -202,7 +202,8 @@ impl CampaignService {
         };
         match leg {
             InheritedAggregatorLeg::RulingApplication => {
-                self.park_spec_ruling_application_credit(ports, snapshot, &reason)?
+                let folder = self.report_folder(ports, &snapshot.consult).await;
+                self.park_spec_ruling_application_credit(ports, snapshot, &folder.path, &reason)?
             }
             InheritedAggregatorLeg::MintOnlyGeneration | InheritedAggregatorLeg::SlicePlanReask => {
                 self.park_spec_aggregator_credit(ports, snapshot, ask_id, leg, &reason)?;

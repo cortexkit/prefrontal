@@ -75,7 +75,7 @@ pub(crate) async fn serve(
         PresenceDeliveryGet => runtime.presence_delivery_get_op(params),
         AthenaConsult => heap_future(|| runtime.athena_consult_op(params)).await,
         AthenaListConsults => runtime.athena_list_consults_op(params),
-        AthenaGetConsult => runtime.athena_get_consult_op(params),
+        AthenaGetConsult => runtime.athena_get_consult_op(params).await,
         AthenaRenderView => runtime.athena_render_view_op(params).await,
         AthenaCancelView => heap_future(|| runtime.athena_cancel_view_op(params)).await,
         AthenaCancel => heap_future(|| runtime.athena_cancel_op(params)).await,

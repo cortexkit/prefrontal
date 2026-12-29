@@ -958,6 +958,7 @@ pub(crate) mod owner_loop_unit_tests {
     use crate::manager_runtime::SPEC_REFIRE_RULINGS_SECTION;
     use crate::op_error::ManagerOpError;
     use crate::routing_cooldown::PanelMember;
+    use crate::runtime_tests::spec_campaign::campaign_scaffolding::project_report_folder;
     use crate::runtime_tests::spec_campaign::campaign_scaffolding::runtime_behavior_tests::create_test_campaign;
     use prefrontal_campaign::campaign::scaffolding::sha256_bytes;
     use prefrontal_campaign::consult::runtime::{
@@ -7154,6 +7155,7 @@ Run one more review round to confirm the new import steps, the combined shopping
         assert!(rt.campaign.harvest_spec_ruling_application(
             rt.campaign_ports(),
             &sent,
+            &project_report_folder(&rt),
             Some(&reply),
             now_ms()
         ));
@@ -9186,7 +9188,7 @@ Run one more review round to confirm the new import steps, the combined shopping
         );
         assert!(ruling_pass_attempts(&rt, id).is_empty());
         let report = std::fs::read_to_string(spec_ruling_application_report_path(
-            &rt.core_ctx.project_root.to_string_lossy(),
+            &project_report_folder(&rt),
             id,
         ))
         .unwrap();

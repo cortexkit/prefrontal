@@ -482,6 +482,7 @@ async fn mint_owner_yes_covers_only_the_plan_its_question_showed() {
     assert!(first.campaign.harvest_spec_slice_plan_reask(
         first.campaign_ports(),
         &reask,
+        &project_report_folder(&first),
         Some(&json!({"slice_plan": owner_candidate_plan()}).to_string()),
         now_ms()
     ));
