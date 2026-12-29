@@ -8,7 +8,7 @@ use std::{
 
 use cortexkit_role_agent_inbox::post::{Attention, Content, Notice};
 use prefrontal_core_store::{
-    inbox::{read_metrics::measure_inbox_reads, InboxContext, InboxTarget},
+    inbox::{dnd::DndLayerKey, read_metrics::measure_inbox_reads, InboxContext, InboxTarget},
     ScratchDir,
 };
 use serde_json::{json, Value};
@@ -236,6 +236,59 @@ async fn a_notice_that_comes_due_during_a_slow_receipt_goes_out_in_the_next_pass
     );
     // The first pass also sends for the head whose receipt was retracted.
     while f.next_send().await.head != "head-later" {}
+}
+
+/// The hold was in force when the pass chose what goes out, and over when the
+/// pass read the clocks.
+#[tokio::test]
+async fn a_hold_that_ends_during_a_slow_receipt_is_lifted_in_the_next_pass() {
+    let mut f = Fixture::new(1, true).await;
+    f.register("held");
+    let until = now_ms() + 400;
+    f.rt.store
+        .inbox_dnd_set(&DndLayerKey::UserAgent("head-held".into()), until, now_ms())
+        .unwrap()
+        .unwrap();
+    f.enqueue("held", "held");
+    let script = f.script.clone();
+    let pass = {
+        let rt = f.rt.clone();
+        let script = script.clone();
+        tokio::spawn(HEAD_SENDER.scope(script, async move {
+            rt.run_inbox_scheduler_pass_checked().await
+        }))
+    };
+    tokio::time::timeout(HANG_GUARD, script.entered.notified())
+        .await
+        .unwrap();
+    assert_eq!(f.next_send().await.head, ORDINARY);
+    assert!(
+        now_ms() < until,
+        "the first selection must run while the hold is in force"
+    );
+    while now_ms() <= until {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    script.release.close();
+    let (_, next, failed) = tokio::time::timeout(HANG_GUARD, pass)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!failed);
+    assert!(
+        next.is_some_and(|at| at <= until),
+        "the end of the hold must still ask for a pass: {next:?}, until {until}"
+    );
+
+    let started = now_ms();
+    let (_, next, failed) = f.pass().await;
+    assert!(!failed);
+    assert!(
+        next.is_none_or(|at| at > started),
+        "a passed end asks only once: {next:?}, until {until}"
+    );
+    // The first pass also sends for the head whose receipt was retracted.
+    while f.next_send().await.head != "head-held" {}
 }
 
 #[test]
