@@ -30,6 +30,9 @@ pub(crate) use agent_move::new_runner_session_id;
 #[cfg(any(test, feature = "test-support"))]
 pub use agent_move::send_moved_plan;
 mod agent_persona;
+#[cfg(test)]
+pub(crate) use agent_persona::tests as agent_persona_tests;
+pub(crate) use agent_persona::{default_apply, outgoing_flows, refresh_policy, switch_refusal};
 mod port;
 use crate::runner_head::{
     call_error, declares_group, decode_prepare_request, decode_request, decode_start_request,

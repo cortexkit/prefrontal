@@ -311,7 +311,7 @@ fn reconcile_persona_and_skills(
             c.execute("UPDATE agent_configuration SET persona_id=?2,persona_incarnation=?3 WHERE agent_id=?1",
                 params![agent, SWE_HEAD_CATALOG_PERSONA, default_incarnation])?;
             rewrite_legacy_flows(c, agent, &[])?;
-            reset_persona_choices(c, agent)?;
+            reset_persona_choices(c, agent, &|_| false)?;
             crate::catalog_flow::reconcile(c, agent, &[], false)?;
             detached = true;
             plan_changed = true;

@@ -2,7 +2,7 @@
 use prefrontal_core_module::persona_authoring::{DELETE, LIST, READ, REQUEST_STATUS, SAVE};
 use prefrontal_core_module::{
     manager_runtime::ManagerRuntime,
-    persona_authoring::{PREVIEW, PUBLISH_PREPARE},
+    persona_authoring::{PREVIEW, PUBLISH_PREPARE, SAVE_FOR_AGENT},
 };
 use serde_json::Value;
 use std::sync::Arc;
@@ -48,7 +48,12 @@ pub(crate) async fn dispatch(
             "This app can't preview that Fonso's context.",
         );
     }
-    let reply = if method == PUBLISH_PREPARE {
+    let reply = if method == SAVE_FOR_AGENT {
+        let agent = params["agent_id"].as_str().unwrap_or_default().to_owned();
+        prefrontal_base::heap_future::heap_future(|| manager.save_persona_for_agent(params))
+            .await
+            .map_err(|error| crate::management_request::refusal_facts::fonso_state(error, &agent))
+    } else if method == PUBLISH_PREPARE {
         // Writing and syncing a folder must not block other management calls,
         // including prepares that check whether this request reserved the release name.
         let manager = Arc::clone(manager);

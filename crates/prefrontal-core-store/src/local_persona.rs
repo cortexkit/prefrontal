@@ -14,13 +14,17 @@ mod requests;
 mod upgrade;
 mod users;
 
-pub use authoring::{AuthoringRefusal, Renewal, SavePersona, SavedLayer};
+pub use authoring::{
+    AuthoringRefusal, Offer, Renewal, SaveForAgent, SavePersona, SavedLayer, SAVE_FOR_AGENT,
+};
 pub use records::{message_tools, LocalPersonaOrigin, LocalPersonaRow, MessageToolSnapshot};
 pub use requests::RequestReceipt;
 pub use users::{
     PrivatePersonaAgentUse, PrivatePersonaSlotUse, PrivatePersonaUsers, LIST_INPUT_TABLES,
 };
 
+#[cfg(test)]
+mod for_agent_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
