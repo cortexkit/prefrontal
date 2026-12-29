@@ -332,9 +332,6 @@ fn begin_reaches_the_store_once_so_no_window_exists_between_lookup_and_mint() {
         fn attachment_max_bytes_config(&self) -> Result<Option<String>, String> {
             AttachmentsStore::attachment_max_bytes_config(&self.store)
         }
-        fn delete_attachment_upload(&self, attachment_id: &str) -> Result<(), String> {
-            AttachmentsStore::delete_attachment_upload(&self.store, attachment_id)
-        }
         fn attachment_upload(
             &self,
             attachment_id: &str,
@@ -343,10 +340,10 @@ fn begin_reaches_the_store_once_so_no_window_exists_between_lookup_and_mint() {
         }
         fn record_attachment_offset(
             &self,
-            attachment_id: &str,
+            upload: AttachmentUploadRecord,
             offset: i64,
         ) -> Result<Vec<i64>, String> {
-            AttachmentsStore::record_attachment_offset(&self.store, attachment_id, offset)
+            AttachmentsStore::record_attachment_offset(&self.store, upload, offset)
         }
         fn forget_attachment_offsets(&self, attachment_id: &str) -> Result<(), String> {
             AttachmentsStore::forget_attachment_offsets(&self.store, attachment_id)
@@ -540,9 +537,6 @@ fn gc_rechecks_eligibility_under_the_lock_so_a_won_commit_keeps_its_bytes() {
         ) -> Result<(AttachmentUploadRecord, bool), String> {
             AttachmentsStore::begin_attachment_upload(&self.store, input)
         }
-        fn delete_attachment_upload(&self, attachment_id: &str) -> Result<(), String> {
-            AttachmentsStore::delete_attachment_upload(&self.store, attachment_id)
-        }
         fn attachment_upload(
             &self,
             attachment_id: &str,
@@ -551,10 +545,10 @@ fn gc_rechecks_eligibility_under_the_lock_so_a_won_commit_keeps_its_bytes() {
         }
         fn record_attachment_offset(
             &self,
-            attachment_id: &str,
+            upload: AttachmentUploadRecord,
             offset: i64,
         ) -> Result<Vec<i64>, String> {
-            AttachmentsStore::record_attachment_offset(&self.store, attachment_id, offset)
+            AttachmentsStore::record_attachment_offset(&self.store, upload, offset)
         }
         fn forget_attachment_offsets(&self, attachment_id: &str) -> Result<(), String> {
             AttachmentsStore::forget_attachment_offsets(&self.store, attachment_id)
@@ -1012,7 +1006,7 @@ fn gc_releases_delivery_pin_after_its_upload_expires_past_retention() {
 }
 
 #[test]
-fn gc_rechecks_delivery_pins_once_under_all_locks_and_keeps_a_new_reference() {
+fn gc_rechecks_a_bounded_pin_batch_and_keeps_a_new_reference() {
     use crate::attachments::{Attachments, AttachmentsStore};
     use prefrontal_core_store::{AttachmentUploadRecord, CreateAttachmentUpload};
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1023,6 +1017,7 @@ fn gc_rechecks_delivery_pins_once_under_all_locks_and_keeps_a_new_reference() {
         attachments: &'a Attachments,
         kept: &'a str,
         checks: AtomicUsize,
+        selections: AtomicUsize,
     }
 
     impl AttachmentsStore for PinRace<'_> {
@@ -1035,13 +1030,14 @@ fn gc_rechecks_delivery_pins_once_under_all_locks_and_keeps_a_new_reference() {
         ) -> Result<(AttachmentUploadRecord, bool), String> {
             unreachable!()
         }
-        fn delete_attachment_upload(&self, _: &str) -> Result<(), String> {
-            unreachable!()
-        }
         fn attachment_upload(&self, _: &str) -> Result<Option<AttachmentUploadRecord>, String> {
             unreachable!()
         }
-        fn record_attachment_offset(&self, _: &str, _: i64) -> Result<Vec<i64>, String> {
+        fn record_attachment_offset(
+            &self,
+            _: AttachmentUploadRecord,
+            _: i64,
+        ) -> Result<Vec<i64>, String> {
             unreachable!()
         }
         fn forget_attachment_offsets(&self, _: &str) -> Result<(), String> {
@@ -1075,7 +1071,8 @@ fn gc_rechecks_delivery_pins_once_under_all_locks_and_keeps_a_new_reference() {
             cutoff: i64,
         ) -> Result<Vec<String>, String> {
             let selected = AttachmentsStore::releasable_attachment_pins(self.store, ids, cutoff)?;
-            assert_eq!(selected.len(), 3);
+            assert_eq!(self.selections.fetch_add(1, Ordering::SeqCst), 0);
+            assert_eq!(selected.len(), 65);
             rusqlite::Connection::open(&self.db).unwrap().execute(
                 "INSERT INTO effect_intent (effect_id,effect_type,owner_provider,intent_epoch,payload_json,status,created_at)
                  VALUES ('holds-pin','prompt','provider',1,?1,'pending',1)",
@@ -1089,8 +1086,8 @@ fn gc_rechecks_delivery_pins_once_under_all_locks_and_keeps_a_new_reference() {
             ids: &[String],
             cutoff: i64,
         ) -> Result<Vec<String>, String> {
-            self.checks.fetch_add(1, Ordering::SeqCst);
-            assert_eq!(ids.len(), 3);
+            let batch = self.checks.fetch_add(1, Ordering::SeqCst);
+            assert_eq!(ids.len(), if batch == 0 { 64 } else { 1 });
             assert!(ids.iter().all(|id| self.attachments.has_upload_lock(id)));
             AttachmentsStore::attachment_pins_releasable_now(self.store, ids, cutoff)
         }
@@ -1099,21 +1096,20 @@ fn gc_rechecks_delivery_pins_once_under_all_locks_and_keeps_a_new_reference() {
     let (store, spool) = rig("pin-recheck-race");
     let pins = spool.join("delivery-pinned");
     std::fs::create_dir_all(&pins).unwrap();
-    let ids = [
-        "att_000000000000000a",
-        "att_000000000000000b",
-        "att_000000000000000c",
-    ];
-    for id in ids {
+    let ids: Vec<_> = (0..65).map(|id| format!("att_{id:016x}")).collect();
+    for id in &ids {
         std::fs::write(pins.join(id), b"delivery bytes").unwrap();
     }
+    std::fs::remove_file(pins.join(&ids[0])).unwrap();
+    std::fs::create_dir(pins.join(&ids[0])).unwrap();
     let attachments = Attachments::default();
     let seam = PinRace {
         store: &store,
         db: spool.parent().unwrap().join("store.sqlite"),
         attachments: &attachments,
-        kept: ids[1],
+        kept: &ids[1],
         checks: AtomicUsize::new(0),
+        selections: AtomicUsize::new(0),
     };
     let report = run_gc_at(
         &attachments,
@@ -1125,14 +1121,27 @@ fn gc_rechecks_delivery_pins_once_under_all_locks_and_keeps_a_new_reference() {
     .unwrap();
     assert_eq!(seam.checks.load(Ordering::SeqCst), 1);
     assert_eq!(
-        report.processed, 3,
+        report.processed, 63,
         "a rechecked pin that no longer qualifies still spends budget"
     );
     assert!(
-        pins.join(ids[1]).exists(),
+        pins.join(&ids[1]).exists(),
         "an intent added after selection protects the pin"
     );
-    assert!(!pins.join(ids[0]).exists() && !pins.join(ids[2]).exists());
+    assert!(report.more_work);
+    assert!(pins.join(&ids[64]).exists());
+    let report = run_gc_at(
+        &attachments,
+        &seam,
+        &spool,
+        EXPIRED_ROW_RETENTION_MS + 100,
+        RecoveryBudget::new(NonZeroUsize::new(64).unwrap()),
+    )
+    .unwrap();
+    assert_eq!(seam.checks.load(Ordering::SeqCst), 2);
+    assert!(!report.more_work);
+    assert!(pins.join(&ids[0]).is_dir());
+    assert!(!pins.join(&ids[2]).exists() && !pins.join(&ids[64]).exists());
     let _ = std::fs::remove_dir_all(spool.parent().unwrap());
 }
 
@@ -1398,12 +1407,60 @@ fn a_begin_interrupted_before_its_spool_exists_is_finished_by_the_retry() {
     );
 }
 
-/// Two begins for the same bytes can straddle the gap between the store commit
-/// and the spool create: A mints the row and pauses, B adopts it and finishes
-/// the birth, A resumes. A's exclusive create then failed and A deleted the row
-/// B had just been told it could resume. A's continuation now
-/// accepts the file B created; the row and the spool both survive, and B's
-/// upload appends and commits.
+#[test]
+fn a_failed_minter_cannot_retract_the_row_an_adopter_has_reserved() {
+    use prefrontal_core_store::CreateAttachmentUpload;
+
+    let (store, spool) = rig("failed-minter");
+    let bytes = b"abc";
+    let input = CreateAttachmentUpload {
+        sha256: digest(bytes),
+        size: bytes.len() as i64,
+        mime: "text/plain".to_string(),
+        chunk_bytes: ATTACHMENT_CHUNK_BYTES,
+        created_at: 1_000,
+        expires_at: 1_000 + STAGING_TTL_MS,
+    };
+    let (minter, adopted) = store.begin_attachment_upload(&input).unwrap();
+    assert!(!adopted);
+    let (adopter, adopted) = store.begin_attachment_upload(&input).unwrap();
+    assert!(adopted);
+    assert_eq!(minter.attachment_id, adopter.attachment_id);
+
+    // The minter cannot create its spool, but the adopter already owns the row.
+    let blocked_spool = spool.join("not-a-directory");
+    std::fs::create_dir_all(&spool).unwrap();
+    std::fs::write(&blocked_spool, b"block the minter's spool parent").unwrap();
+    let component = state::shared_attachments();
+    assert!(crate::attachments::commands::finish_begin(
+        &component,
+        &blocked_spool,
+        minter,
+        false,
+        input.size,
+        2 * 1024 * 1024,
+    )
+    .is_err());
+
+    let id = adopter.attachment_id.clone();
+    let reply = crate::attachments::commands::finish_begin(
+        &component,
+        &spool,
+        adopter,
+        true,
+        input.size,
+        2 * 1024 * 1024,
+    )
+    .unwrap();
+    assert_eq!(reply["attachment_id"], json!(id));
+    append_chunk(&store, &spool, &id, bytes, 0, 1_002);
+    let committed =
+        commit_upload_at(json!({ "attachment_id": id }), &store, &spool, 1_003).unwrap();
+    assert_eq!(committed["committed"], json!(true));
+}
+
+/// A begins, B adopts the row and creates the file, then A resumes. Both callers
+/// must keep the same upload rather than treating B's file as a failed creation.
 #[test]
 fn a_minter_resuming_after_an_adopter_finished_the_birth_keeps_the_upload() {
     use crate::attachments::AttachmentsStore;
@@ -1436,7 +1493,6 @@ fn a_minter_resuming_after_an_adopter_finished_the_birth_keeps_the_upload() {
     let component = state::shared_attachments();
     let reply = crate::attachments::commands::finish_begin(
         &component,
-        &store,
         &spool,
         minted.clone(),
         false,

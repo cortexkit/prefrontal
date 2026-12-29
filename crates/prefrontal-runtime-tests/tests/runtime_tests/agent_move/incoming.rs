@@ -1039,6 +1039,75 @@ async fn incoming_collision_checks_leave_rows_intact_and_ignore_tombstone_and_ru
 }
 
 #[tokio::test]
+async fn moving_a_head_omits_temporary_page_files_but_keeps_published_artifacts() {
+    let (a, b) = two_stores();
+    let receiver = Receiver::new(&b);
+    let manifest = "art_0000000000000031";
+    let member = "art_0000000000000032";
+    let published = "art_0000000000000033";
+    let pinned = "art_0000000000000034";
+    file(&a, manifest, AGENT, b"page manifest");
+    file(&a, member, AGENT, b"page bytes");
+    file(&a, published, AGENT, b"published bytes");
+    file(&a, pinned, AGENT, b"page bytes also attached to an ask");
+    a.sql(&format!(
+        "INSERT INTO page_bundle VALUES ('{manifest}','broca','session','page.html','{AGENT}','file-set',1,1);
+         INSERT INTO page_bundle_file VALUES ('{manifest}','page.html','{member}'),
+                                             ('{manifest}','notes.txt','{pinned}');
+         INSERT INTO ask_artifact(request_id,ordinal,current_ordinal,artifact_id)
+         VALUES ('head-ask',0,0,'{pinned}');"
+    ));
+    let (_, door) = export(&a, CUT).await;
+    receive(&b, &door, &receiver, "agent_data.import", CUT)
+        .await
+        .unwrap();
+    receive(&b, &door, &receiver, "agent_data.activate", CUT)
+        .await
+        .unwrap();
+    assert!(b.store.artifact(manifest).unwrap().is_none());
+    assert!(b.store.artifact(member).unwrap().is_none());
+    assert!(b.store.artifact(published).unwrap().is_some());
+    assert!(b.store.artifact(pinned).unwrap().is_some());
+    assert_eq!(a.store.page_bundle_expire(2, 1).unwrap(), 1);
+    assert!(a.store.artifact(member).unwrap().is_none());
+    assert!(a.store.artifact(pinned).unwrap().is_some());
+}
+
+#[tokio::test]
+async fn sweep_collects_an_unregistered_cut_spool_but_keeps_the_staged_import() {
+    let (a, b) = two_stores();
+    let receiver = Receiver::new(&b);
+    let (_, door) = export(&a, CUT).await;
+    receive(&b, &door, &receiver, "agent_data.import", CUT)
+        .await
+        .unwrap();
+    let root = b.dir.join("files");
+    let spools = root.join(".agent-moves");
+    let live_name = b
+        .store
+        .agent_move_incoming(CUT)
+        .unwrap()
+        .unwrap()
+        .staged_name;
+    let live = spools.join(live_name);
+    let original = std::fs::read(&live).unwrap();
+    // Publication finished, but the process died before registering either name.
+    let orphan = spools.join("cut-aBc123");
+    let ready_orphan = spools.join("cut-zYx456.ready");
+    let unrelated = spools.join("cut-not-a-managed-file");
+    for path in [&orphan, &ready_orphan, &unrelated] {
+        std::fs::write(path, b"spool").unwrap();
+    }
+    drop(receiver);
+    let b = b.restart();
+    crate::agent_move::sweep(&b.store, &root, 51);
+    assert!(!orphan.exists());
+    assert!(!ready_orphan.exists());
+    assert!(unrelated.exists());
+    assert_eq!(std::fs::read(live).unwrap(), original);
+}
+
+#[tokio::test]
 async fn incoming_failed_install_preserves_other_blob_references_and_allows_abort() {
     let (a, b) = two_stores();
     let receiver = Receiver::new(&b);

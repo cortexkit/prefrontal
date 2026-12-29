@@ -94,6 +94,8 @@ pub use incoming::{IncomingRefusal, IncomingStage, IncomingStep, MoveCheckoutPla
 pub use membership::{MoveBlob, MoveRecord, MoveSnapshot};
 pub(crate) use missing_tools::forget as forget_missing_tools;
 pub use prepare::{MovePrepareCheckpoint, PREPARE_SPOOL_PREFIX};
+pub const CUT_SPOOL_PREFIX: &str = "cut-";
+pub const CUT_SPOOL_RANDOM_LEN: usize = 6;
 pub use release::{MoveRelease, MoveReleaseTarget};
 pub use remove::{remove_carried_content, RemovedMoveContent};
 pub(crate) use rooms::is_room;

@@ -34,6 +34,7 @@ pub struct CurrentVector {
 
 /// Text ready to send to the provider. The identity and input limit stay with
 /// the piece so a reply cannot be saved under a newly selected model.
+#[derive(Clone)]
 pub struct PreparedPiece {
     version: PieceVersion,
     text: String,
@@ -80,42 +81,54 @@ impl PreparedPiece {
         store: &AlfonsoCoreStore,
         vector: &[f32],
     ) -> Result<bool, CoreStoreError> {
-        self.save_prefix_if_current(store, self.text.len(), vector)
+        let Some(hash) = self.validated_hash(self.text.len()) else {
+            return Ok(false);
+        };
+        self.save_validated_vector(store, &hash, vector)?;
+        Ok(true)
     }
 
-    pub(super) fn save_prefix_if_current(
+    pub(super) fn save_validated_vector(
         &self,
         store: &AlfonsoCoreStore,
-        submitted_bytes: usize,
+        hash: &[u8; 32],
         vector: &[f32],
-    ) -> Result<bool, CoreStoreError> {
+    ) -> Result<(), CoreStoreError> {
+        store.knowhow_save_vector(self.key(), &self.model.key, hash, vector)
+    }
+
+    pub(super) fn validated_hash(&self, submitted_bytes: usize) -> Option<[u8; 32]> {
         let key = self.key();
         let Some(root) = &self.version.file_root else {
             // Metadata and generated pieces are addressed by their full text
             // hash. A different listing cannot overwrite this version.
-            let Some(submitted) = self.text.get(..submitted_bytes) else {
-                return Ok(false);
-            };
-            store.knowhow_save_vector(key, &self.model.key, &text_hash(submitted), vector)?;
-            return Ok(true);
+            return self.text.get(..submitted_bytes).map(text_hash);
         };
-        let Ok(content) = std::fs::read_to_string(root.join("SKILL.md")) else {
-            return Ok(false);
-        };
-        let Ok((skill, _)) = read_bundle(key.skill_id, "", &content, root.clone()) else {
-            return Ok(false);
-        };
+        #[cfg(test)]
+        {
+            let pause = REVALIDATION_PAUSE.lock().unwrap().take();
+            if let Some(pause) = pause {
+                pause();
+            }
+        }
+        let content = std::fs::read_to_string(root.join("SKILL.md")).ok()?;
+        let (skill, _) = read_bundle(key.skill_id, "", &content, root.clone()).ok()?;
         let text = pieces::text(&skill, key.kind, self.model.max_input_tokens);
         if &text_hash(&text) != self.text_sha256() {
-            return Ok(false);
+            return None;
         }
         // The whole version must still match, even if an edit kept the retry's prefix.
-        let Some(submitted) = text.get(..submitted_bytes) else {
-            return Ok(false);
-        };
-        store.knowhow_save_vector(key, &self.model.key, &text_hash(submitted), vector)?;
-        Ok(true)
+        text.get(..submitted_bytes).map(text_hash)
     }
+}
+
+#[cfg(test)]
+static REVALIDATION_PAUSE: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(test)]
+pub(super) fn pause_next_revalidation(pause: impl FnOnce() + Send + 'static) {
+    *REVALIDATION_PAUSE.lock().unwrap() = Some(Box::new(pause));
 }
 
 impl PieceVersion {

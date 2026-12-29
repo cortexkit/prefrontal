@@ -257,15 +257,16 @@ impl SubcPreflightPort {
                 }
             })
             .await?;
-            self.route_users.acquire(route_key(&handle));
+            let route_user = self.route_users.acquire(
+                route_key(&handle),
+                close_preflight_route(&consumer, &handle, None),
+            );
             let mut call = options.clone();
             call.timeout = PREFLIGHT_DEADLINE
                 .min(deadline.saturating_duration_since(tokio::time::Instant::now()));
             let result = call_once(module, consumer.request(&handle, body.clone(), call)).await;
-            if self.route_users.release(route_key(&handle)) {
-                let _ = consumer
-                    .close_handle(&handle, subc_client_rs::CloseRouteOptions::default())
-                    .await;
+            if let Some(close) = route_user.finish(false) {
+                let _ = close.await;
             }
             match result {
                 Err(PreflightError::Transport { ref code, .. })
@@ -471,7 +472,10 @@ impl SubcPreflightPort {
             })
             .await?;
             let key = route_key(&handle);
-            transport_port.route_users.acquire(key);
+            let route_user = transport_port.route_users.acquire(
+                key,
+                close_preflight_route(&consumer, &handle, pass.as_deref()),
+            );
             if let Some(pass) = &pass {
                 pass.remember(handle.clone());
             }
@@ -497,13 +501,8 @@ impl SubcPreflightPort {
                 &result,
                 Err(PreflightError::Transport { code, .. }) if code == "preflight_not_sent"
             );
-            if transport_port.route_users.release(key) && (pass.is_none() || not_sent) {
-                if let Some(pass) = &pass {
-                    pass.forget(key);
-                }
-                let _ = consumer
-                    .close_handle(&handle, subc_client_rs::CloseRouteOptions::default())
-                    .await;
+            if let Some(close) = route_user.finish(not_sent) {
+                let _ = close.await;
             }
             match result {
                 Err(PreflightError::Transport { ref code, .. })
@@ -688,14 +687,77 @@ fn malformed_describe_reply_prefix<'a>(op: &str, reply: &'a [u8]) -> Option<&'a 
     .then(|| &reply[..reply.len().min(512)])
 }
 
+type RouteClose = Option<tokio::task::JoinHandle<()>>;
+
+fn close_preflight_route<'a>(
+    consumer: &'a Arc<SubcConsumer>,
+    handle: &'a subc_client_rs::RouteHandle,
+    pass: Option<&'a refresh_routes::Pass>,
+) -> impl FnOnce(bool) -> RouteClose + 'a {
+    move |not_sent| {
+        if let Some(pass) = pass {
+            if !not_sent {
+                return None;
+            }
+            pass.forget(route_key(handle));
+        }
+        let consumer = Arc::clone(consumer);
+        let handle = handle.clone();
+        // A dropped request may be the last user. Detach the close so dropping
+        // either the request or the join handle cannot cancel it. A request that is
+        // dropped after its runtime ended leaves nothing to close.
+        let runtime = tokio::runtime::Handle::try_current().ok()?;
+        Some(runtime.spawn(async move {
+            let _ = consumer
+                .close_handle(&handle, subc_client_rs::CloseRouteOptions::default())
+                .await;
+        }))
+    }
+}
+
+struct RouteUser<'a, Close: FnOnce(bool) -> RouteClose> {
+    users: &'a RouteUsers,
+    key: (u16, u32),
+    close: Option<Close>,
+}
+
+impl<Close: FnOnce(bool) -> RouteClose> RouteUser<'_, Close> {
+    fn finish(mut self, not_sent: bool) -> RouteClose {
+        self.release(not_sent)
+    }
+
+    fn release(&mut self, not_sent: bool) -> RouteClose {
+        let close = self.close.take()?;
+        if self.users.release(self.key) {
+            return close(not_sent);
+        }
+        None
+    }
+}
+
+impl<Close: FnOnce(bool) -> RouteClose> Drop for RouteUser<'_, Close> {
+    fn drop(&mut self) {
+        drop(self.release(false));
+    }
+}
+
 impl RouteUsers {
-    fn acquire(&self, key: (u16, u32)) {
+    fn acquire<Close: FnOnce(bool) -> RouteClose>(
+        &self,
+        key: (u16, u32),
+        close: Close,
+    ) -> RouteUser<'_, Close> {
         *self
             .0
             .lock()
             .expect("route users poisoned")
             .entry(key)
             .or_default() += 1;
+        RouteUser {
+            users: self,
+            key,
+            close: Some(close),
+        }
     }
 
     /// Whether the caller was the route's last user, and so should close it.

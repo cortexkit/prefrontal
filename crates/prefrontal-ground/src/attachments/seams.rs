@@ -19,14 +19,13 @@ pub trait AttachmentsStore: Send + Sync {
         &self,
         input: &CreateAttachmentUpload,
     ) -> Result<(AttachmentUploadRecord, bool), String>;
-    fn delete_attachment_upload(&self, attachment_id: &str) -> Result<(), String>;
     fn attachment_upload(
         &self,
         attachment_id: &str,
     ) -> Result<Option<AttachmentUploadRecord>, String>;
     fn record_attachment_offset(
         &self,
-        attachment_id: &str,
+        upload: AttachmentUploadRecord,
         offset: i64,
     ) -> Result<Vec<i64>, String>;
     /// Forget what has landed, so that every byte of the upload is sent again.
@@ -83,11 +82,6 @@ impl AttachmentsStore for AlfonsoCoreStore {
         AlfonsoCoreStore::begin_attachment_upload(self, input).map_err(|error| error.to_string())
     }
 
-    fn delete_attachment_upload(&self, attachment_id: &str) -> Result<(), String> {
-        AlfonsoCoreStore::delete_attachment_upload(self, attachment_id)
-            .map_err(|error| error.to_string())
-    }
-
     fn attachment_upload(
         &self,
         attachment_id: &str,
@@ -97,10 +91,10 @@ impl AttachmentsStore for AlfonsoCoreStore {
 
     fn record_attachment_offset(
         &self,
-        attachment_id: &str,
+        upload: AttachmentUploadRecord,
         offset: i64,
     ) -> Result<Vec<i64>, String> {
-        AlfonsoCoreStore::record_attachment_offset(self, attachment_id, offset)
+        AlfonsoCoreStore::record_attachment_offset(self, upload, offset)
             .map_err(|error| error.to_string())
     }
 

@@ -182,6 +182,16 @@ impl Driver<'_> {
         call: SwitchCall,
         answer: CallResult<T>,
     ) -> Result<Owner<T>, CoreStoreError> {
+        self.owner_answer_with_settlement(path, call, answer, Some(call))
+    }
+
+    pub(super) fn owner_answer_with_settlement<T>(
+        &self,
+        path: Path,
+        call: SwitchCall,
+        answer: CallResult<T>,
+        settled: Option<SwitchCall>,
+    ) -> Result<Owner<T>, CoreStoreError> {
         let error = match answer {
             Ok(value) => {
                 self.owner_recovered(call)?;
@@ -291,7 +301,7 @@ impl Driver<'_> {
                 stop_code,
                 &stop_message,
                 &detail,
-                Some(call),
+                settled,
                 false,
                 self.now(),
             )?,
