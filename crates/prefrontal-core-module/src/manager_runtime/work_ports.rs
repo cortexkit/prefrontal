@@ -136,13 +136,23 @@ impl WorktreePort for ManagerRuntime {
         task_id: &str,
         deadline: Instant,
     ) -> Result<WorktreeOpGuard, String> {
-        self.checkouts
-            .slots()
-            .wait(task_id, deadline, "prompt revival")
+        self.wait_for_named_worktree_op(task_id, deadline, "prompt revival")
             .await
             .inspect_err(|reason| {
                 eprintln!("[{PREFRONTAL_MODULE_ID}] prompt worktree wait expired: {reason}")
             })
+    }
+
+    async fn wait_for_named_worktree_op(
+        &self,
+        task_id: &str,
+        deadline: Instant,
+        operation: &'static str,
+    ) -> Result<WorktreeOpGuard, String> {
+        self.checkouts
+            .slots()
+            .wait(task_id, deadline, operation)
+            .await
     }
 
     async fn wait_for_delivery_read(

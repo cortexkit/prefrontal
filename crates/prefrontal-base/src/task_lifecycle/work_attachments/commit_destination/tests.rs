@@ -61,7 +61,7 @@ fn retry_checks_attachments_at_its_checkout_commit() {
         Vec::new(),
     );
     let preflight = |tree: &TaskWorktree, list: serde_json::Value| {
-        super::super::preflight(tree, &list, None, None, &Default::default())
+        super::super::preflight(tree, &list, None, None, &Default::default(), &mut None)
             .map(|(files, _)| files.len())
             .map_err(|error| error.code)
     };

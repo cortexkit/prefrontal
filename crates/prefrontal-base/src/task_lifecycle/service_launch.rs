@@ -29,6 +29,7 @@ use crate::task_lifecycle::work_prompt_items::resolve_model_key;
 use crate::task_lifecycle::work_prompt_items::retry_launch_failure_reason;
 use crate::task_lifecycle::work_prompt_items::superseded_pending_report;
 use crate::task_lifecycle::work_prompt_items::StandaloneRetryBase;
+use crate::task_lifecycle::work_prompt_items::StandaloneRetryPolicy;
 use crate::task_lifecycle::work_prompt_items::CANCEL_REPLY_BUDGET_MS;
 use crate::task_lifecycle::work_prompt_items::LAUNCH_SCOPE_SYNC_PENDING;
 use crate::task_lifecycle::work_service::WorkService;
@@ -66,6 +67,7 @@ pub enum TierRefresh {
 }
 
 const SERVICE_TIER_WAIT_KEY: &str = "masonServiceTierRoutingWait";
+const TRANSIENT_LAUNCH_WAIT: Duration = Duration::from_secs(20);
 // Placeholder wording for the queued worker's owner notice.
 const QUEUED_OWNER_NOTICE: &str = "Waiting to start:";
 
@@ -843,6 +845,20 @@ impl WorkService {
             None
         };
 
+        if !preserving_retry && is_mason_worktree_eligible(&agent) {
+            if let Some(item) = work_item_id.as_deref().filter(|_| new_work_item.is_none()) {
+                pulse
+                    .supervise(self.wait_for_retry_checkout(
+                        ports.as_ref(),
+                        item,
+                        continue_from.as_deref(),
+                        opt_str(&params, "base").is_none(),
+                    ))
+                    .await
+                    .map_err(cancelled)??;
+            }
+        }
+
         // One item runs at most one worker at a time. A retry while an execution of the
         // item is live (or its launch is being claimed) refuses by name; a never-started
         // execution waiting in the launch queue is taken out of the queue here and is
@@ -1331,27 +1347,49 @@ impl WorkService {
                     let continued_docs = Arc::new(continued_docs);
                     if let Some(list) = attach.as_ref() {
                         use crate::task_lifecycle::work_attachments;
-                        let list = list.clone();
-                        let planned = wt.clone();
-                        let (brief_prompt, brief_body) =
-                            (notice_prompt.clone(), notice_body.clone());
-                        let carried = Arc::clone(&continued_docs);
                         // Read from the bound repository and check the destination's Git rules before recording a launch.
-                        let (attachments, skipped) =
-                            crate::call_keepalive::blocking::run_until_cancel(
-                                sender.clone(),
-                                move || {
-                                    work_attachments::preflight(
-                                        &planned,
-                                        &list,
-                                        brief_body.as_deref(),
-                                        brief_prompt.as_deref(),
-                                        &carried,
-                                    )
-                                },
-                            )
-                            .await
-                            .map_err(ManagerOpError::store)??;
+                        let mut publication_deadline = None;
+                        let (attachments, skipped) = loop {
+                            let (list, planned) = (list.clone(), wt.clone());
+                            let (brief_prompt, brief_body) =
+                                (notice_prompt.clone(), notice_body.clone());
+                            let carried = Arc::clone(&continued_docs);
+                            let (result, waiting) =
+                                crate::call_keepalive::blocking::run_until_cancel(
+                                    sender.clone(),
+                                    move || {
+                                        let mut waiting = None;
+                                        let result = work_attachments::preflight(
+                                            &planned,
+                                            &list,
+                                            brief_body.as_deref(),
+                                            brief_prompt.as_deref(),
+                                            &carried,
+                                            &mut waiting,
+                                        );
+                                        (result, waiting)
+                                    },
+                                )
+                                .await
+                                .map_err(ManagerOpError::store)?;
+                            let (error, mut waiting) = match (result, waiting) {
+                                (Ok(files), _) => break files,
+                                (Err(error), None) => return Err(error),
+                                (Err(error), Some(waiting)) => (error, waiting),
+                            };
+                            let started = tokio::time::Instant::now();
+                            let deadline = *publication_deadline
+                                .get_or_insert(started + TRANSIENT_LAUNCH_WAIT);
+                            if pulse
+                                .supervise(tokio::time::timeout_at(deadline, waiting.changed()))
+                                .await
+                                .map_err(cancelled)?
+                                .is_err()
+                            {
+                                return Err(error);
+                            }
+                            launch_deadline += started.elapsed();
+                        };
                         attached_files = work_attachments::accepted_files(&attachments);
                         attachment_skips = skipped;
                         let line = work_attachments::brief_line(&attachments);
@@ -2481,6 +2519,90 @@ impl WorkService {
         Ok(policy.preserve.then_some(previous))
     }
 
+    async fn wait_for_retry_checkout(
+        &self,
+        ports: &dyn WorkPorts,
+        item: &str,
+        continue_from: Option<&str>,
+        look_back: bool,
+    ) -> Result<(), ManagerOpError> {
+        {
+            let mut queue = self.retry_launches.lock().expect("retry launches poisoned");
+            self.load_retry_launches(&mut queue)?;
+            // The queue already knows how to join an admitted retry or refuse a distinct one.
+            if queue
+                .intents
+                .values()
+                .any(|intent| opt_str(&intent.params, "workItemId").as_deref() == Some(item))
+            {
+                return Ok(());
+            }
+        }
+        let Some((_, previous, policy)) = self.retry_source(item, continue_from, look_back)? else {
+            return Ok(());
+        };
+        if !is_terminal_state_token(previous.public_state_token()) {
+            return Ok(());
+        }
+        let wait = TRANSIENT_LAUNCH_WAIT;
+        #[cfg(any(test, feature = "test-support"))]
+        let wait = wait.min(Duration::from_millis(
+            self.retry_checkout_wait_ms
+                .load(std::sync::atomic::Ordering::Relaxed),
+        ));
+        let deadline = tokio::time::Instant::now() + wait;
+        #[cfg(any(test, feature = "test-support"))]
+        if ports.worktree_op_in_flight(&policy.previous) {
+            self.retry_checkout_waiting.notify_one();
+        }
+        // Do not reserve the replacement execution or keep the checkout slot while Git is busy.
+        drop(
+            ports
+                .wait_for_named_worktree_op(
+                    &policy.previous,
+                    deadline.into_std(),
+                    "preserve standalone retry",
+                )
+                .await
+                .map_err(ManagerOpError::invalid)?,
+        );
+        if !policy.preserve {
+            return Ok(());
+        }
+        let previous = self
+            .ctx
+            .store
+            .get_task(&policy.previous)
+            .map_err(ManagerOpError::store)?;
+        let Some(worktree) = previous.as_ref().and_then(parse_worktree) else {
+            return Ok(());
+        };
+        let task = policy.previous;
+        let probe = tokio::task::spawn_blocking(move || worktree.recorded_index_lock(&task));
+        if let Ok(Ok(Some(lock))) = tokio::time::timeout_at(deadline, probe).await {
+            while tokio::time::Instant::now() < deadline {
+                let path = lock.clone();
+                let present =
+                    tokio::task::spawn_blocking(move || std::fs::symlink_metadata(path).is_ok());
+                if !matches!(
+                    tokio::time::timeout_at(deadline, present).await,
+                    Ok(Ok(true))
+                ) {
+                    break;
+                }
+                #[cfg(any(test, feature = "test-support"))]
+                self.retry_checkout_waiting.notify_one();
+                tokio::time::sleep_until(
+                    deadline.min(tokio::time::Instant::now() + Duration::from_millis(25)),
+                )
+                .await;
+            }
+        }
+        // The actual preservation still owns the atomic Git lock acquisition, stale-lock
+        // recovery and the refusal text. A new lock can appear after the preflight.
+        Ok(())
+    }
+
     pub async fn queue_standalone_retry(
         self: &Arc<Self>,
         ports: Arc<dyn WorkPorts>,
@@ -2929,18 +3051,13 @@ impl WorkService {
             .await
     }
 
-    pub async fn standalone_retry_base_with_control_for(
+    fn retry_source(
         &self,
-        ports: &dyn WorkPorts,
-        item_id: Option<&str>,
-        directory: &str,
-        control: Arc<crate::worktree::RetryPreservationControl>,
+        item_id: &str,
         continue_from: Option<&str>,
         look_back: bool,
-    ) -> Result<Option<StandaloneRetryBase>, ManagerOpError> {
-        let Some(item_id) = item_id else {
-            return Ok(None);
-        };
+    ) -> Result<Option<(Vec<String>, ManagerTaskRecord, StandaloneRetryPolicy)>, ManagerOpError>
+    {
         if self
             .ctx
             .store
@@ -2972,6 +3089,25 @@ impl WorkService {
             policy.continued_by_owner()
         } else {
             policy
+        };
+        Ok(Some((executions, previous, policy)))
+    }
+
+    pub async fn standalone_retry_base_with_control_for(
+        &self,
+        ports: &dyn WorkPorts,
+        item_id: Option<&str>,
+        directory: &str,
+        control: Arc<crate::worktree::RetryPreservationControl>,
+        continue_from: Option<&str>,
+        look_back: bool,
+    ) -> Result<Option<StandaloneRetryBase>, ManagerOpError> {
+        let Some(item_id) = item_id else {
+            return Ok(None);
+        };
+        let Some((executions, _, policy)) = self.retry_source(item_id, continue_from, look_back)?
+        else {
+            return Ok(None);
         };
         let task_id = policy.previous.as_str();
         let Some(guard) = ports.claim_named_worktree_op_slot(task_id, "preserve standalone retry")
