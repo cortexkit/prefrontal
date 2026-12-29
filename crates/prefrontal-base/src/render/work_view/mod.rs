@@ -38,6 +38,9 @@ pub fn omit_targeted_work_show_brief(value: &mut Value, selectors: &Value) -> bo
     omitted
 }
 
+/// The most that open questions may take above one message of the transcript.
+const ASKS_ABOVE_MESSAGE_BYTES: usize = 8 * 1024;
+
 fn omitted_brief_line(id: &str) -> String {
     format!(
         "Brief and owner amendments left out of this targeted read; work(action=\"show\", id={}) prints them.",
@@ -385,6 +388,18 @@ where
         newest
     };
     if let Some(index) = message_index {
+        let mut sections = show_header::pending_ask_sections(&value);
+        // An open question can fill a page by itself and would leave none for the message.
+        if sections.iter().map(String::len).sum::<usize>() > ASKS_ABOVE_MESSAGE_BYTES {
+            sections = vec![format!(
+                "This work has an open question; work(action=\"show\", id={}) shows it.",
+                json!(id)
+            )];
+        }
+        if omitted_brief {
+            sections.push(omitted_brief_line(&id));
+        }
+        let above = sections.join("\n");
         let text = match transcript_execution
             .and_then(|row| row.get("sessionId"))
             .and_then(Value::as_str)
@@ -397,16 +412,12 @@ where
                 // The host page API has different cursor directions on different worker substrates.
                 // Passing the listed ordinal lets the reader resolve the same stored message on each.
                 match read(json!({"session":session,"messageOrdinal":index})).await {
-                    Ok(page) => transcript::render_message(&page, &id, index, offset)?,
+                    Ok(page) => transcript::render_message(&page, &id, index, offset, &above)?,
                     Err(reason) => format!("transcript unavailable: {reason}"),
                 }
             }
         };
         let text = crate::delivery_review::cap_tool_reply_text(text);
-        let mut sections = show_header::pending_ask_sections(&value);
-        if omitted_brief {
-            sections.push(omitted_brief_line(&id));
-        }
         sections.push(text.clone());
         let rendered = crate::delivery_review::cap_tool_reply_text(sections.join("\n"));
         return Ok(
