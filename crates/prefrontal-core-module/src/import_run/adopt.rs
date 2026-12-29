@@ -184,6 +184,17 @@ impl Clients {
 #[async_trait::async_trait]
 impl Effects for Clients {
     async fn compose_plan(&self, binding: &RunnerHeadBinding) -> Result<ImportPlan> {
+        // History can be retried before the project has a confirmed folder.
+        // Plan composition must wait until the restored head has a confirmed folder.
+        match self
+            .runtime
+            .store
+            .restored_head_waits_for_folder(&binding.agent_id)
+        {
+            Ok(false) => {}
+            Ok(true) => return Err(WireError::Running(PERSONA_READ_POLL, None)),
+            Err(_) => return Err(WireError::Transport),
+        }
         // Agent creation can record only a project root, without a session.
         // Compose against the session installed and staged on this import row.
         let (mut port, scope) = self

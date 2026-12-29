@@ -90,6 +90,19 @@ pub(crate) fn bind_head_folder(
         conn.execute("UPDATE entorhinal_head_registration SET project_root=?2,registered_at_ms=NULL,retry_due_at_ms=NULL
                       WHERE agent_id=?1", params![agent,path])?;
     }
+    if relocation.is_none() {
+        // An import that hasn't recorded its runner binding uses the staged
+        // copy for plan composition and approval. Change its folder and revision
+        // without changing the session or the request keys sent to other modules.
+        conn.execute(
+            "UPDATE import_run_row SET binding_json=json_set(binding_json,'$.project_root',?2), revision=revision+1
+              WHERE agent_id=?1 AND recorded_plan_identity IS NULL AND binding_json IS NOT NULL
+                AND state IN ('pending','running','failed')
+                AND (state<>'failed' OR json_extract(failure_json,'$.retryable')=1)
+                AND json_extract(binding_json,'$.project_root') IS NOT ?2",
+            params![agent, path],
+        )?;
+    }
     // At release the path is unchanged, but the held epoch published no folder.
     if relocation.is_some() || old.as_deref() != Some(path) {
         session_scope::begin_next_restored_head_epoch_tx(conn, agent, now)?;
@@ -105,7 +118,9 @@ pub(crate) fn bind_quick_folder(
     relocation: Option<i64>,
 ) -> rusqlite::Result<Option<i64>> {
     let changed = conn.execute(
-        "UPDATE quick_sessions SET scope_epoch=scope_epoch+1,folder=?4,own_folder=?5,restore_folder=NULL,
+        "UPDATE quick_sessions SET scope_epoch=CASE WHEN ?5 AND ?6 IS NULL
+             THEN COALESCE(restore_epoch,scope_epoch+1) ELSE scope_epoch+1 END,
+           restore_epoch=NULL,folder=?4,own_folder=?5,restore_folder=NULL,
            project_id=CASE WHEN ?5 THEN NULL ELSE project_id END
          WHERE id=?1 AND scope_epoch=?2 AND folder=?3 AND restore_folder IS NOT NULL AND scope_live=1 AND delete_step=0
            AND (SELECT change_id FROM folder_change_chat WHERE kind='quick' AND chat_id=?1) IS ?6",
@@ -117,6 +132,27 @@ pub(crate) fn bind_quick_folder(
 }
 
 impl AlfonsoCoreStore {
+    /// Reserve the next epoch before creating an owned workspace. A caller
+    /// that finds an occupied path can advance past it without binding to it.
+    pub fn reserve_restored_quick_epoch(
+        &self,
+        session: &RestoredQuickFolder,
+        after: u64,
+    ) -> Result<Option<u64>, CoreStoreError> {
+        self.with_conn(|conn| {
+            conn.query_row(
+                "UPDATE quick_sessions
+                    SET restore_epoch=MAX(COALESCE(restore_epoch,0), scope_epoch+1, ?4+1)
+                  WHERE id=?1 AND scope_epoch=?2 AND folder=?3 AND restore_folder IS NOT NULL
+                    AND scope_live=1 AND delete_step=0
+                    AND NOT EXISTS (SELECT 1 FROM folder_change_chat WHERE kind='quick' AND chat_id=?1)
+                  RETURNING restore_epoch",
+                params![session.id, crate::sql_int::bind(session.scope_epoch)?, session.folder, crate::sql_int::bind(after)?],
+                |row| crate::sql_int::get(row, 0),
+            ).optional()
+        })
+    }
+
     /// Keep the reference that the runner already owns. The daemon fixes the
     /// workdir for each epoch, so it must see the new path only at a higher one.
     pub fn bind_restored_head_folder(

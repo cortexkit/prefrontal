@@ -85,7 +85,6 @@ fn place_and_exchange<P: PutToRest>(
     if already_placed(&paths.data, &paths.undo, input.run, input.document_sha256)? {
         return Ok(Placed::Placed(None));
     }
-    let here_store = store_here(&paths.data).ok().flatten();
     if fs::read_dir(&paths.undo)
         .map_err(destination_error)?
         .next()
@@ -115,7 +114,7 @@ fn place_and_exchange<P: PutToRest>(
     if entries.is_empty() {
         return Ok(Placed::Nothing);
     }
-    let here_now = super::here(&paths.data);
+    let (here_now, here_store) = super::here_and_store(&paths.data);
     if matches!(here_now, super::HereNow::Unreadable) != input.allow_unreadable_here {
         return Err(Refusal::PlanChanged);
     }
@@ -140,7 +139,9 @@ fn place_and_exchange<P: PutToRest>(
         )
         .map_err(staged_error)?;
         staging.step(&mut cut, Step::Opened)?;
-        let here_now = if entries.store().is_some() {
+        // Carry chats from the very store checked under the lease. A failed
+        // earlier lookup must not make a readable store look absent.
+        let (here_now, here_store) = if entries.store().is_some() {
             let local =
                 restore_check::staged_local_ids(&store).map_err(|_| Refusal::FolderUnreadable)?;
             super::destination(
@@ -150,7 +151,7 @@ fn place_and_exchange<P: PutToRest>(
                 input.old_machine_id,
             )?
         } else {
-            here_now
+            (here_now, here_store)
         };
         if matches!(here_now, super::HereNow::Unreadable) != input.allow_unreadable_here {
             return Err(Refusal::PlanChanged);
@@ -185,11 +186,7 @@ fn place_and_exchange<P: PutToRest>(
                 old_machine_id: input.old_machine_id,
                 copied_at_ms: input.copied_at_ms,
                 this_computer: input.this_computer,
-                here: if input.allow_unreadable_here {
-                    None
-                } else {
-                    here_store.as_deref()
-                },
+                here: here_store.as_deref(),
                 gone_fonsos: &gone,
                 now: input.now,
             },

@@ -205,9 +205,15 @@ async fn refresh(
         }
     }
     for session in sessions {
+        let _owned_folder_lock = if session.own {
+            Some(quick.lock("session", &session.id).await)
+        } else {
+            None
+        };
         let path = if session.own {
-            match own_folder::create_restored(store, &session.id, session.scope_epoch) {
-                Ok(path) => Some(path),
+            match own_folder::create_restored(store, &session) {
+                Ok(Some(path)) => Some(path),
+                Ok(None) => continue,
                 Err(error) => {
                     own_error = Some(error.to_string());
                     None

@@ -305,7 +305,7 @@ impl AlfonsoCoreStore {
             } else {
                 Vec::new()
             };
-            let run = if observing && resumed { load_run(&tx, &next.import_id)? } else { None };
+            let run = if observing && resumed { watch::load_snapshot(&tx, &next.import_id)? } else { None };
             tx.commit_at(now_ms)?;
             if observing {
                 let row = ImportRowSnapshot::from(next);
@@ -359,7 +359,7 @@ impl AlfonsoCoreStore {
                 run.state = state;
                 run.ended_at_ms = Some(now_ms);
                 run.terminal_count = count;
-                self.import_feed.publish(&current.import_id, ImportChange::Run(run));
+                self.import_feed.publish(&current.import_id, ImportChange::Run(run.into()));
             }
             Ok(true)
         })

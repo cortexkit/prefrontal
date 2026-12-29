@@ -10,10 +10,25 @@ pub(super) fn settle(
     // Only the backup's rows are checked on this computer. The incoming rows
     // already belong to it, including any unfinished opens and deletions.
     let marked = tx.execute(
-        "UPDATE main.quick_sessions SET restore_folder=CASE WHEN project_id IS NULL THEN 'own' ELSE 'project' END
+        "UPDATE main.quick_sessions SET restore_epoch=NULL,
+            restore_folder=CASE WHEN project_id IS NULL THEN 'own' ELSE 'project' END
          WHERE scope_live=1 AND delete_step=0",
         [],
     )?;
+    if restored.here.is_some()
+        && restored.this_computer
+        && source_columns(tx, "quick_sessions")?
+            .iter()
+            .any(|name| name == "scope_epoch")
+    {
+        // The daemon may already have seen an epoch newer than the backup's.
+        tx.execute_batch(
+            "UPDATE main.quick_sessions AS saved
+                SET scope_epoch=MAX(saved.scope_epoch,here.scope_epoch)
+               FROM restore_here.quick_sessions AS here
+              WHERE saved.id=here.id AND saved.scope=here.scope AND saved.restore_folder IS NOT NULL;",
+        )?;
+    }
     let copied = if restored.here.is_some() && !restored.this_computer {
         let copied = carry_sessions(tx)?;
         super::gone_fonsos::release(tx, restored)?;
@@ -42,6 +57,7 @@ fn carry_sessions(tx: &Transaction<'_>) -> rusqlite::Result<usize> {
         "last_turn_failure_json",
         "scope_epoch",
         "restore_folder",
+        "restore_epoch",
     ];
     let names = columns(tx, "quick_session_names", "session,id", &[])?;
     let sessions = columns(tx, "quick_sessions", SESSIONS, OPTIONAL)?;

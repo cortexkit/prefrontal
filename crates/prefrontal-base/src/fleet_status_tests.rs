@@ -741,6 +741,7 @@ async fn the_writer_follows_a_hired_agents_start_until_it_succeeds() {
                     HireStep::D,
                     &failure,
                     false,
+                    None,
                     4,
                 )
                 .unwrap();
