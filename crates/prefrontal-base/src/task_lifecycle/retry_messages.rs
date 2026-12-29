@@ -258,10 +258,10 @@ mod tests {
                 )
                 .unwrap();
         }
-        let before = crate::work_run_state::WORK_RUN_STATE_PARSES.with(std::cell::Cell::get);
+        let before = crate::work_run_state::RUN_STATE_PARSES.with(std::cell::Cell::get);
         let section = earlier_messages(&store, &[task.into()]).unwrap().unwrap();
         assert_eq!(
-            crate::work_run_state::WORK_RUN_STATE_PARSES.with(std::cell::Cell::get) - before,
+            crate::work_run_state::RUN_STATE_PARSES.with(std::cell::Cell::get) - before,
             1
         );
         assert!(section.len() <= MAX_BYTES);
