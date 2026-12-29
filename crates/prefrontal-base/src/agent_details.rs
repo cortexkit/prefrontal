@@ -19,6 +19,13 @@ use crate::{catalog_install::InstalledPackages, op_error::ManagerOpError};
 mod execution_cache;
 pub use execution_cache::ExecutionCache;
 
+/// What the runtime keeps between two `agent.details` replies.
+#[derive(Clone, Default)]
+pub struct Caches {
+    pub runner_harnesses: std::sync::Arc<RunnerHarnessCache>,
+    pub executions: ExecutionCache,
+}
+
 pub const OP: &str = "agent.details";
 pub const OPEN_WORK_OP: &str = "agent.open_work";
 pub const WORK_ROW_OP: &str = "work.row";

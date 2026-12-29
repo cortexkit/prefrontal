@@ -1162,8 +1162,7 @@ pub struct ManagerRuntime {
     /// read this synchronously and fail closed until a host refresh succeeds.
     pub live_tool_catalog: Arc<Mutex<Option<crate::persona::ToolCatalog>>>,
     tool_catalog_unavailable_logged: Arc<AtomicBool>,
-    agent_details_runner_harnesses: Arc<crate::agent_details::RunnerHarnessCache>,
-    agent_details_executions: crate::agent_details::ExecutionCache,
+    agent_details_caches: crate::agent_details::Caches,
     pub(crate) runner_head_catalog_cache: Arc<crate::forwarding_provider::CatalogRenderCache>,
     pub remote_providers: Arc<crate::callosum_consumer::remote_providers::RemoteProviders>,
     pub fleet_share: Arc<crate::fleet_share_client::Client>,
@@ -2523,8 +2522,7 @@ impl ManagerRuntime {
             operator_root: Arc::new(Mutex::new(project_root.clone())),
             live_tool_catalog: Arc::new(Mutex::new(None)),
             tool_catalog_unavailable_logged: Arc::new(AtomicBool::new(false)),
-            agent_details_runner_harnesses: Arc::new(Default::default()),
-            agent_details_executions: Default::default(),
+            agent_details_caches: Default::default(),
             runner_head_catalog_cache: Arc::new(Default::default()),
             catalog_policy: None,
             fleet_share: Arc::new(crate::fleet_share_client::Client::new(
