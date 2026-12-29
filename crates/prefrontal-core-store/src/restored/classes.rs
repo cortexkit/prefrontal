@@ -103,6 +103,8 @@ pub(super) const TABLES: &[(Class, &[&str])] = &[
     ),
     // A surviving broker on the same computer must replay from the backup's position.
     (Gone, &["bus_reader_position"]),
+    // The paths and unfinished renames describe the live filesystem, not the restored store.
+    (Gone, &["agent_move_private_files"]),
     // Keep the measurements, not the queue that sent their reports.
     (Gone, &["routing_report_delivery"]),
     // The restored computer must resolve its folders independently of any old hold.

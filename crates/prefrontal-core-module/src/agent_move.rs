@@ -4,6 +4,7 @@ mod door;
 mod files;
 pub mod incoming;
 pub(crate) mod left_files;
+mod private_files;
 mod source_prepare;
 pub mod source_scope;
 mod stream;
@@ -14,7 +15,7 @@ use std::sync::Arc;
 
 use cortexkit_role_agent_data::{
     busy::{BusyEntry, BusyReply, BusyState},
-    describe::{sync_class, DescribeReply, Formats, Store},
+    describe::{sync_class, DescribeReply, Formats, Store, PREPARE_RECEIVER_READS},
     diverged::{DivergedEntry, DivergedReply, DivergedState},
     errors::{
         BusyDetail, BusyRef, Detail, ErrorBody, InvalidStateDetail, RefusalCode, UnknownRefDetail,
@@ -200,6 +201,8 @@ pub(crate) async fn abort_on_replaced_computer(
     agent: &str,
     now: i64,
 ) -> Result<Option<String>, ErrorBody> {
+    let root = crate::artifacts_v2::artifact_store_location();
+    let _cut = source_prepare::lock(&root, cut).await;
     if let Some(status) = store
         .replaced_computer_move_status(cut)
         .map_err(unavailable)?
@@ -225,7 +228,8 @@ pub(crate) async fn abort_on_replaced_computer(
         .abort_agent_move(agent, cut, &refs, &request, &reply, now, confirmed.as_ref())
         .map_err(unavailable)?;
     if aborted {
-        incoming::clean(store, &crate::artifacts_v2::artifact_store_location());
+        private_files::cancel(store, cut, agent);
+        incoming::clean(store, &root);
     }
     Ok(aborted.then(|| "cancelled".into()))
 }
@@ -370,10 +374,25 @@ pub async fn handle_with_scope_sync(
                 request,
                 now,
                 scope_sync,
+                source_prepare::WRITE_PRIVATE_FILES,
             )
             .await
         }
     }
+}
+
+/// Exercise the negotiated writer before it is enabled in the public release.
+#[cfg(feature = "test-support")]
+pub async fn prepare_with_private_files_for_test(
+    store: Arc<AlfonsoCoreStore>,
+    door: &dyn MoveDoor,
+    root: &Path,
+    params: &Value,
+    now: i64,
+    scope_sync: &dyn MoveScopeSync,
+) -> Result<Value, ErrorBody> {
+    let request = Request::decode("agent_data.prepare", params)?;
+    change(store, door, None, root, request, now, scope_sync, true).await
 }
 
 /// Entorhinal publishes `formats` in its hub record so a computer can tell
@@ -396,6 +415,8 @@ fn describe() -> DescribeReply {
             .map(str::to_owned)
             .to_vec(),
     ))
+    .with_features(vec![PREPARE_RECEIVER_READS.into()])
+    .expect("a defined agent-data feature")
 }
 
 pub fn caller_admitted(caller: Option<&subc_protocol::Principal>) -> bool {
@@ -430,11 +451,14 @@ pub async fn sweep_on_timer(
     let mut sweeps = tokio::time::interval(std::time::Duration::from_secs(60));
     sweeps.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     tokio::pin!(closed);
+    let root = prefrontal_base::artifacts_v2::artifact_store_location();
+    private_files::recover(&store, &root, prefrontal_base::clock::now_ms(), true).await;
     loop {
         tokio::select! {
             _ = &mut closed => break,
             _ = sweeps.tick() => {
                 let now = prefrontal_base::clock::now_ms();
+                private_files::recover(&store, &root, now, false).await;
                 let mut confirmed = Vec::new();
                 match store.abandoned_move_scope_restores(now) {
                     Ok(candidates) => for (cut, agent) in candidates {
@@ -459,10 +483,14 @@ async fn change(
     request: Request,
     now: i64,
     scope_sync: &dyn MoveScopeSync,
+    private_writer: bool,
 ) -> Result<Value, ErrorBody> {
     let op = request.op();
     let cut = request.cut_id().expect("a state change has a cut").as_str();
-    let _prepare = if op == Op::Prepare {
+    let _cut = if matches!(
+        op,
+        Op::Prepare | Op::Import | Op::Activate | Op::Abort | Op::Release
+    ) {
         Some(source_prepare::lock(root, cut).await)
     } else {
         None
@@ -474,6 +502,11 @@ async fn change(
     if let Some(reply) = replay(&store, cut, op.method(), &params)? {
         if op == Op::Export {
             source_scope::remove(&store, cut, scope_sync).await?;
+        }
+        if matches!(op, Op::Release | Op::Activate | Op::Abort) {
+            if let Some(state) = store.agent_move_cut(cut).map_err(unavailable)? {
+                private_files::reconcile_one(&store, cut, &state.agent_id, now);
+            }
         }
         return Ok(reply);
     }
@@ -501,7 +534,23 @@ async fn change(
     match op {
         Op::Prepare => {
             let agent = source_agent(refs)?;
-            prepare(store, door, receiver, root, agent, cut, refs, &params, now).await
+            let Request::Prepare(prepare_request) = &request else {
+                unreachable!()
+            };
+            let carry_files = source_prepare::write_private_files(private_writer, prepare_request);
+            prepare(
+                store,
+                door,
+                receiver,
+                root,
+                agent,
+                cut,
+                refs,
+                &params,
+                now,
+                carry_files,
+            )
+            .await
         }
         Op::Export => {
             source_agent(refs)?;
@@ -564,6 +613,7 @@ async fn change(
                 return Err(invalid_state(InvalidStateDetail::new(step)));
             }
             incoming::clean(&store, root);
+            private_files::cancel(&store, cut, agent);
             Ok(reply)
         }
         Op::Release => {
@@ -592,9 +642,13 @@ async fn change(
                 MoveRelease::Committed(removed) => {
                     tracing::info!(%cut, kept_changed=removed.kept_changed, kept_for_child=removed.kept_for_child, "released agent move");
                     incoming::clean(&store, root);
-                    if matches!(release.target, ReleaseTarget::Holder { .. }) {
-                        left_files::tell_moved(&store, source_agent(refs)?, cut, now);
-                    }
+                    left_files::tell_moved(
+                        &store,
+                        source_agent(refs)?,
+                        cut,
+                        now,
+                        Some(matches!(release.target, ReleaseTarget::Archive { .. })),
+                    );
                     Ok(reply)
                 }
                 MoveRelease::AlreadyReleased => replay(&store, cut, op.method(), &params)?
@@ -721,6 +775,7 @@ async fn prepare(
     refs: &Refs,
     params: &Value,
     now: i64,
+    carry_files: bool,
 ) -> Result<Value, ErrorBody> {
     let refs = value(refs);
     // Ask before locking the store, because the daemon can take time to reply.
@@ -775,10 +830,11 @@ async fn prepare(
     let source = Arc::clone(&store);
     let path = root.to_owned();
     let pinned = header.clone();
-    let staged =
-        tokio::task::spawn_blocking(move || source_prepare::checkpoint(source, &path, &pinned))
-            .await
-            .map_err(unavailable)??;
+    let staged = tokio::task::spawn_blocking(move || {
+        source_prepare::checkpoint(source, &path, &pinned, carry_files)
+    })
+    .await
+    .map_err(unavailable)??;
     if let Some(name) = staged.spool_name {
         let file =
             std::fs::File::open(source_prepare::spool_path(root, &name)).map_err(unavailable)?;

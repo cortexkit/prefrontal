@@ -151,6 +151,41 @@ fonso_files_stayed = { $computer ->
 # The text below the title of `fonso_files_stayed`.
 fonso_files_stayed_more = They are in { $folder }. Copy the ones that it needs to its new computer, and ask { $fonso } there which folder it works in.
 
+# The text below the title of `fonso_files_stayed_some`, or of `fonso_files_not_archived` when only some are missing. `files` names up to five of them and ends with … when there are more.
+fonso_files_left_more = { $count ->
+        [1] Left out: { $files }.
+       *[other] { $count } files were left out: { $files }.
+    } You find everything in { $folder }.
+
+# A Fonso was archived, but all or some of the files that it made for itself aren't in the archive.
+fonso_files_not_archived = { $how ->
+        [all] { $fonso }’s own files aren’t in the archive.
+       *[some] Some of { $fonso }’s own files aren’t in the archive.
+    }
+
+# The text below the title of `fonso_files_not_archived` when none of the files are in it.
+fonso_files_not_archived_more = They are still in { $folder }. Nothing deletes them there.
+
+# A Fonso arrived on this computer, but some of the files that it made for itself couldn't be written here, for example because this system doesn't allow their names.
+fonso_files_not_written = { $computer ->
+        [here] Some of { $fonso }’s own files couldn’t be written on this computer.
+        [unnamed] Some of { $fonso }’s own files couldn’t be written on its new computer.
+       *[other] Some of { $fonso }’s own files couldn’t be written on { $computer }.
+    }
+
+# The text below the title of `fonso_files_not_written`. `files` names up to five of them and ends with … when there are more.
+fonso_files_not_written_more = { $count ->
+        [1] Left out: { $files }.
+       *[other] { $count } files were left out: { $files }.
+    } Everything is still on the computer that { $fonso } came from.
+
+# A Fonso moved with the files that it made for itself, but some of them stayed on the old computer.
+fonso_files_stayed_some = { $computer ->
+        [here] Some of { $fonso }’s own files stayed on this computer.
+        [unnamed] Some of { $fonso }’s own files stayed on the old computer.
+       *[other] Some of { $fonso }’s own files stayed on { $computer }.
+    }
+
 # The Fonso's folder isn't approved in its project any more, so it gets no messages.
 fonso_folder_not_approved = { $fonso } waits until you approve its folder.
 

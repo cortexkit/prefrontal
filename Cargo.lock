@@ -1055,9 +1055,9 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-role-agent-data"
-version = "0.5.3"
+version = "0.5.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "924b721beaef2be36cc2df07f5e6f900968089bf0aa51f8edaa2654ccfde5645"
+checksum = "2ed7817a5ce2f32cdb50a39b6d1019e209711974123538416fdfa5c44465adfa"
 dependencies = [
  "serde",
  "serde_json",
@@ -3614,6 +3614,7 @@ dependencies = [
  "regex",
  "reqwest",
  "rusqlite",
+ "rustix",
  "rustls",
  "schemars",
  "semver",
@@ -3636,6 +3637,7 @@ dependencies = [
  "tokio",
  "toml",
  "tracing",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

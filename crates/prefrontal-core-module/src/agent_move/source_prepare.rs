@@ -10,11 +10,26 @@ use cortexkit_role_agent_data::{
     step::Step,
 };
 use prefrontal_core_store::{
-    agent_move::{MoveHeader, MovePrepareCheckpoint, PREPARE_SPOOL_PREFIX},
+    agent_move::{
+        MoveFileJournal, MoveHeader, MovePrepareCheckpoint, FORMAT_V5, PREPARE_SPOOL_PREFIX,
+        PRIVATE_FILES,
+    },
     AlfonsoCoreStore,
 };
 
-use super::{invalid_state, session_ref, stream, unavailable, value, REF_KIND, STREAM};
+use super::{
+    invalid_state, private_files, session_ref, stream, unavailable, value, REF_KIND, STREAM,
+};
+
+// Ship the reader before enabling the writer, including for self-archives.
+pub(super) const WRITE_PRIVATE_FILES: bool = false;
+
+pub(super) fn write_private_files(
+    enabled: bool,
+    request: &cortexkit_role_agent_data::request::CutRequest,
+) -> bool {
+    enabled && request.receiver_can_read(FORMAT_V5)
+}
 
 type PrepareLocks = HashMap<(PathBuf, String), Weak<tokio::sync::Mutex<()>>>;
 
@@ -41,6 +56,7 @@ pub(super) fn checkpoint(
     store: Arc<AlfonsoCoreStore>,
     root: &Path,
     header: &MoveHeader,
+    carry_files: bool,
 ) -> Result<MovePrepareCheckpoint, ErrorBody> {
     let dir = root.join(".agent-moves");
     // The collector cannot remove the unpublished spool before its reference commits.
@@ -55,25 +71,69 @@ pub(super) fn checkpoint(
     let Some(snapshot) = store.agent_move_snapshot(header).map_err(unavailable)? else {
         return Err(invalid_state(InvalidStateDetail::new(Step::Aborted)));
     };
+    let data = private_files::root(&store).map_err(unavailable)?;
+    let private = data.as_ref().is_some_and(|_| {
+        store
+            .runner_head_binding(&header.agent_id)
+            .ok()
+            .flatten()
+            .is_some_and(|binding| {
+                prefrontal_base::head_workspace::is_private_workspace(
+                    &store,
+                    &header.agent_id,
+                    Path::new(&binding.project_root),
+                )
+            })
+    });
+    let mut exported = if private && carry_files {
+        private_files::export::from_workspace(data.as_deref().expect("private workspace data"), &header.agent_id)
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, agent = %header.agent_id, "could not read private workspace for move");
+                None
+            })
+    } else {
+        None
+    };
     prefrontal_base::private_state::create_private_dir(&dir).map_err(unavailable)?;
     let file = tempfile::Builder::new()
         .prefix(PREPARE_SPOOL_PREFIX)
         .tempfile_in(&dir)
         .map_err(unavailable)?;
     let templates = prefrontal_base::inbox::family_a::CoreTemplates::new(Arc::clone(&store));
-    let (encoded, members) = stream::encode(
-        root,
-        header,
-        snapshot,
-        &templates,
-        file.reopen().map_err(unavailable)?,
-    )
-    .map_err(|err| {
-        ErrorBody::new(
-            RefusalCode::ParticipantFailed,
-            format!("could not encode move stream: {err}"),
+    let empty = private_files::export::ExportFiles::default();
+    let encode = |header: &MoveHeader, exported: &private_files::export::ExportFiles| {
+        stream::encode(
+            root,
+            header,
+            &snapshot,
+            exported,
+            &templates,
+            file.reopen().map_err(unavailable)?,
         )
-    })?;
+        .map_err(|err| {
+            ErrorBody::new(
+                RefusalCode::ParticipantFailed,
+                format!("could not encode move stream: {err}"),
+            )
+        })
+    };
+    let mut wire = header.clone();
+    if let Some(files) = exported.as_ref().filter(|files| !files.rows.is_empty()) {
+        wire.format = FORMAT_V5.to_owned();
+        wire.counts.insert(PRIVATE_FILES.into(), files.rows.len());
+    }
+    let (mut encoded, mut members) = encode(&wire, exported.as_ref().unwrap_or(&empty))?;
+    // Files must not make an otherwise movable cut exceed the stream cap.
+    if wire.format == FORMAT_V5 && matches!(encoded, stream::Encoded::OverCap(_)) {
+        file.as_file().set_len(0).map_err(unavailable)?;
+        wire = header.clone();
+        exported = None;
+        (encoded, members) = encode(&wire, &empty)?;
+    }
+    let journal = private.then(|| MoveFileJournal::Source {
+        omissions: exported.map(|files| files.omissions),
+        archived: None,
+    });
     let staged = match encoded {
         stream::Encoded::OverCap(len) => MovePrepareCheckpoint {
             len,
@@ -91,7 +151,7 @@ pub(super) fn checkpoint(
                     STREAM,
                     len,
                     digest.clone(),
-                    &header.format,
+                    &wire.format,
                     true,
                 )],
                 vec![],
@@ -110,7 +170,7 @@ pub(super) fn checkpoint(
         }
     };
     if !store
-        .save_move_prepare_checkpoint(header, &staged, &members)
+        .save_move_prepare_checkpoint_with_files(&wire, &staged, &members, journal.as_ref())
         .map_err(unavailable)?
     {
         return Err(invalid_state(InvalidStateDetail::new(Step::Aborted)));

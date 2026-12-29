@@ -5,7 +5,7 @@ use rusqlite::{params, types::ValueRef, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{board, json_error, MoveHeader, FORMAT_V4};
+use super::{board, json_error, MoveHeader};
 use crate::ask::{AskArtifactPointer, AskAttachment, AskThreadEntry};
 use crate::startup_indexes::HEAD_ASK_SIDEKICKS;
 
@@ -408,7 +408,7 @@ fn select_members(
         ),
         agent,
     )?;
-    if header.format == FORMAT_V4 {
+    if header.carries_v4_rows() {
         keys(c, &mut out, NOTICE_MUTE.name, OWN_MUTES, agent)?;
         keys(c, &mut out, PURPOSE.name, "agent_id=?1", agent)?;
     }
@@ -501,7 +501,7 @@ fn select_members(
     let room = super::rooms::predicate("i");
     // Room posts stay: `MoveHeader::rooms_told` says which ones the head must
     // still be told from the other computer's own copy of the room.
-    let stays = if header.format == FORMAT_V4 {
+    let stays = if header.carries_v4_rows() {
         format!(
             "({room} AND NOT {})",
             super::rooms::meeting_notice_predicate("i")

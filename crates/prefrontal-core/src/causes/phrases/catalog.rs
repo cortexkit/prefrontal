@@ -159,6 +159,41 @@ phrases! {
             Spec::new("folder", ValueType::Name) => Some(Value::name(clean(folder, 400)))
         ];
 
+    fonso_files_left_more(count: u64, files: &str, folder: &str) => "sentence",
+        "The text below the title of `fonso_files_stayed_some`, or of `fonso_files_not_archived` when only some are missing. `files` names up to five of them and ends with … when there are more.",
+        [
+            Spec::new("count", ValueType::Count) => Some(Value::count(count)),
+            Spec::new("files", ValueType::Name) => Some(Value::name(clean(files, 700))),
+            Spec::new("folder", ValueType::Name) => Some(Value::name(clean(folder, 400)))
+        ];
+
+    fonso_files_not_archived(fonso: &Thing, how: &str) => "title",
+        "A Fonso was archived, but all or some of the files that it made for itself aren't in the archive.",
+        [
+            Spec::thing("fonso", "fonso") => Some(fonso.value()),
+            Spec::choice("how", &["all", "some"]) => Some(Value::choice(how))
+        ];
+
+    fonso_files_not_archived_more(folder: &str) => "sentence",
+        "The text below the title of `fonso_files_not_archived` when none of the files are in it.",
+        [
+            Spec::new("folder", ValueType::Name) => Some(Value::name(clean(folder, 400)))
+        ];
+
+    fonso_files_not_written(fonso: &Thing) => "title",
+        "A Fonso arrived on this computer, but some of the files that it made for itself couldn't be written here, for example because this system doesn't allow their names.",
+        [
+            Spec::thing("fonso", "fonso") => Some(fonso.value())
+        ];
+
+    fonso_files_not_written_more(count: u64, files: &str, fonso: &Thing) => "sentence",
+        "The text below the title of `fonso_files_not_written`. `files` names up to five of them and ends with … when there are more.",
+        [
+            Spec::new("count", ValueType::Count) => Some(Value::count(count)),
+            Spec::new("files", ValueType::Name) => Some(Value::name(clean(files, 700))),
+            Spec::thing("fonso", "fonso") => Some(fonso.value())
+        ];
+
     fonso_files_stayed(fonso: &Thing) => "title",
         "A Fonso moved, but the files that it made for itself stayed on the old computer.",
         [
@@ -170,6 +205,12 @@ phrases! {
         [
             Spec::thing("fonso", "fonso") => Some(fonso.value()),
             Spec::new("folder", ValueType::Name) => Some(Value::name(clean(folder, 400)))
+        ];
+
+    fonso_files_stayed_some(fonso: &Thing) => "title",
+        "A Fonso moved with the files that it made for itself, but some of them stayed on the old computer.",
+        [
+            Spec::thing("fonso", "fonso") => Some(fonso.value())
         ];
 
     fonso_folder_not_approved(fonso: &Thing) => "title",

@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::{self, BufReader, Read, Write};
 use std::path::Path;
@@ -7,7 +8,9 @@ use prefrontal_core_store::agent_move::{MoveContent, MoveHeader, MoveSnapshot};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use prefrontal_core_store::agent_move::{READ_FORMATS, WRITE_FORMAT};
+use prefrontal_core_store::agent_move::{PRIVATE_FILES, READ_FORMATS, WRITE_FORMAT};
+
+use super::private_files::export::ExportFiles;
 pub const MAX_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Debug)]
@@ -63,6 +66,7 @@ pub(super) struct Decoded<'a> {
     pub header: MoveHeader,
     pub content: MoveContent,
     pub blobs: Vec<(&'a str, &'a [u8])>,
+    pub private_blobs: BTreeMap<&'a str, &'a [u8]>,
 }
 
 fn frame<'a>(stream: &mut &'a [u8]) -> Result<&'a [u8], ErrorBody> {
@@ -139,30 +143,51 @@ pub(super) fn decode<'a>(
     let content = MoveContent::decode(&header, frames)
         .map_err(|err| super::door::damaged(err.to_string()))?;
     let mut blobs = Vec::new();
+    let mut private_blobs = BTreeMap::new();
+    let mut needed: BTreeMap<&str, u64> = content
+        .private_files()
+        .iter()
+        .map(|file| (file.digest.as_str(), file.size))
+        .collect();
     for expected in content.blobs() {
-        let meta: BlobHeader<'_> = serde_json::from_slice(frame(&mut bytes)?)
-            .map_err(|err| super::door::damaged(err.to_string()))?;
-        let data = frame(&mut bytes)?;
-        if meta.digest != expected.digest
-            || data.len() as u64 != expected.byte_count
-            || blake3::hash(data).to_hex().as_str() != expected.digest
-        {
-            return Err(super::door::damaged(
-                "carried attachment does not match its digest and size",
-            ));
+        let (digest, data) = blob(&mut bytes, &expected.digest, expected.byte_count)?;
+        if needed.remove(digest).is_some() {
+            private_blobs.insert(digest, data);
         }
-        blobs.push((meta.digest, data));
+        blobs.push((digest, data));
+    }
+    for (digest, size) in needed {
+        let (digest, data) = blob(&mut bytes, digest, size)?;
+        private_blobs.insert(digest, data);
     }
     if !bytes.is_empty() {
-        return Err(super::door::damaged(
-            "extra frames after carried attachments",
-        ));
+        return Err(super::door::damaged("extra frames after carried blobs"));
     }
     Ok(Decoded {
         header,
         content,
         blobs,
+        private_blobs,
     })
+}
+
+fn blob<'a>(
+    bytes: &mut &'a [u8],
+    expected: &str,
+    size: u64,
+) -> Result<(&'a str, &'a [u8]), ErrorBody> {
+    let meta: BlobHeader<'_> = serde_json::from_slice(frame(bytes)?)
+        .map_err(|err| super::door::damaged(err.to_string()))?;
+    let data = frame(bytes)?;
+    if meta.digest != expected
+        || data.len() as u64 != size
+        || blake3::hash(data).to_hex().as_str() != expected
+    {
+        return Err(super::door::damaged(
+            "carried blob does not match its digest and size",
+        ));
+    }
+    Ok((meta.digest, data))
 }
 
 #[cfg(test)]
@@ -191,7 +216,8 @@ fn format_two_reader_refuses_format_three_with_incompatible_version_detail() {
 pub(super) fn encode(
     root: &Path,
     header: &MoveHeader,
-    snapshot: MoveSnapshot,
+    snapshot: &MoveSnapshot,
+    private: &ExportFiles,
     templates: &prefrontal_base::inbox::family_a::CoreTemplates,
     file: File,
 ) -> io::Result<(Encoded, MemberDigests)> {
@@ -202,7 +228,7 @@ pub(super) fn encode(
         return Ok(over());
     }
     let mut members = Vec::with_capacity(snapshot.records.len());
-    for record in snapshot.records {
+    for record in &snapshot.records {
         let text_record = record
             .text_notice
             .as_ref()
@@ -220,13 +246,20 @@ pub(super) fn encode(
         // Keep the original source row: when the source later releases its
         // copy, it compares against that row, not the portable form.
         members.push((
-            record.table,
-            record.key,
+            record.table.clone(),
+            record.key.clone(),
             format!("{:x}", Sha256::digest(&record.json)),
         ));
     }
+    for row in &private.rows {
+        let record = serde_json::json!({"table": PRIVATE_FILES, "row": row});
+        if !stream.record(&serde_json::to_vec(&record)?)? {
+            return Ok(over());
+        }
+    }
     let mut buffer = vec![0; 64 * 1024];
-    for blob in snapshot.blobs {
+    let artifact_digests: BTreeSet<_> = snapshot.blobs.iter().map(|b| b.digest.as_str()).collect();
+    for blob in &snapshot.blobs {
         let meta = serde_json::to_vec(&BlobHeader {
             digest: &blob.digest,
         })?;
@@ -259,6 +292,14 @@ pub(super) fn encode(
                     blob.digest
                 ),
             ));
+        }
+    }
+    for (digest, data) in &private.blobs {
+        if artifact_digests.contains(digest.as_str()) {
+            continue;
+        }
+        if !stream.record(&serde_json::to_vec(&BlobHeader { digest })?)? || !stream.record(data)? {
+            return Ok(over());
         }
     }
     Ok((stream.finish(), members))

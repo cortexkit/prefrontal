@@ -78,6 +78,74 @@ impl OwnNotice for FonsoFilesStayed {
     }
 }
 
+pub struct FonsoFilesNotCarried {
+    pub fonso: Thing,
+    pub folder: Option<String>,
+    pub archive: bool,
+    pub omissions: Option<crate::agent_move::FileOmissions>,
+}
+
+impl OwnNotice for FonsoFilesNotCarried {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.fonso.name();
+        let folder = self.folder.as_deref().map(|folder| clean(folder, 400));
+        let title = match (&folder, self.archive, &self.omissions) {
+            (_, true, None) => Line::new(
+                format!("{name}’s own files aren’t in the archive."),
+                p::fonso_files_not_archived(&self.fonso, "all"),
+            ),
+            (_, true, Some(_)) => Line::new(
+                format!("Some of {name}’s own files aren’t in the archive."),
+                p::fonso_files_not_archived(&self.fonso, "some"),
+            ),
+            (Some(_), false, _) => Line::new(
+                format!("Some of {name}’s own files stayed on this computer."),
+                p::fonso_files_stayed_some(&self.fonso),
+            ),
+            (None, false, _) => Line::new(
+                format!("Some of {name}’s own files couldn’t be written on this computer."),
+                p::fonso_files_not_written(&self.fonso),
+            ),
+        };
+        let left_out = self.omissions.as_ref().map(|omissions| {
+            let mut files = omissions
+                .names
+                .iter()
+                .map(|name| clean(name, 120))
+                .collect::<Vec<_>>()
+                .join(", ");
+            if omissions.count > omissions.names.len() {
+                files.push_str(", …");
+            }
+            let count = omissions.count as u64;
+            let text = if count == 1 {
+                format!("Left out: {files}.")
+            } else {
+                format!("{count} files were left out: {files}.")
+            };
+            (count, files, text)
+        });
+        let more = match (left_out, folder) {
+            (Some((count, files, text)), Some(folder)) => Line::new(
+                format!("{text} You find everything in {folder}."),
+                p::fonso_files_left_more(count, &files, &folder),
+            ),
+            (Some((count, files, text)), None) => Line::new(
+                format!("{text} Everything is still on the computer that {name} came from."),
+                p::fonso_files_not_written_more(count, &files, &self.fonso),
+            ),
+            (None, folder) => {
+                let folder = folder.unwrap_or_default();
+                Line::new(
+                    format!("They are still in {folder}. Nothing deletes them there."),
+                    p::fonso_files_not_archived_more(&folder),
+                )
+            }
+        };
+        content("attention", title, Some(more))
+    }
+}
+
 pub struct MoveUnconfirmed {
     pub fonso: Thing,
     pub to: Option<Thing>,
