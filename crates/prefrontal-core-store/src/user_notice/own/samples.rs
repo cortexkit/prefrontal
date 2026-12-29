@@ -134,6 +134,14 @@ pub fn notice_cases() -> Vec<(&'static str, UserNoticeContent)> {
             .content(),
         ),
         (
+            "fonso-admission-waits",
+            super::system::admission_wait("residence_pending", &names()),
+        ),
+        (
+            "fonso-chat-missing",
+            super::system::admission_wait("restored_chat_missing", &names()),
+        ),
+        (
             "fonso-chat-not-started",
             FonsoChatNotStarted {
                 fonso: fonso(),

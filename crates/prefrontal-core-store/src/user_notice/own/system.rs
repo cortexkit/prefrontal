@@ -5,13 +5,13 @@ pub(crate) fn admission_wait(reason: &str, fonsos: &Names) -> UserNoticeContent 
         "attention",
         Line::new(
             format!(
-                "{} can't take messages on this computer right now.",
+                "{} can’t take messages on this computer right now.",
                 forms::names(fonsos)
             ),
             p::fonso_admission_wait_notice(fonsos),
         ),
         Some(Line::new(
-            prefrontal_core::causes::restore::admission_wait_text(reason),
+            prefrontal_core::causes::restore::admission_wait_text(reason).replace('\'', "’"),
             p::fonso_admission_wait_notice_more(reason),
         )),
     )

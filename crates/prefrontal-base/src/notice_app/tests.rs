@@ -93,6 +93,20 @@ fn app_notice_words_follow_notice_state_without_changing_old_rows() {
         )
         .unwrap();
     }
+    // The English bodies name times in the zone of the computer that runs this.
+    let without_bodies = |samples: Vec<Value>| {
+        samples
+            .into_iter()
+            .map(|mut sample| {
+                sample["row"].as_object_mut().unwrap().remove("body");
+                sample
+            })
+            .collect::<Vec<_>>()
+    };
+    let recorded = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../test-vectors/notice-words-v1/app.json");
+    let recorded = serde_json::from_slice(&std::fs::read(recorded).unwrap()).unwrap();
+    assert_eq!(without_bodies(samples), without_bodies(recorded));
 }
 
 #[test]
