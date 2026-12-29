@@ -1192,6 +1192,7 @@ pub(crate) use crate::test_support::push_auth::{bytes, MAC_SENDER_PK, MAC_SENDER
 
 #[tokio::test(flavor = "multi_thread")]
 async fn hub_room_mention_pushes_only_from_the_computer_that_wrote_it_after_restart() {
+    use prefrontal_core::rooms::store::RoomStore;
     use prefrontal_core::rooms::{CreateRoomInput, RoomIdentity, RoomKind, RoomPostInput};
     use prefrontal_core_store::room_hub::{
         hub_room_event_id, hub_room_subject, HubIntake, HubRoomCommand, HubRoomDelivery,
@@ -1244,6 +1245,7 @@ async fn hub_room_mention_pushes_only_from_the_computer_that_wrote_it_after_rest
                 HubIntake::Applied
             );
         }
+        (delivery, opened)
     };
     apply(
         1,
@@ -1259,7 +1261,22 @@ async fn hub_room_mention_pushes_only_from_the_computer_that_wrote_it_after_rest
             }),
         },
     );
-    apply(
+    let check_mentions = |store: &prefrontal_core_store::AlfonsoCoreStore, expected| {
+        let list = || {
+            let rows = store.list_rooms_for_user(Some(RoomKind::Channel)).unwrap();
+            let row = rows.iter().find(|row| row.room.room_id == ROOM).unwrap();
+            (row.unread_count, row.mention_count)
+        };
+        assert_eq!(list(), (expected, expected));
+        assert_eq!(
+            store.with_legacy_room_mentions_for_probe(list),
+            (expected, expected)
+        );
+    };
+    for store in [&a, &b] {
+        check_mentions(store, 0);
+    }
+    let (delivery, opened) = apply(
         2,
         B,
         HubRoomPayload::Post {
@@ -1282,7 +1299,9 @@ async fn hub_room_mention_pushes_only_from_the_computer_that_wrote_it_after_rest
             writer_sends_alerts: true,
         },
     );
-    // The computer that created the room isn't needed any more.
+    for store in [&a, &b] {
+        check_mentions(store, 1);
+    }
     assert!(a.hub_room_push_intents(32).unwrap().is_empty());
     drop(a);
     drop(b);
@@ -1313,6 +1332,19 @@ async fn hub_room_mention_pushes_only_from_the_computer_that_wrote_it_after_rest
     assert_eq!(pushed[0].collapse_id, format!("{ROOM}:2"));
     assert_eq!(open_v2(&pushed[0], MAC_SENDER_PK)["postSeq"], 2);
     assert!(b.hub_room_push_intents(32).unwrap().is_empty());
+    let a = open(&dir.join("a.sqlite"), A);
+    for store in [&a, &b] {
+        assert_eq!(
+            store
+                .hub_room_intake(&delivery, &opened, NOW + 300)
+                .unwrap(),
+            HubIntake::Ignored
+        );
+        check_mentions(store, 1);
+        assert!(store.hub_room_push_intents(32).unwrap().is_empty());
+        assert!(store.mark_room_read(ROOM, 2).unwrap().moved);
+        check_mentions(store, 0);
+    }
 }
 
 /// A shared-room post that names the person is queued on the computer that wrote

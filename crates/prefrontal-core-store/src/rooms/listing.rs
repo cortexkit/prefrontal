@@ -80,13 +80,13 @@ prefrontal_core::held_bytes!(ListedRoom { attribution, mode });
 /// member's identity, role, RSVP and name. The listing shows the count and the
 /// owner seat's name, and the operator's permissions follow their role. A role
 /// change need not move updated_at, so the columns themselves are compared.
-/// Read cursors are left out: they move on every acknowledgement and change no
-/// listed value.
+/// Read cursors and their update timestamp are left out: serving or
+/// acknowledging a page changes neither the member list nor its permissions.
 fn member_list_sql(room_id: &str) -> String {
     format!(
         "(SELECT COUNT(*) || ':' || COALESCE(group_concat(
              quote(m.harness) || quote(m.session_id) || quote(m.agent_id) || quote(m.role)
-                 || quote(m.rsvp) || quote(m.display_name) || quote(m.updated_at),
+                  || quote(m.rsvp) || quote(m.display_name),
              ',' ORDER BY m.harness, m.session_id), '')
            FROM room_members m WHERE m.room_id = {room_id})"
     )
@@ -271,7 +271,8 @@ fn list_rooms_for_user_rows(
             .filter(|agent_id| !agent_id.trim().is_empty());
         let operator_read_seq: i64 = row.get("operator_read_seq")?;
         let unread_count = unread.count(c, &room.room_id, operator_read_seq)?;
-        let mention_count = mention_posts_after(c, &room.room_id, operator_read_seq, &person_names);
+        let mention_count =
+            mention_posts_after(c, &room.room_id, operator_read_seq, &person_names)?;
         Ok(UserRoomListRow {
             room,
             hub_fault: decode_room_hub_fault(row.get("hub_fault")?)?,

@@ -114,8 +114,7 @@ pub(super) fn pushes_person(
             if author.as_member_key().as_ref() == Some(&person) {
                 return Ok(false);
             }
-            // A local post's mention index row was written with these names a
-            // moment ago; a hub copy has none, so match them here.
+            // Visible posts normally record the local match when appended.
             let indexed: Option<bool> = tx
                 .query_row(
                     "SELECT mentions FROM room_person_mention WHERE room_id=?1 AND seq=?2",

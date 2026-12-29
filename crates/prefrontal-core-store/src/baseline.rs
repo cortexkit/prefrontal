@@ -412,6 +412,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
             statements: include_str!("../migrations/950_ask_frozen_countdown.sql"),
         }],
     ),
+    (
+        "room_hub_mention_coverage",
+        &[Migration {
+            version: 1,
+            statements: include_str!("../migrations/952_room_hub_mention_coverage.sql"),
+        }],
+    ),
 ];
 
 /// A namespace whose recorded version differs from what this build expects.

@@ -90,6 +90,7 @@ impl AlfonsoCoreStore {
             agent_identity_cut: _,
             test_scratch: _,
             room_snapshot_cache,
+            room_mention_warmup_after: _,
             room_hub_link: _,
             #[cfg(any(test, feature = "test-support"))]
             board_state_cache,
