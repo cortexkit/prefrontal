@@ -1617,7 +1617,7 @@
     {
       "code": "switch_summary_spend_limit",
       "group": "limit",
-      "about": "TODO_HEAD_TEXT",
+      "about": "The chat needed a summary before the change, and a spending limit is reached. Nothing changed.",
       "values": [
         {
           "name": "resets",
@@ -1979,6 +1979,7 @@
             "older_messages_not_saved",
             "older_messages_not_read",
             "memory_left_behind",
+            "spending_limit",
             "other"
           ]
         }

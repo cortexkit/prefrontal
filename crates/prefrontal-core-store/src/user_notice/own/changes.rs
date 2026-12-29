@@ -101,6 +101,7 @@ pub enum ChangeWhy {
     OlderMessagesNotSaved,
     OlderMessagesNotRead,
     MemoryLeftBehind,
+    SpendingLimit,
     Other,
 }
 
@@ -123,6 +124,7 @@ impl ChangeWhy {
             Self::OlderMessagesNotSaved => return ("older_messages_not_saved", format!("{from} can’t save the Fonso’s older messages for {to} yet.")),
             Self::OlderMessagesNotRead => return ("older_messages_not_read", format!("{to} can’t read the Fonso’s older messages yet. Update CortexKit, then try again.")),
             Self::MemoryLeftBehind => return ("memory_left_behind", format!("{to} didn’t get the Fonso’s memory. Try again. If it stops there again, {from} needs an update.")),
+            Self::SpendingLimit => ("spending_limit", "The Fonso’s chat needed a summary first, but a spending limit is reached. Raise the limit, or try again when it starts anew."),
             Self::Other => ("other", "Nothing moved. The Fonso’s page says more."),
         };
         (code, english.into())
