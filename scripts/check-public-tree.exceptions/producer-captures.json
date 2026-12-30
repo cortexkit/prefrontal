@@ -856,5 +856,17 @@
     "category": "execution-id",
     "sha256": "eb29fd60277c63671ccdcca86ae40374cad1186423ad272c3f2b9c874233b897",
     "reason": "The hired agent's id is the synthetic one (agent_5f…) from Entorhinal's published catalog-review vectors, which the test fixture replays."
+  },
+  {
+    "path": "test-vectors/mail-assignments-v1/active-page-2.json",
+    "category": "execution-id",
+    "sha256": "f5b50cc9f2d83a1c5bfc2a161269426336ee49b70db109698647f3faba5db9e6",
+    "reason": "The agent's id is made up (agent_1123…) in Entorhinal's recorded Mail samples, which this test replays."
+  },
+  {
+    "path": "test-vectors/mail-assignments-v1/active.json",
+    "category": "execution-id",
+    "sha256": "292bd5d91a2a477098e3b8e64a9e36020114734cbb5eb7d0b679eed2629feb2f",
+    "reason": "The agent's id is made up (agent_1123…) in Entorhinal's recorded Mail samples, which this test replays."
   }
 ]

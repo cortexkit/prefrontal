@@ -206,7 +206,9 @@ async fn handle_knowhow(
                         return skill_text(guide.body);
                     }
                 }
-                return failure("TODO_HEAD_TEXT");
+                return failure(
+                    "This mail guide isn't available. Either no address of that mail source is assigned to you, or the source can't be reached right now. If a notice about new mail named this guide, try again in a minute.",
+                );
             }
             let catalog = catalog_for_head(state, route);
             if let Some(outcome) = inventory::get(
