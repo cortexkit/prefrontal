@@ -315,6 +315,7 @@ pub(crate) async fn serve(
         | ProjectRemovalDeletedChats
         | SessionOpen
         | SessionList
+        | SessionKeptOnRestore
         | SessionWatch
         | SessionDelete
         | SessionPersonas
@@ -324,6 +325,7 @@ pub(crate) async fn serve(
         | SessionModelChangeCosts
         | QuickSessionFolder
         | RestoreHere
+        | RestoreHereSince
         | AgentChatSwitches
         | AgentSleep
         | AgentPersonWrote

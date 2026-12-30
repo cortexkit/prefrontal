@@ -5,6 +5,7 @@
 pub mod command;
 mod files;
 mod place;
+mod quick_sessions;
 #[cfg(test)]
 mod tests;
 
@@ -179,7 +180,7 @@ impl Progress {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub struct Check {
     pub here_now: HereNow,
     pub comes_back: BackupCounts,
@@ -187,32 +188,90 @@ pub struct Check {
     pub nothing: bool,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 pub enum HereNow {
     Fonsos(Vec<Fonso>),
+    WithQuickSessions(Vec<Fonso>, Box<HereRow>),
     Unreadable,
 }
 
 impl HereNow {
+    pub fn from_fonsos_and_sessions(fonsos: Vec<Fonso>, sessions: Vec<(String, String)>) -> Self {
+        if sessions.is_empty() {
+            return Self::Fonsos(fonsos);
+        }
+        let (ids, names) = sessions.into_iter().unzip();
+        match HereRow::from_all(What::QUICK_SESSIONS, ids, Some(names)) {
+            Ok(row) => Self::WithQuickSessions(fonsos, Box::new(row)),
+            Err(_) => Self::Unreadable,
+        }
+    }
+
     pub fn rows(&self) -> Vec<HereRow> {
+        if matches!(self, Self::Unreadable) {
+            return vec![HereRow::unreadable_store()];
+        }
+        let mut rows = Vec::new();
+        let fonsos = self.fonsos();
+        if !fonsos.is_empty() {
+            let (ids, names) = fonsos
+                .iter()
+                .map(|f| (f.id.clone(), f.name.clone()))
+                .unzip();
+            let Ok(row) = HereRow::from_all(What::FONSOS, ids, Some(names)) else {
+                return vec![HereRow::unreadable_store()];
+            };
+            rows.push(row);
+        }
+        rows.extend(self.quick_session_losses().cloned());
+        rows
+    }
+
+    fn fonsos(&self) -> &[Fonso] {
         match self {
-            Self::Fonsos(fonsos) if fonsos.is_empty() => Vec::new(),
-            Self::Fonsos(fonsos) => {
-                let (ids, names) = fonsos
-                    .iter()
-                    .map(|f| (f.id.clone(), f.name.clone()))
-                    .unzip();
-                let row = HereRow::from_all(What::FONSOS, ids, Some(names))
-                    .unwrap_or_else(|_| HereRow::unreadable_store());
-                vec![row]
-            }
-            Self::Unreadable => vec![HereRow::unreadable_store()],
+            Self::Fonsos(fonsos) | Self::WithQuickSessions(fonsos, _) => fonsos,
+            Self::Unreadable => &[],
+        }
+    }
+
+    fn quick_session_losses(&self) -> Option<&HereRow> {
+        match self {
+            Self::WithQuickSessions(_, row) => Some(row),
+            _ => None,
         }
     }
 }
 
 pub fn here(data: &Path) -> HereNow {
     here_and_store(data).0
+}
+
+pub fn here_since(data: &Path, since_ms: u64) -> Result<HereNow, Refusal> {
+    let path = match store_here(data) {
+        Ok(Some(path)) => path,
+        Ok(None) => return Ok(HereNow::Fonsos(Vec::new())),
+        Err(()) => return Ok(HereNow::Unreadable),
+    };
+    match restore_check::destination_since(&path, since_ms) {
+        Ok((fonsos, sessions)) => {
+            plan_here_rows(fonsos, sessions).map_err(Refusal::FonsoNotMadeHere)
+        }
+        Err(_) => Ok(HereNow::Unreadable),
+    }
+}
+
+pub fn plan_here_rows(
+    fonsos: restore_check::DestinationFonsos,
+    sessions: restore_check::QuickSessionNames,
+) -> Result<HereNow, Vec<Fonso>> {
+    let (arrived, others): (Vec<_>, Vec<_>) = fonsos
+        .local
+        .into_iter()
+        .partition(|f| fonsos.arrived.contains(&f.id));
+    if !arrived.is_empty() {
+        return Err(arrived);
+    }
+    Ok(HereNow::from_fonsos_and_sessions(others, sessions))
 }
 
 fn here_and_store(data: &Path) -> (HereNow, Option<PathBuf>) {
@@ -249,16 +308,21 @@ fn check_with_budget(
         .map(backup_info)
         .transpose()?
         .unwrap_or_default();
-    let here_now = if entries.is_empty() {
-        HereNow::Fonsos(Vec::new())
+    let (here_now, here_store) = if entries.is_empty() {
+        (HereNow::Fonsos(Vec::new()), None)
     } else if budget_copy && entries.store().is_some() {
-        destination(&data, &local_ids, this_computer, old_machine_id)?.0
+        destination(&data, &local_ids, this_computer, old_machine_id)?
     } else {
-        let mut rows = here(&data);
+        let (mut rows, store) = here_and_store(&data);
         if let HereNow::Fonsos(fonsos) = &mut rows {
             fonsos.retain(|fon| !local_ids.contains(&fon.id));
         }
-        rows
+        (rows, store)
+    };
+    let here_now = if this_computer && budget_copy {
+        quick_sessions::with_losses(here_now, here_store.as_deref(), entries.store())?
+    } else {
+        here_now
     };
     Ok(Check {
         here_now,

@@ -18,9 +18,12 @@ mod questions;
 mod quick_sessions;
 mod reviews;
 mod rooms;
+mod session_lists;
 mod sidekicks;
 mod switches;
 mod workers;
+
+pub use session_lists::{RestoreSession, RestoreSessionLists};
 
 #[cfg(test)]
 pub(crate) use workers::LIVE_TASK;

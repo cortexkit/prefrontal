@@ -12,7 +12,8 @@ use prefrontal_core_store::{production_descriptor, restore_check};
 
 use super::{
     files::{self, destination_error},
-    staged_error, store_here, Place, Placed, Progress, PutToRest, Refusal, Restored, Undone,
+    quick_sessions, staged_error, store_here, HereRow, Place, Placed, Progress, PutToRest, Refusal,
+    Restored, Undone,
 };
 
 #[cfg(test)]
@@ -28,9 +29,18 @@ pub(super) fn place_authorized<P: PutToRest>(
     input: &Place<'_>,
     pass: &P,
     progress: &Progress,
+    checked_quick_sessions: Option<&HereRow>,
     authorize_exchange: impl FnOnce(&Path) -> Result<(), Refusal>,
 ) -> Result<Placed<P::Counts>, Refusal> {
-    place_and_exchange(input, pass, progress, true, |_| false, authorize_exchange)
+    place_and_exchange(
+        input,
+        pass,
+        progress,
+        true,
+        |_| false,
+        checked_quick_sessions,
+        authorize_exchange,
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,7 +68,7 @@ pub(super) fn place_with<P: PutToRest>(
     clone: bool,
     cut: impl FnMut(Step) -> bool,
 ) -> Result<Placed<P::Counts>, Refusal> {
-    place_and_exchange(input, pass, progress, clone, cut, |_| Ok(()))
+    place_and_exchange(input, pass, progress, clone, cut, None, |_| Ok(()))
 }
 
 fn place_and_exchange<P: PutToRest>(
@@ -67,6 +77,7 @@ fn place_and_exchange<P: PutToRest>(
     progress: &Progress,
     clone: bool,
     mut cut: impl FnMut(Step) -> bool,
+    checked_quick_sessions: Option<&HereRow>,
     authorize_exchange: impl FnOnce(&Path) -> Result<(), Refusal>,
 ) -> Result<Placed<P::Counts>, Refusal> {
     let paths = Paths::new(input.data, input.undo)?;
@@ -108,15 +119,25 @@ fn place_and_exchange<P: PutToRest>(
     if cut(Step::Leased) {
         return Err(Refusal::CutOff);
     }
-    if stale {
-        fs::remove_dir_all(&staging).map_err(destination_error)?;
-    }
     if entries.is_empty() {
+        if stale {
+            fs::remove_dir_all(&staging).map_err(destination_error)?;
+        }
         return Ok(Placed::Nothing);
     }
     let (here_now, here_store) = super::here_and_store(&paths.data);
+    let here_now = if input.this_computer {
+        quick_sessions::with_losses(here_now, here_store.as_deref(), entries.store())?
+    } else {
+        here_now
+    };
     if matches!(here_now, super::HereNow::Unreadable) != input.allow_unreadable_here {
         return Err(Refusal::PlanChanged);
+    }
+    quick_sessions::confirm_losses(checked_quick_sessions, &here_now)?;
+    let here_store = here_store.filter(|_| !input.allow_unreadable_here);
+    if stale {
+        fs::remove_dir_all(&staging).map_err(destination_error)?;
     }
     let mut staging = Staging::create(staging).map_err(destination_error)?;
     let result = (|| {
@@ -141,7 +162,7 @@ fn place_and_exchange<P: PutToRest>(
         staging.step(&mut cut, Step::Opened)?;
         // Carry chats from the very store checked under the lease. A failed
         // earlier lookup must not make a readable store look absent.
-        let (here_now, here_store) = if entries.store().is_some() {
+        let (here_now, here_store) = if entries.store().is_some() && !input.allow_unreadable_here {
             let local =
                 restore_check::staged_local_ids(&store).map_err(|_| Refusal::FolderUnreadable)?;
             super::destination(
@@ -157,7 +178,8 @@ fn place_and_exchange<P: PutToRest>(
             return Err(Refusal::PlanChanged);
         }
         let mut gone = Vec::new();
-        if let super::HereNow::Fonsos(fonsos) = here_now {
+        let fonsos = here_now.fonsos();
+        if !fonsos.is_empty() {
             let approved: HashSet<_> = input.gone_fonsos.iter().map(String::as_str).collect();
             let checked_names = input.checked_fonsos.map(|checked| {
                 checked
@@ -173,7 +195,7 @@ fn place_and_exchange<P: PutToRest>(
                 {
                     return Err(Refusal::PlanChanged);
                 }
-                gone.push(fonso.id);
+                gone.push(fonso.id.clone());
             }
         }
         let live_database = paths.data.join("store.db");

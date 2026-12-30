@@ -32,6 +32,7 @@ impl Table {
     }
 }
 
+// The restore_quick_sessions report belongs to this computer, not to any Fonso.
 const TABLES: &[Table] = &[
     Table::all("agent_runtime", "agent_id"),
     Table::all("head_model", "agent_id"),

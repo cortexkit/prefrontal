@@ -325,6 +325,7 @@ pub(super) const TABLES: &[(Class, &[&str])] = &[
             "quick_session_requests",
             "quick_session_version",
             "quick_session_personas",
+            "restore_quick_sessions",
         ],
     ),
     (

@@ -2,9 +2,9 @@
 
 use std::{path::Path, sync::Arc, time::Duration};
 
-use cortexkit_restore::run::HereReply;
+use cortexkit_restore::run::{HereReply, HereSinceRequest};
 use prefrontal_base::{head_workspace, projects_consumer::SharedProjectsConsumer};
-use prefrontal_core_module::restore::{fonso_refusal_values, HereNow};
+use prefrontal_core_module::restore::{fonso_refusal_values, plan_here_rows, HereNow};
 use prefrontal_core_store::{
     agent_identity_replica::Placement, restored::RestoreStep, AlfonsoCoreStore,
 };
@@ -18,10 +18,14 @@ use crate::{
 };
 
 pub(crate) mod chats;
+pub(crate) mod kept_sessions;
 pub(super) use chats::spawn as spawn_chats;
 
 pub(super) const HERE: &str = HereReply::METHOD;
+pub(super) const HERE_SINCE: &str = HereSinceRequest::METHOD;
 
+#[cfg(test)]
+mod here_since_tests;
 #[cfg(test)]
 mod tests;
 
@@ -42,6 +46,7 @@ pub(super) fn here(
     store: &AlfonsoCoreStore,
     route: Option<&RouteContext>,
     params: Value,
+    since: bool,
 ) -> HandlerOutcome {
     if !route.is_some_and(|route| {
         route.surface == crate::RouteSurface::Management
@@ -55,26 +60,32 @@ pub(super) fn here(
             "Only a local program without a scope can make this request.",
         ));
     }
-    if params != json!({}) {
-        return error_body_outcome(ErrorBody::new(
+    let invalid = || {
+        error_body_outcome(ErrorBody::new(
             "invalid_params",
             "The request has missing or invalid fields.",
-        ));
-    }
-    let here = match store.restore_here() {
-        Ok(here) => {
-            let (arrived, others): (Vec<_>, Vec<_>) = here
-                .local
-                .into_iter()
-                .partition(|f| here.arrived.contains(&f.id));
-            if !arrived.is_empty() {
+        ))
+    };
+    let rows = if since {
+        let Ok(since) = serde_json::from_value::<HereSinceRequest>(params) else {
+            return invalid();
+        };
+        store.restore_here_since(since.since_ms)
+    } else if params == json!({}) {
+        store.restore_here().map(|fonsos| (fonsos, Vec::new()))
+    } else {
+        return invalid();
+    };
+    let here = match rows {
+        Ok((here, sessions)) => match plan_here_rows(here, sessions) {
+            Ok(here) => here,
+            Err(arrived) => {
                 return result_outcome(json!(HereReply::refused(
                     prefrontal_core::causes::restore::FONSO_NOT_MADE_HERE.code,
                     fonso_refusal_values(&arrived),
-                )));
+                )))
             }
-            HereNow::Fonsos(others)
-        }
+        },
         Err(error) => {
             tracing::warn!(%error, "restore could not read the Fonsos living here");
             HereNow::Unreadable

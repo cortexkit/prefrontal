@@ -49,6 +49,8 @@ pub struct DestinationFonsos {
     pub restored_from: Option<String>,
 }
 
+pub type QuickSessionNames = Vec<(String, String)>;
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct BackupCounts {
     pub fonsos: Option<u64>,
@@ -80,9 +82,62 @@ pub fn destination_fonsos(path: &Path) -> rusqlite::Result<DestinationFonsos> {
     read_destination(&open_here(path)?)
 }
 
+pub fn quick_sessions_here(path: &Path) -> rusqlite::Result<QuickSessionNames> {
+    read_quick_sessions(&open_here(path)?, Some(i64::MIN))
+}
+
+pub fn destination_since(
+    path: &Path,
+    since_ms: u64,
+) -> rusqlite::Result<(DestinationFonsos, QuickSessionNames)> {
+    read_destination_since(&open_here(path)?, since_ms)
+}
+
+fn read_destination_since(
+    conn: &Connection,
+    since_ms: u64,
+) -> rusqlite::Result<(DestinationFonsos, QuickSessionNames)> {
+    Ok((
+        read_destination(conn)?,
+        read_quick_sessions(conn, i64::try_from(since_ms).ok())?,
+    ))
+}
+
+fn read_quick_sessions(
+    conn: &Connection,
+    since_ms: Option<i64>,
+) -> rusqlite::Result<QuickSessionNames> {
+    if !has_table(conn, "quick_sessions")? {
+        return Ok(Vec::new());
+    }
+    let mut stmt = conn.prepare(
+        "SELECT id, coalesce(title, '') FROM quick_sessions
+          WHERE delete_step=0 AND (created_at_ms<=0 OR created_at_ms>=?1) ORDER BY id",
+    )?;
+    let rows = stmt.query_map([since_ms], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    rows.collect()
+}
+
+pub fn backup_quick_session_ids(path: &Path) -> rusqlite::Result<HashSet<String>> {
+    let backup = doctor_schema::open_immutable(path)?;
+    if !has_table(&backup.connection, "quick_sessions")? {
+        return Ok(HashSet::new());
+    }
+    let mut stmt = backup.connection.prepare("SELECT id FROM quick_sessions")?;
+    let rows = stmt.query_map([], |row| row.get(0))?;
+    rows.collect()
+}
+
 impl AlfonsoCoreStore {
     pub fn restore_here(&self) -> Result<DestinationFonsos, CoreStoreError> {
         self.with_read(read_destination)
+    }
+
+    pub fn restore_here_since(
+        &self,
+        since_ms: u64,
+    ) -> Result<(DestinationFonsos, QuickSessionNames), CoreStoreError> {
+        self.with_read(|conn| read_destination_since(conn, since_ms))
     }
 }
 

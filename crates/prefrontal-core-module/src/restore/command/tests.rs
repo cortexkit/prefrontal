@@ -13,6 +13,8 @@ use sha2::{Digest, Sha256};
 
 use super::*;
 
+mod quick_session_tests;
+
 const RUN: &str = "rr_fixture";
 
 struct Rig {

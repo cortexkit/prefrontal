@@ -1,0 +1,94 @@
+{
+  "kept-and-suppressed": {
+    "frame": "response",
+    "reply": {
+      "result": {
+        "kept": [
+          {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "chat-kept"
+          }
+        ],
+        "restore_run": "fixture-restore",
+        "suppressed": [
+          {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "chat-deleted"
+          }
+        ],
+        "this_computer": false
+      }
+    },
+    "request": {
+      "method": "session.kept_on_restore",
+      "params": {
+        "restore_run": "fixture-restore"
+      }
+    },
+    "route": {
+      "harness": "occipital",
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "not-chat-views": {
+    "frame": "error",
+    "reply": {
+      "code": "occipital_required",
+      "message": "TODO_HEAD_TEXT"
+    },
+    "request": {
+      "method": "session.kept_on_restore",
+      "params": {
+        "restore_run": "fixture-restore"
+      }
+    },
+    "route": {
+      "harness": "occipital",
+      "principal": "direct",
+      "surface": "management"
+    }
+  },
+  "same-computer": {
+    "frame": "response",
+    "reply": {
+      "result": {
+        "kept": [],
+        "restore_run": "fixture-rewind",
+        "suppressed": [],
+        "this_computer": true
+      }
+    },
+    "request": {
+      "method": "session.kept_on_restore",
+      "params": {
+        "restore_run": "fixture-rewind"
+      }
+    },
+    "route": {
+      "harness": "occipital",
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "unknown-restore-run": {
+    "frame": "error",
+    "reply": {
+      "code": "unknown_restore_run",
+      "message": "TODO_HEAD_TEXT"
+    },
+    "request": {
+      "method": "session.kept_on_restore",
+      "params": {
+        "restore_run": "fixture-restore"
+      }
+    },
+    "route": {
+      "harness": "occipital",
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  }
+}

@@ -229,6 +229,12 @@ pub(super) static RESTORE_HERE: Row = Row {
     ..query(crate::restored_start::HERE)
 };
 
+pub(super) static RESTORE_HERE_SINCE: Row = Row {
+    terminal: Terminal::Served,
+    plain: Some(plain::AGENT_PROJECT_FACTS),
+    ..query(crate::restored_start::HERE_SINCE)
+};
+
 pub(super) static OBSERVE_RECENT_RUNS: Row = Row {
     terminal: Terminal::Served,
     plain: Some(plain::MODULE_HEALTH),

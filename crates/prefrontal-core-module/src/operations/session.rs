@@ -35,6 +35,12 @@ pub(super) static SESSION_LIST: Row = Row {
     ..query("session.list")
 };
 
+pub(super) static SESSION_KEPT_ON_RESTORE: Row = Row {
+    through: Through::Nothing,
+    terminal: Terminal::Served,
+    ..query(crate::restored_start::kept_sessions::METHOD)
+};
+
 pub(super) static SESSION_WATCH: Row = Row {
     // This handler checks the app or module route itself.
     through: Through::Nothing,

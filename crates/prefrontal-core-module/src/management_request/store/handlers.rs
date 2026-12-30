@@ -442,11 +442,13 @@ pub(crate) fn call(
         | ProjectRemovalDeletedChats
         | SessionOpen
         | SessionList
+        | SessionKeptOnRestore
         | SessionWatch
         | SessionDelete
         | SessionPersonas
         | ChatHosts
         | RestoreHere
+        | RestoreHereSince
         | SessionSetPersonas
         | SessionSetModel
         | SessionModelChangeCosts

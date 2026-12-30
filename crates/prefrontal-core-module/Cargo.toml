@@ -64,7 +64,7 @@ cortexkit-windows-program-info = { workspace = true }
 cortexkit-role-agent-data = "=0.5.6"
 cortexkit-cli-output = { workspace = true }
 cortexkit-doctor = { workspace = true }
-cortexkit-restore = "0.1.6"
+cortexkit-restore = "0.1.18"
 fs2 = "0.4"
 tempfile = { workspace = true }
 prefrontal-base = { path = "../prefrontal-base" }

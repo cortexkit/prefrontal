@@ -36,12 +36,15 @@ const NOTHING_TO_PLACE: &str =
     "The backup has nothing for this part of CortexKit, so nothing was changed.";
 
 pub fn run(args: &[OsString]) -> ExitCode {
-    let call = Call::parse_or_exit(args);
+    let (call, since_ms) = match Call::parse_with_since(args) {
+        Ok(parsed) => parsed,
+        Err(error) => error.exit_process(),
+    };
     let progress = Progress::default();
     let (done, sampling) = mpsc::channel::<()>();
     let answer = thread::scope(|scope| {
         scope.spawn(|| sample(sampling, &progress));
-        let answer = execute(&call, &progress, ask_service, usual_data_folder);
+        let answer = execute_with_since(&call, since_ms, &progress, ask_service, usual_data_folder);
         drop(done);
         answer
     });
@@ -93,16 +96,27 @@ fn run_unknown() -> Answer {
     refusal(Refusal::RunUnknown)
 }
 
+#[cfg(test)]
 fn execute(
     call: &Call,
     progress: &Progress,
     ask: impl AsyncFnMut(&str) -> Option<Value>,
     usual_data: impl Fn() -> Option<PathBuf>,
 ) -> Answer {
+    execute_with_since(call, None, progress, ask, usual_data)
+}
+
+fn execute_with_since(
+    call: &Call,
+    since_ms: Option<u64>,
+    progress: &Progress,
+    ask: impl AsyncFnMut(&str) -> Option<Value>,
+    usual_data: impl Fn() -> Option<PathBuf>,
+) -> Answer {
     let result = if let Some(run) = &call.run {
-        from_service(call, run, progress, ask, usual_data)
+        from_service(call, run, since_ms, progress, ask, usual_data)
     } else {
-        by_hand(call, progress, usual_data)
+        by_hand(call, since_ms, progress, usual_data)
     };
     result.unwrap_or_else(|answer| answer)
 }
@@ -110,6 +124,7 @@ fn execute(
 fn from_service(
     call: &Call,
     run: &str,
+    since_ms: Option<u64>,
     progress: &Progress,
     mut ask: impl AsyncFnMut(&str) -> Option<Value>,
     usual_data: impl Fn() -> Option<PathBuf>,
@@ -144,7 +159,7 @@ fn from_service(
     let data = step_data(step, null_storage, &usual_data)
         .ok_or_else(|| refusal(Refusal::NoDestination))?;
     match &call.kind {
-        CallKind::Here => Ok(here(&data)),
+        CallKind::Here => here(&data, since_ms),
         CallKind::Undo { folder } => undo(&data, same_folder(folder, step.undo.as_deref())?, false),
         CallKind::Check { folder } | CallKind::TakeOver { folder, .. } => {
             let folder = same_folder(folder, step.folder.as_deref())?;
@@ -238,6 +253,7 @@ fn same_folder<'a>(argument: &Path, step: Option<&'a Path>) -> Result<&'a Path, 
 
 fn by_hand(
     call: &Call,
+    since_ms: Option<u64>,
     progress: &Progress,
     usual_data: impl FnOnce() -> Option<PathBuf>,
 ) -> Result<Answer, Answer> {
@@ -249,7 +265,7 @@ fn by_hand(
         return Err(refusal(Refusal::NoDestination));
     }
     match &call.kind {
-        CallKind::Here => Ok(here(&data)),
+        CallKind::Here => here(&data, since_ms),
         CallKind::Undo { folder } => undo(&data, folder, true),
         CallKind::Check { folder } | CallKind::TakeOver { folder, .. } => {
             let (handoff, digest) = open_handoff(folder, None)?;
@@ -302,16 +318,23 @@ fn open_handoff(folder: &Path, expected: Option<&str>) -> Result<(Handoff, Strin
     Ok((handoff, digest))
 }
 
-fn here(data: &Path) -> Answer {
-    let rows = super::here(data).rows();
-    let sentence = if rows.iter().any(|row| row.what.as_str() == What::FONSOS) {
+fn here(data: &Path, since_ms: Option<u64>) -> Result<Answer, Answer> {
+    let here = match since_ms {
+        Some(since_ms) => super::here_since(data, since_ms).map_err(refusal)?,
+        None => super::here(data),
+    };
+    let rows = here.rows();
+    let sentence = if rows
+        .iter()
+        .any(|row| matches!(row.what.as_str(), What::FONSOS | What::QUICK_SESSIONS))
+    {
         "A restore would delete what is named here."
     } else {
         "A restore would delete nothing here."
     };
     let mut answer = Answer::new(AnswerResult::Nothing, sentence);
     answer.here_now = rows;
-    answer
+    Ok(answer)
 }
 
 fn undo(data: &Path, folder: &Path, by_hand: bool) -> Result<Answer, Answer> {
@@ -428,10 +451,7 @@ fn take_over(
             "The backup can be brought back to this computer.",
         )
     } else {
-        let checked_fonsos = match &here_now {
-            HereNow::Fonsos(fonsos) => fonsos.as_slice(),
-            HereNow::Unreadable => &[],
-        };
+        let checked_fonsos = here_now.fonsos();
         let gone_fonsos = checked_fonsos
             .iter()
             .map(|f| f.id.clone())
@@ -469,6 +489,7 @@ fn take_over(
                 },
                 &PutToRest,
                 progress,
+                here_now.quick_session_losses(),
                 authorize_exchange,
             )
             .map_err(|reason| match reason {

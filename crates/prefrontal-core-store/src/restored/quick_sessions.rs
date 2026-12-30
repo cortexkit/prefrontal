@@ -7,6 +7,7 @@ pub(super) fn settle(
     restored: &Restored<'_>,
     _report: &mut PutToRest,
 ) -> rusqlite::Result<u64> {
+    tx.execute("DELETE FROM main.restore_quick_sessions", [])?;
     // Only the backup's rows are checked on this computer. The incoming rows
     // already belong to it, including any unfinished opens and deletions.
     let marked = tx.execute(
@@ -30,7 +31,7 @@ pub(super) fn settle(
         )?;
     }
     let copied = if restored.here.is_some() && !restored.this_computer {
-        let copied = carry_sessions(tx)?;
+        let copied = carry_sessions(tx, restored.run)?;
         super::gone_fonsos::release(tx, restored)?;
         copied
     } else {
@@ -42,7 +43,12 @@ pub(super) fn settle(
     Ok((marked + copied) as u64)
 }
 
-fn carry_sessions(tx: &Transaction<'_>) -> rusqlite::Result<usize> {
+fn carry_sessions(tx: &Transaction<'_>, run: &str) -> rusqlite::Result<usize> {
+    if source_columns(tx, "quick_sessions")?.is_empty()
+        && source_columns(tx, "quick_session_names")?.is_empty()
+    {
+        return Ok(0);
+    }
     const SESSIONS: &str =
         "id,session,project_id,folder,persona,persona_version,persona_incarnation,\
         persona_revision_json,persona_templates_json,title,model_provider,model_id,model_variant,\
@@ -75,6 +81,15 @@ fn carry_sessions(tx: &Transaction<'_>) -> rusqlite::Result<usize> {
     )?;
     columns(tx, "quick_session_version", "singleton,version", &[])?;
 
+    // Keep the backup's chat address for deletions before the carried names
+    // displace its rows. The name survives deletion on the source computer.
+    tx.execute(
+        "INSERT INTO main.restore_quick_sessions(restore_run,session,runner,harness,kept)
+         SELECT ?1,s.session,s.runner,s.harness,0
+           FROM main.quick_sessions s JOIN restore_here.quick_session_names n USING(id)
+          WHERE NOT EXISTS (SELECT 1 FROM restore_here.quick_sessions h WHERE h.id=n.id)",
+        [run],
+    )?;
     tx.execute_batch(
         "DELETE FROM main.session_description WHERE scope_ref IN (
             SELECT s.scope FROM main.quick_sessions s JOIN restore_here.quick_session_names n USING(id)
@@ -87,6 +102,11 @@ fn carry_sessions(tx: &Transaction<'_>) -> rusqlite::Result<usize> {
     )?;
     copy(tx, "quick_session_names", &names, "")?;
     let copied = copy(tx, "quick_sessions", &sessions, "")?;
+    tx.execute(
+        "INSERT INTO main.restore_quick_sessions(restore_run,session,runner,harness,kept)
+         SELECT ?1,session,runner,harness,1 FROM restore_here.quick_sessions WHERE delete_step=0",
+        [run],
+    )?;
     copy(tx, "quick_session_requests", &requests, "OR REPLACE")?;
     tx.execute_batch(include_str!(
         "../../migrations/929_quick_session_receipts.sql"

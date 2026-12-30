@@ -24,10 +24,16 @@ pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
         | SessionSetModel
         | SessionModelChangeCosts => heap_future(|| app_operation::quick_session(request)).await,
         QuickSessionFolder => heap_future(|| app_operation::quick_session_folder(request)).await,
-        RestoreHere => crate::restored_start::here(
+        SessionKeptOnRestore => crate::restored_start::kept_sessions::serve(
             &request.state.store,
             request.route_context.as_ref(),
             request.envelope.params,
+        ),
+        RestoreHere | RestoreHereSince => crate::restored_start::here(
+            &request.state.store,
+            request.route_context.as_ref(),
+            request.envelope.params,
+            matches!(op, RestoreHereSince),
         ),
         ChatHosts => heap_future(|| app_operation::chat_hosts(request)).await,
         AgentChatSwitches => heap_future(|| app_operation::chat_switches(request)).await,
