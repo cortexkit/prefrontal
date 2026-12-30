@@ -84,11 +84,8 @@ impl Submit {
             || !assignment_id_valid(&self.assignment_id)
             || !revision_valid(&self.revision)
             || !source_valid(&self.source)
-            || !(1..=254).contains(&self.address.len())
-            || self
-                .address
-                .chars()
-                .any(|c| c.is_control() || c.is_whitespace())
+            || !(1..=100).contains(&self.address.len())
+            || !self.address.bytes().all(|b| b.is_ascii_graphic())
             || !(1..=9999).contains(&self.count)
             || !(1..=256).contains(&self.reference.len())
             || !self.reference.bytes().all(|b| b.is_ascii_graphic())

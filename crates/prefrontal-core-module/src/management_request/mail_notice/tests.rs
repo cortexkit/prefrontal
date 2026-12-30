@@ -141,7 +141,13 @@ fn mail_notice_request_validation_is_strict_without_closing_source_names() {
         ),
         (
             "address",
-            vec![json!("a b"), json!("test\u{7f}"), json!("a".repeat(255))],
+            vec![
+                json!(""),
+                json!("a b"),
+                json!("test\u{7f}"),
+                json!("büro@example.com"),
+                json!("a".repeat(101)),
+            ],
         ),
         ("count", vec![json!(0), json!(10000), json!(1.5)]),
         ("checked_at_ms", vec![json!("100"), json!(1.5)]),
