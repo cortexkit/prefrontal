@@ -1088,6 +1088,12 @@ async fn agent_persona_vectors_match_real_handler() {
         catalog_fixture, default_persona_pin, package_pin, picker_catalog_pins,
     };
     let set = agent_registry_ops::OP_SET_PERSONA;
+    // The skill folders of whoever runs the test must never reach a recording. The process
+    // belongs to this one test, so its home needs no way back.
+    let home = prefrontal_test_support::scratch_root()
+        .join(format!("persona-vectors-home-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap();
+    std::env::set_var("HOME", &home);
     let (handler, root) = super::bind_identity_tests::initialized_handler_with_manager(|manager| {
         manager.set_work_view_clock_for_tests(1_700_000_100_000);
     });
