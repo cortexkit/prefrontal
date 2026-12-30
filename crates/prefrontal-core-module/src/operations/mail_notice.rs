@@ -4,7 +4,6 @@ const fn own_route(row: Row) -> Row {
     Row {
         through: Through::Nothing,
         terminal: Terminal::Served,
-        plain: Some("not_permitted"),
         ..row
     }
 }

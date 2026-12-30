@@ -1192,6 +1192,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("inbox_move_hold_person", 1),
             ("inbox_move_hold_set_at", 1),
             ("inbox_receipt_prune_floor", 1),
+            ("mail_notice", 1),
             ("module_hook_permission", 1),
             ("payload_archive", 9),
             ("persona_release_notes", 1),
