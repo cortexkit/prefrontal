@@ -1050,12 +1050,13 @@ fn purge_terminal_worktree_cache_attempt(
         .into_iter()
         .filter(|(name, _)| !preservation.retain.contains(name))
         .collect::<Vec<_>>();
-    let result = crate::worktree::purge_task_build_output(
+    let result = crate::worktree::rust_seed::purge_with_package_sets(
         worktree,
         task_id,
         task.completed_at.unwrap_or(task.time_updated),
         &cache_directories,
         seedable,
+        config,
     );
     for (name, bytes) in &result.deletions {
         eprintln!(
@@ -1210,12 +1211,13 @@ pub fn remove_idle_build_output_read_only(
             .filter(|(name, _)| !preservation.retain.contains(name))
             .collect::<Vec<_>>();
         let seedable = crate::worktree::rust_seed::enabled(&worktree.repo_root, config, store);
-        let result = crate::worktree::purge_task_build_output(
+        let result = crate::worktree::rust_seed::purge_with_package_sets(
             &worktree,
             &task_id,
             task.completed_at.unwrap_or(task.time_updated),
             &cache_directories,
             seedable,
+            config,
         );
         for (name, bytes) in &result.deletions {
             println!(

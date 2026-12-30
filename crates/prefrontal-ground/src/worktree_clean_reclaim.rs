@@ -1,6 +1,6 @@
 //! Remove a checkout only when its task branch contains all recoverable work.
 
-use super::{TaskWorktree, WorktreeDirtyClassification, WorktreeRemovalResult};
+use super::{TaskWorktree, WorktreeDirtyClassification, WorktreeRemovalResult, WorktreesConfig};
 use std::path::Path;
 
 pub fn ready(worktree: &TaskWorktree) -> bool {
@@ -25,11 +25,12 @@ pub fn ready(worktree: &TaskWorktree) -> bool {
 /// if a dirty file appears after the individual evidence checks.
 pub fn remove_after_teardown(
     worktree: &TaskWorktree,
+    config: &WorktreesConfig,
     still_owned: impl FnOnce() -> bool,
 ) -> WorktreeRemovalResult {
     let path = Path::new(&worktree.path);
     let remove = || -> Result<(), String> {
-        let _lease = super::node_hydration::invalidate_for_removal(path)?;
+        let lease = super::node_hydration::lock_for_removal(path)?;
         if !ready(worktree) || !still_owned() {
             return Err("checkout must still be clean on its protected task branch".into());
         }
@@ -39,6 +40,7 @@ pub fn remove_after_teardown(
             Some(&worktree.repo_root),
             "clean_overflow_worktree_reclaim",
         )?;
+        super::removal::park_before_git_removal(path, &worktree.repo_root, config, lease.as_ref())?;
         let seal = crate::git_policy::worker::CheckoutSealCleanup::capture(path);
         super::git(
             &worktree.repo_root,

@@ -162,12 +162,14 @@ impl ManagerRuntime {
         if let Some(slot) = pool_slot {
             artifact_schedule.record_pool_prune_start(now);
             let pool_store = Arc::clone(&self.store);
+            let pool_config = config.clone();
             let _step = worktree_timing::Step::enter("worktree_prune_pool_artifacts");
             if let Err(error) = tokio::task::spawn_blocking(project_io::wrap_blocking(move || {
                 let _slot = slot;
                 worktree_timing::blocking("worktree_prune_pool_artifacts", || {
                     janitor::prune_pool_and_seed_artifacts(
                         pool_store.as_ref(),
+                        &pool_config,
                         &marker_root,
                         &nested_markers,
                         now,

@@ -1,4 +1,4 @@
-use super::unwanted_name;
+use super::{unwanted_name, AbsoluteLink};
 use std::ffi::{CStr, CString, OsStr};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -6,13 +6,17 @@ use std::path::Path;
 
 // On macOS, std's DirEntry::metadata resolves a full path. Keep each directory open so the
 // kernel resolves only a single name for each stat and for each child directory opened.
-pub(super) fn clean_tree_walk(path: &Path, payload: &mut Option<u64>) -> Result<bool, String> {
+pub(super) fn clean_tree_walk(
+    path: &Path,
+    payload: &mut Option<u64>,
+    links: &mut AbsoluteLink<'_>,
+) -> Result<bool, String> {
     if unwanted_name(path) || super::super::super::hydration_context::excluded_directory(path) {
         return Ok(false);
     }
-    let path = CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
-    let mut dir = Directory::open(libc::AT_FDCWD, &path).map_err(|e| e.to_string())?;
-    dir.walk(payload).map_err(|e| e.to_string())
+    let c_path = CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+    let mut dir = Directory::open(libc::AT_FDCWD, &c_path).map_err(|e| e.to_string())?;
+    dir.walk(path, payload, links).map_err(|e| e.to_string())
 }
 
 struct Directory(*mut libc::DIR);
@@ -41,7 +45,12 @@ impl Directory {
         Ok(Self(stream))
     }
 
-    fn walk(&mut self, payload: &mut Option<u64>) -> io::Result<bool> {
+    fn walk(
+        &mut self,
+        path: &Path,
+        payload: &mut Option<u64>,
+        links: &mut AbsoluteLink<'_>,
+    ) -> io::Result<bool> {
         // SAFETY: this stream is open and owns its descriptor throughout this walk.
         let fd = unsafe { libc::dirfd(self.0) };
         loop {
@@ -75,8 +84,39 @@ impl Directory {
             if entry == libc::DT_DIR || kind == Some(libc::S_IFDIR) {
                 let mut child = Self::open(fd, name)?;
                 // Check this before walking the contents, as for the root.
-                if child.has_git_entry() || !child.walk(payload)? {
+                let child_path = links
+                    .is_some()
+                    .then(|| path.join(OsStr::from_bytes(name.to_bytes())));
+                if child.has_git_entry()
+                    || !child.walk(child_path.as_deref().unwrap_or(path), payload, links)?
+                {
                     return Ok(false);
+                }
+            } else if entry == libc::DT_LNK || kind == Some(libc::S_IFLNK) {
+                if let Some(link) = links.as_deref_mut() {
+                    // A stored Darwin symlink target is at most PATH_MAX bytes.
+                    let mut target = [0u8; libc::PATH_MAX as usize + 1];
+                    // SAFETY: fd and name are live and target is a writable buffer.
+                    let len = unsafe {
+                        libc::readlinkat(
+                            fd,
+                            name.as_ptr(),
+                            target.as_mut_ptr().cast(),
+                            target.len(),
+                        )
+                    };
+                    let len = usize::try_from(len).map_err(|_| io::Error::last_os_error())?;
+                    if len == target.len() {
+                        return Err(io::Error::other("package link target was truncated"));
+                    }
+                    if target[0] == b'/' {
+                        link(
+                            &path.join(OsStr::from_bytes(name.to_bytes())),
+                            Path::new(OsStr::from_bytes(&target[..len])),
+                            false,
+                        )
+                        .map_err(io::Error::other)?;
+                    }
                 }
             } else if entry == libc::DT_REG || kind == Some(libc::S_IFREG) {
                 if let Some(bytes) = payload {

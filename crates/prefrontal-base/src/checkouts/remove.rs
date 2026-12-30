@@ -1417,7 +1417,9 @@ impl Checkouts {
             }
             crate::worktree::remove_directory_after_teardown(&wt_try.path, None, None)
         } else {
-            let Some(kept) = kept.map(|kept| kept.with_branch_tip(kept_tip)) else {
+            let Some(kept) =
+                kept.map(|kept| kept.with_branch_tip(kept_tip).with_package_sets(&config))
+            else {
                 return false;
             };
             if let Err(refusal) = crate::execution_binding::recheck_local(&wt_try) {

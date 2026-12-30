@@ -6,10 +6,14 @@
 //! that state (a commit makes them clean), so any entry that is new or different is a later save.
 
 use super::{
-    checkout_lock::CheckoutOperation, git, git_failure, is_authored_reclaim_path,
-    local_branch_ref_is_missing, prepare, registered_branch_owner,
-    removal::forget_missing_checkout, run_core_git_command, task_branch_tip_for_cleanup,
-    task_checkout_is_missing, TaskWorktree,
+    checkout_lock::CheckoutOperation,
+    git, git_failure, is_authored_reclaim_path, local_branch_ref_is_missing,
+    node_hydration::RemovalLease,
+    package_sets::{self, Offer},
+    prepare, registered_branch_owner,
+    removal::{forget_missing_checkout, prepare_checkout_removal, prepare_checkout_removal_except},
+    run_core_git_command, task_branch_tip_for_cleanup, task_checkout_is_missing, TaskWorktree,
+    WorktreesConfig,
 };
 use crate::git_policy::worker::WorkerGit;
 use prefrontal_process::git_relative_key;
@@ -59,6 +63,7 @@ pub struct KeptCheckout<'a> {
     worktree: &'a TaskWorktree,
     files: Result<Files, String>,
     branch_tip: Option<String>,
+    package_sets: bool,
 }
 
 impl<'a> KeptCheckout<'a> {
@@ -77,6 +82,7 @@ impl<'a> KeptCheckout<'a> {
             worktree,
             files,
             branch_tip: task_branch_tip_for_cleanup(worktree).ok().flatten(),
+            package_sets: false,
         }
     }
 
@@ -88,6 +94,11 @@ impl<'a> KeptCheckout<'a> {
 
     pub fn worktree(&self) -> &'a TaskWorktree {
         self.worktree
+    }
+
+    pub fn with_package_sets(mut self, config: &WorktreesConfig) -> Self {
+        self.package_sets = package_sets::enabled(&self.worktree.repo_root, config);
+        self
     }
 
     fn refuse_later_changes(&self, now: &Files) -> Result<(), String> {
@@ -114,7 +125,7 @@ impl<'a> KeptCheckout<'a> {
     }
 
     /// Delete the folder and its registration in `repo`, or leave the folder where it was.
-    pub(super) fn remove(&self, repo: &str) -> Result<(), String> {
+    pub(super) fn remove(&self, repo: &str, lease: Option<&RemovalLease>) -> Result<(), String> {
         let path = Path::new(&self.worktree.path);
         let worker = WorkerGit::from_task(self.worktree, &self.worktree.branch)?;
         worker.validate()?;
@@ -123,6 +134,12 @@ impl<'a> KeptCheckout<'a> {
         let submodules = submodule_files(&worker, path)?;
         let now = changed_files(&worker, path, "--ignore-submodules=none")?;
         self.refuse_later_changes(&now)?;
+        let offer = lease
+            .filter(|_| self.package_sets)
+            .and_then(|lease| Offer::inspect(path, Path::new(repo), lease));
+        let excluded = offer
+            .as_ref()
+            .map_or(&[][..], |offer| offer.paths.as_slice());
         // Git's final check does not see ignored reports and scripts. Check again after
         // moving the folder, even if the first walk saw nothing to keep.
         let aside = sibling(&self.worktree.path, MOVED_ASIDE);
@@ -138,6 +155,8 @@ impl<'a> KeptCheckout<'a> {
                     Err(self.changed("a submodule"))
                 }
             })
+            .and_then(|()| prepare_checkout_removal_except(&aside, excluded))
+            .and_then(|()| lease.map_or(Ok(()), RemovalLease::invalidate_receipt))
             .and_then(|()| forget_missing_checkout(repo, &self.worktree.path));
         if let Err(error) = unchanged {
             return Err(match std::fs::rename(&aside, path) {
@@ -151,6 +170,12 @@ impl<'a> KeptCheckout<'a> {
         let checked = sibling(&self.worktree.path, CHECKED);
         std::fs::rename(&aside, &checked)
             .map_err(|error| format!("rename {}: {error}", aside.display()))?;
+        if let Some(offer) = offer {
+            let count = offer.paths.len();
+            if offer.park(&checked).len() != count {
+                prepare_checkout_removal(&checked)?;
+            }
+        }
         std::fs::remove_dir_all(&checked)
             .map_err(|error| format!("delete {}: {error}", checked.display()))
     }
@@ -213,6 +238,7 @@ pub fn finish_interrupted_removal(path: &str) -> Result<(), String> {
     // These folders are also there while another thread removes this checkout.
     let _operation = CheckoutOperation::claim(path)?;
     if checked.exists() {
+        prepare_checkout_removal(&checked)?;
         std::fs::remove_dir_all(&checked)
             .map_err(|error| format!("delete {}: {error}", checked.display()))?;
     }
