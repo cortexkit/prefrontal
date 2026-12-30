@@ -395,10 +395,16 @@ fn absolute_directory_link(link: &Path, target: &Path) {
     {
         // Put a real junction on the shelf as Windows package managers do. Don't use the
         // code that implements the rewrite for building its input fixture.
+        // `mklink` takes a forward slash in a path for the start of a switch.
+        let native = |path: &Path| {
+            prefrontal_process::strip_windows_verbatim_prefix(path)
+                .to_string_lossy()
+                .replace('/', "\\")
+        };
         let output = std::process::Command::new("cmd.exe")
             .args(["/d", "/c", "mklink", "/J"])
-            .arg(prefrontal_process::strip_windows_verbatim_prefix(link).as_os_str())
-            .arg(prefrontal_process::strip_windows_verbatim_prefix(target).as_os_str())
+            .arg(native(link))
+            .arg(native(target))
             .output()
             .unwrap();
         assert!(

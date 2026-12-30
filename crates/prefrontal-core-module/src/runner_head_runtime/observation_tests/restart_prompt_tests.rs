@@ -140,8 +140,7 @@ async fn every_restart_cut_gets_the_prompt_from_the_stream_and_from_a_head_read(
             );
             assert_eq!(prompt.source["run_id"], "cut");
             let due = prompt.notice.deliver_after_ms.unwrap() as i64;
-            assert!((0..=10_000).contains(&(due - prompt.created_at_ms)));
-            assert!(due - prompt.created_at_ms > 5_000);
+            assert!((1_000..=2_000).contains(&(due - prompt.created_at_ms)));
         }
     }
 }
@@ -432,7 +431,7 @@ async fn the_scheduler_delivers_the_prompt_as_a_system_reminder() {
     );
     let target = InboxTarget::Head(head.binding.agent_id.clone());
     assert!(!scheduler
-        .has_claimable_target(&target, prompt.created_at_ms + 5_000)
+        .has_claimable_target(&target, prompt.created_at_ms + 1_000)
         .unwrap());
     scheduler.run_pass(at).unwrap();
     let sent = receipt.sent.lock().unwrap().clone();

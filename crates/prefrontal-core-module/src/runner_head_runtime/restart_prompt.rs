@@ -24,8 +24,9 @@ use serde_json::{json, Value};
 /// The head reads this as its next turn.
 const PROMPT: &str = "Your last turn was cut off by a restart. If a tool call was running, it may still have taken effect: check before you repeat it. Then go on with what you were doing.";
 
-/// Leaves a runner that is coming back time to report what it still holds.
-const PROMPT_DELAY_MS: i64 = 10_000;
+/// A run that ended never goes on, but a runner that is coming back can still hold a
+/// message for the head. This leaves it time to start that turn instead.
+const PROMPT_DELAY_MS: i64 = 2_000;
 
 /// Why a runner or its harness host going away ended a turn. A stop by a person
 /// or an agent ends as `cancelled`, or as `interrupted` with a reason not listed
