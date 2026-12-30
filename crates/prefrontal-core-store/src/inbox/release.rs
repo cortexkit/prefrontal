@@ -895,6 +895,7 @@ fn claim_tx(
     if !request.observation.idle && harness != RUNNER_HEAD_ADAPTER {
         return Ok(ReleaseClaimReply::Busy);
     }
+    let mut head_is_cut_off = false;
     let mut items = Vec::new();
     for item in pending {
         if let Some(required) = &required_account_continuation {
@@ -925,7 +926,10 @@ fn claim_tx(
             match super::restart_cut::admission(tx, &item, false, &[], now)? {
                 Admission::Send => {}
                 // Another member starts the turn, or an earlier send does.
-                Admission::Wait(_) => continue,
+                Admission::Wait(_) => {
+                    head_is_cut_off = true;
+                    continue;
+                }
                 Admission::TooOld => {
                     attempt::retire(tx, &item, "expired", now)?;
                     continue;
@@ -986,7 +990,8 @@ fn claim_tx(
         set_state(tx, &record.release_id, ReleaseState::Closed, now)?;
         return Ok(ReleaseClaimReply::Closed);
     }
-    if harness == RUNNER_HEAD_ADAPTER {
+    // As in a claim: the head stands still until these items start its turn.
+    if harness == RUNNER_HEAD_ADAPTER && !head_is_cut_off {
         if let Some(at) =
             super::runner_head_queue::idle_coalescing_deadline(tx, &target, epoch, &ordered, now)?
         {

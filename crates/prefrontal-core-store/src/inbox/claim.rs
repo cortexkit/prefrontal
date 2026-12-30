@@ -1007,6 +1007,7 @@ fn select_claim(
         queue_slot != OrdinaryQueueSlot::Free && request.trigger != ClaimTrigger::UserInput;
     let mut continuation = None;
     let mut restart_prompt_waits = None;
+    let mut head_is_cut_off = false;
     let mut items = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut seen_folds = std::collections::HashSet::new();
@@ -1090,6 +1091,7 @@ fn select_claim(
                 Admission::Send => {}
                 Admission::Wait(until) => {
                     restart_prompt_waits = until;
+                    head_is_cut_off = true;
                     continue;
                 }
                 Admission::TooOld => {
@@ -1257,7 +1259,12 @@ fn select_claim(
     {
         return Ok(Err(ClaimReply::NothingClaimable));
     }
-    if adapter == RUNNER_HEAD_ADAPTER && request.trigger != ClaimTrigger::UserInput {
+    // A due prompt that steps back for these items leaves the head standing still until
+    // they start its turn, so they don't wait for more to join them.
+    if adapter == RUNNER_HEAD_ADAPTER
+        && request.trigger != ClaimTrigger::UserInput
+        && !head_is_cut_off
+    {
         if let Some(at) = super::runner_head_queue::idle_coalescing_deadline(
             c,
             &request.target,
