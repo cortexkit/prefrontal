@@ -16,6 +16,11 @@
             "harness": "broca",
             "runner": "broca",
             "session": "chat-deleted"
+          },
+          {
+            "harness": "broca",
+            "runner": "broca",
+            "session": "chat-pending-delete"
           }
         ],
         "this_computer": false
@@ -37,7 +42,7 @@
     "frame": "error",
     "reply": {
       "code": "occipital_required",
-      "message": "TODO_HEAD_TEXT"
+      "message": "Only Chat Views can ask this."
     },
     "request": {
       "method": "session.kept_on_restore",
@@ -77,7 +82,7 @@
     "frame": "error",
     "reply": {
       "code": "unknown_restore_run",
-      "message": "TODO_HEAD_TEXT"
+      "message": "This isn't the last restore on this computer."
     },
     "request": {
       "method": "session.kept_on_restore",

@@ -127,10 +127,10 @@ fn quick_sessions_own_folder_migration_keeps_rows_and_schema_objects() {
     production_open(&path);
     production_open(&path);
     let conn = Connection::open(&path).unwrap();
-    // The restore epoch is the eighth quick_sessions schema version.
+    // Version 8 adds the restore epoch, version 9 the list of sessions a restore kept.
     assert_eq!(
         recorded_versions(&conn).unwrap().get("quick_sessions"),
-        Some(&8)
+        Some(&9)
     );
     assert_eq!(rows(&conn), before);
     assert_eq!(objects(&conn), before_objects);
