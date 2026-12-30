@@ -1033,6 +1033,7 @@ pub(super) async fn work(
         .await
         .map_err(|error| ErrorBody::new(error.code, error.message))?;
     prefrontal_core_module::work_view_render::omit_targeted_work_show_brief(&mut structured, args);
+    name_declared_file_count(&mut structured);
     for field in ["transcript", "transcript_omitted", "transcript_message"] {
         if let Some(value) = rendered
             .as_object_mut()
@@ -1073,6 +1074,16 @@ pub(super) async fn work(
         Ok(reply)
     } else {
         page_work_show_text(reply, args)
+    }
+}
+
+/// The delivery's file count is the length of the list that the worker declared. A program
+/// would compare it with the review, which counts the files of the whole diff.
+fn name_declared_file_count(work: &mut Value) {
+    if let Some(delivery) = work.get_mut("delivery").and_then(Value::as_object_mut) {
+        if let Some(count) = delivery.remove("changedFileCount") {
+            delivery.insert("declaredFileCount".into(), count);
+        }
     }
 }
 
