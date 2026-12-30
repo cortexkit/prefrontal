@@ -21,6 +21,15 @@ pub struct FleetPause {
     pub next_ms: Option<i64>,
 }
 
+/// An observation that can't be read counts as no pause. Other readers skip such a row
+/// too, and its next write replaces it, which the triggers must not prevent.
+fn pause_sql(row: &str) -> String {
+    format!(
+        "iif(json_valid({row}.observation_json),
+             json_extract({row}.observation_json, '$.paused_run'), NULL)"
+    )
+}
+
 /// The pauses of all Fonsos that live here, or of one.
 pub(super) fn pauses_in(
     c: &Connection,
@@ -33,7 +42,7 @@ pub(super) fn pauses_in(
     };
     c.prepare_cached(&format!(
         "WITH paused AS (
-            SELECT o.agent_id, json_extract(o.observation_json, '$.paused_run') AS pause
+            SELECT o.agent_id, {pause} AS pause
             FROM runner_head_observation o
             JOIN runner_head_binding b USING (agent_id)
             JOIN agent_identity_replica_agent a USING (agent_id)
@@ -47,7 +56,9 @@ pub(super) fn pauses_in(
          )
          SELECT agent_id, json_extract(pause, '$.reason'), json_extract(pause, '$.since_ms'),
                 json_extract(pause, '$.next_ms')
-         FROM paused WHERE pause IS NOT NULL",
+         FROM paused WHERE json_type(pause, '$.reason')='text'
+           AND json_type(pause, '$.since_ms')='integer'",
+        pause = pause_sql("o"),
     ))?
     .query_map(params_from_iter(agent), |row| {
         Ok((
@@ -63,8 +74,7 @@ pub(super) fn pauses_in(
 }
 
 pub(crate) fn install_triggers(conn: &Connection, function: &str) -> rusqlite::Result<()> {
-    let pause = |row| format!("json_extract({row}.observation_json, '$.paused_run')");
-    let (old, new) = (pause("OLD"), pause("NEW"));
+    let (old, new) = (pause_sql("OLD"), pause_sql("NEW"));
     let touch = format!("BEGIN SELECT {function}('{PAUSE_INPUT}'); END;");
     conn.execute_batch(&format!(
         "CREATE TEMP TRIGGER IF NOT EXISTS fonso_turn_pause_i AFTER INSERT
@@ -79,5 +89,29 @@ pub(crate) fn install_triggers(conn: &Connection, function: &str) -> rusqlite::R
 impl AlfonsoCoreStore {
     pub fn fonso_turn_pause(&self, agent: &str) -> Result<Option<FleetPause>, CoreStoreError> {
         self.with_read(|conn| Ok(pauses_in(conn, Some(agent))?.remove(agent)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_pause_is_read_only_from_a_readable_observation() {
+        let conn = Connection::open_in_memory().unwrap();
+        let sql = format!(
+            "SELECT {} FROM (SELECT ?1 AS observation_json) o",
+            pause_sql("o")
+        );
+        let pause = |text: &str| {
+            conn.query_row(&sql, [text], |row| row.get::<_, Option<String>>(0))
+                .unwrap()
+        };
+        let paused = json!({"paused_run": {"reason": "account_limit", "since_ms": 1}});
+        assert!(pause(&paused.to_string()).is_some());
+        for text in ["{}", "{", "", r#"{"paused_run":null}"#] {
+            assert_eq!(pause(text), None, "{text}");
+        }
     }
 }
