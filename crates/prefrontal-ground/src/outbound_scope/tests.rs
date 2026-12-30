@@ -717,7 +717,7 @@ fn a_context_saved_under_the_old_module_id_opens_on_the_current_owner() {
         facts: json!({}),
         scope: Some(json!({
             "owner": {"kind": "reserved", "module_id": module_id},
-            "ref": "43168d07c610c4bb8c3d0f5d10ed8c26",
+            "ref": "5c0be00000000000000000000000a001",
             "scope_epoch": 3,
             "kind": "head",
         })),
@@ -737,7 +737,7 @@ fn a_context_saved_under_the_old_module_id_opens_on_the_current_owner() {
             selector,
             ScopeSelector::new(
                 current.clone(),
-                "43168d07c610c4bb8c3d0f5d10ed8c26".to_string(),
+                "5c0be00000000000000000000000a001".to_string(),
                 Some(3)
             )
         );
@@ -751,7 +751,7 @@ fn a_context_saved_under_the_old_module_id_opens_on_the_current_owner() {
             Principal::Reserved {
                 module_id: "aft".into()
             },
-            "43168d07c610c4bb8c3d0f5d10ed8c26".to_string(),
+            "5c0be00000000000000000000000a001".to_string(),
             Some(3)
         )
     );

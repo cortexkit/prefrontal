@@ -357,8 +357,8 @@ fn an_older_daemon_never_gets_an_invented_id() {
 fn a_malformed_daemon_machine_id_is_refused() {
     let (_db, store) = fresh_store("malformed");
     for malformed in [
-        "853ECDB6E1681C3DC8C1C578D14C23A2",
-        "853ecdb6",
+        "0A1B2C3D4E5F60718293A4B5C6D7E8F9",
+        "0a1b2c3d",
         "machine_9fa3bad8",
     ] {
         assert!(matches!(
