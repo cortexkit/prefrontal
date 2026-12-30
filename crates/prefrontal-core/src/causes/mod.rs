@@ -250,6 +250,7 @@ pub const LIST: StaticCauseList = StaticCauseList::new(
         refusals::programs::SPENDING_UNSETTLED,
         health::STARTS_FAILED,
         switch::SWITCH_CHECK_STALLED,
+        switch::SWITCH_NOT_ENOUGH_SPACE,
         switch::SWITCH_PART_NOT_UNDERSTOOD,
         switch::SWITCH_PART_REFUSED,
         switch::SWITCH_PART_SILENT,

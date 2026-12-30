@@ -82,6 +82,7 @@
             "older_messages_differ",
             "older_messages_not_saved",
             "older_messages_not_read",
+            "not_enough_space",
             "memory_left_behind",
             "spending_limit",
             "other"

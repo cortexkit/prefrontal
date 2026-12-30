@@ -2393,6 +2393,9 @@ pub(crate) fn request_clarification(
     {
         return photo_response(&params, store, &id, "clarification", None);
     }
+    if text.trim().is_empty() {
+        return Err(invalid("A clarification needs words or a picture."));
+    }
     let thread = store
         .request_ask_clarification_wire(&id, &text, timestamp_param(&params, "atMs"))
         .map_err(ask_write_err)?;

@@ -849,7 +849,7 @@ async fn capture_changes() {
     let first = page.read(Some("before_changes"), None).await;
     let mut fixed = FixedIds::new(&first, 'b');
     let required_line =
-        "- Fixture Skill: read knowhow(id=\"fixture-skill\") when the task calls for it.";
+        "- Fixture Skill: The persona needs it. Read knowhow(id=\"fixture-skill\") before such work.";
     assert_eq!(page.prompt(), [required_line]);
     assert_eq!(
         choice_and_pin(&first, REQUIRED),
@@ -932,7 +932,7 @@ async fn capture_changes() {
         "a new prompt must not make an open page's edits stale"
     );
     let meeting_line =
-        "- Meeting Notes: read knowhow(id=\"meeting-notes\") when the task calls for it.";
+        "- Meeting Notes: Write short notes. Read knowhow(id=\"meeting-notes\") before such work.";
     let guide_line = format!("- Team Docs: read knowhow(id=\"{GUIDE_KEY}\") before using it, then call its tools from a codemode program.");
     assert_eq!(
         page.prompt(),
@@ -1312,7 +1312,9 @@ async fn check_recommended_skills() {
         page.save(None, true, &save, Some(revision)).await;
         let before = page.prompt();
         page.run_saved_choices().await;
-        let line = format!("- {title}: read knowhow(id=\"{name}\") when the task calls for it.");
+        let line = format!(
+            "- {title}: Follow the shared steps. Read knowhow(id=\"{name}\") before such work."
+        );
         assert_eq!(
             page.prompt(),
             if delivery == "pinned" {

@@ -1,5 +1,5 @@
 use super::{
-    super::ports::{CallFailure, CallResult, Refused, AFT_MODULE},
+    super::ports::{CallFailure, CallResult, Refused, AFT_MODULE, NOT_ENOUGH_SPACE},
     *,
 };
 use prefrontal_core::causes::{switch, Cause};
@@ -61,6 +61,16 @@ pub(super) fn stop_cause(stopped: &SwitchStopped) -> Cause {
             .is_some_and(|detail| detail["obstacles"].is_array())
     {
         return switch::switch_part_refused("magic-context");
+    }
+    if let Some(detail) = stopped
+        .detail
+        .as_ref()
+        .filter(|detail| detail["reason"] == NOT_ENOUGH_SPACE)
+    {
+        return switch::switch_not_enough_space(
+            detail["needed_bytes"].as_u64(),
+            detail["free_bytes"].as_u64(),
+        );
     }
     let Some(module) = stopped
         .detail

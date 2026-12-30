@@ -166,6 +166,7 @@ fn cases() -> Vec<UserNoticeContent> {
             ChangeWhy::OlderMessagesDiffer,
             ChangeWhy::OlderMessagesNotSaved,
             ChangeWhy::OlderMessagesNotRead,
+            ChangeWhy::NotEnoughSpace,
             ChangeWhy::MemoryLeftBehind,
             ChangeWhy::SpendingLimit,
             ChangeWhy::Other,

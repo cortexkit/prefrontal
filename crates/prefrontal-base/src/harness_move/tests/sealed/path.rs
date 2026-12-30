@@ -734,6 +734,32 @@ async fn a_source_that_cannot_seal_stops_the_switch_when_a_copy_is_no_way_out() 
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_full_disk_is_named_with_both_sizes() {
+    let rig = Rig::new();
+    rig.world.state().polls = Box::new(|_| {
+        Some(SealedFreeze::NoSpace {
+            free_bytes: Some(310_000_000),
+            needed_bytes: 536_870_912,
+        })
+    });
+    rig.switch(ID, "claude-code").await;
+    let detail = rig.assert_stopped_at(FIRST, SwitchStopCode::SealedHistoryUnavailable);
+    assert_eq!(detail["free_bytes"], 310_000_000);
+    let stopped = rig.row(ID).app.unwrap().stopped.unwrap();
+    assert_eq!(
+        stopped.message,
+        "The move stopped: this computer needs 536.9 MB of free disk space for it and has 310.0 MB free. Nothing moved, and the Fonso stays where it is. Free some space, then try the move again."
+    );
+    let cause = crate::harness_move::stopped_cause(&stopped);
+    assert_eq!(
+        serde_json::to_value(cause).unwrap(),
+        json!({"code": "switch_not_enough_space", "group": "disk",
+            "values": {"needed": 536_870_912, "free": 310_000_000}})
+    );
+    assert!(rig.made("abort") && !rig.made("export"));
+}
+
+#[tokio::test(start_paused = true)]
 async fn any_other_refusal_of_the_source_stops_under_its_own_code() {
     let rig = Rig::new();
     rig.world.state().freeze_refusal = Some("harness_move_key_reused");

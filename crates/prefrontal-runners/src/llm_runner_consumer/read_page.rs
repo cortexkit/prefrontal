@@ -129,7 +129,11 @@ fn unreadable_part_end(error: &LlmRunnerConsumerError) -> Option<u64> {
         return None;
     };
     (code == SEALED_PART_UNREADABLE)
-        .then(|| detail.as_ref()?["through"]["ordinal"].as_u64())
+        .then(|| {
+            let through = &detail.as_ref()?["through"];
+            // Third-Party Harnesses before 0.1.5 sends the bare ordinal.
+            through["ordinal"].as_u64().or_else(|| through.as_u64())
+        })
         .flatten()
 }
 

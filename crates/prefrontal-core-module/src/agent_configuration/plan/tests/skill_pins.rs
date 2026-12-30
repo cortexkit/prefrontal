@@ -113,7 +113,7 @@ fn only_the_winning_copy_of_a_required_name_is_pinned() {
         .unwrap();
     assert_eq!(
         prompt(&pins),
-        "\n- Project notes: read knowhow(id=\"notes\") when the task calls for it.\n"
+        "\n- Project notes: A sample skill. Read knowhow(id=\"notes\") before such work.\n"
     );
 }
 
@@ -157,7 +157,7 @@ fn a_pin_the_persona_delivers_adds_no_line_and_never_waits() {
     let explicit = resolve(&files, packages(), &lists, &[]);
     let pins = plan.local(&explicit, &wanted().pins).unwrap();
     let text = prompt(&pins);
-    assert!(text.contains("Notes: read knowhow(id=\"notes\")"));
+    assert!(text.contains("Notes: A sample skill. Read knowhow(id=\"notes\")"));
     assert!(text.contains(&format!("Release tools: read knowhow(id=\"{PACKAGE}\")")));
     let compared = plan
         .comparable(wanted(), &current, &explicit, Some(&Default::default()))
@@ -200,7 +200,10 @@ fn two_persona_names_for_one_skill_make_one_pin_in_either_order() {
         let pins = PlanSkillPins::default()
             .local(&skills, &BTreeMap::new())
             .unwrap();
-        assert_eq!(pins, BTreeMap::from([("notes".into(), "Notes".into())]));
+        assert_eq!(
+            pins,
+            BTreeMap::from([("notes".into(), "Notes\nA sample skill.".into())])
+        );
         entries.reverse();
     }
 }
@@ -432,11 +435,11 @@ async fn a_file_pin_marks_the_plan_and_changes_no_tools() {
     expected.runner_providers_only = true;
     expected
         .pinned_skills
-        .insert("first-notes".into(), "First notes".into());
+        .insert("first-notes".into(), "First notes\nA sample skill.".into());
     assert_eq!(selection_of(&after), expected);
     assert_eq!(
         prompt(&skills_of(&after)),
-        "\n- First notes: read knowhow(id=\"first-notes\") when the task calls for it.\n"
+        "\n- First notes: A sample skill. Read knowhow(id=\"first-notes\") before such work.\n"
     );
     // The stored signature still lists only packages.
     assert!(input.guard.signature.pins.is_empty());
@@ -491,7 +494,7 @@ async fn a_shadowing_copy_moves_the_pin_to_a_key_that_opens_the_same_skill() {
     head.choose("Shared notes", "pinned").await;
     assert_eq!(
         head.apply().await,
-        BTreeMap::from([("notes".into(), "Shared notes".into())])
+        BTreeMap::from([("notes".into(), "Shared notes\nA sample skill.".into())])
     );
     let shared = head.row("Shared notes").await;
 
@@ -511,7 +514,7 @@ async fn a_shadowing_copy_moves_the_pin_to_a_key_that_opens_the_same_skill() {
         staged.keys().map(String::as_str).collect::<Vec<_>>(),
         [PACKAGE, &shared]
     );
-    assert_eq!(staged[&shared], "Shared notes");
+    assert_eq!(staged[&shared], "Shared notes\nA sample skill.");
     std::fs::remove_dir_all(&shadow).unwrap();
     assert!(head.compare().await);
     let staged = skills_of(&head.compose().await.unwrap().0);
@@ -692,7 +695,7 @@ async fn plugin_pins_stay_only_while_their_own_plugin_cannot_be_read() {
     let selection = selection_of(&plan);
     assert_eq!(
         selection.pinned_skills,
-        BTreeMap::from([(skill.clone(), "Style guide".into())])
+        BTreeMap::from([(skill.clone(), "Style guide\nExample.".into())])
     );
     assert_eq!(
         selection.pinned_plugins,
@@ -706,7 +709,7 @@ async fn plugin_pins_stay_only_while_their_own_plugin_cannot_be_read() {
     selection.append_pins(&mut text);
     assert_eq!(
         text,
-        format!("\n- Style guide: read knowhow(id=\"{skill}\") when the task calls for it.\n\
+        format!("\n- Style guide: Example. Read knowhow(id=\"{skill}\") before such work.\n\
                  - Team docs guide: read knowhow(id=\"{GUIDE}\") before using it, then call its tools from a codemode program.\n")
     );
     let applied = head.signature();

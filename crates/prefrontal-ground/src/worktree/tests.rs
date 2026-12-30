@@ -4460,6 +4460,14 @@ fn preservation_hydration_existing_purge_roots_do_not_block_reclaim() {
     );
     assert!(preserved.skipped_paths.is_empty());
     assert!(git(&worktree.path, &["cat-file", "-e", "HEAD:dist/large.bin"]).is_err());
+    // The branch can be pushed to a public repository.
+    let message = git(
+        &worktree.path,
+        &["log", "-1", "--format=%B", &preserved.tip],
+    )
+    .unwrap();
+    assert!(message.starts_with(RECLAIM_AUTOCOMMIT_SUBJECT));
+    assert!(!message.contains(&worktree.path) && !message.contains("Not in this commit"));
     assert!(matches!(
         commit_worktree_changes(&worktree.path, "bg_preserve"),
         WipCommitOutcome::Clean
@@ -7282,7 +7290,7 @@ fn fixture_preservation_commit(repo: &Path, file: &str, reason: &str) -> String 
         &[
             "commit",
             "-qm",
-            &preservation_commit_message("bg_settle", reason, None),
+            &reclaim_preservation::preservation_commit_message("bg_settle", reason, None, &[]),
         ],
     )
     .unwrap();

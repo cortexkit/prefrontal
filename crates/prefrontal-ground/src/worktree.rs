@@ -5643,13 +5643,13 @@ fn freeze_checkout_onto_branch(
         let tip = if !has_changes {
             branch_tip.clone()
         } else {
-            let details = format!(
-                "Skipped files (left on disk in {}):\n{}",
-                previous.path,
-                skipped_preservation_report(&skipped, "\n")
-            );
             let message = with_worker_coauthors(
-                preservation_commit_message(task_id, mode.reason(), Some(&details)),
+                reclaim_preservation::preservation_commit_message(
+                    task_id,
+                    mode.reason(),
+                    None,
+                    &skipped,
+                ),
                 &coauthors,
             );
             let message_path = runner
@@ -5700,13 +5700,13 @@ fn freeze_checkout_onto_branch(
         let preserve_commit = if !has_changes {
             wt_head.clone()
         } else {
-            let details = format!(
-                "Skipped files (left on disk in {}):\n{}",
-                previous.path,
-                skipped_preservation_report(&skipped, "\n")
-            );
             let message = with_worker_coauthors(
-                preservation_commit_message(task_id, mode.reason(), Some(&details)),
+                reclaim_preservation::preservation_commit_message(
+                    task_id,
+                    mode.reason(),
+                    None,
+                    &skipped,
+                ),
                 &coauthors,
             );
             let message_path = runner
@@ -5824,12 +5824,15 @@ fn freeze_checkout_onto_branch(
                     let carried_tree =
                         runner.text_with_index(&previous.path, &carry_index, &["write-tree"])?;
                     let details = format!(
-                        "Preserved uncommitted changes carried onto moved branch tip {branch_tip} (held back overlapping: {held_back_list})\nSkipped files (left on disk in {}):\n{}",
-                        previous.path,
-                        skipped_preservation_report(&skipped, "\n")
+                        "Preserved uncommitted changes carried onto moved branch tip {branch_tip} (held back overlapping: {held_back_list})"
                     );
                     let message = with_worker_coauthors(
-                        preservation_commit_message(task_id, mode.reason(), Some(&details)),
+                        reclaim_preservation::preservation_commit_message(
+                            task_id,
+                            mode.reason(),
+                            Some(&details),
+                            &skipped,
+                        ),
                         &coauthors,
                     );
                     let message_path = runner
@@ -5916,12 +5919,15 @@ fn freeze_checkout_onto_branch(
 
             if let Some(merged_tree) = merged_tree {
                 let details = format!(
-                    "Preserved uncommitted changes carried onto moved branch tip {branch_tip}\nSkipped files (left on disk in {}):\n{}",
-                    previous.path,
-                    skipped_preservation_report(&skipped, "\n")
+                    "Preserved uncommitted changes carried onto moved branch tip {branch_tip}"
                 );
                 let message = with_worker_coauthors(
-                    preservation_commit_message(task_id, mode.reason(), Some(&details)),
+                    reclaim_preservation::preservation_commit_message(
+                        task_id,
+                        mode.reason(),
+                        Some(&details),
+                        &skipped,
+                    ),
                     &coauthors,
                 );
                 let message_path = runner
@@ -9139,15 +9145,6 @@ pub fn is_preservation_commit_subject(subject: &str) -> bool {
             | PREVIOUS_RECLAIM_AUTOCOMMIT_SUBJECT
             | LEGACY_RECLAIM_AUTOCOMMIT_SUBJECT
     )
-}
-
-fn preservation_commit_message(task_id: &str, reason: &str, details: Option<&str>) -> String {
-    let mut message = format!("{RECLAIM_AUTOCOMMIT_SUBJECT}\n\nTask: {task_id}\n\nThese changes were saved automatically and have not been reviewed.");
-    if let Some(details) = details {
-        message.push_str(&format!("\n\n{details}"));
-    }
-    message.push_str(&format!("\n\nAlfonso-Preserved: {reason}"));
-    message
 }
 
 fn with_worker_coauthors(mut message: String, coauthors: &str) -> String {

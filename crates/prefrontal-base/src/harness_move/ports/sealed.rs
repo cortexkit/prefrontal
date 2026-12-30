@@ -24,6 +24,9 @@ use super::{Answer, CallResult, Chat, FreezeBlocker, InstallViewRequest, MoveLis
 /// what is still missing.
 pub const SEALED_HISTORY_UNAVAILABLE: &str = "sealed_history_unavailable";
 
+/// The `reason` of that refusal, with `free_bytes` and `needed_bytes`.
+pub const NOT_ENOUGH_SPACE: &str = "not_enough_space";
+
 /// What a runner declares about sealed parts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SealedStores {
@@ -68,6 +71,11 @@ pub enum SealedFreeze {
         /// Every record format that a reader of the frozen chat needs, by
         /// store. `None` when the source doesn't say.
         formats: Option<Formats>,
+    },
+    /// Refused, because the disk has too little space for the sealed messages.
+    NoSpace {
+        free_bytes: Option<u64>,
+        needed_bytes: u64,
     },
 }
 

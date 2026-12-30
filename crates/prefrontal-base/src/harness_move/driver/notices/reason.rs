@@ -1,5 +1,5 @@
 use super::*;
-use crate::harness_move::ports::SEALED_HISTORY_UNAVAILABLE;
+use crate::harness_move::ports::{NOT_ENOUGH_SPACE, SEALED_HISTORY_UNAVAILABLE};
 
 pub(super) fn given_up_reason(stopped: &SwitchStopped) -> ChangeStop {
     use SwitchStopCode::*;
@@ -37,6 +37,7 @@ pub(super) fn given_up_reason(stopped: &SwitchStopped) -> ChangeStop {
         SealedHistoryMismatch => ChangeWhy::OlderMessagesDiffer,
         SealedHistoryUnavailable => match reason {
             Some("format_unreadable") => ChangeWhy::OlderMessagesNotRead,
+            Some(NOT_ENOUGH_SPACE) => ChangeWhy::NotEnoughSpace,
             Some("source_cannot_seal") => ChangeWhy::OlderMessagesNotSaved,
             _ if detail.and_then(|d| d["code"].as_str()) == Some(SEALED_HISTORY_UNAVAILABLE) => {
                 ChangeWhy::OlderMessagesNotSaved

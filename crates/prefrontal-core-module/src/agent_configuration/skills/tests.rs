@@ -144,8 +144,8 @@ fn private_persona_folder_skills_follow_the_live_files() {
     assert_eq!(
         pins(&at_home),
         BTreeMap::from([
-            ("brief".to_owned(), "Brief".to_owned()),
-            ("notes".to_owned(), "Home Notes".to_owned())
+            ("brief".to_owned(), "Brief\nA notes skill.".to_owned()),
+            ("notes".to_owned(), "Home Notes\nA notes skill.".to_owned())
         ])
     );
     assert!(
@@ -164,7 +164,10 @@ fn private_persona_folder_skills_follow_the_live_files() {
         "Project body",
     );
     let with_project = inventory();
-    assert_eq!(pins(&with_project)["notes"], "Project Notes");
+    assert_eq!(
+        pins(&with_project)["notes"],
+        "Project Notes\nA notes skill."
+    );
     let Lookup::Visible(row) = with_project.lookup("notes") else {
         panic!("project skill is not visible")
     };
@@ -190,7 +193,10 @@ fn private_persona_folder_skills_follow_the_live_files() {
         "Updated body",
     );
     let returned = inventory();
-    assert_eq!(pins(&returned)["notes"], "New Project Notes");
+    assert_eq!(
+        pins(&returned)["notes"],
+        "New Project Notes\nA notes skill."
+    );
     let Lookup::Visible(row) = returned.lookup("notes") else {
         panic!("restored skill is not visible")
     };
@@ -263,7 +269,9 @@ fn recommends_two_verified_folders_and_renders_only_permitted_pins() {
     assert!(matches!(off.lookup("release-notes"), Lookup::Off));
     assert!(prompt(&lists, &off).is_empty());
     let pinned = resolve(&lists, &[choice(Delivery::Pinned)], vec![]);
-    assert!(prompt(&lists, &pinned).contains("Release Notes: read knowhow(id=\"release-notes\")"));
+    assert!(
+        prompt(&lists, &pinned).contains("Read knowhow(id=\"release-notes\") before such work.")
+    );
     assert!(prompt(&lists, &resolve(&lists, &[], vec![])).is_empty());
 
     lists.skills[0].need = PersonaNeed::Mandatory;
@@ -314,7 +322,7 @@ fn recommends_two_verified_folders_and_renders_only_permitted_pins() {
     assert_eq!(overflow.view.reason_code, Some(ReasonCode::PinLimit));
     assert_eq!(overflow.view.effective, Some(Delivery::Search));
     let text = prompt(&lists, &full);
-    assert_eq!(text.matches("read knowhow(").count(), PIN_LIMIT + 1);
+    assert_eq!(text.matches("knowhow(id=").count(), PIN_LIMIT + 1);
     assert!(!text.contains("@example/package-200"));
     assert!(text.contains("Release Notes"));
 }

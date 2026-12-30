@@ -2,7 +2,7 @@ use std::{collections::BTreeMap, path::Path};
 
 use cortexkit_role_tool_provider::plugin_capability_tag;
 use prefrontal_base::catalog_install::InstalledPackages;
-use prefrontal_base::fetch_plan::head_selection::capability_knowhow_id;
+use prefrontal_base::fetch_plan::head_selection::{capability_knowhow_id, skill_pin_text};
 use prefrontal_base::persona::manifest::{PersonaNeed, SkillDelivery};
 use prefrontal_base::skill_inventory::{
     is_row_id_key, Delivery, Inventory, Location, SkillRow, Source,
@@ -70,8 +70,8 @@ pub(super) struct PluginPins {
 pub(super) struct PluginSkillPin {
     package: String,
     /// `None` when the skill couldn't be listed. The plan that already names
-    /// it has its title.
-    pub title: Option<String>,
+    /// it has its text.
+    pub text: Option<String>,
 }
 
 impl PluginPins {
@@ -93,7 +93,7 @@ impl PluginPins {
             if pinned {
                 let pin = PluginSkillPin {
                     package: package.clone(),
-                    title: Some(title),
+                    text: Some(skill_pin_text(&title, &row.view.description)),
                 };
                 self.skills.insert(id.to_owned(), pin);
             } else {
@@ -211,7 +211,7 @@ impl ManagerRuntime {
                 if unread.may_hide(value) && stays(key, choice, false) {
                     let pin = PluginSkillPin {
                         package: value.clone(),
-                        title: None,
+                        text: None,
                     };
                     pins.skills.insert(key.clone(), pin);
                 }

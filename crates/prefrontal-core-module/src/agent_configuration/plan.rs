@@ -7,8 +7,8 @@ use cortexkit_role_tool_provider::{catalog, CATALOG_DIRECT, CATALOG_TOOLS};
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use prefrontal_base::fetch_plan::{
     head_selection::{
-        magic_context_required, CapabilityState, CatalogPreset, HeadSelection, SelectedCapability,
-        PARAM,
+        magic_context_required, skill_pin_text, CapabilityState, CatalogPreset, HeadSelection,
+        SelectedCapability, PARAM,
     },
     head_tool_groups::{self, Selection as HeadToolGroups},
     plan::{PlanItem, PlanSpec, SessionKind, ToolItem, AFT_PROVIDER},
@@ -717,11 +717,11 @@ impl ManagerRuntime {
             .surviving
             .into_iter()
             .map(|name| {
-                let description = installed
-                    .skill_description(&name)
-                    .unwrap_or(&name)
-                    .to_owned();
-                (name, description)
+                let text = skill_pin_text(
+                    installed.skill_title(&name).unwrap_or(&name),
+                    installed.skill_description(&name).unwrap_or_default(),
+                );
+                (name, text)
             })
             .collect();
         let material_key = match &configured.source {
@@ -1144,9 +1144,9 @@ impl ManagerRuntime {
         selection
             .capabilities
             .retain(|tag, selected| !selected.tools.is_empty() || !persona_default(tag));
-        for (name, description) in &input.guard.signature.pins {
+        for (name, pin) in &input.guard.signature.pins {
             if let Some(text) = selection.pinned_skills.get_mut(name) {
-                *text = description.clone();
+                *text = pin.clone();
             }
         }
         let configured = configured_capabilities(lists, stored);

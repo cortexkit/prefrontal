@@ -1,13 +1,14 @@
 use super::{
     configured_local_build_directory, core_commit_git_raw, git, git_failure,
     has_ignored_hydration_inventory, ignored_preservation_index_paths,
-    meaningful_ignored_prefrontal_paths, preservation_commit_message, pruned_ignored_leaves,
-    read_hydration_manifest, refuse_unreadable_worker_paths, repository_commit_identity,
-    select_preservation_tracked_with, select_preservation_untracked_with,
-    unstage_preservation_ignored_paths, untracked_preservation_result,
-    verify_reclaimable_status_with, with_worker_coauthors, worker_commit_coauthors,
-    HydrationManifest, RetryGit, RetryPreservationControl, TaskWorktree, WipCommitOutcome,
+    meaningful_ignored_prefrontal_paths, pruned_ignored_leaves, read_hydration_manifest,
+    refuse_unreadable_worker_paths, repository_commit_identity, select_preservation_tracked_with,
+    select_preservation_untracked_with, unstage_preservation_ignored_paths,
+    untracked_preservation_result, verify_reclaimable_status_with, with_worker_coauthors,
+    worker_commit_coauthors, HydrationManifest, RetryGit, RetryPreservationControl, TaskWorktree,
+    WipCommitOutcome,
 };
+use super::{skipped_preservation_report, RECLAIM_AUTOCOMMIT_SUBJECT};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -211,7 +212,7 @@ pub(super) fn commit_reclaim_changes(
                 "--no-verify",
                 "-m",
                 &with_worker_coauthors(
-                    preservation_commit_message(task_id, "reclaim", None),
+                    preservation_commit_message(task_id, "reclaim", None, &[]),
                     &coauthors,
                 ),
             ],
@@ -244,6 +245,26 @@ pub(super) fn commit_reclaim_changes(
         Ok(sha) => WipCommitOutcome::Committed(sha.trim().to_string()),
         Err(_) => WipCommitOutcome::Committed(String::new()),
     }
+}
+
+/// The worker's branch can be pushed to a public repository, so the message names
+/// only paths inside the repository, never the folder of this computer.
+pub(super) fn preservation_commit_message(
+    task_id: &str,
+    reason: &str,
+    details: Option<&str>,
+    skipped: &[String],
+) -> String {
+    let mut message = format!("{RECLAIM_AUTOCOMMIT_SUBJECT}\n\nTask: {task_id}\n\nThese changes were saved automatically and have not been reviewed.");
+    if let Some(details) = details {
+        message.push_str(&format!("\n\n{details}"));
+    }
+    if !skipped.is_empty() {
+        message.push_str("\n\nNot in this commit:\n");
+        message.push_str(&skipped_preservation_report(skipped, "\n"));
+    }
+    message.push_str(&format!("\n\nAlfonso-Preserved: {reason}"));
+    message
 }
 
 #[cfg(test)]

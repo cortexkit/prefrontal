@@ -384,6 +384,19 @@ pub(super) fn decode_freeze(reply: WireReply) -> CallResult<Answer<SealedFreeze,
         errors::SEALED_HISTORY_REQUIRED,
         errors::SEALED_HISTORY_UNAVAILABLE,
     ];
+    if let WireReply::Error(error) = &reply {
+        let detail = &error["detail"];
+        if error["code"] == errors::SEALED_HISTORY_UNAVAILABLE
+            && detail["reason"] == NOT_ENOUGH_SPACE
+        {
+            if let Some(needed_bytes) = detail["needed_bytes"].as_u64() {
+                return Ok(Answer::Accepted(SealedFreeze::NoSpace {
+                    free_bytes: detail["free_bytes"].as_u64(),
+                    needed_bytes,
+                }));
+            }
+        }
+    }
     answer(reply, FINAL, |mut result| {
         // The runner can report `size` before our version of FreezeAnswer knows it.
         let size = result

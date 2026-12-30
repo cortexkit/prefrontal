@@ -59,6 +59,7 @@ pub struct HeadSelection {
     /// Program-only tools selected by local assignments, not persona choices.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub mail: BTreeMap<String, String>,
+    /// A skill's knowhow key, and its [`skill_pin_text`].
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pinned_skills: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -327,11 +328,17 @@ impl HeadSelection {
                 );
             }
         }
-        for (id, title) in &self.pinned_skills {
+        for (id, pin) in &self.pinned_skills {
             append_pinned_line(
                 text,
-                &HeadText::SkillPin.when_available(served, || {
-                    format!("- {title}: read knowhow(id=\"{id}\") when the task calls for it.")
+                &HeadText::SkillPin.when_available(served, || match pin.split_once('\n') {
+                    Some((title, description)) => format!(
+                        "- {title}: {description} Read knowhow(id=\"{id}\") before such work."
+                    ),
+                    // Also every pin of a plan from before 0.1.15.
+                    None => {
+                        format!("- {pin}: read knowhow(id=\"{id}\") when the task calls for it.")
+                    }
                 }),
             );
         }
@@ -396,6 +403,25 @@ pub fn capability_knowhow_id(tag: &str) -> String {
     id.trim_end_matches('-').to_owned()
 }
 
+/// What a plan keeps of a pinned skill: its title, and on a second line the
+/// description by which the model decides when to read the skill. The Agent
+/// Skills format allows a description 1,024 characters.
+pub fn skill_pin_text(title: &str, description: &str) -> String {
+    const LIMIT: usize = 1024;
+    let one_line = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let (title, mut description) = (one_line(title), one_line(description));
+    if description.is_empty() || description == title {
+        return title;
+    }
+    if let Some((end, _)) = description.char_indices().nth(LIMIT) {
+        description.truncate(end);
+        description.push('…');
+    } else if !description.ends_with(['.', '!', '?', '…']) {
+        description.push('.');
+    }
+    format!("{title}\n{description}")
+}
+
 fn append_pinned_line(text: &mut String, line: &str) {
     if !text.ends_with('\n') {
         text.push('\n');
@@ -406,6 +432,36 @@ fn append_pinned_line(text: &mut String, line: &str) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pinned_skill_says_what_it_is_for() {
+        use super::{skill_pin_text, HeadSelection};
+        let line = |pin: String| {
+            let mut selection = HeadSelection::default();
+            selection
+                .pinned_skills
+                .insert("better-microcopy".into(), pin);
+            let mut text = String::new();
+            selection.append_pins(&mut text);
+            text
+        };
+        assert_eq!(
+            line(skill_pin_text(
+                "Better microcopy",
+                "Write or review UI text.\n  Exclude general prose"
+            )),
+            "\n- Better microcopy: Write or review UI text. Exclude general prose. Read knowhow(id=\"better-microcopy\") before such work.\n"
+        );
+        // A skill without a description, and a plan from before descriptions were kept.
+        for description in ["", " ", "Better microcopy"] {
+            assert_eq!(
+                line(skill_pin_text("Better microcopy", description)),
+                "\n- Better microcopy: read knowhow(id=\"better-microcopy\") when the task calls for it.\n"
+            );
+        }
+        let long = skill_pin_text("T", &"é".repeat(2000));
+        assert_eq!(long.chars().count(), "T\n…".chars().count() + 1024);
+    }
+
     #[test]
     fn capability_knowhow_ids_are_stable_across_provider_titles() {
         let public = super::capability_knowhow_id("browser.use/v1");

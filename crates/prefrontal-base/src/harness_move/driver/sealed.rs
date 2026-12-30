@@ -22,6 +22,17 @@ const NO_LIST: &str = "The move stopped: the new harness didn't get this chat's 
 /// Past the point of no return: the old chat is frozen until the switch finishes.
 const MEMORY_JOINED: &str = "The move isn't finished: Magic Context was turned on while this Fonso moved, and it doesn't know the chat. The Fonso gets no messages until the move is done. Turn Magic Context off and try again; you can turn it on afterwards.";
 
+fn no_space(free: Option<u64>, needed: u64) -> String {
+    let size = |bytes| prefrontal_ground::worktree::human_bytes(bytes);
+    let free = free.map_or(String::new(), |free| {
+        format!(" and has {} free", size(free))
+    });
+    format!(
+        "The move stopped: this computer needs {} of free disk space for it{free}. Nothing moved, and the Fonso stays where it is. Free some space, then try the move again.",
+        size(needed)
+    )
+}
+
 /// The limit sent with every freeze of one switch. It is saved because a repeat
 /// under the same request key must carry the same content, while the limit a
 /// later read would find can differ.
@@ -255,6 +266,26 @@ impl Driver<'_> {
                         SealedFreeze::Frozen { .. } => {
                             return self.destination_reads(row, SwitchStep::Hold, &answer).await;
                         }
+                        SealedFreeze::NoSpace {
+                            free_bytes,
+                            needed_bytes,
+                        } => {
+                            self.save(call, &false)?;
+                            self.stop_sealed(
+                                progress(row).step,
+                                SwitchStopCode::SealedHistoryUnavailable,
+                                &no_space(*free_bytes, *needed_bytes),
+                                json!({
+                                    "module": row.source.runner_module,
+                                    "call": call,
+                                    "code": SEALED_HISTORY_UNAVAILABLE,
+                                    "reason": NOT_ENOUGH_SPACE,
+                                    "free_bytes": free_bytes,
+                                    "needed_bytes": needed_bytes,
+                                }),
+                            )?;
+                            return Ok(false);
+                        }
                         SealedFreeze::Paused(reason)
                             if crate::llm_runner_consumer::SpendingWait::from_reason(reason)
                                 .is_some() =>
@@ -324,6 +355,8 @@ impl Driver<'_> {
             SealedFreeze::Busy(blocker) => SealedFreezeReply::Busy(blocker.as_ref()),
             SealedFreeze::Paused(_) => SealedFreezeReply::Busy(None),
             SealedFreeze::Frozen { history, .. } => SealedFreezeReply::Frozen(history.as_ref()),
+            // The caller stops the switch, or goes on with the first border.
+            SealedFreeze::NoSpace { .. } => return Ok(()),
         };
         let (store, now) = (self.store(), self.now());
         if call == SwitchCall::FreezeAgain {
@@ -599,6 +632,14 @@ impl Driver<'_> {
                                 "the old runner didn't seal up to the new summary; moving with the first border"
                             );
                             return Ok(());
+                        }
+                        SealedFreeze::NoSpace { .. } => {
+                            tracing::warn!(
+                                switch_id = self.id,
+                                module = row.source.runner_module,
+                                "no disk space to seal up to the new summary; moving with the first border"
+                            );
+                            return self.save(call, &false);
                         }
                         SealedFreeze::Paused(reason) if reason != hold::ACCOUNT_LIMIT => {
                             return self.give_up_hold(AppSwitchStall::TurnPaused, Some(reason));

@@ -1629,6 +1629,23 @@
       "about": "The check of the Fonso's memory didn't finish within an hour. Nothing changed."
     },
     {
+      "code": "switch_not_enough_space",
+      "group": "disk",
+      "about": "The change of program needs more free disk space than this computer has. Nothing changed.",
+      "values": [
+        {
+          "name": "free",
+          "type": "size",
+          "optional": true
+        },
+        {
+          "name": "needed",
+          "type": "size",
+          "optional": true
+        }
+      ]
+    },
+    {
       "code": "switch_part_not_understood",
       "group": "update",
       "about": "A part of CortexKit gave an answer that this version can't read.",
@@ -2080,6 +2097,7 @@
             "older_messages_differ",
             "older_messages_not_saved",
             "older_messages_not_read",
+            "not_enough_space",
             "memory_left_behind",
             "spending_limit",
             "other"

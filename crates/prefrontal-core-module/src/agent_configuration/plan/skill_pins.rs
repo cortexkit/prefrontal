@@ -55,14 +55,14 @@ impl PlanSkillPins {
             .pinned_skills;
         Ok(selected
             .into_iter()
-            .filter_map(|(key, title)| {
+            .filter_map(|(key, own)| {
                 let row = skills.alias_owner(&key)?;
                 let text = row
                     .catalog_package
                     .as_ref()
                     .and_then(|package| packages.get(package))
                     .cloned()
-                    .unwrap_or(title);
+                    .unwrap_or(own);
                 let opens_row = |used: &&String| {
                     skills
                         .alias_owner(used)
@@ -82,12 +82,12 @@ impl PlanSkillPins {
         pins.skills
             .iter()
             .filter_map(|(id, pin)| {
-                let title = pin
-                    .title
+                let text = pin
+                    .text
                     .as_ref()
                     .or_else(|| self.accepted.get(id))
                     .or_else(|| self.applied.get(id))?;
-                Some((id.clone(), title.clone()))
+                Some((id.clone(), text.clone()))
             })
             .collect()
     }

@@ -150,6 +150,22 @@ async fn an_unreadable_part_costs_only_its_own_messages() {
     assert!(gap_is_tolerable(older_gap, Some("quota_reroute")));
 }
 
+#[test]
+fn a_border_sent_as_a_bare_number_is_read_too() {
+    for through in [
+        json!(3),
+        json!({"ordinal": 3, "mid": "m3", "tag_checkpoint": 3}),
+    ] {
+        let error = LlmRunnerConsumerError::Module {
+            method: OP_SESSION_READ.into(),
+            code: SEALED_PART_UNREADABLE.into(),
+            message: "refused".into(),
+            detail: Some(json!({"through": through, "reason": "missing"})),
+        };
+        assert_eq!(unreadable_part_end(&error), Some(3));
+    }
+}
+
 #[tokio::test]
 async fn rows_of_an_unknown_shape_are_an_error_not_an_empty_page() {
     let runner = ScriptedBroca::new(Arc::new(|_, _| {

@@ -29,7 +29,7 @@ phrases! {
     change_not_possible(why: &str, from: &Thing, to: &Thing) => "sentence",
         "Why the change couldn't begin or go on. Nothing moved.",
         [
-            Spec::choice("why", &["unknown_chat", "memory_moving", "memory_moved", "busy", "needs_an_answer", "memory_behind", "summaries_off", "other_change_open", "no_cut", "no_history", "memory_not_ready", "memory_refused", "older_messages_differ", "older_messages_not_saved", "older_messages_not_read", "memory_left_behind", "spending_limit", "other"]) => Some(Value::choice(why)),
+            Spec::choice("why", &["unknown_chat", "memory_moving", "memory_moved", "busy", "needs_an_answer", "memory_behind", "summaries_off", "other_change_open", "no_cut", "no_history", "memory_not_ready", "memory_refused", "older_messages_differ", "older_messages_not_saved", "older_messages_not_read", "not_enough_space", "memory_left_behind", "spending_limit", "other"]) => Some(Value::choice(why)),
             Spec::thing("from", "program") => Some(from.value()),
             Spec::thing("to", "program") => Some(to.value())
         ];

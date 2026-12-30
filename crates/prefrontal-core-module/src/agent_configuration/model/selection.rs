@@ -1,4 +1,6 @@
-use prefrontal_base::fetch_plan::head_selection::{HeadSelection, SelectedCapability};
+use prefrontal_base::fetch_plan::head_selection::{
+    skill_pin_text, HeadSelection, SelectedCapability,
+};
 
 use super::*;
 
@@ -118,9 +120,10 @@ impl Inventory {
                             .is_some_and(|owner| owner.view.id == row.view.id)
                     })
                     .unwrap_or_else(|| resolved.reference_for(row));
-                selection
-                    .pinned_skills
-                    .insert(key.to_owned(), row.view.title.clone());
+                selection.pinned_skills.insert(
+                    key.to_owned(),
+                    skill_pin_text(&row.view.title, &row.view.description),
+                );
             }
         }
         Ok(selection)

@@ -1392,6 +1392,25 @@ fn ask_photo_parts(conn: &Connection, ids: &[String]) -> rusqlite::Result<Value>
         .map(Value::Array)
 }
 
+fn clarification_request_line(text: &str, photos: usize) -> String {
+    match photos {
+        1 if text.trim().is_empty() => "The user sent a picture without words.".to_owned(),
+        2.. if text.trim().is_empty() => format!("The user sent {photos} pictures without words."),
+        _ => format!(
+            "User request: {}",
+            serde_json::to_string(text).expect("a string serializes")
+        ),
+    }
+}
+
+#[test]
+fn a_clarification_can_be_a_picture_alone() {
+    let line = clarification_request_line;
+    assert_eq!(line(" ", 1), "The user sent a picture without words.");
+    assert_eq!(line("", 3), "The user sent 3 pictures without words.");
+    assert_eq!(line("Why \"now\"?", 1), r#"User request: "Why \"now\"?""#);
+}
+
 pub(crate) fn record_clarification_conn(
     conn: &Connection,
     ask: &AskRequest,
@@ -1423,8 +1442,8 @@ pub(crate) fn record_clarification_conn(
     if !photos.is_empty() {
         source["file_parts"] = ask_photo_parts(conn, &photos)?;
     }
-    insert_notice(conn, "user_clarification", format!("user_clarification:{}:{index}", ask.request_id), &target, format!("The user requested clarification for ask {}.\nUser request: {}\nRespond by calling exactly:\nask(action=\"append\", id=\"{}\", text=\"...\")",
-        ask.request_id,serde_json::to_string(text).expect("a string serializes"),ask.request_id), source, None, now).map(Some)
+    insert_notice(conn, "user_clarification", format!("user_clarification:{}:{index}", ask.request_id), &target, format!("The user requested clarification for ask {}.\n{}\nRespond by calling exactly:\nask(action=\"append\", id=\"{}\", text=\"...\")",
+        ask.request_id,clarification_request_line(text, photos.len()),ask.request_id), source, None, now).map(Some)
 }
 
 #[cfg(any(test, feature = "test-support"))]

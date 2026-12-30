@@ -7,6 +7,26 @@ define_cause!(
     "The check of the Fonso's memory didn't finish within an hour. Nothing changed."
 );
 
+pub const SWITCH_NOT_ENOUGH_SPACE: StaticCauseDefinition = StaticCauseDefinition::new(
+    "switch_not_enough_space",
+    "disk",
+    "The change of program needs more free disk space than this computer has. Nothing changed.",
+)
+.with_values(&[
+    StaticValueSpec::new("needed", ValueType::Size).optional(),
+    StaticValueSpec::new("free", ValueType::Size).optional(),
+]);
+
+pub fn switch_not_enough_space(needed: Option<u64>, free: Option<u64>) -> Cause {
+    [("needed", needed), ("free", free)]
+        .into_iter()
+        .filter_map(|(name, bytes)| Some((name, bytes?)))
+        .fold(
+            super::make(SWITCH_NOT_ENOUGH_SPACE),
+            |cause, (name, bytes)| cause.with_value(name, Value::size(bytes)),
+        )
+}
+
 pub const SWITCH_PART_NOT_UNDERSTOOD: StaticCauseDefinition = StaticCauseDefinition::new(
     "switch_part_not_understood",
     "update",

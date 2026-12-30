@@ -1371,6 +1371,19 @@ async fn review_verdict_photos_commit_with_the_round_or_not_at_all() {
         clarify["result"]["thread"][0]["attachments"][0]["artifactId"].is_string(),
         "{clarify}"
     );
+    let wordless = upload(&mut module, phone, "image/webp", b"RIFF alone", true).await;
+    let alone = wire(&mut module, phone, "ask.request_clarification", &json!({"requestID":ask,"requestText":"","attachments":[{"attachment_id":wordless,"filename":"alone.webp"}]})).await;
+    let entry = &alone["result"]["thread"][1];
+    assert_eq!(entry["text"], "", "{alone}");
+    assert!(entry["attachments"][0]["artifactId"].is_string(), "{alone}");
+    let empty = wire(
+        &mut module,
+        phone,
+        "ask.request_clarification",
+        &json!({"requestID":ask,"requestText":" "}),
+    )
+    .await;
+    assert_eq!(empty["code"], "invalid_request", "{empty}");
 
     let photo = upload(
         &mut module,
