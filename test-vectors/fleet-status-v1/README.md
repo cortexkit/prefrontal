@@ -166,3 +166,11 @@ Save the JSON after each `FLEET_STATUS_VECTOR` or `PHONE_WATCH_VECTOR` label,
 plus one newline, into the corresponding file. Update `SHA256SUMS` in both
 directories. Run again without the print flag to compare the handlers' output
 with the saved samples.
+
+`paused` says that the Fonso's turn stands still until something outside changes
+(`response.paused.json`): `reason` (`account_limit` when the account of its model has no
+quota left; new words can come, so show a general sentence for one that you don't know),
+`since_ms`, and `next_ms`, the time at which the chat program looks again, which doesn't
+promise that the turn goes on then. `next_ms` can be missing. Without a pause the member
+is missing, and a watch patch carries `paused: null` when the pause ends. `agent.details`
+has the same member.

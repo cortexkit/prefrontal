@@ -140,16 +140,11 @@ pub(crate) fn switch_is_open(c: &Connection, agent: &str) -> rusqlite::Result<bo
     c.query_row("SELECT EXISTS(SELECT 1 FROM runner_head_harness_switch WHERE agent_id=?1 AND phase='open')", [agent], |r| r.get(0))
 }
 
-/// Whether an open switch keeps the agent's inbox from sending. While the source
-/// still seals older messages the chat isn't frozen, so messages keep flowing;
-/// every later step, and every switch without steps, holds them.
+/// Whether an open switch keeps the agent's inbox from sending. It does from its
+/// first moment on: a notice that arrives while the source prepares its older
+/// messages would start another turn, and the switch has to wait for that turn.
 pub(crate) fn switch_holds_inbox(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
-    c.query_row(
-        "SELECT EXISTS(SELECT 1 FROM runner_head_harness_switch
-          WHERE agent_id=?1 AND phase='open' AND step IS NOT 'seal')",
-        [agent],
-        |r| r.get(0),
-    )
+    switch_is_open(c, agent)
 }
 
 pub(crate) fn staged_scope(
@@ -170,13 +165,18 @@ pub(crate) fn staged_scope(
 }
 
 /// Keep the evidence on the switch even after the inbox compacts old receipts.
+///
+/// What the old chat receives until the hold is over belongs to what moves: the
+/// source answers "frozen" only when nothing waits in it, and the hold then settles
+/// every open send. Only a later message would stay behind.
 pub(crate) fn record_landing(
     tx: &Transaction<'_>,
     agent: &str,
     epoch: i64,
 ) -> rusqlite::Result<()> {
     tx.execute("UPDATE runner_head_harness_switch SET source_received=1
-        WHERE agent_id=?1 AND source_epoch=?2 AND phase='open' AND held_at_ms IS NOT NULL AND source_received=0",
+        WHERE agent_id=?1 AND source_epoch=?2 AND phase='open' AND held_at_ms IS NOT NULL AND source_received=0
+          AND COALESCE(step,'') NOT IN ('seal','hold')",
         params![agent, epoch])?;
     Ok(())
 }
@@ -358,9 +358,7 @@ impl AlfonsoCoreStore {
                  VALUES(?1,?2,?3,?4,?5,?6,'app',?7,?8,?9,1,?10)",
                  params![id,agent,serde_json::to_string(source).map_err(json_error)?,epoch,harness,model.to_string(),
                     first_step,steps,now,history.as_str()])?;
-            if !sealed {
-                crate::inbox::establish_agent_move_hold(&tx, agent, now)?;
-            }
+            crate::inbox::establish_agent_move_hold(&tx, agent, now)?;
             tx.commit_at(now)?;
             Ok(if sealed { StartSwitch::Sealing } else { StartSwitch::Held })
         })

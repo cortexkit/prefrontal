@@ -228,8 +228,7 @@ fn record_sealing(
 impl AlfonsoCoreStore {
     /// Save what the source answered to a freeze. The first answer that isn't
     /// `Sealing` means the source refuses sends from now on, so the same write
-    /// moves the switch to `hold` and starts the inbox hold: no message can be
-    /// claimed in between, and none is held while the chat still takes them.
+    /// moves the switch to `hold`. The inbox has held its messages since the start.
     ///
     /// Like every reply, it is saved even when a cancel won meanwhile, because
     /// the cleanup needs to know whether the chat was frozen. It then changes
@@ -284,6 +283,7 @@ impl AlfonsoCoreStore {
                              WHERE switch_id=?1",
                             [id],
                         )?;
+                        // Versions before 0.1.15 began the hold only here.
                         crate::inbox::establish_agent_move_hold(&tx, &switch.source.agent_id, now)?;
                     }
                     _ => {}

@@ -21,7 +21,9 @@ use crate::runner_head_typed::{fleet_plan_candidates, fleet_plan_in, FleetPlan};
 use crate::{AlfonsoCoreStore, CoreStoreError, FleetBoardStatus};
 
 mod boards;
+pub(crate) mod pauses;
 pub use boards::FleetBoardStamp;
+pub use pauses::FleetPause;
 
 /// One independently recomputed part of an agent's fleet status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -45,6 +47,7 @@ pub enum FleetGroup {
     Plan,
     /// The latest failed turn for a head whose live chat is on this computer.
     LastTurnFailure,
+    Pause,
 }
 
 impl FleetGroup {
@@ -59,10 +62,11 @@ impl FleetGroup {
             Self::Switch => "switch",
             Self::Plan => "plan",
             Self::LastTurnFailure => "last_turn_failure",
+            Self::Pause => "pause",
         }
     }
 
-    pub const ALL: [FleetGroup; 9] = [
+    pub const ALL: [FleetGroup; 10] = [
         FleetGroup::Residence,
         FleetGroup::Board,
         FleetGroup::Work,
@@ -72,6 +76,7 @@ impl FleetGroup {
         FleetGroup::Switch,
         FleetGroup::Plan,
         FleetGroup::LastTurnFailure,
+        FleetGroup::Pause,
     ];
 
     /// Every table this group's read touches. A test runs each group's read
@@ -168,12 +173,20 @@ impl FleetGroup {
                 "agent_identity_replica_agent",
                 "agent_residence",
             ],
+            FleetGroup::Pause => &[
+                "runner_head_observation",
+                "runner_head_binding",
+                "entorhinal_residence",
+                "agent_identity_replica_agent",
+                "agent_residence",
+            ],
         }
     }
 
     fn wake_inputs(self) -> impl Iterator<Item = &'static str> {
         self.input_tables().iter().map(|table| match *table {
             "module_config" => crate::change_feed::ADMISSION_CONFIG_INPUT,
+            "runner_head_observation" => pauses::PAUSE_INPUT,
             table => table,
         })
     }
@@ -188,7 +201,8 @@ impl FleetGroup {
     }
 }
 
-/// What wakes the fleet. Only admission-related keys in `module_config` can.
+/// What wakes the fleet. Only admission-related keys in `module_config` can, and only
+/// a changed pause in `runner_head_observation`.
 pub fn fleet_status_input_tables() -> BTreeSet<&'static str> {
     FleetGroup::ALL
         .into_iter()
@@ -300,6 +314,7 @@ pub struct FleetRead {
     pub switches: Option<BTreeMap<String, FleetSwitchPart>>,
     pub plans: Option<BTreeMap<String, FleetPlan>>,
     pub last_turn_failures: Option<BTreeMap<String, FleetLastTurnFailure>>,
+    pub pauses: Option<BTreeMap<String, FleetPause>>,
     pub failures: Vec<FleetGroupFailure>,
     /// The task-state token ([`AlfonsoCoreStore::fleet_work_token`]) read in the
     /// same transaction as `work`; `None` when this read did not count work.
@@ -349,6 +364,9 @@ impl FleetRead {
         }
         if self.last_turn_failures.is_some() {
             groups.insert(FleetGroup::LastTurnFailure);
+        }
+        if self.pauses.is_some() {
+            groups.insert(FleetGroup::Pause);
         }
         groups
     }
@@ -621,6 +639,13 @@ fn fleet_groups_in(
             })
         })
         .transpose()?;
+    let pauses = wants(FleetGroup::Pause)
+        .then(|| {
+            time_group(store, "read_fleet_status:pause", || {
+                pauses::pauses_in(c, None)
+            })
+        })
+        .transpose()?;
     Ok(FleetRead {
         agents,
         residence_stamp: None,
@@ -635,6 +660,7 @@ fn fleet_groups_in(
         switches,
         plans,
         last_turn_failures,
+        pauses,
         failures,
         work_token: None,
     })

@@ -326,6 +326,27 @@ fn delivery_veto_is_at_the_point_of_no_return_for_an_app_switch() {
                 AppSwitchPostpoint::Entered
             );
         }
+        if !late {
+            // Until the hold is over, a landed message belongs to what moves.
+            land_on_source(&store, 13);
+            assert!(
+                !store
+                    .runner_head_switch(id)
+                    .unwrap()
+                    .unwrap()
+                    .source_received
+            );
+            assert!(store
+                .set_app_runner_head_switch_step(
+                    id,
+                    SwitchStep::Hold,
+                    SwitchStep::WrapUp,
+                    SwitchStepState::Running,
+                    None,
+                    13,
+                )
+                .unwrap());
+        }
         land_on_source(&store, 14);
         assert!(
             store

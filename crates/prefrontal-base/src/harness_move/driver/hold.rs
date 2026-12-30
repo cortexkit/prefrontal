@@ -7,8 +7,6 @@ use super::{
 };
 use crate::llm_runner_consumer::SpendingWait;
 
-/// The blocker a runner names while only a waiting send keeps it busy.
-const SEND_QUEUED: &str = "send_queued";
 pub(super) const ACCOUNT_LIMIT: &str = "account_limit";
 
 /// How often a frozen chat is asked whether its last turn ended.
@@ -115,6 +113,7 @@ impl Driver<'_> {
         let (mut pace, mut seen) = (busy_pace(), None);
         let mut wait_checked = false;
         let call = SwitchCall::Freeze;
+        self.take_back_open_sends(row).await?;
         while self.prepare(Path::Forward, call)? {
             let result = self
                 .await_rpc(self.shared.thalamus.freeze(self.id, &row.source))
@@ -163,9 +162,7 @@ impl Driver<'_> {
                     let Some(left) = left else {
                         return Ok(false);
                     };
-                    if reason == Some(SEND_QUEUED) {
-                        self.take_back_blocking_sends(row).await?;
-                    }
+                    self.take_back_open_sends(row).await?;
                     backoff = Backoff::default();
                     seen = Some(answer);
                     pace.next().min(left)
@@ -218,6 +215,8 @@ impl Driver<'_> {
             return Ok(None);
         };
         if !*checked && self.active(Path::Forward)? {
+            // The end of the waiting turn would let the next turn take them.
+            self.take_back_open_sends(row).await?;
             let result = self
                 .await_rpc(tokio::time::timeout(
                     left.min(Duration::from_secs(20)),
@@ -230,10 +229,14 @@ impl Driver<'_> {
         Ok(Some(left))
     }
 
-    /// Some runners count a send that waits in the frozen session as work, and
+    /// Take back what waits in the old session, so that no turn starts for it there;
+    /// the new session gets it. Some runners also count such a send as work, and
     /// would not turn idle before it expires. What stays open here is settled
     /// after the freeze, which also judges a runner that doesn't answer.
-    async fn take_back_blocking_sends(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
+    pub(super) async fn take_back_open_sends(
+        &self,
+        row: &HarnessSwitch,
+    ) -> Result<(), CoreStoreError> {
         let (head, epoch) = (&row.source.agent_id, row.source_epoch);
         self.await_rpc(self.shared.sends.settle_open_sends(head, epoch, self.now()))
             .await?;

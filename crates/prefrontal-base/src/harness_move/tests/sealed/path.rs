@@ -155,23 +155,11 @@ async fn a_sealed_switch_moves_only_the_messages_in_use_on_every_pair() {
                 "leave"
             ]
         );
-        // The Fonso gets its messages while the source seals, and none from the
-        // first answer that says the chat is frozen.
-        let freezes: Vec<_> = state
-            .calls
-            .iter()
-            .zip(&state.held)
-            .filter(|(call, _)| *call == "freeze")
-            .map(|(_, held)| *held)
-            .collect();
-        assert_eq!(freezes, [false, false, false, true]);
-        let after = state
-            .calls
-            .iter()
-            .position(|call| call == "export")
-            .unwrap();
-        let leave = state.calls.iter().position(|call| call == "leave").unwrap();
-        assert!(state.held[after..=leave].iter().all(|held| *held));
+        // The Fonso gets no message from the start of the switch until it lives in
+        // the new chat.
+        let first = |name: &str| state.calls.iter().position(|call| call == name).unwrap();
+        let (freeze, leave) = (first("freeze"), first("leave"));
+        assert!(state.held[freeze..=leave].iter().all(|held| *held));
     }
 }
 
@@ -310,7 +298,7 @@ async fn a_cancel_while_the_source_seals_has_nothing_to_thaw() {
     let app = rig.app();
     assert_eq!(app.step, SwitchStep::Seal);
     assert_eq!(app.progress, Some(json!({"done": 1, "total": 7})));
-    assert!(app.cancellable && !rig.held());
+    assert!(app.cancellable && rig.held());
     assert_eq!(
         rig.store
             .cancel_app_runner_head_switch(ID, "cancel", rig.registry.now())
@@ -320,7 +308,7 @@ async fn a_cancel_while_the_source_seals_has_nothing_to_thaw() {
     rig.registry.signal(ID);
     task.await.unwrap();
     rig.assert_stopped_at(FIRST, SwitchStopCode::Cancelled);
-    assert!(!rig.made("abort"));
+    assert!(!rig.made("abort") && !rig.held());
 }
 
 #[tokio::test(start_paused = true)]
@@ -839,7 +827,7 @@ async fn the_start_decides_once_and_a_refusal_touches_nothing() {
     let rig = Rig::new();
     assert_eq!(rig.start(ID, "broca").await.unwrap(), StartSwitch::Sealing);
     assert_eq!(rig.row(ID).history, SwitchHistory::Sealed);
-    assert!(!rig.held());
+    assert!(rig.held());
     while rig.row(ID).state == SwitchState::Running {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
     }

@@ -401,3 +401,86 @@ async fn fleet_status_waiting_modules_full_and_watch_vectors_match_real_handlers
     assert!(full["agents"][0].get("waitingModules").is_none());
     rig.module.shutdown().await;
 }
+
+#[tokio::test]
+async fn fleet_status_watch_tells_when_a_turn_stands_still_and_goes_on() {
+    use prefrontal_core_store::runner_head::{RunnerHeadObservation, RunnerHeadPause};
+    let mut rig = Rig::new().await;
+    let state = rig.state();
+    let store = &state.store;
+    store
+        .register_inbox_test_head("agent-a", "opencode", "ses-a")
+        .unwrap();
+    store
+        .replace_agent_placement(
+            &serde_json::from_value(json!({
+                "watermark":"1", "last_success_ms":1, "lag_ms":0,
+                "projects":[{"project_id":"project-agent-a", "workspace_id":null, "roots":["/p1"]}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+    store
+        .with_board_write_for_test(|c| {
+            c.execute(
+        "INSERT INTO runner_head_binding(agent_id,runner_module,harness,native_session,project_root,
+            model_json,plan_json,plan_identity,adopted_at_ms,created_at_ms,updated_at_ms)
+         VALUES('agent-a','runner','opencode','ses-a','/p1','{}','{}','fixture',1,1,1)",
+        [],
+    )
+        })
+        .unwrap();
+    let binding = store.runner_head_binding("agent-a").unwrap().unwrap();
+    let observe = |pause: Option<i64>, run: &str| {
+        let observation = RunnerHeadObservation {
+            paused_run: pause.map(|next_ms| RunnerHeadPause {
+                run_id: "run-a".into(),
+                waiting_send: None,
+                reason: "account_limit".into(),
+                since_ms: PLACEHOLDER_TIME,
+                next_ms: Some(next_ms),
+            }),
+            current_run: Some(run.into()),
+            ..Default::default()
+        };
+        assert!(store
+            .record_runner_head_observation(&binding, &observation)
+            .unwrap());
+    };
+
+    let phone = rig.phone(191).await;
+    let desktop = rig.desktop(192).await;
+    let corr = rig.send(phone, "fleet.status_watch", json!({})).await;
+    let initial = rig.next(phone, corr).await.notice();
+    assert!(initial["agents"][0].get("paused").is_none());
+
+    let next = PLACEHOLDER_TIME + 60_000;
+    observe(Some(next), "run-a");
+    let set = rig.next(phone, corr).await.notice();
+    let paused = json!({"reason":"account_limit", "since_ms":PLACEHOLDER_TIME, "next_ms":next});
+    assert_eq!(
+        set["agents"],
+        json!([{"agentId":"agent-a", "paused":paused}])
+    );
+    let read = rig.read(desktop, "fleet.status", json!({})).await.unwrap();
+    assert_eq!(read["agents"][0]["paused"], paused);
+    fleet_status_vector("response.paused", &read);
+    let details = rig
+        .read(desktop, "agent.details", json!({"agent_id":"agent-a"}))
+        .await
+        .unwrap();
+    assert_eq!(details["paused"], paused);
+
+    // Other news about the chat comes at every step and isn't the fleet's.
+    let changes = store.change_feed().subscribe(Some(&["fonso_turn_pause"]));
+    observe(Some(next), "run-b");
+    assert!(changes.take().is_none());
+
+    observe(None, "run-b");
+    let clear = rig.next(phone, corr).await.notice();
+    assert_eq!(
+        clear["agents"],
+        json!([{"agentId":"agent-a", "paused":null}])
+    );
+    rig.module.shutdown().await;
+}

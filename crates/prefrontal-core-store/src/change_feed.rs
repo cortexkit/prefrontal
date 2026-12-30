@@ -538,6 +538,11 @@ impl ChangeFeed {
             }
         }
         conn.execute_batch(&ddl)?;
+        if tables.contains(crate::fleet_status::pauses::PAUSE_INPUT)
+            && existing.contains("runner_head_observation")
+        {
+            crate::fleet_status::pauses::install_triggers(conn, CHANGE_FUNCTION)?;
+        }
         if tables.contains(crate::room_hub::WAKE_TENURE_INPUT) {
             install_room_hub_tenure_triggers(conn, &existing)?;
         }

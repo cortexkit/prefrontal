@@ -1119,6 +1119,12 @@ fn build_inner(
     {
         reply["probe"] = json!(true);
     }
+    if let Some(pause) = store
+        .fonso_turn_pause(&request.agent_id)
+        .map_err(|e| ManagerOpError::store(e.to_string()))?
+    {
+        reply["paused"] = json!(pause);
+    }
     if let Some(release) = store
         .released_here(&request.agent_id)
         .map_err(|e| ManagerOpError::store(e.to_string()))?

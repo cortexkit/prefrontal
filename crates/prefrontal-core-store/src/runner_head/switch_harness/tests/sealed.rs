@@ -138,7 +138,7 @@ fn deliver(store: &AlfonsoCoreStore, item: &str, now: i64) {
 }
 
 #[test]
-fn messages_flow_while_the_source_seals_and_wait_from_the_hold_on() {
+fn messages_wait_from_the_first_moment_of_a_switch() {
     let (_dir, store, source) = fixture();
     start_sealed(&store, &source, "claude-code");
     answer(
@@ -149,18 +149,9 @@ fn messages_flow_while_the_source_seals_and_wait_from_the_hold_on() {
         },
         12,
     );
-    assert!(!held(&store));
     let during = insert(&store, "during");
-    deliver(&store, &during, 13);
-    assert_eq!(state(&store, &during), ItemState::Landed);
-    // A message the old chat got while it wasn't frozen doesn't stop the move.
-    assert!(
-        !store
-            .runner_head_switch("app")
-            .unwrap()
-            .unwrap()
-            .source_received
-    );
+    assert!(ready(&store, &during, 13).is_none());
+    assert_eq!(state(&store, &during), ItemState::Pending);
     assert!(!store.mark_runner_head_switch_drained("app", 14).unwrap());
 
     answer(&store, SealedFreezeReply::Busy(None), 15);
@@ -180,11 +171,13 @@ fn messages_flow_while_the_source_seals_and_wait_from_the_hold_on() {
 fn a_message_that_crosses_the_freeze_arrives_exactly_once() {
     for refused_by_the_runner in [false, true] {
         let (_dir, store, source) = fixture();
-        start_sealed(&store, &source, "claude-code");
         let item = insert(&store, "crossing");
-        let first = ready(&store, &item, 12).unwrap();
+        let first = ready(&store, &item, 9).unwrap();
         if refused_by_the_runner {
-            assert!(store.inbox_mark_sending(&first, 13).unwrap());
+            assert!(store.inbox_mark_sending(&first, 9).unwrap());
+        }
+        start_sealed(&store, &source, "claude-code");
+        if refused_by_the_runner {
             answer(&store, SealedFreezeReply::Frozen(Some(&history(5))), 14);
             assert!(!store.mark_runner_head_switch_drained("app", 15).unwrap());
             store
@@ -261,7 +254,7 @@ fn only_a_count_above_every_earlier_one_renews_the_sealing_hour() {
 }
 
 #[test]
-fn a_freeze_answer_after_a_cancel_is_kept_but_holds_nothing() {
+fn a_freeze_answer_after_a_cancel_is_kept_and_the_hold_ends_with_the_switch() {
     let (_dir, store, source) = fixture();
     start_sealed(&store, &source, "claude-code");
     assert_eq!(
@@ -274,8 +267,9 @@ fn a_freeze_answer_after_a_cancel_is_kept_but_holds_nothing() {
     let progress = app(&store);
     assert_eq!(progress.step, SwitchStep::Seal);
     assert_eq!(progress.call_replies[&SwitchCall::Freeze], json!("Frozen"));
-    assert!(!held(&store));
+    assert!(held(&store));
     assert!(store.abort_runner_head_switch("app", 14).unwrap());
+    assert!(!held(&store));
 }
 
 /// Sealed and copy switches cannot enter each other's steps. Skipping a summary

@@ -224,6 +224,7 @@ impl Driver<'_> {
         let mut backoff = Backoff::default();
         let (mut pace, mut seen) = (hold::busy_pace(), None);
         let mut wait_checked = false;
+        self.take_back_open_sends(row).await?;
         while self.prepare(Path::Forward, call)? {
             let result = self
                 .await_rpc(self.source_runner(row).freeze_sealed(&row.source, &request))
@@ -313,6 +314,7 @@ impl Driver<'_> {
                             if seen.is_none() {
                                 self.hold_waiting()?;
                             }
+                            self.take_back_open_sends(row).await?;
                             let reason = blocker.as_ref().map(|blocker| blocker.code.as_str());
                             let left = if self.account_pause(row, reason)? {
                                 self.account_wait_hold(row, SwitchStep::Hold, &mut wait_checked)

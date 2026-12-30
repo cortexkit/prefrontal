@@ -463,12 +463,8 @@ async fn a_message_received_in_the_last_turn_is_not_sent_again() {
         rig.sends.record().busy = false;
         rig.begin(history);
         rig.drive(ID, |_| {}).await;
-        // Its receipt came after the hold, so the usual veto stops the switch.
-        let row = rig.ended();
-        assert_eq!(row.state, SwitchState::Aborted, "{history:?}");
-        let stopped = row.app.unwrap().stopped.unwrap();
-        assert_eq!(stopped.code, SwitchStopCode::SourceReceived);
-        assert!(!rig.left_hold(), "{history:?}");
+        // The old chat had it before it was frozen, so it moves with the chat.
+        assert_eq!(rig.ended().state, SwitchState::Done, "{history:?}");
         rig.inbox().pass(60).await;
         assert_eq!(rig.inbox().state(&item), ItemState::Landed);
         assert_eq!(rig.sends.fates(), [(FIRST.into(), Fate::Received)]);
@@ -566,8 +562,7 @@ async fn after_an_abort_a_waiting_message_goes_to_the_old_session_exactly_once()
     assert_eq!(rig.inbox().state(&item), ItemState::Landed);
 }
 
-/// Two messages that went out one after the other, both without a receipt. A
-/// received one stops the switch, and the person starts it again.
+/// Two messages that went out one after the other, both without a receipt.
 #[tokio::test(start_paused = true)]
 async fn every_open_send_is_settled_and_not_only_the_oldest() {
     use Fate::*;
@@ -596,11 +591,7 @@ async fn every_open_send_is_settled_and_not_only_the_oldest() {
                 };
                 assert_eq!((now, rig.inbox().state(item)), (fate, state), "{case}");
             }
-            if fates.contains(&Received) {
-                assert_eq!(rig.ended().state, SwitchState::Aborted, "{case}");
-                rig.begin_as("again", history);
-                rig.drive("again", |_| {}).await;
-            }
+            assert_eq!(rig.ended().state, SwitchState::Done, "{case}");
             let new = rig.binding().native_session;
             assert_ne!(new, FIRST, "{case}");
 
@@ -702,9 +693,51 @@ async fn an_answer_that_proves_nothing_keeps_the_switch_waiting() {
         assert_eq!(rig.inbox().state(&item), ItemState::InFlight);
         rig.sends.record().sends[0].fate = Fate::Received;
         task.await.unwrap();
-        assert_eq!(rig.ended().state, SwitchState::Aborted, "{history:?}");
+        assert_eq!(rig.ended().state, SwitchState::Done, "{history:?}");
         assert_eq!(rig.inbox().state(&item), ItemState::Landed);
     }
+}
+
+/// A turn that waits for its account's quota has notices queued behind it, and the
+/// switch ends that turn. The notices have to be back before that: otherwise the old
+/// chat begins its next turn with them.
+#[tokio::test(start_paused = true)]
+async fn queued_messages_come_back_before_a_turn_that_waits_for_quota_is_ended() {
+    let begin = |rig: &Rig| {
+        rig.world.state().account_pause = Some(SealedFreeze::Paused("account_limit".into()));
+        rig.begin(History::Sealed);
+    };
+    let baseline = Rig::new();
+    begin(&baseline);
+    baseline.drive(ID, |_| {}).await;
+    let ends_the_turn = baseline
+        .world
+        .state()
+        .calls
+        .iter()
+        .position(|call| call == "end_account_wait")
+        .unwrap()
+        + 1;
+
+    let rig = Rig::new();
+    let item = rig.waiting_message().await;
+    begin(&rig);
+    rig.world.state().stop = Some((ends_the_turn, Stop::BeforeTheOwnerActed));
+    let checked = std::cell::Cell::new(false);
+    rig.drive(ID, |rig| {
+        assert_eq!(rig.sends.fates(), [(FIRST.into(), Fate::Retracted)]);
+        checked.set(true);
+    })
+    .await;
+    assert!(checked.get());
+    let row = rig.ended();
+    assert_eq!(row.state, SwitchState::Done);
+    let new = row.destination.unwrap().native_session;
+    rig.sends.record().busy = false;
+    rig.inbox().pass(60).await;
+    rig.inbox().pass(120).await;
+    assert_eq!(rig.sends.receivers(TEXT), [new.as_str()]);
+    assert_eq!(rig.inbox().state(&item), ItemState::Landed);
 }
 
 /// The runner reported the send as waiting and then started it before the
@@ -716,8 +749,7 @@ async fn a_message_the_runner_does_not_give_back_is_not_sent_again() {
         rig.sends.record().starts_before_retract = true;
         rig.begin(history);
         rig.drive(ID, |_| {}).await;
-        assert_eq!(rig.ended().state, SwitchState::Aborted, "{history:?}");
-        assert!(!rig.left_hold(), "{history:?}");
+        assert_eq!(rig.ended().state, SwitchState::Done, "{history:?}");
         rig.sends.record().busy = false;
         rig.inbox().pass(60).await;
         assert_eq!(rig.sends.fates(), [(FIRST.into(), Fate::Received)]);
@@ -876,10 +908,10 @@ async fn a_switch_and_a_follower_never_work_on_a_send_at_once() {
     assert_eq!(rig.inbox().state(&item), ItemState::Pending);
 }
 
-/// A runner that names the blocker `send_queued` reports itself busy for as long
-/// as a message from the inbox waits in the frozen chat.
+/// A message that stays in the old chat's queue would start its next turn there, and
+/// some runners report themselves busy for as long as it waits.
 #[tokio::test(start_paused = true)]
-async fn a_message_that_keeps_the_frozen_chat_busy_is_taken_back() {
+async fn a_message_that_waits_in_the_old_chat_is_taken_back_before_its_turn_ends() {
     let mut f = Fixture::new();
     f.sends.hold_sends();
     let item = f.inbox().post();
@@ -892,10 +924,6 @@ async fn a_message_that_keeps_the_frozen_chat_busy_is_taken_back() {
         })))
     };
     f.freeze(busy("tool_call_in_flight")).await;
-    assert!(f.row().held_at_ms.is_some());
-    f.freeze(busy("tool_call_in_flight")).await;
-    assert_eq!(f.sends.fates(), [(OLD.into(), Fate::Waiting)]);
-    f.freeze(busy("send_queued")).await;
     let next = f.call().await;
     assert_eq!(f.sends.fates(), [(OLD.into(), Fate::Retracted)]);
     assert_eq!(f.inbox().state(&item), ItemState::Pending);
