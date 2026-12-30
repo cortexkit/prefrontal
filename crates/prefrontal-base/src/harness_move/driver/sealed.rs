@@ -355,7 +355,8 @@ impl Driver<'_> {
             SealedFreeze::Busy(blocker) => SealedFreezeReply::Busy(blocker.as_ref()),
             SealedFreeze::Paused(_) => SealedFreezeReply::Busy(None),
             SealedFreeze::Frozen { history, .. } => SealedFreezeReply::Frozen(history.as_ref()),
-            // The caller stops the switch, or goes on with the first border.
+            // Nothing to keep. Without an earlier freeze the caller stops the switch;
+            // when only a second one is refused, it goes on with what the first one closed.
             SealedFreeze::NoSpace { .. } => return Ok(()),
         };
         let (store, now) = (self.store(), self.now());

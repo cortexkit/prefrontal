@@ -127,7 +127,7 @@ What the launch waits for stands in the first cause's `values.waits_for`:
 `paid_choice` in `waiting-launch.json`, `concurrency_full` in
 `waiting-launch-concurrency.json`. `waiting-launch-limit.json` waits for a usage
 limit: `waits_for` is missing there, as in every wait without a word of its own.
-Show the general sentence then, and never `reason`.
+Say only that the task waits for a model then, and never show `reason`.
 `waiting-launch-started.json` shows the same work after launch, when it has moved
 out of `waiting` into `running`.
 
