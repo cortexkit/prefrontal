@@ -377,6 +377,9 @@ fn items<'a>(
             });
         }
     }
+    items.retain(|item| {
+        item.kind != Capability || item.id != prefrontal_base::fetch_plan::mail::CAPABILITY
+    });
     items
 }
 

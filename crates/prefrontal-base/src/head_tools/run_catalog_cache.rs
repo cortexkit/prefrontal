@@ -77,12 +77,20 @@ struct State {
     last_read: u64,
     /// Per module, whether the incarnation with this catalog entry advertises
     /// removal notices in its `role.describe`.
-    removal_notices: HashMap<String, (EntryDigest, bool)>,
+    catalog_roles: HashMap<String, (EntryDigest, CatalogRole)>,
     /// Core's own last answer for a program's scope, and the tools core served
     /// when it was made.
     own: Option<(ServedTools, Arc<CatalogAnswer>)>,
 }
-prefrontal_core::held_bytes!(entries(kept) State { kept, removal_notices, own });
+prefrontal_core::held_bytes!(entries(kept) State { kept, catalog_roles, own });
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct CatalogRole {
+    pub(super) removed: bool,
+    pub(super) omit: bool,
+}
+
+prefrontal_core::held_bytes!(CatalogRole { removed, omit });
 
 impl State {
     fn current_read(&self, key: &Key) -> Option<SharedRead> {
@@ -266,27 +274,25 @@ impl RunCatalogCache {
         state.reading.retain(|_, reading| reading.agent != agent);
     }
 
-    /// Whether `module` can say why tools it used to list are gone, or `None`
-    /// when that isn't known yet. The answer comes from its `role.describe`
-    /// and holds for one incarnation, so it is asked once per restart. A
-    /// failed describe is not kept.
-    pub(super) async fn names_removed_tools(
+    /// Catalog options advertised by this provider's live `role.describe`.
+    /// Reuse an answer while the provider entry is unchanged; do not cache failures.
+    pub(super) async fn catalog_role(
         self: &Arc<Self>,
         port: &Arc<dyn Port>,
         module: &str,
         entry: &Value,
         root: &Path,
         scope: &HeadScope,
-    ) -> Option<bool> {
+    ) -> Option<CatalogRole> {
         if prefrontal_core::is_self(module) {
             // Core has no such notices, and refuses a describe that core
             // itself sends under a session's scope.
-            return Some(false);
+            return Some(CatalogRole::default());
         }
         let entry = entry_digest(entry);
-        let known = self.0.lock().unwrap().removal_notices.get(module).copied();
-        if let Some((_, names)) = known.filter(|(known, _)| *known == entry) {
-            return Some(names);
+        let known = self.0.lock().unwrap().catalog_roles.get(module).copied();
+        if let Some((_, role)) = known.filter(|(known, _)| *known == entry) {
+            return Some(role);
         }
         // A task of its own, so a provider that is slow to describe itself
         // delays this program only briefly and is still known to the next one.
@@ -296,17 +302,22 @@ impl RunCatalogCache {
             let (module, root, scope) = (module.to_owned(), root.to_owned(), scope.clone());
             tokio::spawn(async move {
                 let description = port.scoped_describe(&module, &root, &scope).await.ok()?;
-                let names = description["capabilities"].as_array().is_some_and(|tags| {
-                    tags.iter()
-                        .any(|tag| tag == cortexkit_role_tool_provider::CATALOG_REMOVED)
-                });
+                let provides = |capability| {
+                    description["capabilities"]
+                        .as_array()
+                        .is_some_and(|tags| tags.iter().any(|tag| tag == capability))
+                };
+                let role = CatalogRole {
+                    removed: provides(cortexkit_role_tool_provider::CATALOG_REMOVED),
+                    omit: provides(cortexkit_role_tool_provider::CATALOG_TOOLS_OMIT),
+                };
                 cache
                     .0
                     .lock()
                     .unwrap()
-                    .removal_notices
-                    .insert(module, (entry, names));
-                Some(names)
+                    .catalog_roles
+                    .insert(module, (entry, role));
+                Some(role)
             })
         };
         tokio::time::timeout(DESCRIBE_WAIT, describe)

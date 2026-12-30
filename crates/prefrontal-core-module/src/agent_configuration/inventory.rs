@@ -696,6 +696,9 @@ impl ManagerRuntime {
             }
         }
         inventory.capability_guides = preflighter.cache.inventory_guides();
+        for guides in inventory.capability_guides.values_mut() {
+            guides.remove(crate::fetch_plan::mail::CAPABILITY);
+        }
         if matches!(
             tool_inventory,
             ToolInventory::AppliedDefaults
@@ -1353,8 +1356,15 @@ pub(super) fn add_catalogue_with_legacy_rows(
     );
 }
 
+fn configurable_tags(tool: &ComposedTool) -> impl Iterator<Item = &str> {
+    tool.capabilities
+        .iter()
+        .map(String::as_str)
+        .filter(|tag| *tag != crate::fetch_plan::mail::CAPABILITY)
+}
+
 fn page_tags(tool: &ComposedTool) -> Vec<&str> {
-    let mut tags: Vec<_> = tool.capabilities.iter().map(String::as_str).collect();
+    let mut tags: Vec<_> = configurable_tags(tool).collect();
     if tool.name == "web_search" && tags.contains(&LEGACY_WEB_SEARCH) && !tags.contains(&WEB_SEARCH)
     {
         tags.push(WEB_SEARCH);
@@ -1391,7 +1401,7 @@ fn add_catalogue_rows(
         let codemode = modes.is_some_and(|modes| modes.iter().any(|mode| mode == "codemode"));
         let classic = modes.is_none_or(|modes| modes.iter().any(|mode| mode == "classic"));
         let tags: Vec<_> = if legacy_rows.is_some() {
-            tool.capabilities.iter().map(String::as_str).collect()
+            configurable_tags(tool).collect()
         } else {
             page_tags(tool)
         };

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::Ordering;
 
 use cortexkit_role_agent_inbox::read::ItemState;
@@ -8,13 +8,33 @@ use super::{MailNoticeAbout, FAMILY};
 use crate::inbox::{load_item, retire_item_tx, InboxItem, InboxTarget};
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MailAssignment {
     pub assignment_id: String,
     pub agent_id: String,
     pub source: String,
+    pub module_id: String,
     pub address: String,
     pub revision: String,
+}
+
+#[derive(Debug)]
+pub struct AssignmentRefresh {
+    pub changed: bool,
+    pub changed_providers: BTreeSet<String>,
+}
+
+fn providers<'a>(
+    rows: impl Iterator<Item = &'a MailAssignment>,
+) -> BTreeMap<&'a str, BTreeSet<(&'a str, &'a str)>> {
+    let mut by_agent = BTreeMap::<_, BTreeSet<_>>::new();
+    for row in rows {
+        by_agent
+            .entry(row.agent_id.as_str())
+            .or_default()
+            .insert((row.source.as_str(), row.module_id.as_str()));
+    }
+    by_agent
 }
 
 const CHANGED: &str = "mail_assignment_changed";
@@ -53,21 +73,59 @@ impl AlfonsoCoreStore {
         rows: &[MailAssignment],
         now: i64,
     ) -> Result<bool, CoreStoreError> {
-        let next: BTreeMap<_, _> = rows.iter().map(|row| (&row.assignment_id, row)).collect();
-        if next.len() != rows.len() {
-            return Err(CoreStoreError::new("duplicate mail assignment id".into()));
-        }
+        self.replace_mail_assignments_inner(rows, now, false)
+            .map(|update| update.changed)
+    }
+
+    pub fn refresh_mail_assignments(
+        &self,
+        rows: &[MailAssignment],
+        now: i64,
+    ) -> Result<AssignmentRefresh, CoreStoreError> {
+        self.replace_mail_assignments_inner(rows, now, true)
+    }
+
+    fn replace_mail_assignments_inner(
+        &self,
+        rows: &[MailAssignment],
+        now: i64,
+        local_heads_only: bool,
+    ) -> Result<AssignmentRefresh, CoreStoreError> {
         self.with_conn(|c| {
             let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
-            let previous = tx.prepare_cached("SELECT assignment_id,agent_id,source,address,revision FROM mail_assignment ORDER BY assignment_id")?
-                .query_map([], |r| Ok(MailAssignment { assignment_id:r.get(0)?, agent_id:r.get(1)?, source:r.get(2)?, address:r.get(3)?, revision:r.get(4)? }))?
+            let mut next = BTreeMap::new();
+            let mut local = BTreeMap::new();
+            for row in rows {
+                if local_heads_only {
+                    let here = match local.entry(row.agent_id.as_str()) {
+                        std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+                        std::collections::btree_map::Entry::Vacant(entry) =>
+                            *entry.insert(local_mail_head(&tx, &row.agent_id)?),
+                    };
+                    if !here {
+                        tracing::warn!(agent_id = %row.agent_id, assignment_id = %row.assignment_id, "ignoring Mail assignment for a Fonso not held here");
+                        continue;
+                    }
+                }
+                if next.insert(&row.assignment_id, row).is_some() {
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
+            }
+            let previous = tx.prepare_cached("SELECT assignment_id,agent_id,source,module_id,address,revision FROM mail_assignment ORDER BY assignment_id")?
+                .query_map([], |r| Ok(MailAssignment { assignment_id:r.get(0)?, agent_id:r.get(1)?, source:r.get(2)?, module_id:r.get(3)?, address:r.get(4)?, revision:r.get(5)? }))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             let changed = !previous.iter().eq(next.values().copied());
+            let mut changed_providers = BTreeSet::new();
             if changed {
+                let before = providers(previous.iter());
+                let after = providers(next.values().copied());
+                changed_providers.extend(before.keys().chain(after.keys())
+                    .filter(|agent| before.get(*agent) != after.get(*agent))
+                    .map(|agent| (*agent).to_owned()));
                 tx.execute("DELETE FROM mail_assignment", [])?;
-                let mut insert = tx.prepare_cached("INSERT INTO mail_assignment(assignment_id,agent_id,source,address,revision) VALUES(?1,?2,?3,?4,?5)")?;
-                for row in rows {
-                    insert.execute(params![row.assignment_id,row.agent_id,row.source,row.address,row.revision])?;
+                let mut insert = tx.prepare_cached("INSERT INTO mail_assignment(assignment_id,agent_id,source,module_id,address,revision) VALUES(?1,?2,?3,?4,?5,?6)")?;
+                for row in next.values() {
+                    insert.execute(params![row.assignment_id,row.agent_id,row.source,row.module_id,row.address,row.revision])?;
                 }
             }
             let mut retired = false;
@@ -76,7 +134,7 @@ impl AlfonsoCoreStore {
             }
             tx.commit()?;
             let became_current = !self.mail_assignments_current.swap(true, Ordering::AcqRel);
-            Ok(changed || retired || became_current)
+            Ok(AssignmentRefresh { changed: changed || retired || became_current, changed_providers })
         })
     }
 
@@ -89,6 +147,31 @@ impl AlfonsoCoreStore {
             Ok(())
         })
     }
+
+    pub fn mail_tool_modules(&self, agent: &str) -> Result<BTreeSet<String>, CoreStoreError> {
+        self.with_read(|c| tool_modules(c, agent))
+    }
+}
+
+fn local_mail_head(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
+    let head_role = crate::inbox::HEAD_ROLE_SQL;
+    let live: bool = c.query_row(
+        &format!("SELECT EXISTS(SELECT 1 FROM agent WHERE agent_id=?1 AND {head_role} AND terminal_reason IS NULL)"),
+        [agent],
+        |r| r.get(0),
+    )?;
+    Ok(live && !crate::entorhinal_residence::not_held_here(c, agent)?)
+}
+
+/// A lost notice snapshot does not take a reading tool away. The provider
+/// checks the current assignment itself on every call.
+pub(crate) fn tool_modules(c: &Connection, agent: &str) -> rusqlite::Result<BTreeSet<String>> {
+    if !local_mail_head(c, agent)? {
+        return Ok(BTreeSet::new());
+    }
+    c.prepare_cached("SELECT DISTINCT module_id FROM mail_assignment WHERE agent_id=?1")?
+        .query_map([agent], |r| r.get(0))?
+        .collect()
 }
 
 pub(super) fn current_agent(

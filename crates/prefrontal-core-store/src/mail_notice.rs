@@ -11,8 +11,8 @@ use crate::{AlfonsoCoreStore, CoreStoreError};
 mod assignments;
 #[cfg(test)]
 mod tests;
-pub use assignments::MailAssignment;
 pub(crate) use assignments::{check_item, retire_moving, retirement_reason};
+pub use assignments::{AssignmentRefresh, MailAssignment};
 
 pub const FAMILY: &str = "mail_notice";
 pub const NOTICE_LABEL: &str = "New mail";

@@ -34,6 +34,7 @@ fn mail_notice_restore_forgets_assignments_but_keeps_batch_outcomes() {
                 assignment_id: about.assignment_id.clone(),
                 agent_id: "head".into(),
                 source: about.source.clone(),
+                module_id: "plexus".into(),
                 address: about.address.clone(),
                 revision: about.revision.clone(),
             }],

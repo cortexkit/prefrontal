@@ -16,6 +16,7 @@ use prefrontal_core_store::local_persona::{digest, LocalPersonaBytes};
 use prefrontal_core_store::session_scope::ScopeHarness;
 use prefrontal_core_store::{PersonaActivationInput, PersonaPointerWrite};
 
+mod mail;
 mod mandatory_capabilities;
 mod persona_base_140;
 mod provider_restart;

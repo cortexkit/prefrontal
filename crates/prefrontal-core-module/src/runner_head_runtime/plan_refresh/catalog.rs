@@ -306,6 +306,13 @@ impl Changes {
         {
             return true;
         }
+        if !self.modules.is_empty()
+            && store
+                .mail_tool_modules(agent)
+                .is_ok_and(|providers| !providers.is_disjoint(&self.modules))
+        {
+            return true;
+        }
         if self.prefrontal_ready
             && store
                 .typed_runner_head_has_refused_fetch(

@@ -1542,3 +1542,5 @@ async fn the_page_asks_the_context_provider_for_the_tools_of_a_compacted_session
         assert_eq!(row["state"], "served", "{tag}");
     }
 }
+#[path = "mail_page.rs"]
+mod mail_page;

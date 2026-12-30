@@ -2,9 +2,12 @@ CREATE TABLE mail_assignment (
     assignment_id TEXT PRIMARY KEY NOT NULL,
     agent_id TEXT NOT NULL,
     source TEXT NOT NULL,
+    module_id TEXT NOT NULL,
     address TEXT NOT NULL,
     revision TEXT NOT NULL
 );
+
+CREATE INDEX mail_assignment_agent ON mail_assignment(agent_id);
 
 CREATE TABLE mail_notice_batch (
     batch_id TEXT PRIMARY KEY NOT NULL,

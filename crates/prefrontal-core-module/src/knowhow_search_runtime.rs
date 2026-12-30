@@ -161,6 +161,12 @@ async fn handle_knowhow(
         Ok(agent) => agent,
         Err(refusal) => return catalog_refusal(refusal),
     };
+    let mail_agent = agent.as_deref().filter(|_| {
+        route.scope.as_ref().is_none_or(|scope| {
+            scope.kind == subc_protocol::scope::ScopeKind::Head
+                && scope.attributes.flow_id.is_none()
+        })
+    });
     let projection = state
         .catalog
         .as_ref()
@@ -189,6 +195,19 @@ async fn handle_knowhow(
     if operation == "get" {
         let fetch = async {
             let id = params["id"].as_str().unwrap_or_default().trim();
+            if prefrontal_base::fetch_plan::mail::is_guide_id(id) {
+                if let Some(agent) = mail_agent {
+                    if let Some(guide) =
+                        prefrontal_core_module::mail_guides::skills(&state.manager, agent, Some(id))
+                            .await
+                            .into_iter()
+                            .next()
+                    {
+                        return skill_text(guide.body);
+                    }
+                }
+                return failure("TODO_HEAD_TEXT");
+            }
             let catalog = catalog_for_head(state, route);
             if let Some(outcome) = inventory::get(
                 id,
@@ -255,6 +274,11 @@ async fn handle_knowhow(
                     .await
                     .iter()
                     .cloned(),
+            );
+        }
+        if let Some(agent) = mail_agent {
+            entries.extend(
+                prefrontal_core_module::mail_guides::skills(&state.manager, agent, None).await,
             );
         }
         Ok(entries)

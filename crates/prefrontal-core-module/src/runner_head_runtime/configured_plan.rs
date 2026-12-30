@@ -47,6 +47,12 @@ impl ManagerRuntime {
                 )
                 .await?;
             }
+            let assigned = self
+                .store
+                .mail_tool_modules(&scope.agent_id)
+                .map_err(|error| refuse("runner_head_store", error.to_string()))?;
+            crate::fetch_plan::mail::add_to_plan(&mut spec, preflighter, modules, root, &assigned)
+                .await?;
         }
         // Decided on the finished tool list: configuration and the persona's
         // options above may have removed `say`.

@@ -661,7 +661,7 @@ fn same_ordered_system_text(applied: &Value, candidate: &Value) -> bool {
     };
     applied.len() == candidate.len()
         && applied.iter().zip(candidate).all(|(applied, candidate)| {
-            applied["item"] == candidate["item"]
+            crate::fetch_plan::mail::same_text_item(&applied["item"], &candidate["item"])
                 && applied["text"]
                     .as_str()
                     .zip(candidate["text"].as_str())
@@ -876,7 +876,11 @@ fn refresh_required(old: &Value, new: &Value) -> bool {
             let Some(next) = next else {
                 return true;
             };
-            if item == next || (list == "tool_items" && same_rendered_tool_item(item, next)) {
+            if item == next
+                || (list == "tool_items" && same_rendered_tool_item(item, next))
+                || (list == "system_text_items"
+                    && crate::fetch_plan::mail::same_text_item(item, next))
+            {
                 continue;
             }
             let mut expanded = item.clone();

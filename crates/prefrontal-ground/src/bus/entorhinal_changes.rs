@@ -33,7 +33,7 @@ impl Refresh {
         Arc::clone(&self.changed)
     }
 
-    pub(crate) fn revision(&self) -> u64 {
+    pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
     }
 
@@ -70,6 +70,8 @@ pub struct Changes {
     catalog_markers: Mutex<Option<CatalogMarkers>>,
     agent_waiting: Arc<Notify>,
     project_removal: Arc<Refresh>,
+    mail: Arc<Refresh>,
+    mail_marker: Mutex<Option<MarkerValue>>,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -124,12 +126,19 @@ impl Changes {
         Arc::clone(&self.agent_waiting)
     }
 
+    pub fn mail(&self) -> Arc<Refresh> {
+        Arc::clone(&self.mail)
+    }
+
     /// Moves when Agents and Projects records a project removal receipt.
     pub fn project_removal(&self) -> Arc<Refresh> {
         Arc::clone(&self.project_removal)
     }
 
     fn lost(&self) {
+        if self.mail.live.send_if_modified(|live| std::mem::take(live)) {
+            self.mail.signal();
+        }
         for refresh in [
             &self.registry,
             &self.profile,
@@ -152,6 +161,12 @@ impl Changes {
         self.agent_waiting.notify_one();
         // A receipt recorded while the watch was down has no live update.
         self.project_removal.signal();
+        *self.mail_marker.lock().unwrap() = entries
+            .iter()
+            .find(|entry| entry.key == "mail")
+            .map(|entry| MarkerValue::from(entry.value.as_slice()));
+        self.mail.live.send_replace(true);
+        self.mail.signal();
         let mut snapshot = CatalogMarkers::default();
         for entry in entries {
             if let Some(marker) = snapshot.get_mut(&entry.key) {
@@ -169,6 +184,13 @@ impl Changes {
 
     fn observe(&self, key: &str, value: Option<&[u8]>) {
         let (refresh, changed) = match key {
+            "mail" => {
+                let mut marker = self.mail_marker.lock().unwrap();
+                let next = value.map(MarkerValue::from);
+                let changed = *marker != next;
+                *marker = next;
+                (&self.mail, changed)
+            }
             "registry" => (&self.registry, true),
             "profile" => (&self.profile, true),
             "project.removal" => (&self.project_removal, true),
@@ -379,6 +401,28 @@ mod tests {
         drop(sender);
         task.await.unwrap().unwrap();
         assert!(!*changes.project_removal.live.borrow());
+    }
+
+    #[tokio::test]
+    async fn mail_marker_wakes_only_on_change_and_reconnect() {
+        let changes = Arc::new(Changes::default());
+        let marker = changes.mail();
+        let (sender, task) = watch(Arc::clone(&changes)).await;
+        assert!(notified(&marker));
+        sender.send(put_value("mail", 3, b"1")).unwrap();
+        tokio::task::yield_now().await;
+        assert!(notified(&marker));
+        sender.send(put_value("mail", 4, b"1")).unwrap();
+        sender.send(put("profile", 5)).unwrap();
+        tokio::task::yield_now().await;
+        assert!(!notified(&marker));
+        drop(sender);
+        task.await.unwrap().unwrap();
+        assert!(notified(&marker));
+        let (sender, task) = watch(changes).await;
+        assert!(notified(&marker));
+        drop(sender);
+        task.await.unwrap().unwrap();
     }
 
     #[tokio::test(start_paused = true)]

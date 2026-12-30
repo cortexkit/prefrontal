@@ -145,6 +145,8 @@ pub(super) fn record_tombstone(
         "DELETE FROM agent_move_incoming_fence WHERE agent_id=?1",
         [agent],
     )?;
+    // A return move must start without the assignment cache left by this residence.
+    tx.execute("DELETE FROM mail_assignment WHERE agent_id=?1", [agent])?;
     Ok(())
 }
 

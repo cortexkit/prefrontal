@@ -72,7 +72,7 @@ struct Answer {
     /// `None` when there was no request to send.
     reply: Option<Result<Arc<CatalogAnswer>, ErrorBody>>,
     /// Whether the reply may stand in for the executor's own read of this
-    /// module (see [`HeadTools::ask_for_removed`]).
+    /// module (see [`HeadTools::prepare_request`]).
     complete: bool,
     /// Plugin tags the agent holds, read for Service Connections alone.
     granted: Option<BTreeSet<String>>,
@@ -181,10 +181,11 @@ fn decide<'a>(run: &Run<'a>, module: &Value) -> Ask<'a> {
     }) {
         // A provider that neither the persona nor the person chose anything of keeps
         // its default tools in the chat. The selection doesn't name it, the plan does.
-        let Some(provider) = selection.providers.get(id).or(planned.as_ref()) else {
-            return nothing("provider_not_selected");
-        };
-        Some(provider)
+        match selection.providers.get(id).or(planned.as_ref()) {
+            Some(provider) => Some(provider),
+            None if selection.mail.contains_key(id) => None,
+            None => return nothing("provider_not_selected"),
+        }
     } else {
         planned.as_ref()
     };
@@ -350,7 +351,9 @@ impl HeadTools {
                     ..Answer::default()
                 };
                 let mut request = request.clone();
-                answer.complete = self.ask_for_removed(run, module, id, &mut request).await;
+                answer.complete = self
+                    .prepare_request(run, module, id, &mut request, false)
+                    .await;
                 let reply = self
                     .read_provider(run, module, id, request, &mut answer)
                     .await;
@@ -384,14 +387,14 @@ impl HeadTools {
             );
         }
         let request = request.or_else(|| {
-            answer
-                .granted
-                .as_ref()
-                .filter(|tags| !tags.is_empty())
-                .map(|_| CatalogPreset {
-                    preset: Some("head".into()),
-                    params: Default::default(),
-                })
+            (answer.granted.as_ref().is_some_and(|tags| !tags.is_empty())
+                || run
+                    .selection
+                    .is_some_and(|selection| selection.mail.contains_key(id)))
+            .then(|| CatalogPreset {
+                preset: (id == PLEXUS_HEAD_PROVIDER).then(|| "head".into()),
+                params: Default::default(),
+            })
         });
         let Some(request) = request else {
             return answer;
@@ -413,6 +416,7 @@ impl HeadTools {
         mut request: CatalogPreset,
         answer: &mut Answer,
     ) -> Result<Arc<CatalogAnswer>, ErrorBody> {
+        let mail = run.selection.and_then(|selection| selection.mail.get(id));
         if let Some(tags) = answer.granted.clone() {
             let search = runner_plexus_search_capabilities(plan, run.selection);
             // Never replay names from an applied plan: the provider
@@ -423,11 +427,20 @@ impl HeadTools {
             remove_tools_param(&mut request.params);
             request.params.remove("direct");
             request.params.insert("capabilities".into(), json!(search));
-            if search.len() < PLEXUS_HEAD_SEARCH.len() || !tags.is_empty() {
+            if search.len() < PLEXUS_HEAD_SEARCH.len() || !tags.is_empty() || mail.is_some() {
                 let mut selectors = Vec::new();
                 if !search.is_empty() {
+                    let discovery = if mail.is_some() {
+                        CatalogPreset {
+                            preset: request.preset.clone(),
+                            params: Default::default(),
+                        }
+                        .request()
+                    } else {
+                        request.request()
+                    };
                     let discovery = self
-                        .read_provider(run, module, id, request.request(), answer)
+                        .read_provider(run, module, id, discovery, answer)
                         .await?;
                     let manifest = parse(id, &discovery, request.preset.as_deref())?;
                     let names =
@@ -440,12 +453,35 @@ impl HeadTools {
                     selectors.extend(names.into_iter().map(str::to_owned));
                 }
                 selectors.extend(tags);
+                selectors.extend(mail.cloned());
+                if mail.is_some() {
+                    // The live search names above already encode the search subset.
+                    selectors.sort();
+                    selectors.dedup();
+                    request.params.remove("capabilities");
+                }
                 request.params.insert("tools".into(), json!(selectors));
                 omit_unserved_tools(&mut request.params, omit);
             }
+        } else if let Some(mail) = mail {
+            // Cerebellum uses `tools` for the head's context and `direct` for
+            // the descriptors returned to this program, not to the model.
+            for key in ["tools", "direct"] {
+                let mut names = request
+                    .params
+                    .remove(key)
+                    .and_then(|names| names.as_array().cloned())
+                    .unwrap_or_default();
+                if !names.iter().any(|name| name == mail.as_str()) {
+                    names.push(json!(mail));
+                }
+                request.params.insert(key.into(), json!(names));
+            }
         }
         let mut request = request.request();
-        answer.complete = self.ask_for_removed(run, module, id, &mut request).await;
+        answer.complete = self
+            .prepare_request(run, module, id, &mut request, mail.is_some())
+            .await;
         self.read_provider(run, module, id, request, answer).await
     }
 
@@ -458,22 +494,29 @@ impl HeadTools {
     /// removed tools. So the executor must ask such a provider itself, or a
     /// program would read "no such tool" instead of who switched the tool off.
     /// The same holds when the provider didn't say whether it has notices.
-    async fn ask_for_removed(
+    async fn prepare_request(
         &self,
         run: &Run<'_>,
         module: &Value,
         id: &str,
         request: &mut Value,
+        omit_if_advertised: bool,
     ) -> bool {
-        if !run.observed || starting(module) {
+        if (!run.observed && !omit_if_advertised) || starting(module) {
             return false;
         }
-        let names_removed = self
+        let role = self
             .run_catalogs
-            .names_removed_tools(&self.port, id, module, run.root, run.scope)
+            .catalog_role(&self.port, id, module, run.root, run.scope)
             .await;
-        match names_removed {
-            Some(true) => {
+        if omit_if_advertised {
+            if let Some(params) = request["params"].as_object_mut() {
+                params.remove(TOOLS_MISSING_PARAM);
+                omit_unserved_tools(params, role.is_some_and(|role| role.omit));
+            }
+        }
+        match role.map(|role| role.removed) {
+            Some(true) if run.observed => {
                 let selected =
                     request.get("preset").is_some() || request["params"].get("tools").is_some();
                 if !selected {
@@ -481,8 +524,8 @@ impl HeadTools {
                 }
                 !selected
             }
-            Some(false) => true,
-            None => false,
+            Some(false) => run.observed,
+            _ => false,
         }
     }
 
@@ -566,15 +609,29 @@ impl HeadTools {
         };
         let search = runner_plexus_search_capabilities(plan, run.selection);
         let expected = runner_provider_tools(plan, run.selection, id);
+        let mail = run.selection.and_then(|selection| selection.mail.get(id));
+        let selected_mail = |tool: &&crate::fetch_plan::plan::ComposedTool| {
+            mail.is_some_and(|mail| {
+                &tool.name == mail
+                    && tool
+                        .capabilities
+                        .iter()
+                        .any(|tag| tag == crate::fetch_plan::mail::CAPABILITY)
+            })
+        };
         let actual: BTreeSet<_> = manifest
             .tools
             .iter()
+            .filter(|tool| !selected_mail(tool))
             .map(|tool| tool.name.as_str())
             .collect();
         let mut plugins = BTreeSet::new();
         let admitted = if let Some(grants) = &answer.granted {
-            let (extensions, searches): (Vec<_>, Vec<_>) =
-                manifest.tools.iter().partition(|tool| {
+            let (extensions, searches): (Vec<_>, Vec<_>) = manifest
+                .tools
+                .iter()
+                .filter(|tool| !selected_mail(tool))
+                .partition(|tool| {
                     tool.capabilities
                         .iter()
                         .any(|tag| plugin_programs::is_plugin_tag(tag))
@@ -596,7 +653,10 @@ impl HeadTools {
                 .filter(|name| !manifest.omitted.iter().any(|gone| gone == *name))
                 .eq(actual.iter())
         };
-        if admitted && actual.len() == manifest.tools.len() {
+        if admitted
+            && actual.len() + manifest.tools.iter().filter(selected_mail).count()
+                == manifest.tools.len()
+        {
             record(preset, count, None, reply_admission_cause(count));
             (Some(manifest.catalog_tools), plugins)
         } else {
@@ -693,6 +753,10 @@ impl HeadTools {
         Ok(Some(tools))
     }
 }
+
+#[cfg(test)]
+#[path = "run_catalog_mail_tests.rs"]
+mod mail_tests;
 
 /// A provider the daemon is starting can't answer yet, so it isn't asked.
 fn starting(module: &Value) -> bool {

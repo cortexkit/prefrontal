@@ -56,6 +56,9 @@ pub struct HeadSelection {
     pub capabilities: BTreeMap<String, SelectedCapability>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub providers: BTreeMap<String, CatalogPreset>,
+    /// Program-only tools selected by local assignments, not persona choices.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub mail: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub pinned_skills: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -190,6 +193,7 @@ impl Default for HeadSelection {
             version: 1,
             capabilities: BTreeMap::new(),
             providers: BTreeMap::new(),
+            mail: BTreeMap::new(),
             pinned_skills: BTreeMap::new(),
             pinned_plugins: BTreeMap::new(),
             runner_providers_only: false,

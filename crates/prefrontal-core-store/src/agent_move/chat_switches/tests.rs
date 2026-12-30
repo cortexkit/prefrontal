@@ -37,6 +37,7 @@ fn mail_notice_does_not_move_with_the_fonso() {
                 assignment_id: "assigned".into(),
                 agent_id: HEAD.into(),
                 source: "gmail".into(),
+                module_id: "plexus".into(),
                 address: "billing@example.com".into(),
                 revision: "1".into(),
             }],
@@ -98,6 +99,17 @@ fn mail_notice_does_not_move_with_the_fonso() {
     assert_eq!(
         a.store.read_mail_notice("late").unwrap(),
         BatchReply::Unknown
+    );
+    a.release(FIRST_CUT, End::Moved, 110);
+    assert_eq!(
+        a.store
+            .with_read(|conn| conn.query_row(
+                "SELECT count(*) FROM mail_assignment WHERE agent_id=?1",
+                [HEAD],
+                |row| row.get::<_, i64>(0),
+            ))
+            .unwrap(),
+        0
     );
 }
 

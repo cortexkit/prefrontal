@@ -44,6 +44,7 @@ fn assignment(revision: &str) -> MailAssignment {
         assignment_id: about.assignment_id,
         revision: about.revision,
         source: about.source,
+        module_id: "cerebellum".into(),
         address: about.address,
     }
 }

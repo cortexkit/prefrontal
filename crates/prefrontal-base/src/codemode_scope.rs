@@ -234,6 +234,15 @@ fn catalog_with_head_plan_and_plugins(
                         .flatten()
                         .filter_map(Value::as_str)
                 };
+                let is_mail = crate::fetch_plan::mail::is_mail_tool(tool);
+                if is_mail
+                    && (runner_head_plan.is_none()
+                        || !selection
+                            .and_then(|selection| selection.mail.get(id))
+                            .is_some_and(|selected| selected == name))
+                {
+                    continue;
+                }
                 let mut search_tags = tags().filter(|tag| is_plexus_head_search_capability(tag));
                 let search_tag = search_tags.next();
                 let direct_owner = if (id == PLEXUS_HEAD_PROVIDER && search_tag.is_some())
@@ -284,7 +293,8 @@ fn catalog_with_head_plan_and_plugins(
                     if id != owner || !admitted {
                         continue;
                     }
-                } else if !live_plugin
+                } else if !is_mail
+                    && !live_plugin
                     && ((direct_plan.is_some()
                         && matches!(id, CEREBELLUM_HEAD_PROVIDER | PLEXUS_HEAD_PROVIDER))
                         || selection.is_some_and(|selection| {

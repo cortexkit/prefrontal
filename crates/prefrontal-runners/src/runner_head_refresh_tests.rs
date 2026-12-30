@@ -4549,6 +4549,82 @@ async fn internal_only_refresh_applies_now_without_a_waiting_change() {
 }
 
 #[tokio::test]
+async fn mail_only_refresh_does_not_replace_a_running_turns_prompt() {
+    let mut active_reply = accepted(2, Policy::Immediately).unwrap();
+    active_reply["run_in_progress"] = json!(true);
+    let runner = notes_runner(vec![
+        accepted(1, Policy::Immediately),
+        baseline_reply(1, 1, None),
+        Ok(active_reply),
+    ]);
+    let (store, binding) = setup();
+    let mut applied = binding.plan.clone();
+    applied["system_text_items"] = json!([{"provider":prefrontal_core::MODULE_ID,"params":{}}]);
+    let definitions = internal_only_definitions();
+    refresh_composed(
+        &store,
+        &binding,
+        &runner,
+        &internal_only_composition(&applied, "catalog-one", &definitions),
+        Some(Policy::Immediately),
+        false,
+        2,
+    )
+    .await
+    .unwrap();
+    let binding = store.runner_head_binding("head").unwrap().unwrap();
+    let mut candidate = applied.clone();
+    candidate["system_text_items"][0]["params"]["head_selection"] = json!({
+        "version":1, "capabilities":{}, "runner_providers_only":true, "mail":{"plexus":"mail_gmail"}
+    });
+    let outcome = refresh_composed(
+        &store,
+        &binding,
+        &runner,
+        &internal_only_composition(&candidate, "catalog-one", &definitions),
+        None,
+        false,
+        3,
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome.status["policy"], "immediately");
+    assert_eq!(outcome.status["reply"]["run_in_progress"], true);
+    assert_eq!(outcome.status["reply"]["applies_from_next_run"], true);
+    let calls = runner.runner.calls.lock().unwrap();
+    let (_, sent) = calls.last().unwrap();
+    assert_eq!(sent["policy"], "immediately");
+    assert_eq!(
+        store
+            .typed_runner_head("head")
+            .unwrap()
+            .unwrap()
+            .state
+            .observed_applied_generation(),
+        1
+    );
+
+    // An ordinary text-item edit is still required, even when the selection includes Mail.
+    let snapshot =
+        |plan: &Value, text: &str| json!([{"item":plan["system_text_items"][0],"text":text}]);
+    assert!(!refresh_required(&applied, &candidate));
+    assert!(!same_ordered_system_text(
+        &snapshot(&applied, "Earlier text."),
+        &snapshot(&candidate, "Later text.")
+    ));
+    let mut ordinary = applied.clone();
+    ordinary["system_text_items"][0]["params"]["role"] = json!("changed");
+    candidate["system_text_items"][0]["params"]["role"] = json!("changed");
+    for changed in [&ordinary, &candidate] {
+        assert!(refresh_required(&applied, changed));
+        assert!(!same_ordered_system_text(
+            &snapshot(&applied, "Same text."),
+            &snapshot(changed, "Same text.")
+        ));
+    }
+}
+
+#[tokio::test]
 async fn turn_end_word_only_refresh_is_internal_only() {
     // `turn_end_word` is display data the runner never sends to the model, so
     // a plan that only gains it changes no model-visible byte: it applies at

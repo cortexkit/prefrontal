@@ -24,6 +24,7 @@ fn setup(store: &AlfonsoCoreStore) {
                 agent_id: "head".into(),
                 revision: "12".into(),
                 source: "gmail".into(),
+                module_id: "plexus".into(),
                 address: "billing@example.com".into(),
             }],
             100,
@@ -232,4 +233,65 @@ fn mail_notice_management_samples() {
             formatted
         );
     }
+}
+
+#[test]
+fn mail_notices_manifest_promises_four_operations_checks_at_acceptance_and_delivery_and_assignment_following(
+) {
+    let manifest = serde_json::to_value(crate::manifest(
+        crate::DEFAULT_MODULE_ID,
+        &crate::ProjectsRegistryConfig::default(),
+    ))
+    .unwrap();
+    assert!(manifest["capabilities"]["provides"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("mail-notices/v1")));
+    let operations: std::collections::BTreeSet<_> = crate::served_operations()
+        .into_iter()
+        .map(|op| op.name)
+        .filter(|name| name.starts_with("mail_notice."))
+        .collect();
+    assert_eq!(
+        operations,
+        [
+            "mail_notice.submit",
+            "mail_notice.withdraw",
+            "mail_notice.read",
+            "mail_notice.close"
+        ]
+        .map(str::to_owned)
+        .into()
+    );
+
+    let (handler, _root) = initialized_handler_at();
+    let state = handler.state().unwrap();
+    let store = &state.store;
+    assert_eq!(
+        run(store, Op::MailNoticeSubmit, params(), 100)
+            .unwrap_err()
+            .code,
+        "assignments_unknown"
+    );
+    setup(store);
+    run(store, Op::MailNoticeSubmit, params(), 100).unwrap();
+    assert_eq!(store.inbox_listing("head", 101).unwrap().entries.len(), 1);
+    store.mark_mail_assignments_unknown().unwrap();
+    assert!(store.inbox_listing("head", 101).unwrap().entries.is_empty());
+    let update = store
+        .refresh_mail_assignments(
+            &[MailAssignment {
+                assignment_id: "assigned".into(),
+                agent_id: "head".into(),
+                revision: "12".into(),
+                source: "gmail".into(),
+                module_id: "plexus".into(),
+                address: "billing@example.com".into(),
+            }],
+            102,
+        )
+        .unwrap();
+    assert!(update.changed);
+    assert!(update.changed_providers.is_empty());
+    assert_eq!(store.inbox_listing("head", 102).unwrap().entries.len(), 1);
 }

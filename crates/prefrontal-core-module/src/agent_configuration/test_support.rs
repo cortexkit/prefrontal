@@ -470,3 +470,20 @@ pub(super) fn inventory(lists: &PersonaLists) -> Option<Inventory> {
         .insert("fixture-extra".into(), Some("Extra fixture skill".into()));
     Some(inventory)
 }
+#[cfg(test)]
+pub(super) fn apple_mail_recording(case: &str) -> serde_json::Value {
+    let pairs: Vec<serde_json::Value> = serde_json::from_str(include_str!(
+        "../../../../test-vectors/cerebellum-mail-catalog-v1/catalog.json"
+    ))
+    .unwrap();
+    pairs.into_iter().find(|pair| pair["case"] == case).unwrap()
+}
+
+#[cfg(test)]
+pub(super) fn gmail_recording(case: &str) -> serde_json::Value {
+    let pairs: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../test-vectors/plexus-mail-catalog-v1/catalog.json"
+    ))
+    .unwrap();
+    pairs[case].clone()
+}

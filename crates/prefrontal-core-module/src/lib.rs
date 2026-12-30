@@ -22,6 +22,8 @@ prefrontal_base::refuse_test_support_below!(
 pub use prefrontal_base::activity_ledger;
 pub mod ability_automations;
 pub mod ability_guides;
+pub mod mail_assignments;
+pub mod mail_guides;
 pub use prefrontal_base::aft_direct;
 pub mod agent_configuration;
 pub mod persona_authoring;

@@ -685,6 +685,20 @@ impl CoreHandler {
             }
         });
         let entorhinal_changes = state.manager.entorhinal_changes();
+        let mail = tokio::spawn({
+            let manager = Arc::clone(&state.manager);
+            let marker = entorhinal_changes.mail();
+            let closed = closed.clone();
+            async move {
+                tokio::select! {
+                    _ = closed => {},
+                    _ = prefrontal_core_module::mail_assignments::follow(Arc::clone(&manager), marker) => {},
+                }
+                if let Err(error) = manager.store.mark_mail_assignments_unknown() {
+                    tracing::warn!(%error, "could not hold Mail notices after disconnect");
+                }
+            }
+        });
         let replacement = tokio::spawn({
             let store = Arc::clone(&state.store);
             let closed = closed.clone();
@@ -865,6 +879,7 @@ impl CoreHandler {
             retirement,
             approval_runner,
             project_removal,
+            mail,
         ]
         .into_iter()
         .chain(install_roles)
