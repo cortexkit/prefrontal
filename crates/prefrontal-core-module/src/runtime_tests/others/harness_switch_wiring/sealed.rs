@@ -634,7 +634,7 @@ async fn only_a_switch_where_everyone_declares_the_group_uses_the_new_calls() {
                     .any(|call| call.method == ops::HARNESS_MOVE_FREEZE)
             })
             .await;
-            assert!(!rig.held());
+            assert!(rig.held());
         } else {
             assert_eq!(
                 (started, history),
