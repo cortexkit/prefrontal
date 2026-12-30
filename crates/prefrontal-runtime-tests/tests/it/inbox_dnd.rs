@@ -452,6 +452,7 @@ fn unrelated_manifest_families_remain_dnd_held_by_name() {
             "room_post",
             "room_lifecycle",
             "flow_digest",
+            "mail_notice",
             "flow_owner_notice",
             "flow_template_expiry",
             "runner_head_refresh",
