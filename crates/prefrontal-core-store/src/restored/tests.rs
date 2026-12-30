@@ -15,6 +15,62 @@ const IMPLEMENTED: &[Area] = &[Area::Machine, Area::Rooms];
 const INBOX_AREAS: &[Area] = &[Area::Questions, Area::Inbox, Area::Messages];
 
 #[test]
+fn mail_notice_restore_forgets_assignments_but_keeps_batch_outcomes() {
+    use crate::mail_notice::{BatchReply, MailAssignment, MailNoticeAbout, SubmitRefusal};
+    let root = ScratchDir::new("restored-mail-notice");
+    let store = store(&root.join("store.db"));
+    let about = MailNoticeAbout {
+        assignment_id: "assigned".into(),
+        revision: "1".into(),
+        source: "gmail".into(),
+        address: "billing@example.com".into(),
+        count: 1,
+        checked_at_ms: 30,
+        reference: "ref".into(),
+    };
+    store
+        .replace_mail_assignments(
+            &[MailAssignment {
+                assignment_id: about.assignment_id.clone(),
+                agent_id: "head".into(),
+                source: about.source.clone(),
+                address: about.address.clone(),
+                revision: about.revision.clone(),
+            }],
+            30,
+        )
+        .unwrap();
+    store
+        .submit_mail_notice("waiting", &about, 31)
+        .unwrap()
+        .unwrap();
+    store.close_mail_notice("closed", 32).unwrap();
+    let report = store
+        .put_to_rest_areas(&restored(true, None), INBOX_AREAS, &mut |_| {})
+        .unwrap();
+    assert!(
+        report.retired_items.is_empty(),
+        "the restore must not announce old Mail"
+    );
+    assert_eq!(
+        scalar::<i64>(&store, "SELECT count(*) FROM mail_assignment"),
+        0
+    );
+    assert_eq!(
+        store.submit_mail_notice("new", &about, 41).unwrap(),
+        Err(SubmitRefusal::AssignmentsUnknown)
+    );
+    assert_eq!(
+        store.read_mail_notice("waiting").unwrap(),
+        BatchReply::Withdrawn { accepted_at_ms: 31 }
+    );
+    assert_eq!(
+        store.read_mail_notice("closed").unwrap(),
+        BatchReply::Closed
+    );
+}
+
+#[test]
 fn restored_questions_messages_and_sleep_stay_quiet_until_wake() {
     use crate::inbox::{self, DndLayerKey, InboxContext, InboxTarget, MoveHoldOwner};
     use cortexkit_role_agent_inbox::post::{Attention, Content, Notice};

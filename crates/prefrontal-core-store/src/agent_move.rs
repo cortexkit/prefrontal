@@ -941,6 +941,7 @@ impl AlfonsoCoreStore {
             )? != 0
             {
                 source_scope::retire(&tx, cut, owner, now)?;
+                crate::mail_notice::retire_moving(&tx, &state.agent_id, now)?;
                 record_reply(&tx, cut, "agent_data.export", request, reply)?;
             }
             tx.commit()?;

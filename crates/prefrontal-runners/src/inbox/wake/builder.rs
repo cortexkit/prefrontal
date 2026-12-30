@@ -335,6 +335,17 @@ fn item_records(
             }
             make("notice", refs, None)
         }
+        prefrontal_core_store::mail_notice::FAMILY => {
+            let about = source
+                .get("about")
+                .filter(|value| value.is_object())
+                .ok_or("mail notice has no about")?;
+            make(
+                "notice",
+                json!({"family":item.family,"title":title(item),"about":about}),
+                None,
+            )
+        }
         _ => make(
             "notice",
             json!({"family":item.family,"title":title(item)}),

@@ -1,0 +1,103 @@
+[
+  {
+    "reply": {
+      "error": {
+        "code": "assignments_unknown",
+        "detail": {
+          "retryable": true
+        },
+        "message": "TODO_HEAD_TEXT"
+      }
+    },
+    "request": {
+      "method": "mail_notice.submit",
+      "params": {
+        "address": "billing@example.com",
+        "assignment_id": "assigned",
+        "batch_id": "batch-1",
+        "checked_at_ms": 100,
+        "count": 3,
+        "reference": "ref-3",
+        "revision": "12",
+        "source": "future_mail"
+      }
+    }
+  },
+  {
+    "reply": {
+      "result": {
+        "accepted_at_ms": 101,
+        "replayed": false,
+        "state": "accepted"
+      }
+    },
+    "request": {
+      "method": "mail_notice.submit",
+      "params": {
+        "address": "billing@example.com",
+        "assignment_id": "assigned",
+        "batch_id": "batch-1",
+        "checked_at_ms": 100,
+        "count": 3,
+        "reference": "ref-3",
+        "revision": "12",
+        "source": "future_mail"
+      }
+    }
+  },
+  {
+    "reply": {
+      "result": {
+        "accepted_at_ms": 101,
+        "state": "waiting"
+      }
+    },
+    "request": {
+      "method": "mail_notice.read",
+      "params": {
+        "batch_id": "batch-1"
+      }
+    }
+  },
+  {
+    "reply": {
+      "result": {
+        "withdrawn": true
+      }
+    },
+    "request": {
+      "method": "mail_notice.withdraw",
+      "params": {
+        "assignment_id": "assigned",
+        "revision": "12"
+      }
+    }
+  },
+  {
+    "reply": {
+      "result": {
+        "accepted_at_ms": 101,
+        "state": "withdrawn"
+      }
+    },
+    "request": {
+      "method": "mail_notice.close",
+      "params": {
+        "batch_id": "batch-1"
+      }
+    }
+  },
+  {
+    "reply": {
+      "result": {
+        "state": "closed"
+      }
+    },
+    "request": {
+      "method": "mail_notice.close",
+      "params": {
+        "batch_id": "never-submitted"
+      }
+    }
+  }
+]

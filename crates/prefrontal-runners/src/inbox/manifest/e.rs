@@ -5,6 +5,28 @@ use super::*;
 
 pub const ROWS: &[FamilyRow] = &[
     FamilyRow {
+        family: prefrontal_core_store::mail_notice::FAMILY,
+        group: Some(Group::E),
+        status: Status::Moved,
+        producers: &["prefrontal_core_store::mail_notice::submit_mail_notice"],
+        #[cfg(any(test, feature = "test-support"))]
+        sites: &[],
+        identity: "{batch_id}",
+        currentness:
+            "the local mail assignment snapshot names the same address, source, agent and revision",
+        principal: prefrontal_core_store::mail_notice::SENDER,
+        delegated_source: prefrontal_core_store::mail_notice::FAMILY,
+        dnd: Dnd::Held,
+        target: Target::Head,
+        attention: Attention::Wake,
+        replace_key: "none",
+        idempotency_key: "mail_notice_batch.batch_id",
+        residences: HEADS,
+        templates: &[],
+        peer: &[],
+        carries: "Count and opaque reference for mail received by a local assignment",
+    },
+    FamilyRow {
         family: "runner_head_refresh",
         group: Some(Group::E),
         status: Status::Moved,

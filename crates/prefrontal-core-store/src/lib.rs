@@ -57,6 +57,7 @@ mod campaign;
 mod campaign_report_graph;
 #[cfg(test)]
 mod cold_read_test;
+pub mod mail_notice;
 pub mod restore_check;
 #[cfg(any(test, feature = "test-support"))]
 pub mod test_agent_view;
@@ -1273,6 +1274,7 @@ pub struct AlfonsoCoreStore {
     scan_path: std::sync::OnceLock<Option<String>>,
     runtime_read_only: AtomicBool,
     pub(crate) entorhinal_residence_current: AtomicBool,
+    mail_assignments_current: AtomicBool,
     automatic_work: Mutex<replaced_computer::AutomaticWork>,
     phone_rings: AtomicBool,
     #[cfg(feature = "test-support")]
@@ -1748,6 +1750,7 @@ impl AlfonsoCoreStore {
             head_availability: Default::default(),
             runtime_read_only: AtomicBool::new(false),
             entorhinal_residence_current: AtomicBool::new(false),
+            mail_assignments_current: AtomicBool::new(false),
             automatic_work: Mutex::default(),
             phone_rings: AtomicBool::new(false),
             #[cfg(feature = "test-support")]

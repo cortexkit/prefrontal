@@ -40,7 +40,7 @@ struct ReceiptTable {
     window_ms: i64,
 }
 
-const TABLES: [ReceiptTable; 3] = [
+const TABLES: [ReceiptTable; 4] = [
     ReceiptTable {
         table: "say_tool_reply",
         epoch: Some("say_tool_reply_epoch"),
@@ -56,6 +56,11 @@ const TABLES: [ReceiptTable; 3] = [
         epoch: None,
         window_ms: crate::restored::accepted_before::RETENTION_MS,
     },
+    ReceiptTable {
+        table: "mail_notice_batch",
+        epoch: None,
+        window_ms: crate::mail_notice::BATCH_REPLAY_WINDOW_MS,
+    },
 ];
 
 /// Every table's candidate query, for the forced-index plan check, which can't
@@ -70,6 +75,11 @@ impl ReceiptTable {
     /// migration time; NULLs sort first in the `created_at` index, so both
     /// kinds are found by seeking it.
     fn candidates_sql(&self) -> String {
+        if self.table == "mail_notice_batch" {
+            return "SELECT rowid FROM mail_notice_batch INDEXED BY mail_notice_batch_created_at
+                      WHERE state<>'waiting' AND recorded_at_ms < ?1 LIMIT +?2"
+                .into();
+        }
         let Some(epoch) = self.epoch else {
             return "SELECT rowid FROM accepted_before INDEXED BY accepted_before_exchanged_at
                       WHERE exchanged_at_ms < ?1 LIMIT +?2"
@@ -87,6 +97,9 @@ impl ReceiptTable {
     }
 
     fn delete_sql(&self) -> String {
+        if self.table == "mail_notice_batch" {
+            return "DELETE FROM mail_notice_batch WHERE rowid=?2 AND state<>'waiting' AND recorded_at_ms < ?1".into();
+        }
         let Some(epoch) = self.epoch else {
             return "DELETE FROM accepted_before WHERE rowid=?2 AND exchanged_at_ms < ?1".into();
         };

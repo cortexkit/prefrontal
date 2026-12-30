@@ -277,6 +277,10 @@ pub(crate) async fn serve(
         | DndSet
         | DndClear
         | InboxPost
+        | MailNoticeSubmit
+        | MailNoticeWithdraw
+        | MailNoticeRead
+        | MailNoticeClose
         | InboxWithdraw
         | ChatDeliver
         | VoiceCallDeliver

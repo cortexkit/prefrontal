@@ -412,6 +412,10 @@ pub(crate) fn call(
         | DndSet
         | DndClear
         | InboxPost
+        | MailNoticeSubmit
+        | MailNoticeWithdraw
+        | MailNoticeRead
+        | MailNoticeClose
         | InboxWithdraw
         | ChatDeliver
         | VoiceCallDeliver

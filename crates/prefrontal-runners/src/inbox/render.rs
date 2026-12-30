@@ -579,6 +579,9 @@ fn family_heading(family: &str) -> String {
         prefrontal_core_store::inbox::move_wait::FAMILY
         | prefrontal_core_store::inbox::safety_filter::FAMILY => "Your unfinished turn",
         "flow_digest" => "Flow digests",
+        prefrontal_core_store::mail_notice::FAMILY => {
+            prefrontal_core_store::mail_notice::NOTICE_LABEL
+        }
         "flow_owner_notice" => "Automations",
         "module_notice" => "Module notices",
         "delegated_worker_control" => "Workers",

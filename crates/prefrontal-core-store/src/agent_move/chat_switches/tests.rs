@@ -27,6 +27,80 @@ const SES_A: (&str, &str, &str) = ("thalamus-harness", "opencode2", "ses_a");
 const SES_B: (&str, &str, &str) = ("thalamus-harness", "claude-code", "ses_b");
 const SES_C: (&str, &str, &str) = ("broca", "broca", "ses_c");
 
+#[test]
+fn mail_notice_does_not_move_with_the_fonso() {
+    use crate::mail_notice::{BatchReply, MailAssignment, MailNoticeAbout, SubmitReply};
+    let a = first_computer();
+    a.store
+        .replace_mail_assignments(
+            &[MailAssignment {
+                assignment_id: "assigned".into(),
+                agent_id: HEAD.into(),
+                source: "gmail".into(),
+                address: "billing@example.com".into(),
+                revision: "1".into(),
+            }],
+            90,
+        )
+        .unwrap();
+    let about = MailNoticeAbout {
+        assignment_id: "assigned".into(),
+        source: "gmail".into(),
+        address: "billing@example.com".into(),
+        revision: "1".into(),
+        count: 1,
+        checked_at_ms: 91,
+        reference: "local-mail-ref".into(),
+    };
+    let reply = a
+        .store
+        .submit_mail_notice("batch", &about, 91)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        reply,
+        SubmitReply::Accepted {
+            accepted_at_ms: 91,
+            replayed: false
+        }
+    );
+    let mail = a
+        .store
+        .inbox_pending_items(&crate::inbox::InboxTarget::Head(HEAD.into()))
+        .unwrap()
+        .into_iter()
+        .find(|item| item.family == crate::mail_notice::FAMILY)
+        .unwrap();
+    let (_, rows) = a.export(FIRST_CUT);
+    assert!(!rows
+        .iter()
+        .any(|row| String::from_utf8_lossy(row).contains("local-mail-ref")));
+    assert_eq!(
+        a.store
+            .inbox_get(&mail.item_id)
+            .unwrap()
+            .unwrap()
+            .retired_reason
+            .as_deref(),
+        Some("mail_assignment_changed")
+    );
+    assert_eq!(
+        a.store.read_mail_notice("batch").unwrap(),
+        BatchReply::Withdrawn { accepted_at_ms: 91 }
+    );
+    assert_eq!(
+        a.store
+            .submit_mail_notice("late", &about, 102)
+            .unwrap_err()
+            .refusal(),
+        Some(crate::StoreRefusal::AgentMoveFrozen)
+    );
+    assert_eq!(
+        a.store.read_mail_notice("late").unwrap(),
+        BatchReply::Unknown
+    );
+}
+
 pub(in crate::agent_move) struct Computer {
     pub(in crate::agent_move) store: AlfonsoCoreStore,
     _dir: ScratchDir,

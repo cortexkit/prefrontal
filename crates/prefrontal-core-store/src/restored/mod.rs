@@ -233,6 +233,15 @@ impl AlfonsoCoreStore {
         store
             .with_conn_mut(|conn| {
                 let result = pass(conn, restored, areas, progress);
+                if result
+                    .as_ref()
+                    .is_ok_and(|report| !report.counts.is_empty())
+                {
+                    // The restore cleared the persisted assignment view. A
+                    // replay of the same restore did not clear it again.
+                    self.mail_assignments_current
+                        .store(false, std::sync::atomic::Ordering::Release);
+                }
                 kind = result
                     .as_ref()
                     .err()

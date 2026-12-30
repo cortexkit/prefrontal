@@ -280,6 +280,9 @@ impl AlfonsoCoreStore {
     /// The caller has already resolved `agent_id` as the live head behind
     /// its attested route.
     pub fn inbox_listing(&self, agent_id: &str, now: i64) -> Result<InboxListing, CoreStoreError> {
+        // Do not open a snapshot against stale rows and then see the marker
+        // become current after the first refresh commits on the writer.
+        let mail_assignments_current = self.mail_assignments_are_current();
         self.with_read(|c| {
             let dnd = super::claim::dnd_hold_for(
                 c,
@@ -296,6 +299,15 @@ impl AlfonsoCoreStore {
             let mut entries = Vec::new();
             for item_id in ids {
                 if let Some(item) = load_item(c, &item_id)? {
+                    if !crate::mail_notice::check_item(
+                        c,
+                        &item,
+                        mail_assignments_current && self.mail_assignments_are_current(),
+                        now,
+                        None,
+                    )? {
+                        continue;
+                    }
                     let held = held(&item, agent_id, dnd);
                     entries.push(InboxListEntry { item, held });
                 }
@@ -344,6 +356,16 @@ impl AlfonsoCoreStore {
             else {
                 return Ok(InboxReadOutcome::NotFound);
             };
+            if !crate::mail_notice::check_item(
+                &tx,
+                &item,
+                self.mail_assignments_are_current(),
+                now,
+                Some(&tx),
+            )? {
+                tx.commit()?;
+                return Ok(InboxReadOutcome::NotFound);
+            }
             let dnd = super::claim::dnd_hold_for(
                 &tx,
                 &InboxTarget::Head(agent_id.into()),

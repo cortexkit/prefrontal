@@ -1,6 +1,8 @@
 //! Select a handler for a known, admitted management operation.
 
 use super::*;
+#[path = "mail_notice.rs"]
+mod mail_notice;
 use phone_watch::WatchOp;
 use prefrontal_base::heap_future::heap_future;
 use runner_heads::Action;
@@ -88,6 +90,9 @@ pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
         }
         DeliveryReceipt => heap_future(|| module_services::harness_delivery(request)).await,
         InboxPost | InboxWithdraw => heap_future(|| module_services::inbox(request)).await,
+        MailNoticeSubmit | MailNoticeWithdraw | MailNoticeRead | MailNoticeClose => {
+            heap_future(|| mail_notice::serve(request, op)).await
+        }
         CodemodeRunScopeOpen | CodemodeRunScopeClose => {
             heap_future(|| module_services::codemode_scope(request)).await
         }

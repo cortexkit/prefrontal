@@ -520,14 +520,15 @@ fn select_members(
         ) END
         FROM inbox_item i WHERE i.target_kind='head' AND i.target_id=?1 AND i.state='pending' AND i.insert_seq<=?2
          AND NOT (i.principal='core' AND i.family IN (?3,?4,?5))
-         AND NOT {stays} ORDER BY i.insert_seq"))?;
+          AND i.family<>?6 AND NOT {stays} ORDER BY i.insert_seq"))?;
     for item in stmt.query_map(
         params![
             agent,
             header.inbox_cutoff,
             crate::inbox::head_catalog::HEAD_CATALOG_CONTINUATION,
             crate::inbox::restart_cut::FAMILY,
-            crate::inbox::safety_filter::FAMILY
+            crate::inbox::safety_filter::FAMILY,
+            crate::mail_notice::FAMILY,
         ],
         |r| {
             Ok((

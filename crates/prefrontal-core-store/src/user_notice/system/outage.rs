@@ -121,6 +121,7 @@ fn condition(
     host_heads: &[String],
     requests: &[InboxClaim],
     now: i64,
+    mail_assignments_current: bool,
 ) -> rusqlite::Result<(bool, Option<i64>, Vec<InboxClaim>)> {
     let mut landed: Option<i64> = None;
     for head in host_heads {
@@ -138,7 +139,7 @@ fn condition(
         if !host_heads.contains(head) {
             continue;
         }
-        let items = inbox::preview_claim_conn(conn, request)?;
+        let items = inbox::preview_claim_conn(conn, request, mail_assignments_current)?;
         if let Some(old) = items.iter().find(|item| old_enough(item, now)) {
             let mut witness = request.clone();
             // Recheck one old item plus one item allowed to start a delivery.
@@ -190,7 +191,13 @@ impl AlfonsoCoreStore {
                     }
                     continue;
                 }
-                let (holds, landed, witnesses) = condition(conn, &host_heads, requests, now)?;
+                let (holds, landed, witnesses) = condition(
+                    conn,
+                    &host_heads,
+                    requests,
+                    now,
+                    self.mail_assignments_are_current(),
+                )?;
                 let previous = get_by_key_conn(conn, "system", "system", &key)?;
                 let open = previous.as_ref().filter(|row| row.resolved_at.is_none());
                 let delivered_since =
@@ -224,7 +231,13 @@ impl AlfonsoCoreStore {
                     // The host regained a route; the next scan can check its claims.
                     return Ok(None);
                 };
-                let (holds, landed, stuck) = condition(&tx, &host_heads, &witnesses, now)?;
+                let (holds, landed, stuck) = condition(
+                    &tx,
+                    &host_heads,
+                    &witnesses,
+                    now,
+                    self.mail_assignments_are_current(),
+                )?;
                 let row = get_by_key_conn(&tx, "system", "system", &key)?;
                 if row.is_some_and(|row| {
                     row.resolved_at.is_none() && landed.is_some_and(|at| at >= row.updated_at)

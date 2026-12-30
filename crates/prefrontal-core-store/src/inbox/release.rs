@@ -667,8 +667,9 @@ impl AlfonsoCoreStore {
         record: &InboxRelease,
         now: i64,
     ) -> Result<Option<Vec<InboxItem>>, CoreStoreError> {
-        let (items, lost_wake) =
-            self.with_inbox_reader("release_preflight", |c| release_policy_members(c, record))?;
+        let (items, lost_wake) = self.with_inbox_reader("release_preflight", |c| {
+            release_policy_members(c, record, self.mail_assignments_are_current(), now, None)
+        })?;
         if !lost_wake {
             return Ok(Some(items));
         }
@@ -683,7 +684,13 @@ impl AlfonsoCoreStore {
                 return Ok(None);
             }
             super::account_continuation::withdraw_superseded(&tx, &fresh.agent_id, now)?;
-            let (items, lost_wake) = release_policy_members(&tx, &fresh)?;
+            let (items, lost_wake) = release_policy_members(
+                &tx,
+                &fresh,
+                self.mail_assignments_are_current(),
+                now,
+                Some(&tx),
+            )?;
             if lost_wake {
                 set_state(&tx, &fresh.release_id, ReleaseState::Closed, now)?;
             }
@@ -763,6 +770,7 @@ impl AlfonsoCoreStore {
                 checked,
                 catalog_enabled,
                 &self.head_availability,
+                self.mail_assignments_are_current(),
             )?;
             tx.commit()?;
             Ok(reply)
@@ -775,6 +783,9 @@ impl AlfonsoCoreStore {
 fn release_policy_members(
     c: &Connection,
     record: &InboxRelease,
+    mail_assignments_current: bool,
+    now: i64,
+    cleanup: Option<&Transaction<'_>>,
 ) -> rusqlite::Result<(Vec<InboxItem>, bool)> {
     let mut items = Vec::new();
     let mut continuation = None;
@@ -783,6 +794,10 @@ fn release_policy_members(
         let Some(item) = load_item(c, id)? else {
             continue;
         };
+        if !crate::mail_notice::check_item(c, &item, mail_assignments_current, now, cleanup)? {
+            excluded = true;
+            continue;
+        }
         if item.family == super::account_continuation::FAMILY {
             if continuation.is_none() {
                 continuation = Some(super::account_continuation::AccountContinuations::load(
@@ -818,6 +833,7 @@ fn claim_tx(
     checked: Option<&super::account_gate::AccountCheckSnapshot>,
     catalog_enabled: bool,
     availability: &crate::head_availability::Availability,
+    mail_assignments_current: bool,
 ) -> rusqlite::Result<ReleaseClaimReply> {
     let Some(record) = load_release(tx, &request.release_id)? else {
         return Ok(ReleaseClaimReply::NotOpen);
@@ -833,7 +849,8 @@ fn claim_tx(
         return Ok(ReleaseClaimReply::Busy);
     }
     super::account_continuation::withdraw_superseded(tx, &record.agent_id, now)?;
-    let (members, lost_wake) = release_policy_members(tx, &record)?;
+    let (members, lost_wake) =
+        release_policy_members(tx, &record, mail_assignments_current, now, Some(tx))?;
     if lost_wake {
         set_state(tx, &record.release_id, ReleaseState::Closed, now)?;
         return Ok(ReleaseClaimReply::Closed);

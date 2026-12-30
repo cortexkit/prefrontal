@@ -371,6 +371,7 @@ pub fn notice_title(family: &str, source: &Value) -> String {
         "room_lifecycle" => "Room update",
         "runner_head_refresh" => "Plan update",
         "flow_digest" => "Flow digest",
+        crate::mail_notice::FAMILY => crate::mail_notice::NOTICE_LABEL,
         "flow_owner_notice" => "Flow notice",
         "flow_template_expiry" => "Flow ending soon",
         "external_event" => "Outside event",
@@ -464,7 +465,14 @@ pub(crate) fn row_to_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxItem
     let target_id: String = row.get("target_id")?;
     let target_kind: String = row.get("target_kind")?;
     let body_cleared = row.get("body_cleared")?;
+    let family: String = row.get("family")?;
+    let retired_reason: Option<String> = row.get("retired_reason")?;
     let mut source: Value = decode(row.get("source_json")?)?;
+    let retired_reason = if family == crate::mail_notice::FAMILY {
+        crate::mail_notice::retirement_reason(&mut source, retired_reason)
+    } else {
+        retired_reason
+    };
     if body_cleared {
         // A stored metadata stub is not a successful provider result.
         source["result"] = crate::relay_record::retention::cleared_result_refusal();
@@ -479,13 +487,13 @@ pub(crate) fn row_to_item(row: &rusqlite::Row<'_>) -> rusqlite::Result<InboxItem
         } else {
             InboxTarget::Worker(target_id)
         },
-        family: row.get("family")?,
+        family,
         source,
         body_cleared,
         dnd_exempt: row.get("dnd_exempt")?,
         notice: decode(row.get("notice_json")?)?,
         state: decode(encode(&row.get::<_, String>("state")?)?)?,
-        retired_reason: row.get("retired_reason")?,
+        retired_reason,
         landing_kind: row.get("landing_kind")?,
         attempt_id: row.get("attempt_id")?,
         legacy_effect_id: row.get("legacy_effect_id")?,

@@ -214,7 +214,7 @@ pub(super) fn member_ids(c: &Connection, id: &str) -> rusqlite::Result<Vec<Strin
         .collect()
 }
 
-pub(super) fn retire(
+pub(crate) fn retire(
     tx: &Transaction<'_>,
     item: &InboxItem,
     reason: &str,

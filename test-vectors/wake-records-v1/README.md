@@ -39,6 +39,9 @@ delivers today has its own label; a family added later shows the shared system
 label for its key prefix, or "Notice". Draw the title as given; it is not a key
 to match on, so use `refs.family` for logic.
 
+`mail_notice` includes the assignment, count and opaque Mail reference under
+`refs.about`. The reference is local to the source and grants no access itself.
+
 To regenerate from the repository root:
 
 ```sh

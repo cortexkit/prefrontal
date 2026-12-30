@@ -41,6 +41,12 @@ pub fn fixture(family: &str) -> (InboxItem, PreparedItem, Option<FoldSnapshot>) 
         terminal_at_ms: None,
     };
     match family {
+        prefrontal_core_store::mail_notice::FAMILY => {
+            item.principal = prefrontal_core_store::mail_notice::SENDER.into();
+            item.source = json!({"about":{"kind":"mail","assignment_id":"assignment-1","revision":"12",
+                "source":"gmail","address":"billing@example.com","count":3,"checked_at_ms":1_700_000_000_000_i64,"reference":"ref-123"}});
+            item.notice.content = Content::text("TODO_HEAD_TEXT");
+        }
         "peer_message" => {
             item.source["message_ids"] = json!(["pm_123"]);
             item.notice.content = Content::template("peer_message.medium.v1", json!({"messages":[{"pmid":"pm_123","sender":"ALF","body":"The release candidate is tagged.\nThe phone team can start testing.","urgency":"medium"}]}).as_object().unwrap().clone());
@@ -165,6 +171,7 @@ const NOTICE_FAMILIES: &[&str] = &[
     prefrontal_core_store::room_board_proposals::FAMILY,
     "runner_head_refresh",
     "flow_digest",
+    prefrontal_core_store::mail_notice::FAMILY,
     "flow_owner_notice",
     "flow_template_expiry",
     "external_event",

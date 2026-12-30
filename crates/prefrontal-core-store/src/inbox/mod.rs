@@ -110,6 +110,7 @@ pub use adopt_f::{
 };
 pub use peer_repair::PeerRepair;
 
+pub(crate) use attempt::retire as retire_item_tx;
 pub use attempt::*;
 pub use claim::*;
 pub(crate) use dnd::{establish_agent_move_hold, install_imported_move_hold};

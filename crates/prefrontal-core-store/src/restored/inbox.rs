@@ -123,9 +123,10 @@ pub(super) fn settle(
          FROM inbox_item i LEFT JOIN rooms r
            ON i.family='room_post' AND r.room_id=json_extract(i.source_json,'$.room_id')
          WHERE i.state IN ('pending','in_flight','unconfirmed') AND i.target_kind='head'
-           AND i.family<>'peer_message' AND i.family NOT IN ({OUTDATED}) ORDER BY i.insert_seq"
+           AND i.family NOT IN ('peer_message',?1,{OUTDATED}) ORDER BY i.insert_seq"
         ))?
-        .query_map([], |row| {
+        // A Mail reference belongs to its source computer, not the restore.
+        .query_map([crate::mail_notice::FAMILY], |row| {
             let family: String = row.get(1)?;
             let source: String = row.get(2)?;
             let text: String = row.get(3)?;

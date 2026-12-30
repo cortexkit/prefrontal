@@ -203,6 +203,7 @@ mod board;
 mod commands;
 mod fleet;
 mod import;
+mod mail_notice;
 mod manager;
 mod notice;
 mod other;
@@ -367,6 +368,10 @@ operations! {
     SinkBoard => sink::SINK_BOARD,
     SinkRoomPost => sink::SINK_ROOM_POST,
     SinkWaitResolve => sink::SINK_WAIT_RESOLVE,
+    MailNoticeSubmit => mail_notice::SUBMIT,
+    MailNoticeWithdraw => mail_notice::WITHDRAW,
+    MailNoticeRead => mail_notice::READ,
+    MailNoticeClose => mail_notice::CLOSE,
     BoardRead => board::BOARD_READ,
     BoardWaitsOnMe => board::BOARD_WAITS_ON_ME,
     BoardReportsCheckIn => board::BOARD_REPORTS_CHECK_IN,

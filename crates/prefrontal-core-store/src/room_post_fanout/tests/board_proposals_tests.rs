@@ -223,7 +223,7 @@ fn assert_rides(store: &AlfonsoCoreStore, agent: &str) {
     };
     claim.candidate_ids.push(item_id);
     let bundle = store
-        .with_read(|c| crate::inbox::claim::preview_claim_conn(c, &claim))
+        .with_read(|c| crate::inbox::claim::preview_claim_conn(c, &claim, false))
         .unwrap();
     assert_eq!(bundle.len(), 2);
     assert_eq!(bundle[1].family, "room_board_proposal");

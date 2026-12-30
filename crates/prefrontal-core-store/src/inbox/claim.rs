@@ -909,6 +909,7 @@ fn select_claim(
     check_preview: bool,
     catalog_enabled: bool,
     availability: Option<&crate::head_availability::Availability>,
+    mail_assignments_current: bool,
 ) -> rusqlite::Result<Result<ClaimSelection, ClaimReply>> {
     if let InboxTarget::Head(agent) = &request.target {
         if crate::fonso_admission::wait(c, agent)?.is_some() {
@@ -1022,6 +1023,15 @@ fn select_claim(
             continue;
         };
         if item.target != request.target || item.state != ItemState::Pending {
+            continue;
+        }
+        if !crate::mail_notice::check_item(
+            c,
+            &item,
+            mail_assignments_current,
+            request.now_ms,
+            cleanup,
+        )? {
             continue;
         }
         if sleep_exempt_only && item.family == super::account_continuation::FAMILY {
@@ -1300,9 +1310,20 @@ fn select_claim(
 pub(crate) fn preview_claim_conn(
     c: &Connection,
     request: &InboxClaim,
+    mail_assignments_current: bool,
 ) -> rusqlite::Result<Vec<InboxItem>> {
     Ok(
-        match select_claim(c, request, None, false, None, false, false, None)? {
+        match select_claim(
+            c,
+            request,
+            None,
+            false,
+            None,
+            false,
+            false,
+            None,
+            mail_assignments_current,
+        )? {
             Ok(selection) => selection.items,
             Err(_) => Vec::new(),
         },
@@ -1353,6 +1374,7 @@ impl AlfonsoCoreStore {
                 false,
                 catalog_enabled,
                 Some(&self.head_availability),
+                self.mail_assignments_are_current(),
             )?
             .is_ok())
         })
@@ -1378,6 +1400,7 @@ impl AlfonsoCoreStore {
                 true,
                 catalog_enabled,
                 Some(&self.head_availability),
+                self.mail_assignments_are_current(),
             )?
             .map(|_| ()))
         })
@@ -1415,7 +1438,7 @@ impl AlfonsoCoreStore {
                 expire_dnd(&tx, request.now_ms)?;
                 super::account_continuation::withdraw_superseded(&tx, agent, request.now_ms)?;
             }
-            let ClaimSelection { epoch, adapter, address, mode, items, force_plain_runner_queue, required_account_continuation, catalog, worker_hold } = match select_claim(&tx, request, Some(&tx), self.inbox_account_gate_enabled(), checked, false, catalog_enabled, Some(&self.head_availability))? {
+            let ClaimSelection { epoch, adapter, address, mode, items, force_plain_runner_queue, required_account_continuation, catalog, worker_hold } = match select_claim(&tx, request, Some(&tx), self.inbox_account_gate_enabled(), checked, false, catalog_enabled, Some(&self.head_availability), self.mail_assignments_are_current())? {
                 Ok(selection) => selection,
                 Err(reply) => { tx.commit()?; return Ok(reply); }
             };
@@ -1572,6 +1595,7 @@ mod revive_tests {
         "room_lifecycle",
         "room_seat_reminder",
         "flow_digest",
+        crate::mail_notice::FAMILY,
         "flow_owner_notice",
         "flow_template_expiry",
         "external_event",

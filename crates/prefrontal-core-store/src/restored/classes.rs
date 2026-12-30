@@ -137,6 +137,7 @@ pub(super) const TABLES: &[(Class, &[&str])] = &[
         &[
             "entorhinal_residence",
             "entorhinal_user_profile",
+            "mail_assignment",
             "runner_head_observation",
             "persona_render_cache",
         ],
@@ -444,6 +445,7 @@ pub(super) const TABLES: &[(Class, &[&str])] = &[
             "llm_attempt_body",
             "llm_attempt_send_journal",
             "local_machine_id_history",
+            "mail_notice_batch",
             "manager_cadence_config",
             "manager_completed_delivery_backfill_candidate",
             "manager_completed_delivery_backfill_disposition",
