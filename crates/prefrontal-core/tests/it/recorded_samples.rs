@@ -36,8 +36,10 @@ fn every_sample_matches_the_checksum_recorded_beside_it() {
     }
     let mut checked = 0;
     let mut changed = Vec::new();
+    let mut empty = Vec::new();
     for list in &lists {
         let folder = list.parent().unwrap();
+        let before = checked;
         for line in std::fs::read_to_string(list).unwrap().lines() {
             if line.is_empty() || line.starts_with('#') {
                 continue;
@@ -57,7 +59,12 @@ fn every_sample_matches_the_checksum_recorded_beside_it() {
                 changed.push(shown);
             }
         }
+        // `shasum` without a file name sums its empty input and writes `-` for the name.
+        if checked == before {
+            empty.push(list.strip_prefix(&root).unwrap().display().to_string());
+        }
     }
+    assert!(empty.is_empty(), "lists that check nothing: {empty:#?}");
     assert!(checked > 6_000, "only {checked} samples were found");
     assert!(changed.is_empty(), "changed samples: {changed:#?}");
 }
