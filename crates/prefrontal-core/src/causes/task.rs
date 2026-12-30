@@ -21,15 +21,26 @@ define_cause!(
     "No program on this computer can run this kind of task."
 );
 define_cause!(TASK_ACCOUNT_USED_UP, task_account_used_up, "limit", "The account that the task ran on is used up. The work can go on after the reset or with another model.");
+/// The stored wait codes that have words of their own. Every other wait goes without one.
+const MODEL_WAITS: &[&str] = &["paid_choice", "concurrency_full", "routing_outage"];
+
 pub const TASK_WAITS_FOR_MODEL: StaticCauseDefinition = StaticCauseDefinition::new(
     "task_waits_for_model",
     "wait",
-    "The task hasn't started because Routing hasn't selected or admitted a model. The reason is the stored routing wait code.",
+    "The task hasn't started because Routing hasn't selected or admitted a model. `waits_for` says what is missing: the person's decision about a pay-per-use key, a free place at the model's account, or Routing itself. `reason` is the stored wait code, for whoever looks for a fault; no sentence shows it.",
 )
-.with_values(&[StaticValueSpec::new("reason", ValueType::Name)]);
+.with_values(&[
+    StaticValueSpec::new("reason", ValueType::Name),
+    StaticValueSpec::choice("waits_for", MODEL_WAITS).optional(),
+]);
 
 pub fn task_waits_for_model(reason: &str) -> Cause {
-    super::make(TASK_WAITS_FOR_MODEL).with_value("reason", Value::name(reason))
+    let cause = super::make(TASK_WAITS_FOR_MODEL).with_value("reason", Value::name(reason));
+    if MODEL_WAITS.contains(&reason) {
+        cause.with_value("waits_for", Value::choice(reason))
+    } else {
+        cause
+    }
 }
 define_cause!(
     TASK_CHANGED_AT_START,

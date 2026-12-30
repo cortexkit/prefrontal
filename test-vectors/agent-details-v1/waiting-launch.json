@@ -91,7 +91,8 @@
                 "code": "task_waits_for_model",
                 "group": "wait",
                 "values": {
-                  "reason": "paid_choice"
+                  "reason": "paid_choice",
+                  "waits_for": "paid_choice"
                 }
               }
             ],

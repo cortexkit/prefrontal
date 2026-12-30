@@ -105,6 +105,18 @@ mod broca_samples {
         assert_eq!(wait.retry_at, 60_000);
         assert_eq!(wait.provider_resets_at_ms, Some(60_000));
     }
+
+    #[test]
+    fn each_wait_with_words_of_its_own_names_them_in_its_cause() {
+        let words = |reason: &str| {
+            let cause = prefrontal_core::causes::task::task_waits_for_model(reason);
+            serde_json::to_value(cause).unwrap()["values"]["waits_for"].clone()
+        };
+        for reason in [PAID_CHOICE, CONCURRENCY_FULL, ROUTING_OUTAGE] {
+            assert_eq!(words(reason), reason);
+        }
+        assert_eq!(words("no_route"), Value::Null);
+    }
 }
 
 use serde::{Deserialize, Serialize};

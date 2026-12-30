@@ -1822,11 +1822,21 @@
     {
       "code": "task_waits_for_model",
       "group": "wait",
-      "about": "The task hasn't started because Routing hasn't selected or admitted a model. The reason is the stored routing wait code.",
+      "about": "The task hasn't started because Routing hasn't selected or admitted a model. `waits_for` says what is missing: the person's decision about a pay-per-use key, a free place at the model's account, or Routing itself. `reason` is the stored wait code, for whoever looks for a fault; no sentence shows it.",
       "values": [
         {
           "name": "reason",
           "type": "name"
+        },
+        {
+          "name": "waits_for",
+          "type": "choice",
+          "options": [
+            "paid_choice",
+            "concurrency_full",
+            "routing_outage"
+          ],
+          "optional": true
         }
       ]
     },
