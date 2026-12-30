@@ -705,6 +705,10 @@ pub fn runner_capabilities(describe: &Value) -> RunnerCapabilities {
             describe,
             cortexkit_role_llm_runner::capabilities::REPLY_METHOD,
         ),
+        declares_answer_check: declares_group(
+            describe,
+            cortexkit_role_llm_runner::capabilities::ANSWER_CHECK,
+        ),
         declares_system_text_default:
             crate::fetch_plan::admission::describe_advertises_system_text_default(describe),
         declares_tool_upfront: crate::fetch_plan::admission::describe_advertises_tool_upfront(
@@ -3853,6 +3857,7 @@ mod observation_port;
 mod provider_outage;
 mod residence_flip;
 mod restart_prompt;
+mod safety_filter;
 mod turn_failures;
 use crate::subscription_hub::read_access::RunnerHeadReadAccess;
 use observation_port::RunnerHeadDescribeCache;
@@ -4356,6 +4361,7 @@ impl RunnerHeadSubscription {
                     .await?;
                 self.retire_account_wait(&mut reading, &started.run_id)?;
                 self.retire_restart_prompt(&mut reading, &started.run_id)?;
+                self.retire_safety_note(&mut reading, &started.run_id)?;
                 reading.latest_started_run = Some(started.run_id.clone());
                 if reading
                     .paused_run
