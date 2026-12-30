@@ -4569,3 +4569,16 @@ fn work_show_nonpaging_text_refuses_only_nonzero_offsets() {
         .unwrap();
     assert_eq!(error.code, "invalid_request");
 }
+
+#[test]
+fn a_program_sees_the_workers_own_file_count_under_its_own_name() {
+    let mut work = json!({"delivery":{"changedFileCount":4,"sha":"abc"}});
+    name_declared_file_count(&mut work);
+    assert_eq!(
+        work,
+        json!({"delivery":{"declaredFileCount":4,"sha":"abc"}})
+    );
+    let mut without = json!({"delivery":null});
+    name_declared_file_count(&mut without);
+    assert_eq!(without, json!({"delivery":null}));
+}
