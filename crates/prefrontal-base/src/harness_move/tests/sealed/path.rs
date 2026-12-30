@@ -566,6 +566,62 @@ async fn an_unclassified_import_reply_still_cleans_up_the_staged_chat_after_rest
     }
 }
 
+/// The runner answers every import with a code that this version doesn't know, and
+/// can't undo an import either.
+#[tokio::test(start_paused = true)]
+async fn a_runner_that_always_answers_with_an_unknown_code_leaves_the_old_chat_free() {
+    let unknown = || CallFailure::OwnerRefused {
+        code: "a_later_code".into(),
+        message: "a later rule".into(),
+    };
+    for failure in [unknown as fn() -> CallFailure, || {
+        CallFailure::UnreadableReply
+    }] {
+        for undone in [true, false] {
+            let rig = Rig::new();
+            rig.world.state().import_failure = Some(failure);
+            rig.world.state().keeps_import = !undone;
+            rig.switch(ID, "claude-code").await;
+            let row = rig.row(ID);
+            assert_eq!(row.state, SwitchState::Aborted, "{:?}", row.app);
+            let state = rig.world.state();
+            assert!(state
+                .chats
+                .values()
+                .all(|chat| chat.staged || (chat.frozen_by.is_none() && !chat.left)));
+            assert_eq!(
+                state.calls.iter().filter(|call| *call == "import").count(),
+                2
+            );
+        }
+    }
+}
+
+/// Only a start of the module, for example after an update, can end such a stop:
+/// the person can't write to the Fonso and can't cancel.
+#[tokio::test(start_paused = true)]
+async fn the_next_start_undoes_a_switch_that_stopped_halfway_through_its_undoing() {
+    let rig = Rig::new();
+    rig.world.state().import_refusal = Some("harness_move_newest_not_standalone");
+    rig.world.state().keeps_frozen = true;
+    rig.world.state().may_get_stuck = true;
+    rig.switch(ID, "claude-code").await;
+    assert_eq!(rig.row(ID).state, SwitchState::Stuck);
+
+    rig.world.state().keeps_frozen = false;
+    rig.registry.start_existing().unwrap();
+    tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+    let row = rig.row(ID);
+    assert_eq!(row.state, SwitchState::Aborted);
+    let stopped = row.app.unwrap().stopped.unwrap();
+    assert_eq!(
+        stopped.detail.unwrap()["code"],
+        "harness_move_newest_not_standalone"
+    );
+    let state = rig.world.state();
+    assert!(state.chats.values().all(|chat| chat.frozen_by.is_none()));
+}
+
 /// A driver that dies around a notice starts again and still tells each of them
 /// once. `World` refuses a second text under the same key.
 #[tokio::test(start_paused = true)]

@@ -6,6 +6,7 @@ mod broca_tag_read_tests;
 mod claude_code_tests;
 #[cfg(test)]
 mod closed_row_tests;
+mod joined;
 #[cfg(test)]
 mod opencode_v2_tests;
 #[cfg(test)]
@@ -77,6 +78,7 @@ fn refusal_message(code: &str) -> &'static str {
         "attest_not_person_message" => "The message with this tag isn't one the user sent from the apps, so core can't present it as the user's words. Cite only the user's own chat messages. Nothing was sent.",
         "attest_host_written" => "The cited text was written by your runner, not the user (an interrupt marker, for example), so core can't present it as the user's words. Cite the user's own words instead. Nothing was sent.",
         "attest_marked_message" => "The message with this tag is a notice or was carried for another agent, so it isn't the user's own words. Nothing was sent.",
+        "attest_joined_message" => "The message with this tag is stored together with another one, so core can't tell which words are the user's. Cite an ask the user answered, or send it without `attest`. Nothing was sent.",
         "attest_client_message_id_missing" => "The message with this tag has no app message id, so core can't confirm the user sent it from the apps. Nothing was sent.",
         "attest_not_text" => "This tag marks a part of the message that isn't plain text, so there are no words to quote. Cite a text part. Nothing was sent.",
         "attest_store_unavailable" => "Core couldn't read its records of the user's words just now. Nothing was sent; try again in a moment.",
@@ -210,20 +212,17 @@ pub fn verify_user_message(
         return Err(refusal("attest_host_written"));
     }
     let entry = &reply.entry;
+    let profile = row_profile(reply, profile)?;
+    if !entry.joined_sends.is_empty() {
+        return joined::person_words(reply, plan, profile);
+    }
     // The row's sender must be one the plan marks as carrying a person's own
     // messages (the apps' module), whichever module that is.
-    let person = entry.sender.as_deref().is_some_and(|sender| {
-        plan["senders"].as_array().is_some_and(|senders| {
-            senders.iter().any(|candidate| {
-                candidate["person"] == true
-                    && candidate["module"].as_str().is_some_and(|module| {
-                        prefrontal_core::identity::same_module(module, sender)
-                    })
-            })
-        })
-    });
+    let person = entry
+        .sender
+        .as_deref()
+        .is_some_and(|sender| joined::sent_by_person(plan, sender));
     let message = &entry.message;
-    let profile = row_profile(reply, profile)?;
     if !person || entry.role.as_deref() != Some("user") {
         return Err(refusal("attest_not_person_message"));
     }
@@ -270,6 +269,7 @@ pub fn verify_user_message(
     }
     let message_id = message_id?.to_owned();
     let text = tag_text(message, part_index, profile).ok_or_else(|| refusal("attest_not_text"))?;
+    joined::check_unjoined(message, &text, profile)?;
     Ok(VerifiedUserMessage {
         mid: entry.mid.clone(),
         words: VerifiedWords::UserMessage {

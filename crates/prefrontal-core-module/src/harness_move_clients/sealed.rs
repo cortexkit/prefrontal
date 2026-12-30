@@ -490,6 +490,8 @@ pub(super) fn decode_import(reply: WireReply) -> CallResult<Answer<SealedImport,
         errors::SEALED_PART_UNREADABLE,
         errors::HARNESS_MOVE_NUMBERING_DIFFERS,
         errors::MESSAGE_ID_REPEATED,
+        // Not in the contract: Third-Party Harnesses' own.
+        "harness_move_newest_not_standalone",
     ];
     answer(reply, FINAL, |result| {
         let import: ImportReply = parse(result)?;

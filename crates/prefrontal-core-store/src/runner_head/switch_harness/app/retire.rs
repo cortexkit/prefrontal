@@ -78,6 +78,36 @@ pub(super) fn agent_is_retired(
 }
 
 impl AlfonsoCoreStore {
+    /// Undo once more every switch that stopped halfway through being undone. Its
+    /// Fonso can't be reached until its old chat is free again.
+    pub fn resume_stuck_app_switch_aborts(&self, now: i64) -> Result<usize, CoreStoreError> {
+        const STUCK: &str = "SELECT * FROM runner_head_harness_switch
+             WHERE origin='app' AND phase='open' AND state='stuck'
+               AND abort_code IS NOT NULL AND point_of_no_return_at_ms IS NULL";
+        let any = self.with_read(|conn| {
+            conn.query_row(&format!("SELECT EXISTS({STUCK})"), [], |row| {
+                row.get::<_, bool>(0)
+            })
+        })?;
+        if !any {
+            return Ok(0);
+        }
+        self.with_conn(|c| {
+            let tx =
+                board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
+            let rows = tx
+                .prepare(STUCK)?
+                .query_map([], read_switch)?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut resumed = 0;
+            for row in &rows {
+                resumed += usize::from(resume_stuck(&tx, row, now, self.is_agent_identity_cut())?);
+            }
+            tx.commit_at(now)?;
+            Ok(resumed)
+        })
+    }
+
     /// Ask the normal driver to abort reversible switches. End stuck switches
     /// past the point of no return and return unused destinations to release.
     pub fn end_retired_app_switches(

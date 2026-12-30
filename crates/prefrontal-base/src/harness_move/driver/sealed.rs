@@ -1026,13 +1026,19 @@ impl Driver<'_> {
         if app.attempted_calls.contains(&SwitchCall::Import)
             && !refused
             && reply::<bool>(row, SwitchCall::AbortDestination)? != Some(true)
+            && !app
+                .call_replies
+                .contains_key(&SwitchCall::ReleaseDestination)
         {
             let call = SwitchCall::AbortDestination;
             let request = self.move_call(row, call);
-            if !self
-                .undo(row, call, &destination_chat(row)?, &request)
-                .await?
-            {
+            let destination = destination_chat(row)?;
+            let undone = if restored {
+                self.undo(row, call, &destination, &request).await?
+            } else {
+                self.undo_destination(call, &destination, &request).await?
+            };
+            if !undone {
                 return Ok(());
             }
         }
@@ -1059,6 +1065,33 @@ impl Driver<'_> {
         Ok(())
     }
 
+    /// Undo the import, once. The Fonso never lived in the new chat, so a runner
+    /// that can't undo it must not keep the Fonso paused. The release of closed
+    /// sessions then goes on trying in the background.
+    async fn undo_destination(
+        &self,
+        call: SwitchCall,
+        chat: &Chat,
+        request: &SealedMoveCall,
+    ) -> Result<bool, CoreStoreError> {
+        if !self.prepare(Path::Abort, call)? {
+            return Ok(false);
+        }
+        let answer = self
+            .await_rpc(
+                self.shared
+                    .sealed_runner(&chat.runner)
+                    .abort_sealed(chat, request),
+            )
+            .await;
+        if let Ok(Answer::Accepted(())) = answer {
+            self.save(call, &true)?;
+        } else {
+            self.leave_destination(chat, format!("{answer:?}"))?;
+        }
+        self.active(Path::Abort)
+    }
+
     async fn undo(
         &self,
         row: &HarnessSwitch,
@@ -1079,7 +1112,10 @@ impl Driver<'_> {
     }
 
     /// Repeat a forward call during cleanup until it is answered. A refusal
-    /// settles it too: a refused call changed nothing.
+    /// settles it too: a refused call changed nothing. An answer that this version
+    /// doesn't understand leaves open what the call did, so the cleanup undoes it,
+    /// but no such call is under way any more. The old chat must not stay frozen
+    /// for it.
     async fn settle<T, F: Future<Output = CallResult<Answer<T, Refused>>>>(
         &self,
         call: SwitchCall,
@@ -1089,6 +1125,15 @@ impl Driver<'_> {
         let mut backoff = Backoff::default();
         while self.prepare(Path::Abort, call)? {
             let result = self.await_rpc(request()).await;
+            if let Err(
+                failure @ (CallFailure::OwnerRefused { .. } | CallFailure::UnreadableReply),
+            ) = &result
+            {
+                tracing::warn!(switch_id = self.id, call = call.as_str(), ?failure,
+                    "a repeated call of a harness switch got an unknown answer; undoing the switch goes on");
+                self.owner_recovered(call)?;
+                return self.active(Path::Abort);
+            }
             match self.owner_answer(Path::Abort, call, result)? {
                 Owner::Answer(Answer::Accepted(answer)) => {
                     save(answer)?;

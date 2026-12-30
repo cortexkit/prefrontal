@@ -711,6 +711,7 @@ impl ManagerRuntime {
                     "attest_not_person_message"
                         | "attest_host_written"
                         | "attest_marked_message"
+                        | "attest_joined_message"
                         | "attest_client_message_id_missing"
                         | "attest_not_text"
                 );

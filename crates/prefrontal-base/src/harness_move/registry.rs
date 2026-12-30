@@ -70,6 +70,10 @@ impl DriverRegistry {
     /// Recover app-started moves at startup. The operator's manual prepare,
     /// commit and abort operations still own their own rows.
     pub fn start_existing(&self) -> Result<(), CoreStoreError> {
+        // An update may know an answer at which the last version stopped.
+        self.shared
+            .store
+            .resume_stuck_app_switch_aborts(self.shared.now())?;
         for id in self
             .shared
             .store

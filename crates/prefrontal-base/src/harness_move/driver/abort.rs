@@ -1,5 +1,5 @@
 use super::{
-    super::ports::{Answer, CallFailure, CallResult, Refused},
+    super::ports::{Answer, CallFailure, CallResult, Chat, Refused},
     forward::{destination_chat, import_request, translate_request, translation_matches},
     *,
 };
@@ -107,6 +107,15 @@ impl Driver<'_> {
             Ok(Answer::Refused(refusal)) => format!("{refusal:?}"),
             Err(failure) => format!("{failure:?}"),
         };
+        self.leave_destination(&destination, failure)?;
+        self.active(Path::Abort)
+    }
+
+    pub(super) fn leave_destination(
+        &self,
+        destination: &Chat,
+        failure: String,
+    ) -> Result<(), CoreStoreError> {
         if self
             .store()
             .leave_app_runner_head_switch_destination(self.id, self.now())?
@@ -118,7 +127,7 @@ impl Driver<'_> {
                 "an undone harness switch couldn't delete its new chat; it is tried again in the background"
             );
         }
-        self.active(Path::Abort)
+        Ok(())
     }
 
     pub(super) async fn confirm<

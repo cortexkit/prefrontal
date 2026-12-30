@@ -44,6 +44,12 @@ pub(super) fn given_up_reason(stopped: &SwitchStopped) -> ChangeStop {
             }
             _ => ChangeWhy::Other,
         },
+        OwnerRefused
+            if detail.and_then(|d| d["code"].as_str())
+                == Some("harness_move_newest_not_standalone") =>
+        {
+            ChangeWhy::NeedsAnAnswer
+        }
         TranslateRefused => return part("thalamus-harness", PartFailure::Refused),
         ImportRefused => return part("broca", PartFailure::Refused),
         OwnerRefused | CheckFailed | MoveFailed | ViewRejected => {

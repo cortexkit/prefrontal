@@ -134,6 +134,12 @@ pub struct State {
     pub edit_list: Option<fn(&mut Vec<SealedPart>)>,
     pub import_refusal: Option<&'static str>,
     pub lost_import: Option<CallFailure>,
+    /// The answer to every import, whatever the import did.
+    pub import_failure: Option<fn() -> CallFailure>,
+    /// The new runner refuses to undo an import, for a reason of its own.
+    pub keeps_import: bool,
+    /// The old runner refuses to let its chat go on, for a reason of its own.
+    pub keeps_frozen: bool,
     /// The old session has a compaction provider, so an import answers a list.
     pub lists: bool,
     pub checks: VecDeque<MoveCheck>,
@@ -472,6 +478,9 @@ impl SealedRunner for World {
                 Answer::Accepted(import)
             })
             .await;
+        if let Some(failure) = self.state().import_failure {
+            return Err(failure());
+        }
         self.state().lost_import.take().map_or(Ok(answer), Err)
     }
 
@@ -487,6 +496,13 @@ impl SealedRunner for World {
                 return Err(CallFailure::OwnerRefused {
                     code: "harness_move_not_permitted".into(),
                     message: "only the session's owner may do this".into(),
+                });
+            }
+            let staged = state.chats.get(&chat.session).is_some_and(|c| c.staged);
+            if (staged && state.keeps_import) || (!staged && state.keeps_frozen) {
+                return Err(CallFailure::OwnerRefused {
+                    code: "a_later_code".into(),
+                    message: "a later rule".into(),
                 });
             }
             state.once(&request.request_key, &(chat, request), |state| {
@@ -1093,6 +1109,9 @@ impl Rig {
                 edit_list: None,
                 import_refusal: None,
                 lost_import: None,
+                import_failure: None,
+                keeps_import: false,
+                keeps_frozen: false,
                 lists: true,
                 checks: VecDeque::new(),
                 plans_compaction: true,

@@ -684,7 +684,7 @@ async fn one_driver_resumes_a_refusal_chain_after_abort_unconfirmed() {
         vec![json!({"module":"thalamus-harness", "call":"abort_source",
                    "code":"harness_move_committed", "message":"the move was committed"})]
     );
-    f.registry.start_existing().unwrap();
+    f.registry.signal(ID);
     tokio::task::yield_now().await;
     f.no_call();
 
