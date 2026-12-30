@@ -247,11 +247,11 @@ async fn a_move_continuation_claims_only_in_the_chat_the_switch_leaves_running()
             residence.address["session"].as_str() == Some(FIRST),
             given_up
         );
-        assert!(matches!(
-            claim_move_wait_at(&rig.store, 120_099),
-            ClaimReply::NothingClaimable
-        ));
-        let ClaimReply::Claimed(claim) = claim_move_wait_at(&rig.store, 120_100) else {
+        // The chat's first turn answers the messages that waited. The note stays.
+        rig.store
+            .observe_runner_head_turn_end(&rig.binding(), "next-run", None, 150, str::to_owned)
+            .unwrap();
+        let ClaimReply::Claimed(claim) = claim_move_wait_at(&rig.store, 200) else {
             panic!("the continuation must be claimable in the chat left running");
         };
         assert_eq!(claim.items.len(), 1);
