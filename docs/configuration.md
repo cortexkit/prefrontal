@@ -133,11 +133,14 @@ These two settings are for developing Rust projects on this computer. Without th
 
 If `worktrees.hydrate.enabled` is on, a new worker checkout gets its `node_modules` before any prepare command runs:
 
-1. On macOS, a clone of an install that Prefrontal has checked and whose lockfile is the same.
-2. Otherwise, a fresh install from the lockfile.
-3. If that install fails, for example because the computer is offline, a copy of the `node_modules` in your main checkout. The lockfile and the `package.json` files must be the same. Nobody checked these packages against the lockfile, and the worker's brief says so.
+1. The packages of a worker that has finished, if they fit exactly: the same lockfile, `package.json` files, local packages, package manager and version. They are moved, not copied.
+2. On macOS, a clone of an install that Prefrontal has checked and whose lockfile is the same.
+3. Otherwise, a fresh install from the lockfile.
+4. If that install fails, for example because the computer is offline, a copy of the `node_modules` in your main checkout. The lockfile and the `package.json` files must be the same. Nobody checked these packages against the lockfile, and the worker's brief says so.
 
-The copy is the worker's own: its changes don't reach your main checkout. No copy is made if packages are known to be missing, if a link in it leads into your main checkout, or with Yarn's Plug'n'Play. The worker then starts without packages, and its brief says why. An empty `worktrees.prepare` list turns the install off, but if no verified clone is available, the same copy rules apply.
+For step 1, Prefrontal keeps at most two sets of packages per project beside the project's worker checkouts, each for at most three days, and none while less than 60 GB of the disk are free.
+
+The copy of step 4 is the worker's own: its changes don't reach your main checkout. No copy is made if packages are known to be missing, if a link in it leads into your main checkout, or with Yarn's Plug'n'Play. The worker then starts without packages, and its brief says why. An empty `worktrees.prepare` list turns the install off, but if no verified clone is available, the same copy rules apply.
 
 #### Commands
 
