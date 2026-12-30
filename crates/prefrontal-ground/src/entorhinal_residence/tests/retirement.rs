@@ -566,7 +566,7 @@ async fn own_holder_overrides_elsewhere_even_with_a_different_holder_box() {
 
 #[tokio::test(start_paused = true)]
 async fn stale_hub_startup_answer_never_records_elsewhere_or_retires() {
-    let own_box = concat!("853ecdb6", "00000000", "00000000", "00000000");
+    let own_box = concat!("0a1b2c3d", "00000000", "00000000", "00000000");
     let (_root, mut follower, old) = fixture_with_box(Some(own_box), false);
     settle().await;
     let recorded = json!({"agent_id":AGENT,"cut_id":null,"epoch":1,"holder":own_box,
