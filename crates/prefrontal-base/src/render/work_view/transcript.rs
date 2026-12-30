@@ -537,11 +537,14 @@ pub fn render_for_item(page: &Value, now_ms: i64, id: &str) -> Transcript {
 
 pub const MESSAGE_PAGE_CHARS: usize = 48_000;
 
+/// One page of a stored message. `above` is what the reply shows before it: both together
+/// have to fit one tool reply, or the caller gets a refusal instead of the page.
 pub fn render_message(
     page: &Value,
     id: &str,
     index: i64,
     offset: usize,
+    above: &str,
 ) -> Result<String, super::RenderError> {
     let unavailable = page.get("fullContentUnavailable").and_then(Value::as_str);
     if unavailable.is_some()
@@ -677,7 +680,12 @@ pub fn render_message(
         String::new()
     };
     use crate::tool_result_pages as pages;
-    pages::fit_indexed_page(offset, end, (pages::MAX_MODEL_VISIBLE_BYTES, pages::MAX_MODEL_VISIBLE_LINES), |end| {
+    // The line break between the two counts as well.
+    let budget = (
+        pages::MAX_MODEL_VISIBLE_BYTES.saturating_sub(above.len() + 1),
+        pages::MAX_MODEL_VISIBLE_LINES.saturating_sub(pages::text_lines(above)),
+    );
+    pages::fit_indexed_page(offset, end, budget, |end| {
         let chunk = content.chars().skip(offset).take(end - offset).collect::<String>();
         let mut text = format!(
             "{prefix}[{index}] {} · characters {offset}-{end} of {total}\n{chunk}",
