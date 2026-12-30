@@ -439,7 +439,7 @@ pub(super) fn not_integrated_message(
     guidance: GitEffectGuidance,
 ) -> Result<String, super::Refusal> {
     Ok(if let Some(branch) = integration_ref {
-        format!("merged_ref is not on this campaign's integration branch `{branch}`, and a campaign slice settles or restamps only to a commit on that branch. If the campaign shipped as one squashed commit on another branch, restamp the whole campaign instead: work(action=\"restamp\", id=<campaign id>, merged_ref=<that commit>, notes=...), naming paths changed while landing in merged_with_changes and paths that did not ship in left_out.")
+        format!("merged_ref is not on this campaign's integration branch `{branch}`, and a campaign slice settles or restamps only to a commit on that branch. If the campaign shipped as one squashed commit on another branch, restamp the whole campaign instead: work(action=\"restamp\", id=<campaign id>, merged_ref=<that commit>, notes=...), naming paths changed while landing in merged_with_changes and paths that did not ship in left_out. If a settled slice was ported by hand onto another branch, restamp that slice alone with unintegrated=true and name the commit that holds the port in notes.")
     } else {
         let on_non_worker_branch = super::on_non_worker_branch(repo_path, merged)?;
         if guidance != GitEffectGuidance::Settle {
