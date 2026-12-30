@@ -75,3 +75,43 @@ async fn missing_tool_result_is_explicit_not_an_honest_looking_full_message() {
     let text = rendered(page, 187, 0).await;
     assert!(text.contains("full content unavailable: matching tool result not retained or not yet recorded for bash; showing the summary"), "{text}");
 }
+
+/// Letters of several bytes fill a page to its last byte, so the lines above the message
+/// have to come out of the page. A question of any length still leaves it room.
+#[cfg(test)]
+#[tokio::test]
+async fn a_page_leaves_room_for_the_brief_line_and_an_open_question() {
+    use crate::tool_result_pages::{fits, MAX_MODEL_VISIBLE_BYTES};
+
+    let words = "Prüfung für später. 確認する。".repeat(4_000);
+    let page = json!({"messages":[{"ordinal":7,"role":"assistant",
+        "parts":[{"type":"text","text":words}]}]});
+    for question in [
+        None,
+        Some("Which one? ".repeat(4)),
+        Some("ä".repeat(40_000)),
+    ] {
+        let mut execution = json!({"sessionId":"worker","backgroundTaskId":"bg_x"});
+        if let Some(question) = &question {
+            execution["pendingAsk"] = json!({"requestId":"ask_tool_x","question":question});
+        }
+        let result = crate::work_view_render::render_show_with_transcript(
+            &json!({"value":{"item":{"id":"wi_x","description":"The brief"},
+                "executions":[execution]}, "transcript_message":7,"offset":0,"now_ms":0}),
+            |_| {
+                let page = page.clone();
+                async move { Ok(page) }
+            },
+        )
+        .await
+        .unwrap();
+        let text = result["rendered_text"].as_str().unwrap();
+        assert!(fits(text, MAX_MODEL_VISIBLE_BYTES), "{} bytes", text.len());
+        assert!(text.len() > MAX_MODEL_VISIBLE_BYTES - 200, "a full page");
+        assert!(text.contains("Brief and owner amendments left out"));
+        assert!(text.contains("continue with transcript_message=7"));
+        if question.is_some() {
+            assert!(text.to_lowercase().contains("question") || text.contains("Which one?"));
+        }
+    }
+}

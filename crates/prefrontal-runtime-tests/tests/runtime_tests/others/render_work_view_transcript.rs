@@ -43,7 +43,7 @@ fn broca_tool_routes_1128_work_show_pairs_calls_and_preserves_full_results() {
         serde_json::from_str::<Value>(parts[2]["content"].as_str().unwrap()).unwrap()["code"],
         "outcome_unknown"
     );
-    let full = render_message(&full, "wi_routes", 2, 0).unwrap();
+    let full = render_message(&full, "wi_routes", 2, 0, "").unwrap();
     assert!(
         full.contains("output: file contents\nRan on laptop."),
         "{full}"
@@ -103,7 +103,7 @@ fn host_parts_0846_work_show_excludes_transcript_host_parts_from_assistant_words
     assert!(!text.contains(&samples::marker(4)), "{text}");
     assert!(!text.contains('\u{2060}'), "{text}");
     assert!(text.contains("The model's reply."), "{text}");
-    let full = render_message(&summary, "wi_host_parts", 4, 0).unwrap();
+    let full = render_message(&summary, "wi_host_parts", 4, 0, "").unwrap();
     assert!(full.contains("[4] assistant"));
     assert!(!full.contains(&samples::marker(4)), "{full}");
     assert!(!full.contains('\u{2060}'), "{full}");
@@ -117,7 +117,7 @@ fn host_parts_0846_work_show_excludes_host_marked_text() {
         {"type":"text","text":"Model reply"}
     ]}]});
     let compact = render_for_item(&page, 0, "wi_host_parts").text();
-    let full = render_message(&page, "wi_host_parts", 4, 0).unwrap();
+    let full = render_message(&page, "wi_host_parts", 4, 0, "").unwrap();
     for rendered in [compact, full] {
         assert!(rendered.contains("Model reply"), "{rendered}");
         assert!(!rendered.contains("Host bookkeeping"), "{rendered}");
@@ -164,7 +164,7 @@ fn transcript_long_ask_links_to_full_question_and_options() {
         ),
         "{text}"
     );
-    let full = render_message(&page, "wi_x", 9, 0).unwrap();
+    let full = render_message(&page, "wi_x", 9, 0, "").unwrap();
     assert!(full.contains(&question), "{full}");
     assert!(
         full.contains("keep fence") && full.contains("relax fence"),
@@ -317,7 +317,7 @@ fn transcript_pairs_interleaved_calls_by_call_key_when_results_finish_in_reverse
         rendered.text(),
         "[0] T: read a.rs → 2 bytes\n[1] T: edit b.rs → error: no match… [truncated; full text: work(action=\"show\", id=\"?\", transcript_message=2)]"
     );
-    assert!(render_message(&page, "?", 2, 0)
+    assert!(render_message(&page, "?", 2, 0, "")
         .unwrap()
         .contains("no match\nsecond"));
     assert!(rendered.running_tool.is_none());
@@ -770,7 +770,7 @@ async fn show_message_pages_across_character_cap_without_losing_unicode_or_tool_
         }
     }
     assert_eq!(recovered, expected);
-    let error = render_message(&page, "wi_x", 9, expected.chars().count() + 1).unwrap_err();
+    let error = render_message(&page, "wi_x", 9, expected.chars().count() + 1, "").unwrap_err();
     assert!(error.message.contains("exceeds message length"));
 }
 
@@ -966,7 +966,7 @@ fn show_truncated_tool_command_and_error_include_full_read_marker() {
     ]}]});
     assert_eq!(render_for_item(&page, 0, "wi_x").text(),
         format!("[4] T: bash {} → error: first… [truncated; full text: work(action=\"show\", id=\"wi_x\", transcript_message=4)]", "x".repeat(60)));
-    assert!(render_message(&page, "wi_x", 4, 0)
+    assert!(render_message(&page, "wi_x", 4, 0, "")
         .unwrap()
         .contains("first\nsecond"));
 }
@@ -1043,13 +1043,14 @@ async fn older_ask_page_continuation_keeps_the_selected_execution() {
 #[test]
 fn full_message_summary_fallback_names_lost_input_and_output() {
     let page = json!({"fullContentUnavailable":"source record pruned","messages":[{"ordinal":203,"role":"assistant","parts":[{"type":"tool","tool":"bash","arguments":"x".repeat(2048),"argumentsTruncated":true,"outputBytes":3913}]}]});
-    let text = render_message(&page, "wi_x", 203, 0).unwrap();
+    let text = render_message(&page, "wi_x", 203, 0, "").unwrap();
     assert!(text.starts_with("full content unavailable: source record pruned; showing the summary (input truncated at 2048 chars, output 3913 bytes not retained)\n"), "{text}");
     let text = render_message(
         &json!({"fullContentUnavailable":"provider unreachable","messages":[]}),
         "wi_x",
         203,
         0,
+        "",
     )
     .unwrap();
     assert_eq!(

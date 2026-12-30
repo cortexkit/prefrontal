@@ -28,7 +28,7 @@ fn host_frame_list_transcript_and_worker_readers_use_only_verified_parts() {
         let ordinal = row.ordinal;
         assert_eq!(row.person_message_count(), expected.len(), "{}", case.name);
         let full = full_message::message_page(&page.messages, ordinal).unwrap();
-        let shown = render_message(&full, "worker", ordinal.try_into().unwrap(), 0).unwrap();
+        let shown = render_message(&full, "worker", ordinal.try_into().unwrap(), 0, "").unwrap();
         assert_eq!(
             shown.matches("[added by the host, not the person]").count(),
             expected.len() * 2
@@ -110,7 +110,7 @@ fn recorded_host_frames_exact_transcript_separates_person_host_and_tool() {
         }))
         .unwrap_or_else(|err| panic!("{}: {err}", case.name));
         let full = full_message::message_page(&page.messages, ordinal).unwrap();
-        let shown = render_message(&full, "worker", ordinal.try_into().unwrap(), 0).unwrap();
+        let shown = render_message(&full, "worker", ordinal.try_into().unwrap(), 0, "").unwrap();
         assert!(
             shown.starts_with(&format!("[{ordinal}] user ·")),
             "{}",
@@ -196,7 +196,7 @@ fn steer_frame_claude_code_snapshot_and_transcripts_separate_person_and_host_tex
             assert!(transcript_row.get("clientMessageId").is_none());
             assert!(transcript_row.get("send_id").is_none());
             let ordinal = i64::try_from(row.ordinal).unwrap();
-            let rendered = render_message(&full, "worker", ordinal, 0).unwrap();
+            let rendered = render_message(&full, "worker", ordinal, 0, "").unwrap();
             assert!(rendered.starts_with(&format!("[{ordinal}] {role} ·")));
             if role == "user" {
                 assert!(rendered.contains(HEAD));
