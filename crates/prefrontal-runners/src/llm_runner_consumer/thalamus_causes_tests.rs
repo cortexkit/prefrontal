@@ -144,3 +144,20 @@ fn a_rejected_effort_is_never_sent_again() {
         );
     }
 }
+
+/// Each agent program words a safety refusal in its own way and ends the run with another
+/// `finish`. The provider code is the same in all four, and the note after a blocked reply
+/// goes by it alone.
+#[tokio::test]
+async fn every_programs_safety_refusal_is_recognized() {
+    use prefrontal_core::manager::provider_policy::ProviderPolicyRefusal;
+    let recorded = recorded("thalamus-content-refusal-v1");
+    assert_eq!(recorded.len(), 4);
+    for (name, status) in recorded {
+        let read = snapshot(&status).await;
+        let refusal = ProviderPolicyRefusal::from_error("sample", &read["error"], 1)
+            .unwrap_or_else(|| panic!("{name}: {read}"));
+        assert_eq!(refusal.provider_code, "content_filter", "{name}");
+        assert_eq!(read["error"]["class"], "permanent", "{name}");
+    }
+}
