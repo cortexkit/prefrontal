@@ -2153,6 +2153,8 @@ use clean_tree::{clean_tree, clean_tree_payload};
 #[path = "worktree_node_hydration/failed_install.rs"]
 mod failed_install;
 pub(super) use failed_install::{copy_notice, failure_notice};
+#[path = "worktree_node_hydration/package_sets.rs"]
+pub mod package_sets;
 
 /// The caller credits the write ledger after a successful clone, from the
 /// source receipt's byte count rather than a walk of the source.
@@ -2232,6 +2234,7 @@ fn hydrate_recorded(
     let worktree = &task_worktree.path;
     let root = Path::new(worktree);
     let primary = Path::new(repo);
+    let mut preparation = package_sets::Preparation::begin(primary, root, config);
     let _destination_lease = tree_lease(root, true)?;
     // Task retries and restored worktrees can validate dependencies without
     // creating a new checkout. Restore links to the primary checkout's sibling
@@ -2310,6 +2313,12 @@ fn hydrate_recorded(
     if let Some(layout) = primary_layout {
         expected.layout = layout;
     }
+    let temporary = package_sets::HydrationTemp::new(root)?;
+    let temp = temporary.path();
+    if package_sets::take(&mut preparation, root, temp, &expected, before_remove)? {
+        return Ok(expected);
+    }
+    drop(preparation);
     let common = super::discover_git_common_directory(primary)?;
     let sources: Vec<Source> = read_state(&Path::new(&common).join(SOURCES)).unwrap_or_default();
     let primary_path = primary.to_path_buf();
@@ -2339,26 +2348,6 @@ fn hydrate_recorded(
             .zip(states)
             .map(|(path, state)| (path, Some(state))),
     );
-    let temp = root.join(format!(
-        ".node_modules.hydrating-{}-{}",
-        std::process::id(),
-        super::next_hydrate_nonce()
-    ));
-    super::refuse_tracked_hydration_directory(root, temp.strip_prefix(root).unwrap())?;
-    struct RemoveTemp(PathBuf, PathBuf);
-    impl Drop for RemoveTemp {
-        fn drop(&mut self) {
-            if super::refuse_tracked_hydration_directory(
-                &self.0,
-                self.1.strip_prefix(&self.0).unwrap(),
-            )
-            .is_ok()
-            {
-                let _ = std::fs::remove_dir_all(&self.1);
-            }
-        }
-    }
-    let _temporary = RemoveTemp(root.to_path_buf(), temp.clone());
     let mut choice = "no complete source receipt matching lockfile, manager version and layout";
     let reject = |candidate: &Path, reason: &str| {
         eprintln!(
@@ -2463,7 +2452,7 @@ fn hydrate_recorded(
             let Ok(Some(payload_bytes)) = clean_tree_payload(&staged) else {
                 choice = "cloned tree contains excluded caches, migration leftovers or embedded worktrees, or could not be read";
                 reject(&candidate, choice);
-                super::clear_partial_hydration_temp(&temp)?;
+                super::clear_partial_hydration_temp(temp)?;
                 continue 'candidate;
             };
             facts.insert(
@@ -2477,12 +2466,12 @@ fn hydrate_recorded(
         if cloned {
             // Validate the staged tree before publication or receipt recording.
             // This also catches a source changed by an external package tool.
-            let validation = verify_bun_clone(&stores, &temp, &receipt.directories)
+            let validation = verify_bun_clone(&stores, temp, &receipt.directories)
                 .and_then(|()| verify_bun_clone(&stores, &candidate, &receipt.directories));
             if let Err(reason) = validation {
                 reject(&candidate, &reason);
                 choice = "bun store changed or was incompletely cloned";
-                super::clear_partial_hydration_temp(&temp)?;
+                super::clear_partial_hydration_temp(temp)?;
                 continue;
             }
             remove_module_directories(root, before_remove)?;
@@ -2513,13 +2502,13 @@ fn hydrate_recorded(
             return Ok(expected);
         }
         super::refuse_tracked_hydration_directory(root, temp.strip_prefix(root).unwrap())?;
-        super::clear_partial_hydration_temp(&temp)?;
+        super::clear_partial_hydration_temp(temp)?;
         reject(&candidate, "directory CoW clone unavailable");
         choice = "directory CoW clone unavailable; package-manager install replaces file-by-file copying";
     }
     let source = primary_inputs_match.then_some(primary);
     let mut copy = |error, hook| {
-        failed_install::copy_instead(root, source, &temp, config, &expected, error, notes, hook)
+        failed_install::copy_instead(root, source, temp, config, &expected, error, notes, hook)
     };
     if let Err(error) = super::prepare::refuse_install_without_setup(primary, config) {
         if !super::node_record::node_install_is_off(&error) {
@@ -2615,11 +2604,11 @@ mod tests {
     pub(super) struct Fixture {
         _root: tempfile::TempDir,
         pub(super) primary: PathBuf,
-        tool: PathBuf,
-        config: WorktreesConfig,
+        pub(super) tool: PathBuf,
+        pub(super) config: WorktreesConfig,
     }
 
-    fn tool_script(tool: &Path) -> PathBuf {
+    pub(super) fn tool_script(tool: &Path) -> PathBuf {
         #[cfg(windows)]
         return tool.with_extension("fake-tool.sh");
         #[cfg(unix)]
@@ -3036,7 +3025,7 @@ mod tests {
         assert!(super::super::remove_task_worktree(&next, true).removed);
     }
 
-    fn workspace_fixture() -> Fixture {
+    pub(super) fn workspace_fixture() -> Fixture {
         let fixture = fixture();
         std::fs::write(
             fixture.primary.join("package.json"),

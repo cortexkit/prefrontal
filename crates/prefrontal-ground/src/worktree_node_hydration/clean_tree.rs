@@ -3,6 +3,8 @@ use crate::tracked_io;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+type AbsoluteLink<'a> = Option<&'a mut dyn FnMut(&Path, &Path, bool) -> Result<(), String>>;
+
 #[cfg(target_os = "macos")]
 #[path = "directory_walk.rs"]
 mod directory_walk;
@@ -14,12 +16,23 @@ use directory_walk::clean_tree_walk;
 /// cloning them and deleting them afterwards.
 pub(super) fn clean_tree(path: &Path) -> Result<bool, String> {
     super::super::launch_memo::note_work("clean_tree_walk");
-    clean_tree_walk(path, &mut None)
+    clean_tree_walk(path, &mut None, &mut None)
 }
 
 /// Count a clean tree's logical payload during the same directory traversal.
 /// A dirty or unreadable tree cannot seed a clone or be recorded as a verified install.
 pub(super) fn clean_tree_payload(path: &Path) -> Result<Option<u64>, String> {
+    tree_payload(path, None)
+}
+
+pub(super) fn relocatable_tree_payload(
+    path: &Path,
+    link: &mut dyn FnMut(&Path, &Path, bool) -> Result<(), String>,
+) -> Result<Option<u64>, String> {
+    tree_payload(path, Some(link))
+}
+
+fn tree_payload(path: &Path, mut links: AbsoluteLink<'_>) -> Result<Option<u64>, String> {
     super::super::launch_memo::note_work("clean_tree_walk");
     #[cfg(any(test, feature = "test-support"))]
     tracked_io::observe_hydration_walk(path);
@@ -29,7 +42,7 @@ pub(super) fn clean_tree_payload(path: &Path) -> Result<Option<u64>, String> {
     let mut payload = tracked_io::payload_metadata(path)
         .is_some_and(|meta| meta.is_dir())
         .then_some(0);
-    if clean_tree_walk(path, &mut payload)? {
+    if clean_tree_walk(path, &mut payload, &mut links)? {
         Ok(Some(payload.unwrap_or(0)))
     } else {
         Ok(None)
@@ -37,7 +50,11 @@ pub(super) fn clean_tree_payload(path: &Path) -> Result<Option<u64>, String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn clean_tree_walk(path: &Path, payload: &mut Option<u64>) -> Result<bool, String> {
+fn clean_tree_walk(
+    path: &Path,
+    payload: &mut Option<u64>,
+    links: &mut AbsoluteLink<'_>,
+) -> Result<bool, String> {
     if unwanted_name(path) || super::super::hydration_context::excluded_directory(path) {
         return Ok(false);
     }
@@ -47,6 +64,36 @@ fn clean_tree_walk(path: &Path, payload: &mut Option<u64>) -> Result<bool, Strin
             return Ok(false);
         }
         let kind = entry.file_type().map_err(|e| e.to_string())?;
+        if let Some(link) = links.as_deref_mut() {
+            #[cfg(windows)]
+            let (is_link, is_directory) = {
+                use std::os::windows::fs::MetadataExt;
+                use windows_sys::Win32::Storage::FileSystem::{
+                    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+                };
+                let attributes = entry
+                    .metadata()
+                    .map_err(|e| e.to_string())?
+                    .file_attributes();
+                (
+                    attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0,
+                    attributes & FILE_ATTRIBUTE_DIRECTORY != 0,
+                )
+            };
+            #[cfg(unix)]
+            let (is_link, is_directory) = (kind.is_symlink(), false);
+            if is_link {
+                let path = entry.path();
+                let target = std::fs::read_link(&path).map_err(|e| e.to_string())?;
+                if matches!(
+                    target.components().next(),
+                    Some(std::path::Component::Prefix(_) | std::path::Component::RootDir)
+                ) {
+                    link(&path, &target, is_directory)?;
+                }
+                continue;
+            }
+        }
         if kind.is_dir() {
             let path = entry.path();
             // Validate every directory as before, but don't count bytes inside
@@ -59,7 +106,7 @@ fn clean_tree_walk(path: &Path, payload: &mut Option<u64>) -> Result<bool, Strin
             } else {
                 &mut *payload
             };
-            if !clean_tree_walk(&path, payload)? {
+            if !clean_tree_walk(&path, payload, links)? {
                 return Ok(false);
             }
         } else if kind.is_file() {

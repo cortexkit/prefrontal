@@ -9479,7 +9479,14 @@ fn remove_slot(repo_root: &str, path: &str, branch: &str) -> Result<(), Worktree
             scratch.join("store.db").display().to_string(),
         ))
         .unwrap();
-    remove_pool_worktree(&store, repo_root, path, branch, 0)
+    remove_pool_worktree(
+        &store,
+        &WorktreesConfig::default(),
+        repo_root,
+        path,
+        branch,
+        0,
+    )
 }
 
 #[test]

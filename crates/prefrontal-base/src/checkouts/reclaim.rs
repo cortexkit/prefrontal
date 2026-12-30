@@ -44,6 +44,7 @@ pub struct WorktreeReclaimWindow {
 
 pub struct DiskReclaimCleanup<'a> {
     pub candidate: &'a crate::disk_truth::DiskTruthCandidate,
+    pub config: &'a crate::worktree::WorktreesConfig,
     pub task_for_cleanup: &'a Option<crate::worktree_reclaim::TaskAnnotation>,
     pub bound: &'a Option<crate::worktree::TaskWorktree>,
     pub claimed_version: Option<i64>,
@@ -1457,6 +1458,7 @@ impl Checkouts {
             health_store_snapshot,
             DiskReclaimCleanup {
                 candidate: &candidate,
+                config: &config,
                 task_for_cleanup: &task_for_cleanup,
                 // Removing the planned directory does not reclaim the slot named in the row.
                 claimed_version: claimed_version.filter(|_| !recycled_pool_pointer),
@@ -1505,6 +1507,7 @@ impl Checkouts {
         use crate::checkouts::reclaim::worktree_for_disk_candidate;
         let DiskReclaimCleanup {
             candidate,
+            config,
             task_for_cleanup,
             bound,
             claimed_version,
@@ -1600,9 +1603,9 @@ impl Checkouts {
             let Some(worktree) = worktree else {
                 return;
             };
-            crate::worktree::clean_reclaim::remove_after_teardown(&worktree, row_unchanged)
+            crate::worktree::clean_reclaim::remove_after_teardown(&worktree, config, row_unchanged)
         } else if let Some(worktree) = worktree {
-            let kept = crate::worktree::KeptCheckout::observe(&worktree);
+            let kept = crate::worktree::KeptCheckout::observe(&worktree).with_package_sets(config);
             let git = crate::worktree::task_git_scope(&worktree, &candidate.task_id);
             match git
                 .as_ref()

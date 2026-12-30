@@ -118,6 +118,7 @@ pub use launch_memo::{LaunchMemo, LaunchScope};
 pub mod clean_reclaim;
 #[path = "worktree_node_hydration.rs"]
 mod node_hydration;
+pub use node_hydration::package_sets;
 #[path = "worktree_node_record.rs"]
 mod node_record;
 pub use node_record::{
@@ -179,8 +180,10 @@ mod leftovers_patch;
 pub use leftovers_patch::{
     leftovers_patch_file_name, patch_omits_changes, save_worktree_leftovers_patch,
 };
+mod cache_purge;
 mod reclaim_preservation;
 mod removal;
+pub use cache_purge::purge_terminal_worktree_caches;
 pub use removal::{discard_pool_worktree, remove_pool_worktree};
 mod teardown;
 #[cfg(any(test, feature = "test-support"))]
@@ -10606,126 +10609,6 @@ fn filesystem_free_bytes(path: &Path) -> Option<u64> {
     }
 }
 
-/// Delete only cache roots selected before the terminal-state CAS. Internal symlinks are removed as
-/// links by `remove_dir_all`; they are never followed into shared package-store directories. Byte
-/// reporting uses two volume free-space queries per root, not a separate traversal of its files.
-/// The delta is approximate (other processes can allocate/free blocks), and zero if unavailable.
-pub fn purge_terminal_worktree_caches(
-    cache_directories: &[(String, PathBuf)],
-) -> WorktreeCachePurgeResult {
-    let mut result = WorktreeCachePurgeResult::default();
-    for (name, path) in cache_directories {
-        // Refuse substitutions between selection and deletion, including symlinked ancestors.
-        let Some(root) = path.ancestors().nth(Path::new(name).components().count()) else {
-            continue;
-        };
-        let mut current = root.to_path_buf();
-        let safe = std::fs::symlink_metadata(&current)
-            .is_ok_and(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink())
-            && Path::new(name).components().all(|component| {
-                current.push(component);
-                std::fs::symlink_metadata(&current).is_ok_and(|metadata| {
-                    (current == *path && metadata.file_type().is_symlink())
-                        || (metadata.is_dir()
-                            && !metadata.file_type().is_symlink()
-                            && current.join(".git").symlink_metadata().is_err())
-                })
-            });
-        if !safe {
-            result.errors.push(format!(
-                "{}: cache path is not a real local directory",
-                path.display()
-            ));
-            continue;
-        }
-        if let Err(error) = refuse_tracked_hydration_directory(root, Path::new(name)) {
-            result.errors.push(error);
-            continue;
-        }
-        let is_link =
-            std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_symlink());
-        if !is_link && !is_git_ignored(&root.to_string_lossy(), name).unwrap_or(false) {
-            result.errors.push(format!(
-                "{}: cache is no longer ignored, or git could not answer",
-                path.display()
-            ));
-            continue;
-        }
-        if let Some(nested) = (!is_link).then(|| shallow_nested_checkout(path)).flatten() {
-            result.errors.push(format!(
-                "{}: cache holds a nested checkout at {}",
-                path.display(),
-                nested.display()
-            ));
-            continue;
-        }
-        let node_lease = if is_dependency_cache(name) {
-            match node_hydration::lock_for_removal(root) {
-                Ok(lease) => lease,
-                Err(error) => {
-                    result.retry = true;
-                    result.errors.push(error);
-                    continue;
-                }
-            }
-        } else {
-            None
-        };
-        // Build-output facts live beside the checkout, not inside its Git tree. A checkout-level
-        // `.reclaimed` marker would falsely claim the delivery itself had been removed.
-        let marker_subject = format!("{}.build-output-{}", root.display(), name.replace('/', "-"));
-        if let Err(error) = write_reclaim_marker_before_removal(
-            &marker_subject,
-            None,
-            None,
-            "terminal_build_output_reclaim",
-        ) {
-            result.errors.push(error);
-            continue;
-        }
-        let _qos = build_output::BackgroundQos::enter();
-        #[cfg(any(test, feature = "test-support"))]
-        run_reclaim_remove_hook_for_test(&path.to_string_lossy());
-        if let Err(error) = refuse_tracked_hydration_directory(root, Path::new(name)) {
-            result.errors.push(error);
-            continue;
-        }
-        if let Some(lease) = &node_lease {
-            if let Err(error) = lease.invalidate_receipt() {
-                result.retry = true;
-                result.errors.push(error);
-                continue;
-            }
-        }
-        let before = filesystem_free_bytes(root);
-        match build_output::remove(root, path) {
-            Ok(true) => {
-                let bytes = before
-                    .zip(filesystem_free_bytes(root))
-                    .map_or(0, |(before, after)| after.saturating_sub(before));
-                result.bytes_reclaimed = result.bytes_reclaimed.saturating_add(bytes);
-                result.deletions.push((name.clone(), bytes));
-            }
-            Ok(false) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-                // The cache stays on disk and the other caches are still purged; name the
-                // command that lets a later pass delete it.
-                result.errors.push(format!(
-                    "{}: cache deletion failed: {error}; fix: chmod -R u+rwX '{}'",
-                    path.display(),
-                    path.to_string_lossy().replace('\'', "'\\''")
-                ))
-            }
-            Err(error) => result.errors.push(format!(
-                "{}: cache deletion failed: {error}",
-                path.display()
-            )),
-        }
-    }
-    result
-}
-
 fn patch_integration_evidence(
     repo_path: &str,
     branch_tip: &str,
@@ -11702,7 +11585,7 @@ fn remove_admitted_worktree_after_teardown(
         if matches!(removal, TeardownRemoval::Task { .. }) {
             write_marker()?;
         }
-        let _node_lease = node_hydration::invalidate_for_removal(Path::new(worktree_path))?;
+        let node_lease = removal::lease_for_checkout(Path::new(worktree_path), kept.is_some())?;
         let qos = build_output::BackgroundQos::enter();
         if matches!(removal, TeardownRemoval::Directory { .. }) {
             write_marker()?;
@@ -11712,7 +11595,9 @@ fn remove_admitted_worktree_after_teardown(
         build_output::remove_links_before_reclaim(Path::new(worktree_path))
             .map_err(|error| format!("build output link cleanup failed: {error}"))?;
 
-        removal::prepare_checkout_removal(Path::new(worktree_path))?;
+        if kept.is_none() {
+            removal::prepare_checkout_removal(Path::new(worktree_path))?;
+        }
         let seal =
             crate::git_policy::worker::CheckoutSealCleanup::capture(Path::new(worktree_path));
 
@@ -11725,6 +11610,7 @@ fn remove_admitted_worktree_after_teardown(
                 worktree_path,
                 branch,
                 kept,
+                node_lease.as_ref(),
             )?;
         }
         // A Git error preserves the checkout. Only the independently admitted

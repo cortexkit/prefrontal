@@ -905,8 +905,10 @@ impl Checkouts {
                     )
                     .is_ok()
                 } else {
-                    crate::worktree::remove_pool_worktree(&store, &repo_root, &path, &branch, now)
-                        .is_ok()
+                    crate::worktree::remove_pool_worktree(
+                        &store, &config, &repo_root, &path, &branch, now,
+                    )
+                    .is_ok()
                 }
             })
             .await
