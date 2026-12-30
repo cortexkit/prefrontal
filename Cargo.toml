@@ -140,8 +140,8 @@ subc-daemon = "=0.77.1"
 subc-os = "=0.1.96"
 # The tool-provider/v1 wire contract and conformance runner from CortexKit's
 # shared commons repository. These releases include the user-commands wire.
-cortexkit-role-tool-provider = "=0.15.46"
-cortexkit-role-tool-provider-conformance = "=0.15.51"
+cortexkit-role-tool-provider = "=0.15.49"
+cortexkit-role-tool-provider-conformance = "=0.15.54"
 cortexkit-role-tool-display = "=0.1.19"
 cortexkit-doctor = "=0.7.8"
 cortexkit-doctor-conformance = "=0.7.8"
@@ -163,7 +163,7 @@ cortexkit-role-harness = "0.1.0"
 cortexkit-session-description = "=0.1.0"
 # The routing/v1 wire contract used by core's routing consumers. The provider
 # lives in Striatum and continues to serve the same wire contract.
-cortexkit-role-routing = "=0.10.31"
+cortexkit-role-routing = "=0.10.35"
 # Reads the trust file Fusiform writes beside its catalog. Its default feature
 # changes how every crate in the build reads JSON numbers, so it stays off.
 fusiform-protocol = { version = "=0.110.0", default-features = false }
