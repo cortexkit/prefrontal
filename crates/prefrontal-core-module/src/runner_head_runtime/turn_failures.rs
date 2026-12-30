@@ -183,6 +183,7 @@ impl RunnerHeadSubscription {
             // run. The inbox schedules at most one follow-up prompt per run.
             if !catalog && state == "error" && !needs_reconciled_answer_stamp(reading, run) {
                 self.account_wait_ended(reading, run, state, error, now)?;
+                self.safety_filter_ended(reading, run, state, error, now)?;
                 if !counts_as_failure(state, error) {
                     self.withdraw_wait_failure(run, now)?;
                 }
@@ -196,6 +197,7 @@ impl RunnerHeadSubscription {
         }
         if !catalog {
             self.account_wait_ended(reading, run, state, error, now)?;
+            self.safety_filter_ended(reading, run, state, error, now)?;
             self.observe_turn_end(run, state, error, None, now)?;
         }
         reading.turn_end = Some(RunnerHeadTurnEnd {
@@ -292,6 +294,7 @@ impl RunnerHeadSubscription {
             result.error.as_ref(),
             now,
         )?;
+        self.safety_filter_ended(reading, run, state, result.error.as_ref(), now)?;
         self.observe_turn_end(
             run,
             state,

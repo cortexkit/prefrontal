@@ -920,7 +920,7 @@ fn claim_tx(
             attempt::retire(tx, &item, "obsolete", now)?;
             continue;
         }
-        if item.family == super::restart_cut::FAMILY {
+        if super::restart_cut::starts_only_an_idle_head(&item.family) {
             use super::restart_cut::Admission;
             match super::restart_cut::admission(tx, &item, false, &[], now)? {
                 Admission::Send => {}

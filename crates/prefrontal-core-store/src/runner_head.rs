@@ -523,6 +523,9 @@ pub struct RunnerHeadObservation {
     /// own restart cannot post a second one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restart_cuts: Option<RunnerHeadRestartCuts>,
+    /// The latest reply that a provider's safety filter blocked and that got a note.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub safety_note: Option<RunnerHeadSafetyNote>,
 }
 
 impl RunnerHeadObservation {
@@ -572,6 +575,7 @@ impl RunnerHeadObservation {
             account_wait_continuation,
             outage,
             restart_cuts,
+            safety_note,
         } = self;
         *busy == other.busy
             && *current_run == other.current_run
@@ -590,6 +594,7 @@ impl RunnerHeadObservation {
             && *account_wait_continuation == other.account_wait_continuation
             && *outage == other.outage
             && *restart_cuts == other.restart_cuts
+            && *safety_note == other.safety_note
     }
 
     /// This reading with the stored marks of what Routing said about its account wait, or `None`
@@ -703,6 +708,14 @@ pub struct RunnerHeadTurnPosition {
     pub incarnation: String,
     pub wal_seq: u64,
     pub sub_index: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct RunnerHeadSafetyNote {
+    pub blocked_run: String,
+    /// The turn that the note started. When it is blocked as well, no second note follows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started_run: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

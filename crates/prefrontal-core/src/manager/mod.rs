@@ -11,6 +11,7 @@ mod provider_refusals;
 pub mod rate_limit;
 pub mod repeated_calls;
 pub mod runner_causes;
+pub mod safety_filter;
 pub mod session_status;
 pub mod store;
 pub mod substrate;

@@ -124,11 +124,15 @@ mod last_send_tests {
 }
 
 /// Whether an idle head can be waiting for just this before it goes on: a question
-/// that ended without an answer, or a lookup it started itself.
+/// that ended without an answer, a lookup it started itself, or the note after its
+/// own blocked reply.
 fn head_waits_for(family: &str) -> bool {
     matches!(
         family,
-        "ask_auto_resolved" | "awaited_work_result" | "sidekick_answer"
+        "ask_auto_resolved"
+            | "awaited_work_result"
+            | "sidekick_answer"
+            | super::safety_filter::FAMILY
     )
 }
 

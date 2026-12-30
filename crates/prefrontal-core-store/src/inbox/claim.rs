@@ -198,6 +198,9 @@ pub(super) fn current(c: &Connection, item: &InboxItem) -> rusqlite::Result<bool
     if item.family == super::restart_cut::FAMILY {
         return super::restart_cut::current(c, item);
     }
+    if item.family == super::safety_filter::FAMILY {
+        return super::safety_filter::current(c, item);
+    }
     if item.family == super::move_wait::FAMILY {
         return super::move_wait::current(c, item);
     }
@@ -1074,7 +1077,7 @@ fn select_claim(
                 continue;
             }
         }
-        if item.family == super::restart_cut::FAMILY {
+        if super::restart_cut::starts_only_an_idle_head(&item.family) {
             use super::restart_cut::Admission;
             let user_input = request.trigger == ClaimTrigger::UserInput;
             match super::restart_cut::admission(
