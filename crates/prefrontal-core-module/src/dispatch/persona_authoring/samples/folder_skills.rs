@@ -117,10 +117,11 @@ async fn persona_folder_skill_samples_match_real_handlers() {
     // Keep the skills portion of the pages and replace their per-home row ids.
     for case in ["add-list", "page-after"] {
         let result = &mut capture.samples.get_mut(case).unwrap()["reply"]["result"];
-        let inventory = result["skillInventory"]["items"].take();
+        let mut inventory = result["skillInventory"].take();
         *result = json!({"skills":result["skills"], "other":{"skills":result["other"]["skills"]}});
         if case == "page-after" {
-            result["skillInventory"] = json!({"items":inventory, "revision":"<revision>"});
+            inventory["revision"] = json!("<revision>");
+            result["skillInventory"] = inventory;
         }
     }
     for (index, row) in capture.samples.get_mut("page-after").unwrap()["reply"]["result"]

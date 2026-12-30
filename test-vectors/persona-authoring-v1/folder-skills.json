@@ -147,7 +147,14 @@
                 "title": "Release Notes"
               }
             ],
-            "revision": "<revision>"
+            "revision": "<revision>",
+            "unavailableSources": [
+              {
+                "kind": "plugin_package",
+                "reason": "Some plugin skills couldn't be loaded from Service Connections, so they may be missing.",
+                "reasonCode": "source_unavailable"
+              }
+            ]
           },
           "skills": [
             {
