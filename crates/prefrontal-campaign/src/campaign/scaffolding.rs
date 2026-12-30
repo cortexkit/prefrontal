@@ -405,6 +405,31 @@ fn spec_fire_reply(consult: &ConsultRecord, adopted: bool) -> Value {
     let includes =
         serde_json::from_str::<Vec<EvidenceIncludeRecord>>(&consult.evidence_includes_json)
             .unwrap_or_default();
+    let mut attached = includes
+        .iter()
+        .filter(|record| record.is_text() && record.skip_reason.is_none())
+        .map(|record| {
+            let path = record
+                .foreign
+                .as_ref()
+                .map_or(record.path.as_str(), |source| source.original_path.as_str());
+            (
+                crate::consult::named_paths::estimated_tokens(record.bytes),
+                path,
+            )
+        })
+        .collect::<Vec<_>>();
+    if !attached.is_empty() {
+        attached.sort_unstable_by(|a, b| b.cmp(a));
+        let tokens = attached.iter().map(|(tokens, _)| tokens).sum::<u64>();
+        let largest = attached
+            .iter()
+            .take(3)
+            .map(|(tokens, path)| json!({"path": path, "tokens": tokens}))
+            .collect::<Vec<_>>();
+        reply["specAttachedEvidence"] =
+            json!({"files": attached.len(), "tokens": tokens, "largest": largest});
+    }
     let skipped = includes.iter().filter_map(|record| {
         let reason = record.spec_start_skip_reason()?;
         let path = record

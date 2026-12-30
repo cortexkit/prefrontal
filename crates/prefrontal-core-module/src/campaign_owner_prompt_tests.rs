@@ -1212,6 +1212,10 @@ mod campaign_owner_prompt {
         assert!(store.slice_owner_demand(&slice).unwrap().is_none());
         assert!(amend(OWNER, json!(88)).unwrap()["rendered_text"].as_str().unwrap().contains("Owner demand override stored"));
         assert_eq!(store.slice_owner_demand(&slice).unwrap().unwrap().iq, Some(88));
+        let both = call_for_test(super::prompt_campaign, json!({"taskID":slice,"callerSession":OWNER,"iq":93,"prompt":"Read the results first."}), &store, None).unwrap();
+        let both = both["rendered_text"].as_str().unwrap();
+        assert!(both.contains("(iq 93)") && both.contains("The text is stored too"), "{both}");
+        assert_eq!(store.slice_owner_addenda(&slice).unwrap().len(), 1);
         let invalid_pin = call_for_test(super::prompt_campaign, json!({"taskID":slice,"callerSession":OWNER,"model":"not a pin"}), &store, None).unwrap_err();
         assert_eq!(invalid_pin.code, "invalid_model_pin");
     }

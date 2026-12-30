@@ -2213,10 +2213,12 @@ pub fn spec_slice_plan_rejection_recovery_prompt(
     if lines.is_empty() {
         return String::new();
     }
+    // The same message's invariant part already lists the read-only paths.
+    let read_only = &[];
     format!(
         "\n\nPREVIOUS ROUND SLICE PLAN REJECTED\nMechanical validation rejected your previous candidate slice_plan and filed a blocking scope_honesty finding on slice_plan. It clears when the candidate slice_plan you return this round validates:\n{}\n{}",
         lines.join("\n"),
-        spec_slice_plan_execution_and_composition_prompt(integration_ref, fence_units),
+        spec_slice_plan_execution_and_composition_prompt(integration_ref, fence_units, read_only),
     )
 }
 

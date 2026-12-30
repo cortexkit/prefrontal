@@ -38629,6 +38629,7 @@ Read the following references.
         campaign.integration_ref = Some("release/remediation".to_string());
         let mut document = stored_spec_document(&campaign).unwrap();
         document.fence_units = Some(12);
+        document.read_only = vec!["src/contract.rs".into(), "docs/".into()];
         campaign.spec_document_json = serde_json::to_string(&document).unwrap();
         let plan: SpecSlicePlan = serde_json::from_value(json!({"schema": 1, "slices": [
             {"id": "one", "acceptance_criteria": ["First passes"], "dependencies": [], "file_fence": ["src/shared.rs"]},
@@ -38650,7 +38651,8 @@ Read the following references.
             detail: "No plan".to_string(),
         };
         let pin = campaign.integration_ref.as_deref();
-        let block = spec_slice_plan_execution_and_composition_prompt(pin, 12);
+        let block = spec_slice_plan_execution_and_composition_prompt(pin, 12, &document.read_only);
+        assert!(block.contains("marked these paths read-only: src/contract.rs, docs/."));
         let fields = spec_aggregator_reply_field_list(12);
         for prompt in [
             spec_aggregator_prompt(&snapshot, &campaign, &[], &[], None, &[]).unwrap(),
@@ -38676,7 +38678,9 @@ Read the following references.
             let prompt = spec_slice_plan_execution_and_composition_prompt(
                 pin,
                 SpecPlanCaps::default().max_fence_units,
+                &[],
             );
+            assert!(!prompt.contains("read-only"));
             assert!(prompt.contains("This campaign has no integration_ref."));
             assert!(prompt.contains(
                 "report the missing integration_ref as a blocker instead of collapsing the plan"

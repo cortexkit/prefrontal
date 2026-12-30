@@ -3505,11 +3505,14 @@ pub fn spec_slice_plan_reask_prompt(
     integration_ref: Option<&str>,
 ) -> String {
     let fence_units = document.plan_caps().max_fence_units;
+    let execution_and_composition = spec_slice_plan_execution_and_composition_prompt(
+        integration_ref,
+        fence_units,
+        &document.read_only,
+    );
     let document = serde_json::to_string_pretty(document)
         .unwrap_or_else(|_| serde_json::to_string(document).unwrap_or_else(|_| "{}".to_string()));
     let reply_fields = spec_aggregator_reply_field_list(fence_units);
-    let execution_and_composition =
-        spec_slice_plan_execution_and_composition_prompt(integration_ref, fence_units);
     format!(
         "SLICE PLAN ABSENT\nFailure code: {SLICE_PLAN_ABSENT}.\n{reply_fields}.\n{execution_and_composition}\nThe fold is intact; only the machine slice_plan is missing.\n{}\nThe owner-loop contract requires a candidate slice_plan with every assessment, including ESCALATE, so an explicit owner fold-and-mint answer can use the existing mint gate without another model round.\nReturn exactly one JSON object using schema \"{SPEC_AGGREGATOR_REPLY_SCHEMA_V1}\" whose slice_plan is the required machine structure {{schema:1,declared_slice_count:N,shared_serialized_paths:[optional shared source paths],slices:[{{id,acceptance_criteria,dependencies,file_fence}}]}}. Do not revise folded sections. Do not invent unsupported repository facts. Absence stays absence: if the spec cannot support a plan, keep slice_plan null rather than fabricating an empty one.\n\nCURRENT FOLDED SPEC DOCUMENT\n{document}",
         absent.detail
@@ -3616,11 +3619,14 @@ pub fn spec_slice_plan_rejected_reask_prompt(
     integration_ref: Option<&str>,
 ) -> String {
     let fence_units = document.plan_caps().max_fence_units;
+    let execution_and_composition = spec_slice_plan_execution_and_composition_prompt(
+        integration_ref,
+        fence_units,
+        &document.read_only,
+    );
     let document = serde_json::to_string_pretty(document)
         .unwrap_or_else(|_| serde_json::to_string(document).unwrap_or_else(|_| "{}".to_string()));
     let reply_fields = spec_aggregator_reply_field_list(fence_units);
-    let execution_and_composition =
-        spec_slice_plan_execution_and_composition_prompt(integration_ref, fence_units);
     let reasons = serde_json::to_string_pretty(&validation.rejection_reasons)
         .unwrap_or_else(|_| "[]".to_string());
     let interactions =
@@ -3701,6 +3707,7 @@ pub fn spec_mint_only_aggregator_prompt(
     let execution_and_composition = spec_slice_plan_execution_and_composition_prompt(
         campaign.integration_ref.as_deref(),
         fence_units,
+        &document.read_only,
     );
     let prompt = format!(
         "MINT-ONLY SPEC AGGREGATOR LEG\nSPEC AGGREGATOR REPLY SCHEMA {SPEC_AGGREGATOR_REPLY_SCHEMA_V1}\nThis is the only generation leg in a mint-only refire. Regenerate the machine slice plan from the assembled folded specification below. File citations name concrete files. Configuration wildcards must be described on the same line as a tsconfig or biome setting, or labelled a config value or config literal; quoting alone is ambiguous. Structured file_fence globs must match repository files and no fence may name a path outside the repository. Chair rulings in the document are normative and override conflicting earlier text.\n{reply_fields}\n{execution_and_composition}\nFor this leg use findings: [], revised_sections: [], unrevised_sections: {{}}, and a populated slice_plan. Do not revise folded sections, call emit_section, or emit prose outside the JSON object. Every dependencies entry names an earlier slice in this generated plan. Every file_fence is a non-empty array of paths that obeys the fence and slice-size rules above.\n\nASSEMBLED FOLDED SPECIFICATION AND RULINGS\n{}",

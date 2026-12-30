@@ -2879,7 +2879,16 @@ pub const SPEC_AGGREGATOR_REPLY_FIELD_LIST_END: &str = "END SPEC AGGREGATOR REPL
 pub fn spec_slice_plan_execution_and_composition_prompt(
     integration_ref: Option<&str>,
     fence_units: usize,
+    read_only: &[String],
 ) -> String {
+    let read_only = if read_only.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "\nThe owner marked these paths read-only: {}. No file_fence entry may name one, lie inside one, or be a folder that contains one: a fence such as crates/example/ is refused as a whole when a read-only file lies in it. Fence the folders and files beside it instead. If a slice can't be built without changing a read-only path, report that as a blocking finding; only the owner can take a path off this list.",
+            read_only.join(", ")
+        )
+    };
     let execution = match integration_ref.map(str::trim).filter(|reference| !reference.is_empty()) {
         Some(reference) => format!(
             "This campaign executes on integration_ref {reference}. This is the authoritative campaign pin even when the folded document omits integration_ref. Repeated fence strings are valid when every owning slice is transitively ordered by explicit dependencies on earlier slices. Such a chain needs no shared_serialized_paths declaration. Alternatively, list repeated fence strings verbatim in shared_serialized_paths; mint adds their launch dependencies. Each successor starts from the integration ref after its predecessors land."
@@ -2887,7 +2896,7 @@ pub fn spec_slice_plan_execution_and_composition_prompt(
         None => "This campaign has no integration_ref. Neither explicit dependencies nor shared_serialized_paths can admit repeated fences without that pin. Keep the required slice composition; if disjoint fences cannot satisfy it, report the missing integration_ref as a blocker instead of collapsing the plan.".to_string(),
     };
     format!(
-        "CAMPAIGN SLICE PLAN EXECUTION AND COMPOSITION\n{execution}\nEach slice's file fence may span at most {fence_units} crates, packages or top-level trees.\nChair rulings and constraints specifying slice composition, allowed item groupings, or delivery order bind the machine slice_plan. A ruling or constraint that requires parts to land in one slice is never split, not even to meet the acceptance-criteria cap; if that slice stays over the cap after merging duplicate criteria, keep it whole so the owner decides. Preserve those scope boundaries and encode the required order in dependencies. slice_hints bound scope per slice, not the required slice count: split a hinted scope into smaller slices when the acceptance-criteria cap requires it, retaining dependencies and without combining separately required scopes. Do not merge separately required slices to avoid an overlap refusal, and do not substitute separate commits inside one slice for separate slices. If the requirements cannot be satisfied, name the conflict as a blocker rather than silently changing composition."
+        "CAMPAIGN SLICE PLAN EXECUTION AND COMPOSITION\n{execution}\nEach slice's file fence may span at most {fence_units} crates, packages or top-level trees.{read_only}\nChair rulings and constraints specifying slice composition, allowed item groupings, or delivery order bind the machine slice_plan. A ruling or constraint that requires parts to land in one slice is never split, not even to meet the acceptance-criteria cap; if that slice stays over the cap after merging duplicate criteria, keep it whole so the owner decides. Preserve those scope boundaries and encode the required order in dependencies. slice_hints bound scope per slice, not the required slice count: split a hinted scope into smaller slices when the acceptance-criteria cap requires it, retaining dependencies and without combining separately required scopes. Do not merge separately required slices to avoid an overlap refusal, and do not substitute separate commits inside one slice for separate slices. If the requirements cannot be satisfied, name the conflict as a blocker rather than silently changing composition."
     )
 }
 

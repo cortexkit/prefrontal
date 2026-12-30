@@ -699,6 +699,8 @@ impl CampaignService {
                 .map(|plan| format!("## Candidate slice plan\n\n```json\n{plan}\n```\n\n"))
                 .unwrap_or_else(|| "## Candidate slice plan\n\nNo machine slice plan was supplied; mint still requires one.\n\n".to_string())
         };
+        let criteria_report =
+            super::plan_carry::render_criteria_not_carried(&rounds, round, candidate_plan);
         let fold_section_hash_report = slice_plan_rejection_report
             .map(|_| self.render_owner_loop_fold_section_hashes(ports, snapshot, &rounds, document))
             .unwrap_or_default();
@@ -712,7 +714,7 @@ impl CampaignService {
             .unwrap_or_default();
         let fold_size = spec_fold_size_line(document);
         let report_body = format!(
-            "# Spec owner decision: {} round {round}\n\n{fold_size}\n\n## Convergence assessment\n\n{assessment_honesty}{assessment}\n\nRaw findings: {}; blocking: {}; blocking clusters: {clusters}.\n\n{budget_report}{owner_guidance_report}{refused_revisions}{ruling_reconciliation}\n\n## Full findings\n\n{full_findings}\n\n{integration_pin}{candidate_plan_report}{fold_section_hash_report}{folded_document_heading}\n\n{fold_room_warning}{}\n",
+            "# Spec owner decision: {} round {round}\n\n{fold_size}\n\n## Convergence assessment\n\n{assessment_honesty}{assessment}\n\nRaw findings: {}; blocking: {}; blocking clusters: {clusters}.\n\n{budget_report}{owner_guidance_report}{refused_revisions}{ruling_reconciliation}\n\n## Full findings\n\n{full_findings}\n\n{integration_pin}{criteria_report}{candidate_plan_report}{fold_section_hash_report}{folded_document_heading}\n\n{fold_room_warning}{}\n",
             snapshot.consult.consult_id,
             counts.total,
             counts.blocking,
@@ -865,6 +867,15 @@ impl CampaignService {
             question.push_str(&format!(
                 "\n\nThe merge also rewrote {sections}, but that text was not taken. The report shows it and says why."
             ));
+        }
+        let rounds = ports
+            .store()
+            .list_spec_rounds(&campaign.campaign_id)
+            .map_err(ManagerOpError::store)?;
+        if let Some(note) =
+            super::plan_carry::criteria_not_carried_note(&rounds, round, candidate_plan)
+        {
+            question.push_str(&format!("\n\n{note}"));
         }
         if let Some(note) = unusable_plan_note(ports, snapshot, campaign, document, candidate_plan)?
         {

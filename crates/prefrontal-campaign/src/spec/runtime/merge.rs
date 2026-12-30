@@ -2296,6 +2296,7 @@ pub fn spec_aggregator_prompt_messages(
         campaign.integration_ref.as_deref(),
         fence_units,
     );
+    let previous_plan = super::plan_carry::previous_slice_plan_prompt(previous_round);
     let known_sections = document
         .sections
         .keys()
@@ -2344,6 +2345,7 @@ pub fn spec_aggregator_prompt_messages(
     let execution_and_composition = spec_slice_plan_execution_and_composition_prompt(
         campaign.integration_ref.as_deref(),
         fence_units,
+        &document.read_only,
     );
     let fold_bytes = document.sections.values().map(String::len).sum::<usize>();
     let new_section_budget = spec_merge_new_section_byte_budget(&document.sections);
@@ -2353,7 +2355,7 @@ pub fn spec_aggregator_prompt_messages(
     );
     let trajectory = serde_json::to_string(trajectory_prefix).unwrap_or_else(|_| "[]".to_string());
     let volatile = format!(
-        "ASSESSMENT TRAJECTORY\n{trajectory}\nCopy this trajectory exactly when the owner-loop contract requires convergence_assessment.\n\n{changed_sections}{rulings_block}\n\nMEMBER REPLIES\n{}\n\nFINAL INSTRUCTION\n{final_instruction}{indictment}{shrink_recovery}{slice_plan_recovery}\n\nROUND\n{}",
+        "ASSESSMENT TRAJECTORY\n{trajectory}\nCopy this trajectory exactly when the owner-loop contract requires convergence_assessment.\n\n{changed_sections}{rulings_block}\n\nMEMBER REPLIES\n{}\n\nFINAL INSTRUCTION\n{final_instruction}{indictment}{shrink_recovery}{slice_plan_recovery}{previous_plan}\n\nROUND\n{}",
         serde_json::to_string_pretty(&member_replies)
             .unwrap_or_else(|_| Value::Array(member_replies).to_string()),
         snapshot.consult.round,

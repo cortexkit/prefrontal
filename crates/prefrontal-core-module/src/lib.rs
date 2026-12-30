@@ -6,6 +6,12 @@
 //! outbound seam the manager logic will use to invoke host effects once it moves
 //! module-side).
 
+// `entrypoint.rs` says the same for the program; a build with `--lib` alone sees only this one.
+#[cfg(all(test, not(all(feature = "fault-seams", feature = "test-support"))))]
+compile_error!(
+    "The tests of ck-prefrontal need two features. Run `cargo nextest run -p prefrontal-core-module --features fault-seams,test-support --lib --bins`."
+);
+
 // Cargo builds the crates below with their test code for every test of this package, and this
 // library then has to have its own.
 #[cfg(not(any(test, feature = "test-support")))]

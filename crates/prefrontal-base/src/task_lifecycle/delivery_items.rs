@@ -1182,9 +1182,22 @@ pub fn campaign_prompt_with_demand(
             .amend_slice_owner(target, caller, prompt, iq, eq, model, now_ms())
             .map_err(ManagerOpError::store)?
     {
-        return Ok(
-            json!({"ok": true, "action": "addendum_stored", "message": format!("Owner demand override stored for {target}; routing will apply it at dispatch.")}),
+        let demand = [
+            iq.map(|iq| format!("iq {iq}")),
+            eq.map(|eq| format!("eq {eq}")),
+            model.map(|model| format!("model {model}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ");
+        let mut message = format!(
+            "Owner demand override stored for {target} ({demand}); routing will apply it at dispatch."
         );
+        if !prompt.trim().is_empty() {
+            message.push_str(" The text is stored too, as an owner addendum: it will be included in the brief at dispatch, overriding earlier brief lines it contradicts.");
+        }
+        return Ok(json!({"ok": true, "action": "addendum_stored", "message": message}));
     }
     if let Some(state) = state.filter(|state| state["code"] == "awaiting_campaign_answer") {
         return Ok(prompt_err(

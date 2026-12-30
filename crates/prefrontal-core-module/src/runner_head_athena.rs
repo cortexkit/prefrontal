@@ -273,6 +273,9 @@ pub(crate) fn render_athena_start(result: &Value) -> String {
             let short = commit.get(..12).unwrap_or(commit);
             lines.push(format!("It runs in {root} at {short}."));
         }
+        if let Some(line) = render_spec_attached_evidence(&result["specAttachedEvidence"]) {
+            lines.push(line);
+        }
         if let Some(line) = render_spec_skipped_evidence(
             &result["specSkippedEvidence"],
             text("evidenceInForce").is_some(),
@@ -341,6 +344,37 @@ pub(crate) fn render_athena_start(result: &Value) -> String {
         format!("You'll be woken when it finishes; athena(action=\"show\", consult_id=\"{consult_id}\") shows progress.")
     });
     lines.join("\n")
+}
+
+/// From here on some of the models that review campaigns can't read the attached files
+/// together with the prompt and what the evidence step adds.
+const LARGE_ATTACHMENT_TOKENS: u64 = 300_000;
+
+/// The size is known before anything is asked of a model. The reviewers are chosen only after the
+/// evidence step, which can wait hours for a free account, so an owner has to see it here.
+fn render_spec_attached_evidence(attached: &Value) -> Option<String> {
+    let files = attached["files"].as_u64()?;
+    let tokens = attached["tokens"].as_u64()?;
+    let plural = if files == 1 { "" } else { "s" };
+    let mut line = format!("Attached: {files} file{plural}, about {tokens} tokens.");
+    if tokens > LARGE_ATTACHMENT_TOKENS {
+        let largest = attached["largest"]
+            .as_array()?
+            .iter()
+            .filter_map(|file| {
+                Some(format!(
+                    "{} ({})",
+                    file["path"].as_str()?,
+                    file["tokens"].as_u64()?
+                ))
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        line.push_str(&format!(
+            " Not every review model can read that much, so the campaign can wait longer for its reviewers, or fail. If they don't need all of it, cancel the campaign and fire it again with less. The largest: {largest}."
+        ));
+    }
+    Some(line)
 }
 
 fn render_spec_skipped_evidence(skipped: &Value, refire: bool) -> Option<String> {
@@ -417,6 +451,22 @@ mod start_reply_tests {
         receipt["kind"] = json!("verdict");
         receipt.as_object_mut().unwrap().remove("evidenceInForce");
         assert_eq!(render_athena_start(&receipt), "Consult ct_selected started (running).\nYou'll be woken when it finishes; athena(action=\"show\", consult_id=\"ct_selected\") shows progress.");
+    }
+
+    #[test]
+    fn a_campaigns_start_names_the_size_of_its_attached_files() {
+        let start = |files: u64, tokens: u64| {
+            render_athena_start(&json!({
+                "consultId":"ct_sized", "state":"running", "kind":"spec",
+                "specAttachedEvidence":{"files":files, "tokens":tokens, "largest":[
+                    {"path":"src/engine.rs", "tokens":32_397},
+                    {"path":"src/origin.rs", "tokens":26_228}]},
+            }))
+        };
+        assert!(start(1, 900).contains("Attached: 1 file, about 900 tokens.\n"));
+        let large = start(66, 427_815);
+        assert!(large.contains("Attached: 66 files, about 427815 tokens. Not every review model"));
+        assert!(large.contains("The largest: src/engine.rs (32397), src/origin.rs (26228)."));
     }
 
     /// A parked refire names a ruling report that does not exist yet (both the
