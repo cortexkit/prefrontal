@@ -6,7 +6,7 @@ use cortexkit_store_types::{StorageBackend, StorageDescriptor};
 use prefrontal_core_module::health_report::HealthAssessment;
 use prefrontal_core_store::startup_damage::{Database, StartupDamage};
 use serde_json::json;
-use subc_client_rs::{HandlerOutcome, HealthReport, HealthStatus};
+use subc_client_rs::{HandlerOutcome, HealthReport, HealthStatus, ModuleHandle};
 
 use crate::{CoreHandler, ModuleError, SharedStore};
 
@@ -54,9 +54,9 @@ impl DamagedStartup {
 
     pub(super) fn refusal(&self) -> HandlerOutcome {
         HandlerOutcome::ErrorWithDetail {
-            code: "store_unavailable".into(),
+            code: "store_damaged".into(),
             message: self.summary().into(),
-            detail: json!({"retryable": true}),
+            detail: json!({"retryable": false}),
         }
     }
 
@@ -86,11 +86,14 @@ pub(super) fn start_boot_files() {
 }
 
 impl CoreHandler {
-    pub(super) fn stay_unready(&self, damage: DamagedStartup) {
+    /// Take requests only to refuse them. A module that stays "not ready" isn't asked
+    /// at all: the daemon tells every caller to try again, and they do without end.
+    pub(super) fn refuse_for_damage(&self, damage: DamagedStartup, handle: &ModuleHandle) {
         self.inner.startup_damage.get_or_init(|| {
             damage.log();
             damage
         });
+        self.declare_ready(handle);
     }
 }
 

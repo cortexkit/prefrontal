@@ -200,7 +200,7 @@ impl CoreHandler {
                     return Err(ModuleError::DamagedStartup(damage));
                 }
                 let summary = damage.summary();
-                self.stay_unready(damage);
+                self.refuse_for_damage(damage, handle);
                 if let Some(complete) = complete {
                     let _ = complete.send(Err(vec![summary.into()]));
                 }

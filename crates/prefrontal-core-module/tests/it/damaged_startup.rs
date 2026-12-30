@@ -134,6 +134,7 @@ impl Peer {
     }
 
     async fn wait_until_failing(&mut self, summary: &str) {
+        self.wait_until_ready().await;
         timeout(BUDGET, async {
             for corr in 100.. {
                 let report = self.health(corr).await;
@@ -262,9 +263,9 @@ async fn damaged_store_stays_registered_refuses_requests_and_stops_without_writi
         let reply = peer.response(8).await;
         assert_eq!(reply.header.ty, FrameType::Error);
         let refusal: ErrorBody = serde_json::from_slice(&reply.body).unwrap();
-        assert_eq!(refusal.code, "store_unavailable");
+        assert_eq!(refusal.code, "store_damaged");
         assert_eq!(refusal.message, STORE_SUMMARY);
-        assert_eq!(refusal.detail.unwrap()["retryable"], true);
+        assert_eq!(refusal.detail.unwrap()["retryable"], false);
         assert_eq!(
             snapshot(&path),
             before,
