@@ -125,7 +125,7 @@ mod last_send_tests {
 
 /// Whether an idle head can be waiting for just this before it goes on: a question
 /// that ended without an answer, a lookup it started itself, the note after its own
-/// blocked reply, or the prompt after a restart cut its turn off.
+/// blocked reply, or the prompt after a restart or a move cut its turn off.
 fn head_waits_for(family: &str) -> bool {
     matches!(
         family,
@@ -134,6 +134,7 @@ fn head_waits_for(family: &str) -> bool {
             | "sidekick_answer"
             | super::safety_filter::FAMILY
             | super::restart_cut::FAMILY
+            | super::move_wait::FAMILY
     )
 }
 
