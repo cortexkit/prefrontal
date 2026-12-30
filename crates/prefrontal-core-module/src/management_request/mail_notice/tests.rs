@@ -124,7 +124,7 @@ fn mail_notice_request_validation_is_strict_without_closing_source_names() {
             "batch_id",
             vec![json!(""), json!("a\n"), json!("é".repeat(101))],
         ),
-        ("assignment_id", vec![json!("")]),
+        ("assignment_id", vec![json!(""), json!("a".repeat(257))]),
         (
             "revision",
             vec![
@@ -147,7 +147,7 @@ fn mail_notice_request_validation_is_strict_without_closing_source_names() {
         ("checked_at_ms", vec![json!("100"), json!(1.5)]),
         (
             "reference",
-            vec![json!(""), json!("a b"), json!("é"), json!("a".repeat(201))],
+            vec![json!(""), json!("a b"), json!("é"), json!("a".repeat(257))],
         ),
     ] {
         for value in invalid_values {

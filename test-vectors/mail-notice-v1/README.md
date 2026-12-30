@@ -6,6 +6,10 @@ without a flow or agent scope stamp. It shows a retry before assignments are kno
 after a refresh, a read, a revision-specific withdrawal, and closing an
 accepted or unseen batch. A closed id cannot be accepted by a later submit.
 
+A `result` stands in the reply's body as shown. An `error` stands here for a refusal
+frame of the wire (type `Error` with `code`, `message` and optional `detail`), not for a body
+with a member `error`.
+
 To regenerate from the repository root:
 
 ```sh

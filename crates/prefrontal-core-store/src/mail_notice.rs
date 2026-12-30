@@ -15,7 +15,7 @@ pub use assignments::MailAssignment;
 pub(crate) use assignments::{check_item, retire_moving, retirement_reason};
 
 pub const FAMILY: &str = "mail_notice";
-pub const NOTICE_LABEL: &str = "TODO_HEAD_TEXT";
+pub const NOTICE_LABEL: &str = "New mail";
 pub const SENDER: &str = "reserved:basal";
 pub(crate) const BATCH_REPLAY_WINDOW_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 
@@ -31,8 +31,32 @@ pub struct MailNoticeAbout {
     pub reference: String,
 }
 
-fn mail_text(_about: &MailNoticeAbout) -> String {
-    "TODO_HEAD_TEXT".into()
+/// The reading tool of a source and the guide to it. The source serves both and checks every read
+/// itself, so a wrong name here can't open anything.
+fn reader(source: &str) -> (String, String) {
+    let name = source.strip_suffix("_mail").unwrap_or(source);
+    (
+        format!("mail_{name}"),
+        format!("tool-mail-{}-v1", name.replace('_', "-")),
+    )
+}
+
+fn mail_text(about: &MailNoticeAbout) -> String {
+    let (mails, them) = match about.count {
+        1 => ("1 new mail".to_owned(), "it"),
+        count => (format!("{count} new mails"), "them"),
+    };
+    let (tool, guide) = reader(&about.source);
+    let call = json!({
+        "action": "list",
+        "assignment_id": about.assignment_id,
+        "revision": about.revision,
+        "batch_ref": about.reference,
+    });
+    format!(
+        "{mails} to {}. List {them} in a codemode program: `await tools.{tool}({call})`. Guide: knowhow(id=\"{guide}\").",
+        about.address
+    )
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]

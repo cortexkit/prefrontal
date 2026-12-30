@@ -589,3 +589,26 @@ fn mail_notice_batch_retention_keeps_ninety_days_and_never_prunes_waiting() {
         BatchReply::Waiting { accepted_at_ms: AT }
     );
 }
+
+#[test]
+fn the_notice_names_the_count_the_address_and_the_reading_call() {
+    let mut about = MailNoticeAbout {
+        assignment_id: "assignment-1".into(),
+        revision: "7".into(),
+        source: "gmail".into(),
+        address: "billing@example.com".into(),
+        count: 1,
+        checked_at_ms: 100,
+        reference: "batch-a".into(),
+    };
+    assert_eq!(
+        super::mail_text(&about),
+        "1 new mail to billing@example.com. List it in a codemode program: `await tools.mail_gmail({\"action\":\"list\",\"assignment_id\":\"assignment-1\",\"batch_ref\":\"batch-a\",\"revision\":\"7\"})`. Guide: knowhow(id=\"tool-mail-gmail-v1\")."
+    );
+    about.count = 3;
+    about.source = "apple_mail".into();
+    let text = super::mail_text(&about);
+    assert!(text.starts_with("3 new mails to billing@example.com. List them in a"));
+    assert!(text.contains("tools.mail_apple("));
+    assert!(text.ends_with("knowhow(id=\"tool-mail-apple-v1\")."));
+}

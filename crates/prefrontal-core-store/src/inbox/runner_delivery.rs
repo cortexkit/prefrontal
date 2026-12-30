@@ -134,6 +134,7 @@ pub fn group(family: &str, source: &Value, attention: Attention) -> Option<Group
         | "runner_head_refresh"
         | super::HEAD_TEAM_TRANSFER
         | "flow_digest"
+        | crate::mail_notice::FAMILY
         | "flow_owner_notice"
         | "flow_template_expiry"
         | "external_event"

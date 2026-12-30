@@ -823,6 +823,26 @@ fn runner_head_tool_upfront_requires_the_describe_group() {
     assert!(!runner_capabilities(&json!({"capabilities": ["tool_upfront"]})).declares_tool_upfront);
 }
 
+/// What Third-Party Harnesses describes for OpenCode 2 without and with the reminder.
+#[cfg(test)]
+#[test]
+fn a_harness_that_can_remind_a_silent_model_is_read_as_such() {
+    for (recorded, reminds) in [
+        (
+            include_str!("../../../test-vectors/thalamus-sealed-history-describe-v5.5/with-sealed-history.json"),
+            false,
+        ),
+        (
+            include_str!("../../../test-vectors/thalamus-sealed-history-describe-v5.7/role-describe.json"),
+            true,
+        ),
+    ] {
+        let describe: Value = serde_json::from_str(recorded).unwrap();
+        cortexkit_role_llm_runner::describe::check_describe(&describe).unwrap();
+        assert_eq!(runner_capabilities(&describe).declares_answer_check, reminds);
+    }
+}
+
 /// The harness and native session a head's residence names, when a runner can
 /// host that session, including a history imported into Broca before adoption.
 /// Movable harnesses record the session under `session` in the residence address.

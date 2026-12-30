@@ -45,7 +45,7 @@ pub fn fixture(family: &str) -> (InboxItem, PreparedItem, Option<FoldSnapshot>) 
             item.principal = prefrontal_core_store::mail_notice::SENDER.into();
             item.source = json!({"about":{"kind":"mail","assignment_id":"assignment-1","revision":"12",
                 "source":"gmail","address":"billing@example.com","count":3,"checked_at_ms":1_700_000_000_000_i64,"reference":"ref-123"}});
-            item.notice.content = Content::text("TODO_HEAD_TEXT");
+            item.notice.content = Content::text("3 new mails to billing@example.com.");
         }
         "peer_message" => {
             item.source["message_ids"] = json!(["pm_123"]);

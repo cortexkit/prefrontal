@@ -516,7 +516,9 @@ fn kind_label(kind: &str) -> &str {
 fn movement_label(kind: &str) -> &str {
     match kind {
         "created" => "its launch",
-        "runner_progress" | "runner_step" => "model output",
+        "runner_progress" => "model output",
+        // The last record from the provider, keep-alives and a retry's first records included.
+        "runner_step" => "activity at its model provider (this can be a retry, without output yet)",
         "tool_call" => "a tool call",
         "tool_result" => "a tool result",
         "ask_resolved" => "the end of its wait on a question to you",

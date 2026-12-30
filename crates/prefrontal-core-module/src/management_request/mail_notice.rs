@@ -7,8 +7,6 @@ use subc_protocol::{ErrorBody, Principal};
 use super::{now_ms, HandlerOutcome, Op, Request};
 use crate::{error_body_outcome, result_outcome, RouteContext, RouteSurface};
 
-const HEAD_TEXT: &str = "TODO_HEAD_TEXT";
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Submit {
@@ -45,7 +43,10 @@ fn caller_admitted(route: Option<&RouteContext>) -> bool {
 }
 
 fn invalid() -> ErrorBody {
-    ErrorBody::new("invalid_params", HEAD_TEXT)
+    ErrorBody::new(
+        "invalid_params",
+        "A member of this Mail notice request is missing, unknown or out of range.",
+    )
 }
 
 fn decode<T: DeserializeOwned>(params: Value) -> Result<T, ErrorBody> {
@@ -54,6 +55,10 @@ fn decode<T: DeserializeOwned>(params: Value) -> Result<T, ErrorBody> {
 
 fn batch_id_valid(id: &str) -> bool {
     (1..=200).contains(&id.len()) && !id.chars().any(char::is_control)
+}
+
+fn assignment_id_valid(id: &str) -> bool {
+    (1..=256).contains(&id.len()) && !id.chars().any(char::is_control)
 }
 
 fn revision_valid(revision: &str) -> bool {
@@ -76,7 +81,7 @@ fn source_valid(source: &str) -> bool {
 impl Submit {
     fn checked(self) -> Result<(String, MailNoticeAbout), ErrorBody> {
         if !batch_id_valid(&self.batch_id)
-            || self.assignment_id.is_empty()
+            || !assignment_id_valid(&self.assignment_id)
             || !revision_valid(&self.revision)
             || !source_valid(&self.source)
             || !(1..=254).contains(&self.address.len())
@@ -85,7 +90,7 @@ impl Submit {
                 .chars()
                 .any(|c| c.is_control() || c.is_whitespace())
             || !(1..=9999).contains(&self.count)
-            || !(1..=200).contains(&self.reference.len())
+            || !(1..=256).contains(&self.reference.len())
             || !self.reference.bytes().all(|b| b.is_ascii_graphic())
         {
             return Err(invalid());
@@ -107,14 +112,20 @@ impl Submit {
 
 fn unavailable(error: CoreStoreError) -> ErrorBody {
     tracing::warn!(%error, "mail notice store operation failed");
-    let mut body = ErrorBody::new("store_unavailable", HEAD_TEXT);
+    let mut body = ErrorBody::new(
+        "store_unavailable",
+        "The Mail notice store didn't answer. Try the same call again.",
+    );
     body.detail = Some(json!({"retryable":true}));
     body
 }
 
 pub(super) async fn serve(request: Request<'_>, op: Op) -> HandlerOutcome {
     if !caller_admitted(request.route_context.as_ref()) {
-        return error_body_outcome(ErrorBody::new("not_permitted", HEAD_TEXT));
+        return error_body_outcome(ErrorBody::new(
+            "not_permitted",
+            "Only the Automations module may use the Mail notice operations, on its own route.",
+        ));
     }
     let store = request.state.store.clone();
     let params = request.envelope.params;
@@ -134,10 +145,16 @@ fn run(store: &AlfonsoCoreStore, op: Op, params: Value, now: i64) -> Result<Valu
             {
                 Ok(reply) => json!(reply),
                 Err(SubmitRefusal::BatchConflict) => {
-                    return Err(ErrorBody::new("batch_conflict", HEAD_TEXT))
+                    return Err(ErrorBody::new(
+                        "batch_conflict",
+                        "This batch_id was accepted before with other content.",
+                    ))
                 }
                 Err(SubmitRefusal::AssignmentsUnknown) => {
-                    let mut error = ErrorBody::new("assignments_unknown", HEAD_TEXT);
+                    let mut error = ErrorBody::new(
+                        "assignments_unknown",
+                        "The current mail assignments haven't been read yet. Try the same call again later.",
+                    );
                     error.detail = Some(json!({"retryable":true}));
                     return Err(error);
                 }
@@ -160,7 +177,7 @@ fn run(store: &AlfonsoCoreStore, op: Op, params: Value, now: i64) -> Result<Valu
                 assignment_id,
                 revision,
             } = decode(params)?;
-            if assignment_id.is_empty() || !revision_valid(&revision) {
+            if !assignment_id_valid(&assignment_id) || !revision_valid(&revision) {
                 return Err(invalid());
             }
             let withdrawn = store

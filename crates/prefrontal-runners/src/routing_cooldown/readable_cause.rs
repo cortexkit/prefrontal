@@ -46,6 +46,13 @@ pub fn readable_select_error(error: &str) -> String {
 /// The blocked routes that would have met the demand, one line each, then a
 /// count of the other blocked routes by reason.
 fn no_route_lines(refusal: &Refusal) -> Vec<String> {
+    // Here Routing's message is one sentence that names the setting, not a list of routes.
+    if refusal.detail.get("reason").and_then(Value::as_str) == Some("project_settings") {
+        return vec![format!(
+            "{} This doesn't clear by waiting",
+            refusal.message.chars().take(300).collect::<String>()
+        )];
+    }
     if refusal
         .detail_as::<NoRouteDetail>()
         .is_some_and(|detail| detail.reason == NoRouteReason::HarnessUnavailable)
@@ -190,5 +197,33 @@ fn blocking_cause_label(reason: &str) -> String {
         // The person can change this setting. A request that names the model can use it.
         "excluded_by_operator" => "used only when named (routing settings)".into(),
         other => other.replace('_', " "),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Recorded from Routing's own handler, with Settings simulated.
+    #[test]
+    fn a_projects_provider_rule_is_named() {
+        for recorded in [
+            include_str!("../../../../test-vectors/route-project-providers-v1/select-blocked.json"),
+            include_str!(
+                "../../../../test-vectors/route-project-providers-v1/select-unusable.json"
+            ),
+        ] {
+            let pair: Value = serde_json::from_str(recorded).unwrap();
+            let refusal: Refusal = serde_json::from_value(pair["refusal"].clone()).unwrap();
+            let readable = readable_select_error(&v1_select_refusal_error(&refusal));
+            assert!(
+                readable.contains("delegated_providers in .cortexkit/striatum.jsonc"),
+                "{readable}"
+            );
+            assert!(
+                readable.ends_with("This doesn't clear by waiting)"),
+                "{readable}"
+            );
+        }
     }
 }

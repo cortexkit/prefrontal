@@ -6,7 +6,7 @@
         "detail": {
           "retryable": true
         },
-        "message": "TODO_HEAD_TEXT"
+        "message": "The current mail assignments haven't been read yet. Try the same call again later."
       }
     },
     "request": {
