@@ -166,6 +166,20 @@ fn fresh_id() -> Result<String, ErrorBody> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// Chat Views tells quick sessions from other chats by this form, also while
+/// prefrontal doesn't answer. No other chat gets it (test-vectors/quick-sessions-v1).
+fn fresh_address() -> Result<String, ErrorBody> {
+    Ok(format!("quick-session-{}", fresh_id()?))
+}
+
+#[test]
+fn a_quick_sessions_address_has_the_form_that_other_modules_rely_on() {
+    let address = fresh_address().unwrap();
+    let digits = address.strip_prefix("quick-session-").unwrap();
+    assert_eq!(digits.len(), 32);
+    assert!(digits.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
+}
+
 fn wire_error(error: impl std::fmt::Display) -> CallError {
     CallError::NotSent(error.to_string().into())
 }
@@ -389,7 +403,7 @@ impl SessionPort for QuickRuntime<'_> {
             model_service_tier: stored_tier(&request.model),
             runner: runner.into(),
             harness: harness.into(),
-            session: format!("quick-session-{}", fresh_id()?),
+            session: fresh_address()?,
             scope: fresh_id()?,
             scope_epoch: 1,
             restore_folder: None,

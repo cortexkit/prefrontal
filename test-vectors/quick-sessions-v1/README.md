@@ -6,6 +6,10 @@ attribution fact the Spending Tracker reads.
 The recorder uses the serving handlers with fixture providers in place of the
 daemon and runners; it does not open a chat or change a live store.
 
+A quick session's `session` is `quick-session-` and 32 lowercase hex digits, in
+every version since 0.1.0. No other chat has an address of this form, so a module
+that has only the address can tell what it is.
+
 - `open-chat.json`, `open-code.json`, and `open-code-web.json` open the three
   starter catalog personas. Any installed, supported session persona may be
   opened, not just the choices returned by `session.personas`.
