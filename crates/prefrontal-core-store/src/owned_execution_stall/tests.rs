@@ -2584,6 +2584,30 @@ fn capacity_paused_sidekick_stall_names_the_asker_question_and_wait() {
 }
 
 #[test]
+fn a_reviews_notice_names_the_athena_tool() {
+    let (_dir, store) = fixture();
+    campaign_with_unadmitted_seat(&store, "ct_review");
+    store
+        .with_conn(|c| {
+            c.execute(
+                "UPDATE consult SET consult_kind='verdict' WHERE consult_id='ct_review'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    store
+        .scan_owned_execution_stalls(SEAT_QUEUED + QUEUED_MS)
+        .unwrap();
+    let text = notice_text(&notices(&store).pop().unwrap());
+    assert!(
+        text.contains("athena(action=\"show\", consult_id=\"ct_review\")"),
+        "{text}"
+    );
+    assert!(!text.contains("work("), "{text}");
+}
+
+#[test]
 fn a_campaign_seat_whose_message_is_never_admitted_is_named_without_a_run_deadline() {
     let (_dir, store) = fixture();
     campaign_with_unadmitted_seat(&store, "ct_seat");

@@ -538,6 +538,16 @@ fn next_step(id: &str) -> String {
     )
 }
 
+/// Whether the consult is a review that a head started with the athena tool. A campaign is one, too,
+/// in the store, but its owner steers it with the work tool.
+fn is_review(tx: &Transaction<'_>, consult_id: &str) -> rusqlite::Result<bool> {
+    Ok(tx
+        .prepare_cached("SELECT consult_kind='verdict' FROM consult WHERE consult_id=?1")?
+        .query_row([consult_id], |row| row.get(0))
+        .optional()?
+        .unwrap_or(false))
+}
+
 /// The closing for a consult (an Athena consult or a spec campaign). Core refuses
 /// work(action="prompt") for one unless it has a pending owner ask, so without
 /// such an ask the notice offers show and cancel instead of a nudge.
@@ -549,6 +559,10 @@ fn consult_next_step(
     Ok(
         if crate::ask::has_pending_consult_owner_ask_conn(tx, consult_id)? {
             next_step(show_id)
+        } else if is_review(tx, consult_id)? {
+            format!(
+                "Check it with athena(action=\"show\", consult_id=\"{show_id}\"): it names each reviewer, its model and what it is doing. Or cancel it with athena(action=\"cancel\", consult_id=\"{show_id}\"). A single reviewer can't be cancelled or nudged."
+            )
         } else {
             format!(
                 "Check it with work(action=\"show\", id=\"{show_id}\"), or cancel it with work(action=\"cancel\", id=\"{show_id}\"). It takes work(action=\"prompt\") only while it waits on your answer."
