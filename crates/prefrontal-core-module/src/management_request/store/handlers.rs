@@ -541,6 +541,7 @@ fn notice_error(error: subc_protocol::ErrorBody) -> OpError {
             "notice.not_found" => "notice.not_found",
             "notice.mute_invalid" => "notice.mute_invalid",
             "notice.cursor_invalid" => "notice.cursor_invalid",
+            "invalid_params" => "invalid_params",
             _ => "store_error",
         },
         message: error.message,

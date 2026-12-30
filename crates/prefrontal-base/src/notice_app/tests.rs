@@ -109,6 +109,57 @@ fn app_notice_words_follow_notice_state_without_changing_old_rows() {
     assert_eq!(without_bodies(samples), without_bodies(recorded));
 }
 
+/// One press reads everything that the person could have seen, and nothing newer.
+#[test]
+fn one_read_covers_every_notice_up_to_the_newest_one_seen() {
+    let (_scratch, store) = store();
+    let notice = |key: &str, severity: &str, now: i64| {
+        store
+            .create_user_notice(&NewUserNotice {
+                words_json: None,
+                sender_kind: "agent".into(),
+                sender_id: "head".into(),
+                subject_agent_id: Some("head".into()),
+                key: Some(key.into()),
+                requested_severity: severity.into(),
+                delivered_severity: severity.into(),
+                rate_limit_mark: "none".into(),
+                title: "fixture".into(),
+                body: None,
+                attachments: None,
+                now,
+            })
+            .unwrap()
+            .id
+    };
+    let old = notice("a:1", "attention", 10);
+    let muted = notice("b:1", "info", 20);
+    let gone = notice("c:1", "urgent", 20);
+    let newer = notice("d:1", "urgent", 21);
+    store
+        .mute_user_notice(muted, "prefix", "forever", 22)
+        .unwrap();
+    dismiss(&store, &json!({"noticeId":gone}), 22).unwrap();
+    let through = json!({"throughMs":20});
+    assert_eq!(
+        read(&store, &through, 30).unwrap(),
+        json!({"throughMs":20,"readCount":2})
+    );
+    assert_eq!(read(&store, &through, 31).unwrap()["readCount"], 0);
+    let state = |id| store.get_user_notice(id).unwrap().unwrap().state;
+    assert_eq!(
+        [old, muted, gone, newer].map(state),
+        ["read", "read", "dismissed", "unread"]
+    );
+    for wrong in [
+        json!({"throughMs":"20"}),
+        json!({"throughMs":20,"noticeId":newer}),
+    ] {
+        assert_eq!(read(&store, &wrong, 32).unwrap_err().code, "invalid_params");
+    }
+    assert_eq!(state(newer), "unread");
+}
+
 #[test]
 fn app_operations_capture_real_handler_samples() {
     let (_scratch, store) = store();
@@ -152,6 +203,8 @@ fn app_operations_capture_real_handler_samples() {
             json!({"noticeId":row.id,"scope":"unknown","duration":"1d"}),
         ),
         ("notice.list", json!({"cursor":"not-a-cursor"})),
+        ("notice.read", json!({"throughMs":10})),
+        ("notice.read", json!({"throughMs":"10"})),
     ] {
         let response = match method {
             "notice.list" => list(&store, &params, 20),

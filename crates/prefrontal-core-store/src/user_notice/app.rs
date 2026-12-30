@@ -133,6 +133,22 @@ impl AlfonsoCoreStore {
         })
     }
 
+    /// Mark every open notice that hasn't changed since `through` as read, muted ones
+    /// too, and say how many. A notice that arrives or changes later stays unread.
+    pub fn read_user_notices_through(
+        &self,
+        through: i64,
+        now: i64,
+    ) -> Result<usize, CoreStoreError> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE user_notice SET state='read',read_at=?2
+                 WHERE state='unread' AND expired_at IS NULL AND updated_at<=?1",
+                params![through, now],
+            )
+        })
+    }
+
     pub fn mute_user_notice(
         &self,
         id: i64,

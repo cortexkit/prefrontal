@@ -4,7 +4,7 @@ Requests and replies recorded from core's real handlers for the notice operation
 
 | File | What it holds |
 |---|---|
-| `notice-app.json` | `notice.list`, `notice.read`, `notice.dismiss`, `notice.mute` and `notice.unmute` request/reply pairs, including repeats, a resolved notice, a rate-limited notice, and the refusals `notice.not_found`, `notice.mute_invalid` and `notice.cursor_invalid`. |
+| `notice-app.json` | `notice.list`, `notice.read`, `notice.dismiss`, `notice.mute` and `notice.unmute` request/reply pairs, including repeats, a resolved notice, a rate-limited notice, a read of everything up to a moment, and the refusals `notice.not_found`, `notice.mute_invalid`, `notice.cursor_invalid` and `invalid_params`. |
 | `notice-watch.json` | `notice.watch`: the opening resync, then `changes` after a notice is sent, muted by prefix, and dismissed. |
 | `notice-fleet-watch.json` | `fleet.status_watch` batches carrying `unreadNoticeCount` per head and fleet-wide: a full row, a patch, and a total-only change. |
 | `notice-attachments.json` | One `notice.list` reply for a notice whose sender stored every attachment form `notify` accepts. `stored_attachments` holds what was stored, and the reply shows what the apps receive. |
@@ -12,6 +12,7 @@ Requests and replies recorded from core's real handlers for the notice operation
 ## Reading the replies
 
 - `notice.list` returns `{notices, mutes, nextCursor}`, newest change first. An omitted `limit` is 50, `0` counts as 1, and the maximum is 200. `nextCursor` is opaque and `null` on the last page. Dismissed and expired notices are left out.
+- `notice.read` takes one notice (`noticeId`), or every unread notice up to a moment: `{"throughMs": <updatedAt of the newest one that the person saw>}` answers `{throughMs, readCount}`. Muted notices are read too, and a notice that arrives or changes later stays unread. Versions before 0.1.15 refuse this form with `notice.not_found` and change nothing.
 - `notice.watch` has one entity, `"notices"`, whose row is the same page as `notice.list`. A mute and the `muted` flags it changes arrive together in one row.
 - `prefixLabel` is a short readable name for a system key prefix, such as "stuck work". It is present on system notice rows and on prefix mute rows (`notice.mute`, and `mutes` in `notice.list` and `notice.watch`) when the prefix is a known one. Agent rows and unknown system prefixes omit it.
 - `severity` is what was delivered and `requestedSeverity` what the sender asked for. They differ only when a rate limit applied, and `rateLimited` (`none`, `urgent_hourly`, `daily`) says which one.

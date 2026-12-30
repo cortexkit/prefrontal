@@ -254,6 +254,34 @@
     {
       "reply": {
         "result": {
+          "readCount": 0,
+          "throughMs": 10
+        }
+      },
+      "request": {
+        "method": "notice.read",
+        "params": {
+          "throughMs": 10
+        }
+      }
+    },
+    {
+      "reply": {
+        "error": {
+          "code": "invalid_params",
+          "message": "This notice request has a missing or invalid argument."
+        }
+      },
+      "request": {
+        "method": "notice.read",
+        "params": {
+          "throughMs": "10"
+        }
+      }
+    },
+    {
+      "reply": {
+        "result": {
           "mutes": [],
           "nextCursor": null,
           "notices": [

@@ -206,7 +206,19 @@ pub fn unmute(store: &AlfonsoCoreStore, params: &Value) -> Result<Value, ErrorBo
     Ok(json!({"muteId":id}))
 }
 
+/// Read one notice (`noticeId`), or every notice up to the newest one that the person
+/// saw (`throughMs`, its `updatedAt`).
 pub fn read(store: &AlfonsoCoreStore, params: &Value, now: i64) -> Result<Value, ErrorBody> {
+    if let Some(through) = params.get("throughMs") {
+        let through = through
+            .as_i64()
+            .filter(|_| params.get("noticeId").is_none())
+            .ok_or_else(|| refused("invalid_params"))?;
+        let count = store
+            .read_user_notices_through(through, now)
+            .map_err(storage)?;
+        return Ok(json!({"throughMs": through, "readCount": count}));
+    }
     transition(store, params, false, now)
 }
 
