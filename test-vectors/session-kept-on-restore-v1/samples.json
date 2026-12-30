@@ -7,7 +7,7 @@
           {
             "harness": "broca",
             "runner": "broca",
-            "session": "chat-kept"
+            "session": "quick-session-00000000000000000000000000000001"
           }
         ],
         "restore_run": "fixture-restore",
@@ -15,12 +15,12 @@
           {
             "harness": "broca",
             "runner": "broca",
-            "session": "chat-deleted"
+            "session": "quick-session-00000000000000000000000000000002"
           },
           {
             "harness": "broca",
             "runner": "broca",
-            "session": "chat-pending-delete"
+            "session": "quick-session-00000000000000000000000000000003"
           }
         ],
         "this_computer": false

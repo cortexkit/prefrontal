@@ -94,22 +94,52 @@ async fn session_kept_on_restore_records_real_management_replies() {
     seed(
         &backup,
         &[
-            ("qs_deleted", "chat-deleted", Some("Old title"), 1, 0),
-            ("qs_backup", "backup-only", None, 2, 0),
-            ("qs_pending", "chat-pending-delete", None, 4, 0),
+            (
+                "qs_deleted",
+                "quick-session-00000000000000000000000000000002",
+                Some("Old title"),
+                1,
+                0,
+            ),
+            (
+                "qs_backup",
+                "quick-session-00000000000000000000000000000004",
+                None,
+                2,
+                0,
+            ),
+            (
+                "qs_pending",
+                "quick-session-00000000000000000000000000000003",
+                None,
+                4,
+                0,
+            ),
         ],
     );
     seed(
         &here,
         &[
-            ("qs_kept", "chat-kept", None, 3, 0),
-            ("qs_pending", "chat-pending-delete", None, 4, 1),
+            (
+                "qs_kept",
+                "quick-session-00000000000000000000000000000001",
+                None,
+                3,
+                0,
+            ),
+            (
+                "qs_pending",
+                "quick-session-00000000000000000000000000000003",
+                None,
+                4,
+                1,
+            ),
         ],
     );
     Connection::open(&here)
         .unwrap()
         .execute(
-            "INSERT INTO quick_session_names VALUES('chat-deleted','qs_deleted')",
+            "INSERT INTO quick_session_names VALUES('quick-session-00000000000000000000000000000002','qs_deleted')",
             [],
         )
         .unwrap();
@@ -158,9 +188,9 @@ async fn session_kept_on_restore_records_real_management_replies() {
     assert_eq!(
         kept["reply"]["result"],
         json!({"restore_run":FIRST,"this_computer":false,
-        "kept":[{"session":"chat-kept","runner":"broca","harness":"broca"}],
-        "suppressed":[{"session":"chat-deleted","runner":"broca","harness":"broca"},
-            {"session":"chat-pending-delete","runner":"broca","harness":"broca"}]})
+        "kept":[{"session":"quick-session-00000000000000000000000000000001","runner":"broca","harness":"broca"}],
+        "suppressed":[{"session":"quick-session-00000000000000000000000000000002","runner":"broca","harness":"broca"},
+            {"session":"quick-session-00000000000000000000000000000003","runner":"broca","harness":"broca"}]})
     );
     let denied = exchange(
         &mut module,
