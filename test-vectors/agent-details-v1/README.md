@@ -126,6 +126,12 @@ are already counted in `activeCounts`; do not add `waitingCounts` to `activeCoun
 `waiting-launch-started.json` shows the same work after launch, when it has moved
 out of `waiting` into `running`.
 
+`waiting` doesn't follow the pages of `work`: a held launch can be listed there
+while its row is on a later page. A read with a work cursor never carries
+`waiting` or `waitingCounts`, so keep the list of the last read without a cursor.
+On a read without a cursor, a missing `waiting` means that nothing waits.
+`next_try_at_ms` is optional; the present writer always sets it.
+
 Work entries have `{kind, id, title, parent?, prompt?, status, model?, variant?,
 startedAtMs?, endedAtMs?, score?, session?, executions?}`. Known kinds are `mason`, `sidekick`, `consult`, and
 `spec_campaign`; consumers must tolerate additional kinds, statuses and fields.
