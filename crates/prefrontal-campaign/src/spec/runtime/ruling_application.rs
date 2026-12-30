@@ -727,7 +727,9 @@ impl CampaignService {
     /// lineage, whose rulings section actually shaped its fold. A source whose
     /// own ruling application failed kept its predecessor's sections, so the
     /// rulings in its section were never applied: resending one of them must
-    /// apply it, not mark it unchanged. None when no such ancestor exists.
+    /// apply it, not mark it unchanged. The same holds for a refire that ended
+    /// before its application step: it has neither a record of that step nor a
+    /// round. None when no such ancestor exists.
     pub fn spec_ruling_authority_source(
         &self,
         ports: &dyn CampaignPorts,
@@ -746,12 +748,24 @@ impl CampaignService {
                 .get_campaign(&id)
                 .map_err(|error| error.to_string())?
                 .ok_or_else(|| format!("ruling_source guard: missing campaign {id}"))?;
-            let failed = ports
+            let unapplied = match ports
                 .store()
                 .get_spec_ruling_application(&id)
                 .map_err(|error| error.to_string())?
-                .is_some_and(|record| record.outcome != "applied" || record.reason.is_some());
-            if !failed {
+            {
+                Some(record) => record.outcome != "applied" || record.reason.is_some(),
+                // A completed refire without a record had nothing to apply.
+                None => {
+                    campaign.refired_from.is_some()
+                        && campaign.phase != CampaignPhase::Done
+                        && ports
+                            .store()
+                            .list_spec_rounds(&id)
+                            .map_err(|error| error.to_string())?
+                            .is_empty()
+                }
+            };
+            if !unapplied {
                 return Ok(Some(campaign));
             }
             cursor = campaign.refired_from;

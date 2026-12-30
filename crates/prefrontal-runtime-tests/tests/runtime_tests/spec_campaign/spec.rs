@@ -597,12 +597,13 @@ pub(crate) mod owner_loop_unit_tests {
         assert_eq!(plan.ordinary_ids, vec!["R1", "R18"]);
     }
 
-    /// The owner resends a ruling after its application failed. The resent copy
+    /// The owner resends a ruling after its application failed, or after its
+    /// campaign was cancelled before that step. The resent copy
     /// replaces nothing twice: the projection holds one copy, and the
     /// application must apply it rather than call it unchanged, because the
     /// failed source's fold never took it in.
     #[test]
-    fn resent_ruling_after_a_failed_application_is_applied_once() {
+    fn resent_ruling_that_was_never_applied_is_applied_once() {
         let rt = runtime();
         let root = create_test_campaign(&rt, "ct-resend-root", now_ms());
         let mut fold = SpecDocument::new();
@@ -618,9 +619,21 @@ pub(crate) mod owner_loop_unit_tests {
             SPEC_REFIRE_RULINGS_SECTION.into(),
             "R16. Slice work keeps the `design` wording.".into(),
         );
-        for (id, failed) in [("ct-resend-failed", true), ("ct-resend-applied", false)] {
+        for (id, recorded) in [
+            ("ct-resend-failed", Some("fallback")),
+            ("ct-resend-cancelled", None),
+            ("ct-resend-applied", Some("applied")),
+        ] {
             let source = refired_campaign(&rt, &root, id, &ruled);
-            if failed {
+            if recorded == Some("applied") {
+                conn.execute(
+                    "INSERT INTO spec_ruling_application
+                     (campaign_id, attempt_id, outcome, applied_sections_json, created_at_ms)
+                     VALUES (?1, NULL, 'applied', '[\"design\"]', 1)",
+                    [id],
+                )
+                .unwrap();
+            } else if recorded.is_some() {
                 rt.store
                     .record_spec_ruling_application_fallback(
                         id,
@@ -635,11 +648,11 @@ pub(crate) mod owner_loop_unit_tests {
                 .campaign
                 .spec_refire_application_plan(rt.campaign_ports(), &successor, &ruled)
                 .unwrap();
-            if failed {
+            if recorded != Some("applied") {
                 assert_eq!(
                     plan.ordinary_ids,
                     vec!["R16"],
-                    "a ruling the failed source never applied must be applied now"
+                    "a ruling that {id} never applied must be applied now"
                 );
             } else {
                 assert!(

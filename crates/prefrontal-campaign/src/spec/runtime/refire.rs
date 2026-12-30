@@ -2992,8 +2992,13 @@ fn spec_refire_evidence_line(
     let removed = previous.iter().filter(|entry| !entries.contains(entry));
     let unchanged = entries.iter().filter(|entry| previous.contains(entry));
     let frozen_count = declared_frozen_records(records).count();
+    // Files that the draft or a ruling names in its text are attached beside the list.
+    let named = match fresh.len() + kept.len() - frozen_count {
+        0 => String::new(),
+        count => format!(", and {count} more named in the text"),
+    };
     let mut line = format!(
-        "evidence: {provenance} ({} evidence.include entries; {frozen_count} files); compared with the source campaign: {} added, {} removed\nread fresh: {}; kept at frozen bytes: {}",
+        "evidence: {provenance} ({} evidence.include entries; {frozen_count} files{named}); compared with the source campaign: {} added, {} removed\nread fresh: {}; kept at frozen bytes: {}",
         entries.len(),
         added.clone().count(),
         removed.clone().count(),
