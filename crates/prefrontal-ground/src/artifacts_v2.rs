@@ -1744,11 +1744,30 @@ pub fn text_mime_for_path(path: &Path) -> Option<&'static str> {
     }
 }
 
+/// The type of a sound or video file by its extension. The apps play these, and a
+/// module that transcribes speech refuses a file without a sound or video type.
+pub fn recording_mime_for_path(path: &Path) -> Option<&'static str> {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match extension.as_str() {
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "wav" => "audio/wav",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
+        "flac" => "audio/flac",
+        // An .opus file is an Ogg file, too.
+        "ogg" | "oga" | "opus" => "audio/ogg",
+        _ => return None,
+    })
+}
+
 /// The MIME type a file attached by path is stored with, chosen by its extension.
 /// Agents attach files to asks and notices by path and rarely name a type, so the
 /// apps rely on this to open an image as an image or a page as a page.
 pub fn mime_for_path(path: &Path) -> &'static str {
-    if let Some(mime) = text_mime_for_path(path) {
+    if let Some(mime) = text_mime_for_path(path).or_else(|| recording_mime_for_path(path)) {
         return mime;
     }
     let extension = path
@@ -1769,10 +1788,6 @@ pub fn mime_for_path(path: &Path) -> &'static str {
         "gif" => "image/gif",
         "webp" => "image/webp",
         "svg" => "image/svg+xml",
-        // Video the phone and desktop can play inline; anything else stays opaque.
-        "mp4" | "m4v" => "video/mp4",
-        "mov" => "video/quicktime",
-        "webm" => "video/webm",
         _ => "application/octet-stream",
     }
 }

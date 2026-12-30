@@ -90,6 +90,13 @@ fn mime_for_path_recognizes_text_attachments_without_changing_other_types() {
         ("clip.M4V", "video/mp4"),
         ("screen.mov", "video/quicktime"),
         ("demo.webm", "video/webm"),
+        ("call.wav", "audio/wav"),
+        ("call.MP3", "audio/mpeg"),
+        ("memo.m4a", "audio/mp4"),
+        ("memo.aac", "audio/aac"),
+        ("music.flac", "audio/flac"),
+        ("voice.ogg", "audio/ogg"),
+        ("voice.opus", "audio/ogg"),
         ("file.unknown", "application/octet-stream"),
     ] {
         assert_eq!(

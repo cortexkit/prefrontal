@@ -359,7 +359,9 @@ impl Format {
                 Err(invalid())
             };
         }
-        let mime = artifacts_v2::text_mime_for_path(path).unwrap_or_else(|| {
+        let known = artifacts_v2::text_mime_for_path(path)
+            .or_else(|| artifacts_v2::recording_mime_for_path(path));
+        let mime = known.unwrap_or_else(|| {
             match path
                 .extension()
                 .and_then(|ext| ext.to_str())
@@ -372,9 +374,6 @@ impl Format {
                 "json" => "application/json",
                 "html" | "htm" => "text/html",
                 "csv" => "text/csv",
-                "mp4" | "m4v" => "video/mp4",
-                "mov" => "video/quicktime",
-                "webm" => "video/webm",
                 _ => "application/octet-stream",
             }
         });
