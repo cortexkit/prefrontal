@@ -4,7 +4,7 @@ use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::Value;
 
 /// Also follows the reply to a repeated send whose first copy that computer already has.
-pub const WAITING: &str = "The recipient lives on another computer now. Your message goes there as soon as that computer can be reached, and you're told if it can't be delivered.";
+pub const WAITING: &str = "The recipient lives on another computer. Your message goes there as soon as that computer can be reached, and you're told if it can't be delivered.";
 
 pub fn held_elsewhere(store: &AlfonsoCoreStore, agent: &str) -> bool {
     store.entorhinal_held_elsewhere(agent).unwrap_or(false)

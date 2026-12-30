@@ -15,7 +15,7 @@ use crate::{plugin_access, plugin_skills};
 pub fn knowhow_refusal(code: &str) -> ErrorBody {
     let message = match code {
         "agent_held_elsewhere" => {
-            "This Fonso runs on another computer now, so its skills can only be read there."
+            "This Fonso runs on another computer, so its skills can only be read there."
         }
         "skill_inventory_stale" => {
             "This Fonso's skills changed while they were being read. Make the same call again."
