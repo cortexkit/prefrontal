@@ -823,8 +823,8 @@ fn runner_head_tool_upfront_requires_the_describe_group() {
     assert!(!runner_capabilities(&json!({"capabilities": ["tool_upfront"]})).declares_tool_upfront);
 }
 
-/// What Third-Party Harnesses describes for OpenCode 2, before and since it can remind a model
-/// that ended its turn without an answer to the person.
+/// What Third-Party Harnesses describes, before and since it can remind a model that ended its
+/// turn without an answer to the person.
 #[cfg(test)]
 #[test]
 fn a_harness_that_can_remind_a_silent_model_is_read_as_such() {
@@ -837,6 +837,10 @@ fn a_harness_that_can_remind_a_silent_model_is_read_as_such() {
             include_str!("../../../test-vectors/thalamus-sealed-history-describe-v5.7/role-describe.json"),
             true,
         ),
+        (include_str!("../../../test-vectors/thalamus-new-rules-describe-v3/antigravity.json"), true),
+        (include_str!("../../../test-vectors/thalamus-new-rules-describe-v3/claude-code.json"), true),
+        (include_str!("../../../test-vectors/thalamus-new-rules-describe-v3/opencode2.json"), true),
+        (include_str!("../../../test-vectors/thalamus-new-rules-describe-v3/pi.json"), true),
     ] {
         let describe: Value = serde_json::from_str(recorded).unwrap();
         cortexkit_role_llm_runner::describe::check_describe(&describe).unwrap();
