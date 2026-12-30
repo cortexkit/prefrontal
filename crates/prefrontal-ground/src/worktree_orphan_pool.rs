@@ -58,7 +58,13 @@ fn pool_branch(path: &Path) -> Option<String> {
         .then(|| format!("alfonso/pool/{id}"))
 }
 
-pub fn sweep(store: &AlfonsoCoreStore, root: &Path, containers: &[(PathBuf, PathBuf)], now: i64) {
+pub fn sweep(
+    store: &AlfonsoCoreStore,
+    config: &super::WorktreesConfig,
+    root: &Path,
+    containers: &[(PathBuf, PathBuf)],
+    now: i64,
+) {
     let Ok(root) = root.canonicalize() else {
         return;
     };
@@ -118,11 +124,17 @@ pub fn sweep(store: &AlfonsoCoreStore, root: &Path, containers: &[(PathBuf, Path
     );
     drop(cursors);
     for path in selected {
-        reclaim(store, &root, path, now);
+        reclaim(store, config, &root, path, now);
     }
 }
 
-fn reclaim(store: &AlfonsoCoreStore, root: &Path, path: &Path, now: i64) {
+fn reclaim(
+    store: &AlfonsoCoreStore,
+    config: &super::WorktreesConfig,
+    root: &Path,
+    path: &Path,
+    now: i64,
+) {
     let checkout_folder = crate::worktree::project_io::enter(path);
     let Some(branch) = pool_branch(path) else {
         return;
@@ -150,7 +162,9 @@ fn reclaim(store: &AlfonsoCoreStore, root: &Path, path: &Path, now: i64) {
     {
         return;
     }
-    if let Err(error) = remove_unowned_checkout(store, &primary, path, path_text, &branch, now) {
+    if let Err(error) =
+        remove_unowned_checkout(store, config, &primary, path, path_text, &branch, now)
+    {
         log_removal_failure_once(path, &error);
     }
 }
@@ -166,12 +180,12 @@ pub(super) fn claim_unused(
     branch: &str,
     rows: usize,
     now: i64,
-) -> Result<impl Sized, &'static str> {
+) -> Result<(impl Sized, Option<super::node_hydration::RemovalLease>), &'static str> {
     let path = Path::new(path_text);
     let Ok(Some(teardown)) = super::begin_worktree_teardown(path_text) else {
         return Err("another removal holds it");
     };
-    let Ok(lease) = super::node_hydration::invalidate_for_removal(path) else {
+    let Ok(lease) = super::node_hydration::lock_for_removal(path) else {
         return Err("its installed packages are in use");
     };
     if !store
@@ -218,20 +232,22 @@ pub(super) fn claim_unused(
     {
         return Err("it may hold changes");
     }
-    Ok((teardown, lease, git))
+    Ok(((teardown, git), lease))
 }
 
 fn remove_unowned_checkout(
     store: &AlfonsoCoreStore,
+    config: &super::WorktreesConfig,
     primary: &str,
     path: &Path,
     path_text: &str,
     branch: &str,
     now: i64,
 ) -> Result<(), String> {
-    let Ok(_unused) = claim_unused(store, primary, path_text, branch, 0, now) else {
+    let Ok((_unused, lease)) = claim_unused(store, primary, path_text, branch, 0, now) else {
         return Ok(());
     };
+    super::removal::park_before_git_removal(path, primary, config, lease.as_ref())?;
     // Git's non-forced removal provides the final dirty/locked-worktree check.
     let seal = crate::git_policy::worker::CheckoutSealCleanup::capture(path);
     super::git(

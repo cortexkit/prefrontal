@@ -38,13 +38,58 @@ pub fn purge_task_build_output(
     cache_directories: &[(String, PathBuf)],
     seedable: bool,
 ) -> WorktreeCachePurgeResult {
+    purge(
+        worktree,
+        task_id,
+        finished_at,
+        cache_directories,
+        seedable,
+        false,
+    )
+}
+
+pub fn purge_with_package_sets(
+    worktree: &TaskWorktree,
+    task_id: &str,
+    finished_at: i64,
+    cache_directories: &[(String, PathBuf)],
+    seedable: bool,
+    config: &WorktreesConfig,
+) -> WorktreeCachePurgeResult {
+    purge(
+        worktree,
+        task_id,
+        finished_at,
+        cache_directories,
+        seedable,
+        super::package_sets::enabled(&worktree.repo_root, config),
+    )
+}
+
+fn purge(
+    worktree: &TaskWorktree,
+    task_id: &str,
+    finished_at: i64,
+    cache_directories: &[(String, PathBuf)],
+    seedable: bool,
+    keep_packages: bool,
+) -> WorktreeCachePurgeResult {
     if !seedable {
         remove_disabled_seed(worktree);
     }
     let mut result = WorktreeCachePurgeResult::default();
+    let parked = if keep_packages {
+        super::cache_purge::park_selected(worktree, cache_directories)
+    } else {
+        Vec::new()
+    };
     let build_dir = super::configured_local_build_directory(Path::new(&worktree.path))
         .unwrap_or_else(|| "target".into());
     for (name, path) in cache_directories {
+        if parked.iter().any(|entry| entry == Path::new(name)) {
+            result.deletions.push((name.clone(), 0));
+            continue;
+        }
         if Path::new(&worktree.path).join("Cargo.toml").is_file()
             && name == &build_dir
             && std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
@@ -229,22 +274,7 @@ impl SeedStore {
     }
 
     fn directory(worktree: &Path) -> Result<PathBuf, String> {
-        let parent = worktree.parent().ok_or("worktree has no container")?;
-        // The default layout groups tasks by base SHA inside a repository hash.
-        // Pool checkouts and older custom layouts sit directly in the container.
-        let container = if parent
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| {
-                matches!(name.len(), 40 | 64) && name.bytes().all(|byte| byte.is_ascii_hexdigit())
-            }) {
-            parent
-                .parent()
-                .ok_or("worktree has no repository container")?
-        } else {
-            parent
-        };
-        Ok(container.join(".rust-build-seeds"))
+        Ok(checkout_container(worktree)?.join(".rust-build-seeds"))
     }
 
     fn key(primary: &Path) -> String {
@@ -299,6 +329,25 @@ impl SeedStore {
 
     pub fn record_use(&self) {
         let _ = write_last_use(&self.root);
+    }
+}
+
+pub(super) fn checkout_container(worktree: &Path) -> Result<&Path, String> {
+    let parent = worktree.parent().ok_or("worktree has no container")?;
+    // The default layout groups tasks by base SHA inside a repository hash.
+    // Pool checkouts and older custom layouts sit directly in the container.
+    if parent
+        .file_name()
+        .and_then(OsStr::to_str)
+        .is_some_and(|name| {
+            matches!(name.len(), 40 | 64) && name.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+    {
+        parent
+            .parent()
+            .ok_or_else(|| "worktree has no repository container".into())
+    } else {
+        Ok(parent)
     }
 }
 
