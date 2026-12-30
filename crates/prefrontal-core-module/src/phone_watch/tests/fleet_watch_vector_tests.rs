@@ -425,8 +425,8 @@ async fn fleet_status_watch_tells_when_a_turn_stands_still_and_goes_on() {
             c.execute(
         "INSERT INTO runner_head_binding(agent_id,runner_module,harness,native_session,project_root,
             model_json,plan_json,plan_identity,adopted_at_ms,created_at_ms,updated_at_ms)
-         VALUES('agent-a','runner','opencode','ses-a','/p1','{}','{}','fixture',1,1,1)",
-        [],
+         VALUES('agent-a','runner','opencode','ses-a','/p1',?1,'{}','fixture',1,1,1)",
+        [r#"{"provider":"example","model":"example"}"#],
     )?;
             c.execute(
                 "INSERT INTO runner_head_observation(agent_id) VALUES('agent-a')",
