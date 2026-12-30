@@ -68,8 +68,10 @@ fn post(
 ) -> String {
     let mut notice = Notice::new(key, Content::text(key), attention);
     let mut source = json!({});
-    if family == FAMILY {
-        notice.deliver_after_ms = Some(at as u64 + 10_000);
+    if starts_only_an_idle_head(family) {
+        if family == FAMILY {
+            notice.deliver_after_ms = Some(at as u64 + 10_000);
+        }
         source = json!({"run_id": RUN, "active_at_ms": CUT, "harness": "opencode2", "native_session": SESSION});
     }
     store
@@ -422,4 +424,60 @@ fn restart_prompt_queries_seek_their_indexes() {
             Ok(())
         })
         .unwrap();
+}
+
+/// The head's last turn was blocked by a safety filter instead of cut off.
+fn blocked() -> (AlfonsoCoreStore, String) {
+    let (store, _) = fixture();
+    assert!(store
+        .inbox_withdraw_restart_prompt(HEAD, SESSION, RUN, CUT)
+        .unwrap());
+    execute(
+        &store,
+        "UPDATE runner_head_observation SET observation_json=
+           '{\"busy\":false,\"latest_started_run\":\"cut-run\",\"safety_note\":{\"blocked_run\":\"cut-run\"}}'",
+    );
+    let note = post(
+        &store,
+        crate::inbox::safety_filter::FAMILY,
+        &crate::inbox::safety_filter::key(SESSION, RUN),
+        Attention::Wake,
+        CUT,
+    );
+    (store, note)
+}
+
+#[test]
+fn the_note_after_a_blocked_reply_wakes_an_idle_head_at_once() {
+    let (store, note) = blocked();
+    assert_eq!(
+        claimed(claim(&store, &[&note], ClaimTrigger::Wake, CUT + 1)),
+        [note]
+    );
+}
+
+#[test]
+fn a_waiting_message_goes_alone_and_its_turn_ends_the_note() {
+    let (store, note) = blocked();
+    let peer = post(&store, "peer_message", "peer", Attention::Wake, CUT + 1);
+    let sent = claimed(claim(&store, &[&note, &peer], ClaimTrigger::Wake, DUE));
+    assert_eq!(sent, [peer]);
+    assert_eq!(state(&store, &note).0, ItemState::Pending);
+    started(&store, "their-run", false);
+    claim(&store, &[&note], ClaimTrigger::Wake, DUE + 1);
+    assert_eq!(
+        state(&store, &note),
+        (ItemState::Retired, Some("obsolete".into()))
+    );
+}
+
+#[test]
+fn a_hold_keeps_the_note() {
+    let (store, note) = blocked();
+    execute(
+        &store,
+        "INSERT INTO inbox_dnd_interval(agent_id,started_at_ms) VALUES('fixture-head',1)",
+    );
+    claim(&store, &[&note], ClaimTrigger::Wake, DUE);
+    assert_eq!(state(&store, &note).0, ItemState::Pending);
 }
