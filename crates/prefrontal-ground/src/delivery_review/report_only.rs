@@ -67,8 +67,10 @@ pub fn sections(frozen: &str, params: &Value, id: &str) -> (String, Vec<String>)
     (navigation, reports)
 }
 
+/// One internal document named by its exact path, page by page. A call that leaves
+/// `delivery` out means the text too; only `files` asks for the list.
 pub fn read_page(frozen: &str, params: &Value, id: &str) -> Option<super::ReviewPage> {
-    if params["delivery"] != "full" {
+    if params["delivery"] == "files" {
         return None;
     }
     let [path] = params["files"].as_array()?.as_slice() else {
@@ -122,5 +124,26 @@ pub(crate) fn counts_line(
         "\nNo tracked diff in this review.\n\n".to_owned()
     } else {
         format!("\n{files} files · +{insertions}/-{deletions} · ~")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_named_report_is_shown_unless_only_the_list_is_asked_for() {
+        let path = ".cortexkit/internal-docs/investigations/report.md";
+        let frozen =
+            json!([{"path": path, "size": 7, "content_base64": "UmVhZCBtZQ=="}]).to_string();
+        let read = |params: Value| read_page(&frozen, &params, "bg_report").map(|page| page.text);
+        for params in [
+            json!({"files": [path], "offset": 0}),
+            json!({"files": [path], "delivery": "full"}),
+        ] {
+            assert!(read(params).unwrap().contains("Read me"));
+        }
+        assert_eq!(read(json!({"files": [path], "delivery": "files"})), None);
+        assert_eq!(read(json!({"files": [path, "src/lib.rs"]})), None);
     }
 }

@@ -836,6 +836,41 @@ async fn capture_waiting_launch(
             "reply":reply,
         }),
     );
+    // A full account, and a wait that `waits_for` has no word for.
+    for (name, refusal, waits_for) in [
+        (
+            "waiting-launch-concurrency.json",
+            include_str!("../../../test-vectors/route-concurrency-full-v1/select.reply.json"),
+            json!("concurrency_full"),
+        ),
+        (
+            "waiting-launch-limit.json",
+            include_str!("../../../test-vectors/route-refusal-reset-v1/short-pause-only.json"),
+            Value::Null,
+        ),
+    ] {
+        let evidence = prefrontal_base::routing_cooldown::v1_select_refusal_error(
+            &serde_json::from_str(refusal).unwrap(),
+        );
+        let wait =
+            prefrontal_base::routing_wait::mason_selection_wait(&evidence, since, 0).unwrap();
+        store.with_board_write_for_test(|conn| conn.execute(
+            "UPDATE manager_task SET progress_json=?1 WHERE background_task_id='bg_c_queued'",
+            [json!({"masonAccountLaunchWait":{"since":since,"wait":wait,"params":{"_routing_launch_error":evidence}}}).to_string()],
+        )).unwrap();
+        let reply = request(module, phone, params.clone()).await;
+        let cause = &reply["result"]["waiting"][0]["wait"]["causes"][0];
+        assert_eq!(cause["code"], "task_waits_for_model");
+        assert_eq!(cause["values"]["waits_for"], waits_for);
+        vectors.insert(
+            name.into(),
+            json!({
+                "request":{"method":"agent.details","params":params},
+                "route":{"principal":"reserved:callosum","harness":"fed-phone:details"},
+                "reply":reply,
+            }),
+        );
+    }
     store
         .with_board_write_for_test(|conn| {
             conn.execute(
