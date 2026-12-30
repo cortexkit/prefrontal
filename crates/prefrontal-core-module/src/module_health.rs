@@ -83,6 +83,9 @@ impl CoreHandler {
 
     /// The report that the service asks for. Every value comes from memory.
     pub(super) fn current_health(&self) -> HealthAssessment {
+        if let Some(damage) = self.inner.startup_damage.get() {
+            return damage.health();
+        }
         let Some(state) = self.state() else {
             let mut assessment =
                 HealthAssessment::from(prefrontal_core_module::health_report::healthy_report());

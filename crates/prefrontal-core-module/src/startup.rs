@@ -214,6 +214,26 @@ impl PreparedStartup {
     }
 }
 
+impl InitializationFailure {
+    pub(super) fn record(&self, attempt: &BootAttempt) {
+        let error = self.to_string();
+        // The steps after the open report a busy or full store as plain text.
+        let passes = matches!(self.error, ModuleError::StoreOutOfReach { .. })
+            || OpenObstacle::of_text(&error).is_some();
+        if passes {
+            attempt.record_passing_failure(self.phase.ledger_key());
+        } else {
+            attempt.record_failure(self.phase.ledger_key(), &error);
+        }
+    }
+}
+
+impl fmt::Display for InitializationFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
 /// What the daemon said about the person's settings while prefrontal started.
 pub(super) enum InitialSettings {
     /// It has no managed settings at all.
@@ -282,7 +302,7 @@ impl CoreHandler {
             BootDecision::Breaker(evidence) => Some(evidence.clone()),
         };
         let store = if breaker.is_some() {
-            open_store_read_only(descriptor)
+            damaged_startup::open_read_only(descriptor)
                 .map_err(|e| InitializationPhase::StoreOpen.failure(e))?
         } else {
             let store = self

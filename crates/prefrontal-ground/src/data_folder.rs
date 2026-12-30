@@ -33,6 +33,7 @@ pub struct OpenFailure {
     pub message: String,
     /// Set when the reason lies outside the store and can pass by itself.
     pub obstacle: Option<OpenObstacle>,
+    pub damage: Option<prefrontal_core_store::startup_damage::StartupDamage>,
 }
 
 /// Open the production store, unless the store from before the rename is
@@ -47,6 +48,7 @@ pub fn open_cut_release(
             return Err(OpenFailure {
                 message: unmoved_message(store, &legacy),
                 obstacle: None,
+                damage: None,
             });
         }
         if let Some(folder) = cortexkit_folder_of(store) {
@@ -56,6 +58,7 @@ pub fn open_cut_release(
     AlfonsoCoreStore::open_cut_release_for_program(descriptor, Some(program_version)).map_err(
         |error| OpenFailure {
             obstacle: error.open_obstacle(),
+            damage: error.startup_damage(),
             message: error.to_string(),
         },
     )

@@ -650,7 +650,7 @@ pub fn ahead_message(ahead: &[Mismatch]) -> String {
 /// Bring a store to the baseline before anything else in the open reads or
 /// writes it.
 pub(crate) fn reconcile(store: &MigratingStore) -> Result<bool, CoreStoreError> {
-    let backend = |error: cortexkit_store::StoreError| CoreStoreError::new(error.to_string());
+    let backend = CoreStoreError::opening_domain;
     let state = store.with_conn(classify).map_err(backend)?;
     let fresh = state == State::Fresh;
     match state {
@@ -663,7 +663,7 @@ pub(crate) fn reconcile(store: &MigratingStore) -> Result<bool, CoreStoreError> 
                         statements: SQL,
                     }],
                 )
-                .map_err(|error| CoreStoreError::new(error.to_string()))?;
+                .map_err(backend)?;
         }
         State::Marked => {}
         State::AtBaseline => {

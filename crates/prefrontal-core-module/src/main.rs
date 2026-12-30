@@ -59,6 +59,7 @@ mod codemode_head_runtime;
 #[cfg(test)]
 mod codemode_manifest_tests;
 mod core_log;
+mod damaged_startup;
 #[cfg(test)]
 #[path = "desktop_operator_vectors_tests.rs"]
 mod desktop_operator_vectors;
@@ -1537,11 +1538,17 @@ fn open_store(descriptor: &StorageDescriptor) -> Result<SharedStore, ModuleError
     // The test-template opener restricts all worktree operations to test scratch.
     // Production must open the cut store directly so real worktrees stay usable.
     #[cfg(not(any(test, feature = "fault-seams")))]
-    let store = prefrontal_core_module::data_folder::open_cut_release(descriptor)
-        .map_err(|e| store_open_error(e.obstacle, &e.message))?;
+    let store = prefrontal_core_module::data_folder::open_cut_release(descriptor).map_err(|e| {
+        damaged_startup::DamagedStartup::from_open(descriptor, e.damage, || {
+            store_open_error(e.obstacle, &e.message)
+        })
+    })?;
     #[cfg(any(test, feature = "fault-seams"))]
-    let store = prefrontal_core_store::open_migrated_for_tests(descriptor)
-        .map_err(|e| store_open_error(e.open_obstacle(), &e.to_string()))?;
+    let store = prefrontal_core_store::open_migrated_for_tests(descriptor).map_err(|e| {
+        damaged_startup::DamagedStartup::from_open(descriptor, e.startup_damage(), || {
+            store_open_error(e.open_obstacle(), &e.to_string())
+        })
+    })?;
     store
         .restart_run_scopes()
         .map_err(|e| ModuleError::Message(format!("retire abandoned codemode scopes: {e}")))?;
@@ -1639,6 +1646,7 @@ struct CoreHandlerInner {
     module_id: String,
     connection_file_path: PathBuf,
     state: OnceLock<Arc<CoreState>>,
+    startup_damage: OnceLock<damaged_startup::DamagedStartup>,
     startup_ack: OnceLock<ModuleHelloAckBody>,
     #[cfg(test)]
     startup_hold: OnceLock<startup::StartupHold>,
@@ -2123,26 +2131,6 @@ struct InitializationFailure {
     error: ModuleError,
 }
 
-impl InitializationFailure {
-    fn record(&self, attempt: &BootAttempt) {
-        let error = self.to_string();
-        // The steps after the open report a busy or full store as plain text.
-        let passes = matches!(self.error, ModuleError::StoreOutOfReach { .. })
-            || OpenObstacle::of_text(&error).is_some();
-        if passes {
-            attempt.record_passing_failure(self.phase.ledger_key());
-        } else {
-            attempt.record_failure(self.phase.ledger_key(), &error);
-        }
-    }
-}
-
-impl fmt::Display for InitializationFailure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.error.fmt(f)
-    }
-}
-
 impl CoreHandler {
     fn new(
         module_id: String,
@@ -2158,6 +2146,7 @@ impl CoreHandler {
                 module_id,
                 connection_file_path,
                 state: OnceLock::new(),
+                startup_damage: OnceLock::new(),
                 startup_ack: OnceLock::new(),
                 #[cfg(test)]
                 startup_hold: OnceLock::new(),
@@ -2280,6 +2269,9 @@ impl ModuleHandler for CoreHandler {
     }
 
     async fn on_bind(&self, req: &RouteBindRequest) -> BindDecision {
+        if self.inner.startup_damage.get().is_some() {
+            return BindDecision::accept();
+        }
         // Location is supplied by the daemon's scope, never by bind labels.
         let caller_folder = bind_caller_folder_from_stamp_or_unstamped_route(req);
         // The daemon uses a literal slash for an unscoped route with no folder.
@@ -2483,9 +2475,9 @@ impl ModuleHandler for CoreHandler {
     /// Domain health for the daemon's prober. Distills the manager's honest-health surface
     /// (the same gauges `manager.status` serves) into ok/degraded + metrics: a wedged handler
     /// (stuck in-flight request), a completing-recovery backlog, or a deep unsettled-intent
-    /// queue reads DEGRADED with the culprit named in `detail`. Pre-initialization reads ok: boot
-    /// is the supervisor's crash budget's concern, and the probe already proves the dispatch path
-    /// round-trips. That ok doesn't mean prefrontal can serve: `ready` tells the daemon that.
+    /// queue reads DEGRADED with the culprit named in `detail`. A damaged database reports
+    /// FAILING before initialization. Otherwise, a healthy round-trip doesn't mean prefrontal
+    /// can serve: `ready` tells the daemon that.
     async fn health(&self) -> subc_client_rs::HealthReport {
         self.current_health().report
     }
@@ -2497,6 +2489,9 @@ impl ModuleHandler for CoreHandler {
     /// Keep requests running even if their consumer closes its route. The client bounds its writer
     /// on module GOODBYE or EOF; the shutdown ledger names unfinished requests before they end.
     async fn handle(&self, ctx: RequestCtx, body: Vec<u8>) -> HandlerOutcome {
+        if let Some(damage) = self.inner.startup_damage.get() {
+            return damage.refusal();
+        }
         if let Some(error) = prefrontal_core_module::lock_recovery::process().failure() {
             return prefrontal_core_module::lock_recovery::RefuseLock::refuse(error.clone());
         }

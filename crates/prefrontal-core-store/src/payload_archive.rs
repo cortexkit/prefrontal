@@ -9,6 +9,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::startup_damage::Database;
+
 mod expiry;
 pub use expiry::{BriefOf, ClosedItem, TextCursor, TextPage, TitleFromBrief};
 pub(crate) mod orphan_sweep;
@@ -115,19 +117,23 @@ fn prepare_indexes(live: &Connection) -> rusqlite::Result<Duration> {
     Ok(writer_hold)
 }
 
-pub(crate) fn initialize(live: &Connection) -> rusqlite::Result<Option<Connection>> {
+pub(crate) fn initialize(
+    live: &Connection,
+) -> Result<Option<Connection>, (Database, rusqlite::Error)> {
     match initialize_required(live) {
         Ok(archive) => Ok(Some(archive)),
         // A newer archive isn't an unavailable optional file: this process
         // must not start a mover that could later write into it.
-        Err(error)
+        Err((database, error))
             if error
                 .sqlite_error()
                 .is_some_and(|e| e.extended_code == rusqlite::ffi::SQLITE_FORMAT) =>
         {
-            Err(error)
+            Err((database, error))
         }
-        Err(error) if !references_published(live)? => {
+        Err((_, error))
+            if !references_published(live).map_err(|error| (Database::Store, error))? =>
+        {
             tracing::warn!(%error, "archive file can't be opened; nothing has been moved into it yet, so core starts without it and archive moves stay off until it opens");
             Ok(None)
         }
@@ -135,7 +141,7 @@ pub(crate) fn initialize(live: &Connection) -> rusqlite::Result<Option<Connectio
     }
 }
 
-fn references_published(live: &Connection) -> rusqlite::Result<bool> {
+pub(crate) fn references_published(live: &Connection) -> rusqlite::Result<bool> {
     let exists: bool = live.query_row(
         "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='payload_archive_state')",
         [],
@@ -153,15 +159,21 @@ fn references_published(live: &Connection) -> rusqlite::Result<bool> {
 
 pub(crate) const ARCHIVE_FORMAT_VERSION: u32 = 1;
 
-fn initialize_required(live: &Connection) -> rusqlite::Result<Connection> {
-    if references_published(live)? && !archive_path(live)?.exists() {
-        return Err(failure("the store has rows moved into the archive file, but that file is missing; restore it from the same backup as the store"));
+fn initialize_required(live: &Connection) -> Result<Connection, (Database, rusqlite::Error)> {
+    let store_error = |error| (Database::Store, error);
+    let archive_error = |error| (Database::Archive, error);
+    if references_published(live).map_err(store_error)?
+        && !archive_path(live).map_err(archive_error)?.exists()
+    {
+        return Err(archive_error(failure("the store has rows moved into the archive file, but that file is missing; restore it from the same backup as the store")));
     }
-    let archive = open_archive(live, true)?;
+    let archive = open_archive(live, true).map_err(archive_error)?;
     // Force a WAL frame even on an already initialized, otherwise idle archive.
     // Engram's live page capture requires the WAL file to be present.
-    archive.pragma_update(None, "user_version", ARCHIVE_FORMAT_VERSION)?;
-    for error in check_sample(live, 8)? {
+    archive
+        .pragma_update(None, "user_version", ARCHIVE_FORMAT_VERSION)
+        .map_err(archive_error)?;
+    for error in check_sample(live, 8).map_err(store_error)? {
         tracing::error!(%error,"archive_integrity_sample_failed");
     }
     Ok(archive)
@@ -235,8 +247,13 @@ fn open_archive(live: &Connection, writable: bool) -> rusqlite::Result<Connectio
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
     };
     let path = archive_path(live)?;
-    let archive = Connection::open_with_flags(&path, flags)
-        .map_err(|e| failure(format!("archive_open_failed: {e}")))?;
+    let archive = Connection::open_with_flags(&path, flags).map_err(|error| {
+        if cortexkit_store::sqlite_error_is_damaged(&error) {
+            error
+        } else {
+            failure(format!("archive_open_failed: {error}"))
+        }
+    })?;
     let format: i64 = archive.pragma_query_value(None, "user_version", |r| r.get(0))?;
     if writable && format > i64::from(ARCHIVE_FORMAT_VERSION) {
         return Err(rusqlite::Error::SqliteFailure(

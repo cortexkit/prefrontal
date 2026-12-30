@@ -119,6 +119,9 @@ impl CoreHandler {
         &self,
         view: ConfigView,
     ) -> Result<Result<Result<(), Vec<String>>, ConfigView>, Vec<String>> {
+        if let Some(damage) = self.inner.startup_damage.get() {
+            return Ok(Ok(Err(vec![damage.summary().into()])));
+        }
         self.inner.live_upgrade.apply_settings(view, |view, resumed_user| {
             match self.state() {
                 Some(state) if state.breaker.is_some() => Ok(Err(vec![
@@ -184,8 +187,28 @@ impl CoreHandler {
             self.start_scope_owner(&prepared, handle).await;
             Ok::<_, ModuleError>((attempt, prepared))
         };
-        let ((attempt, prepared), (settings, complete)) =
-            tokio::try_join!(prepare, self.receive_initial_config(handle, initial))?;
+        let mut complete = None;
+        let settings = async {
+            let (settings, received) = self.receive_initial_config(handle, initial).await?;
+            complete = received;
+            Ok(settings)
+        };
+        let ((attempt, prepared), settings) = match tokio::try_join!(prepare, settings) {
+            Err(ModuleError::DamagedStartup(damage)) => {
+                if damaged_startup::is_swap_candidate() {
+                    damage.log();
+                    return Err(ModuleError::DamagedStartup(damage));
+                }
+                let summary = damage.summary();
+                self.stay_unready(damage);
+                if let Some(complete) = complete {
+                    let _ = complete.send(Err(vec![summary.into()]));
+                }
+                self.finish_initial_config(initial).await;
+                return Ok(());
+            }
+            result => result?,
+        };
         let projects = !matches!(settings, InitialSettings::NotOffered)
             && self.daemon_has_project_settings(handle).await;
         let result = self
@@ -200,12 +223,7 @@ impl CoreHandler {
             );
         }
         result?;
-        // A corrected file can arrive while a start goes on without it. After the
-        // close, no view can be left waiting for a start that is over.
-        initial.close();
-        while let Some((view, complete)) = initial.recv().await {
-            let _ = complete.send(self.apply_daemon_config(view).await);
-        }
+        self.finish_initial_config(initial).await;
         // The daemon routes to prefrontal from here on. Not earlier: `on_bind`
         // refuses every route until `finish_hello` has published the shared state,
         // which it does after the store steps, and a scoped route needs the scopes
@@ -218,6 +236,18 @@ impl CoreHandler {
         // what is wrong. A start that fails returns above and ends the process.
         self.declare_ready(handle);
         Ok(())
+    }
+
+    async fn finish_initial_config(
+        &self,
+        initial: &mut tokio::sync::mpsc::Receiver<InitialConfig>,
+    ) {
+        // A corrected file can arrive while a start goes on without it. After the
+        // close, no view can be left waiting for a start that is over.
+        initial.close();
+        while let Some((view, complete)) = initial.recv().await {
+            let _ = complete.send(self.apply_daemon_config(view).await);
+        }
     }
 
     async fn receive_initial_config(
@@ -287,6 +317,27 @@ impl CoreHandler {
             StorageBackend::Sqlite { path } => PathBuf::from(path),
             _ => panic!("prefrontal-core requires a SQLite store"),
         };
+        #[cfg(all(feature = "fault-seams", not(test)))]
+        if !historical_fixture_path_allowed(sqlite_path.parent().unwrap_or_else(|| Path::new(".")))
+        {
+            return Err(ModuleError::Message(
+                "fault_seams_binary: refusing a store outside test scratch".into(),
+            ));
+        }
+        // The boot-failure counter is written before the normal open. Probe
+        // first so known damage won't add a failure or change the data directory.
+        let ledger = boot_breaker::ledger_path_for_store(&sqlite_path);
+        let at_ms = now_ms();
+        // A breaker start treats archive reads as best effort, even if the
+        // writer had already published references to the archive.
+        let archive_required = boot_breaker::inspect(&ledger, at_ms).is_none();
+        if let Some(damage) =
+            prefrontal_core_store::startup_damage::probe(&sqlite_path, archive_required)
+        {
+            return Err(damaged_startup::DamagedStartup::error(&sqlite_path, damage));
+        }
+        #[cfg(not(test))]
+        damaged_startup::start_boot_files();
         #[cfg(feature = "heap-profile")]
         if let Some(data_dir) = sqlite_path.parent() {
             if let Err(error) = prefrontal_core_module::heap_profile::start_high_water_monitor(
@@ -295,8 +346,7 @@ impl CoreHandler {
                 tracing::warn!(%error, "heap high-water monitor could not start");
             }
         }
-        let attempt =
-            BootAttempt::begin(boot_breaker::ledger_path_for_store(&sqlite_path), now_ms());
+        let attempt = BootAttempt::begin(ledger, at_ms);
         match self.prepare_startup(
             &descriptor,
             sqlite_path,
@@ -304,6 +354,7 @@ impl CoreHandler {
             ack.machine_id.as_deref(),
         ) {
             Ok(prepared) => Ok((attempt, prepared)),
+            Err(error) if matches!(error.error, ModuleError::DamagedStartup(_)) => Err(error.error),
             Err(error) => {
                 error.record(&attempt);
                 Err(error.error)

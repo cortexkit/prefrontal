@@ -3,7 +3,6 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use prefrontal_core_module::daemon_log;
 use prefrontal_core_module::lock_recovery::{self, LockRecovery};
 use prefrontal_core_module::shutdown::{self, ExitReport, RequestLedger};
 use subc_client_rs::{ServeOptions, SubcModuleError};
@@ -38,10 +37,10 @@ pub(super) fn serve_process_with(
     options: ServeOptions,
     #[cfg(test)] observe: Option<fn(&CoreHandler)>,
 ) -> Result<(), ModuleError> {
-    if let Err(error) = daemon_log::install() {
+    #[cfg(test)]
+    if let Err(error) = prefrontal_core_module::daemon_log::install() {
         eprintln!("[{PREFRONTAL_MODULE_ID}] daemon log unavailable: {error}");
     }
-    prefrontal_core_module::engram_catalog::write_startup_catalog();
     let config = ModuleConfig::from_env(connection_file_path)?;
     // Built by hand rather than with `#[tokio::main]`: dropping a runtime waits
     // for every running `spawn_blocking` task, and core must be able to exit

@@ -91,6 +91,7 @@ pub mod doctor_schema;
 pub mod owned_execution_stall;
 pub mod presence_delivery;
 mod queued_launch;
+pub mod startup_damage;
 pub mod user_ask_activity;
 pub use consult::{ConsultAdmission, ConsultNotifyScope, NOTIFY_STATUS_NO_LONGER_RETAINED};
 pub mod consent_card;
@@ -486,6 +487,7 @@ pub struct CoreStoreError {
     retryable_busy: bool,
     read_pool_exhausted: bool,
     open_obstacle: Option<open_obstacle::OpenObstacle>,
+    startup_damage: Option<startup_damage::StartupDamage>,
 }
 
 /// What a [`CoreStoreError`] reports.
@@ -679,6 +681,7 @@ impl CoreStoreError {
             retryable_busy: false,
             read_pool_exhausted: false,
             open_obstacle: None,
+            startup_damage: None,
         }
     }
 
@@ -687,7 +690,7 @@ impl CoreStoreError {
         let open_obstacle = open_obstacle::OpenObstacle::of_store_error(&error);
         Self {
             open_obstacle,
-            ..Self::new(error.to_string())
+            ..Self::opening_domain(error)
         }
     }
 
@@ -782,14 +785,17 @@ impl CoreStoreError {
     /// Lease, fencing and other store-library failures keep their own wording
     /// and are not marked.
     pub fn backend(error: cortexkit_store::StoreError) -> Self {
-        match error {
+        let startup_damage = startup_damage::StartupDamage::from_store_error(&error);
+        let mut converted = match error {
             cortexkit_store::StoreError::Backend(message)
             | cortexkit_store::StoreError::Damaged(message) => Self::with_kind(
                 format!("{BACKEND_PREFIX}{message}"),
                 CoreStoreErrorKind::Backend,
             ),
             other => Self::new(other.to_string()),
-        }
+        };
+        converted.startup_damage = startup_damage;
+        converted
     }
 
     /// Like [`Self::backend`], but keeps the kind of the driver error the
@@ -1467,7 +1473,7 @@ fn refuse_store_ahead(
     namespace: &str,
     outcome: Result<MigrationOutcome, StoreError>,
 ) -> Result<MigrationOutcome, CoreStoreError> {
-    let outcome = outcome.map_err(|e| CoreStoreError::new(e.to_string()))?;
+    let outcome = outcome.map_err(CoreStoreError::opening_domain)?;
     if outcome.store_ahead() {
         return Err(CoreStoreError::new(format!(
             "store_ahead: namespace {namespace} is at version {} but this binary's chain ends at {}; \
@@ -1550,7 +1556,7 @@ impl AlfonsoCoreStore {
         size_statement_caches(&store)?;
         store
             .with_conn(presence_delivery::register_unknown)
-            .map_err(|error| CoreStoreError::new(error.to_string()))?;
+            .map_err(CoreStoreError::opening_domain)?;
         // No older program ran on the computer that a restored copy comes to, so there is
         // none to go back to, as with a new store.
         let fresh = baseline::reconcile(&store)? || restored_copy;
@@ -1561,14 +1567,14 @@ impl AlfonsoCoreStore {
                     prefrontal_core::write_ledger::registry().register_store(Some("boot.migrate")),
                 )
             })
-            .map_err(|e| CoreStoreError::new(e.to_string()))?;
+            .map_err(CoreStoreError::opening_domain)?;
         store
             .with_conn(bus_peer::register_functions)
-            .map_err(|e| CoreStoreError::new(e.to_string()))?;
+            .map_err(CoreStoreError::opening_domain)?;
         baseline::migrate_after(&store, fresh, program_version)?;
         let quiet_window_probe = store
             .with_conn(wake_policy::probe_invalid_quiet_windows)
-            .map_err(|e| CoreStoreError::new(e.to_string()))?;
+            .map_err(CoreStoreError::opening_domain)?;
         if let Some(warning) =
             wake_policy::quiet_window_validation_probe_warning(&quiet_window_probe)
         {
@@ -1590,7 +1596,7 @@ impl AlfonsoCoreStore {
                 tx.commit()?;
                 Ok(count)
             })
-            .map_err(|e| CoreStoreError::new(e.to_string()))?;
+            .map_err(CoreStoreError::opening_domain)?;
         if room_backfill > 0 {
             eprintln!(
                 "[prefrontal-core-store] INFO: re-announced {room_backfill} room(s) with pending post obligations"
@@ -1615,19 +1621,30 @@ impl AlfonsoCoreStore {
                 }
                 tx.commit_input()
             })
-            .map_err(|e| CoreStoreError::new(e.to_string()))?;
+            .map_err(CoreStoreError::opening_domain)?;
         store
             .with_conn(run_boot_freelist_reclaim)
-            .map_err(|e| CoreStoreError::new(e.to_string()))?;
+            .map_err(CoreStoreError::opening_domain)?;
         let identity_cut = store
             .with_conn(agent_identity_replica::detect_cut_at_open)
-            .map_err(|e| CoreStoreError::new(e.to_string()))?;
+            .map_err(CoreStoreError::opening_domain)?;
+        // Keep the database identity and SQLite result code before with_conn
+        // turns raw driver errors from either database into shared store errors.
+        let mut archive_damage = None;
         let archive_keeper = store
-            .with_conn(payload_archive::initialize)
-            .map_err(|e| CoreStoreError::new(e.to_string()))?;
+            .with_conn(|conn| {
+                payload_archive::initialize(conn).map_err(|(database, error)| {
+                    archive_damage = startup_damage::StartupDamage::from_sqlite(database, &error);
+                    error
+                })
+            })
+            .map_err(|e| CoreStoreError {
+                startup_damage: archive_damage,
+                ..CoreStoreError::new(e.to_string())
+            })?;
         store
             .with_conn(|conn| overwrite_deleted::enable(conn))
-            .map_err(|e| CoreStoreError::new(e.to_string()))?;
+            .map_err(CoreStoreError::opening_domain)?;
         let mut core = Self::from_connection(CoreConnection::ReadWrite(store), identity_cut);
         core.with_conn(|conn| attribution::install_open_id(conn, core.change_feed.incarnation()))?;
         core._archive_keeper = archive_keeper.map(Mutex::new);
@@ -1694,11 +1711,11 @@ impl AlfonsoCoreStore {
             // With SQLite's own mutex, so that `connection_memory` can read it.
             OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
-        .map_err(|error| CoreStoreError::new(error.to_string()))?;
+        .map_err(startup_damage::read_only_error)?;
         statement_cache::configure_statement_cache(&connection)
             .map_err(|error| CoreStoreError::new(error.to_string()))?;
         let identity_cut = agent_identity_replica::detect_cut_at_open(&connection)
-            .map_err(|e| CoreStoreError::new(e.to_string()))?;
+            .map_err(startup_damage::read_only_error)?;
         match payload_archive::check_sample(&connection, 8) {
             Ok(errors) => {
                 for error in errors {

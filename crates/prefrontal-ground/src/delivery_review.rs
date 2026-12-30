@@ -40,8 +40,10 @@ mod path_selection;
 mod path_tier;
 mod review_overflow;
 pub mod selected_single;
+mod stray_paths;
 use internal_doc_rows::{append_internal_doc_rows, internal_doc_row};
 use review_overflow::{render_over_ceiling, ReviewOverflow};
+use stray_paths::stray_dirty_paths_claim;
 mod reply_cap_contents;
 pub mod report_only;
 mod settlement_rollup;
@@ -3713,20 +3715,6 @@ fn render_worker_claims_at(
         .unwrap_or_else(|| "absent".to_string());
     lines.push(format!("  confidence: {confidence}"));
     (lines.join("\n"), evidence_summary)
-}
-
-fn stray_dirty_paths_claim(claims: &Value) -> Option<String> {
-    let entries = claims
-        .get("stray_dirty_paths")
-        .or_else(|| claims.get("strayDirtyPaths"))
-        .and_then(Value::as_array)?;
-    let paths: Vec<&str> = entries
-        .iter()
-        .filter_map(Value::as_str)
-        .map(str::trim)
-        .filter(|path| !path.is_empty())
-        .collect();
-    (!paths.is_empty()).then(|| paths.join(", "))
 }
 
 /// Report where the rendered diff and the worker's own declaration disagree, in

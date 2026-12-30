@@ -3,6 +3,7 @@
 
 mod cli_help;
 mod core_config_startup;
+mod damaged_startup;
 mod doctor;
 mod restore_command;
 #[cfg(windows)]
