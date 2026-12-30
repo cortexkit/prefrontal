@@ -268,12 +268,7 @@ async fn pinnable_models_uses_the_workers_project_stamp_and_unmodified_search() 
 
 #[tokio::test]
 async fn pinnable_models_does_not_send_without_the_advertised_group() {
-    let mut describe = describe_estimates();
-    describe["result"]["ops"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!("route.pinnable_models"));
-    let fixture = Fixture::new(vec![bytes(describe)]);
+    let fixture = Fixture::new(vec![bytes(describe_estimates())]);
     let error = fixture
         .recorder
         .pinnable_models(&fixture.review_root, None, None)

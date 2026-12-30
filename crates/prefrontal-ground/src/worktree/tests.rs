@@ -4467,7 +4467,8 @@ fn preservation_hydration_existing_purge_roots_do_not_block_reclaim() {
     )
     .unwrap();
     assert!(message.starts_with(RECLAIM_AUTOCOMMIT_SUBJECT));
-    assert!(!message.contains(&worktree.path) && !message.contains("Not in this commit"));
+    assert!(!message.contains(&worktree.path), "{message}");
+    assert!(message.contains("Not in this commit:\nNot carried: 2 cache directories."));
     assert!(matches!(
         commit_worktree_changes(&worktree.path, "bg_preserve"),
         WipCommitOutcome::Clean
