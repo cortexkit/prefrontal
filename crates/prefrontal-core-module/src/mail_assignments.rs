@@ -1,5 +1,6 @@
-//! Follow Entorhinal's local Mail assignment view. The KV marker wakes reads;
-//! only a complete current management reply can admit notices.
+//! Follows which mail addresses are assigned to the Fonsos of this computer.
+//! The `mail` key of `entorhinal.changes` only says that something changed; a
+//! notice goes out only after a complete, current answer of `mail.active`.
 
 use std::{future::Future, sync::Arc, time::Duration};
 
