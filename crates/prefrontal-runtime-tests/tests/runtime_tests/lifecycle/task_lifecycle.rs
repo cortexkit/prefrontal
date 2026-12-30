@@ -61850,6 +61850,87 @@ async fn policy_refused_execution_retry_excludes_the_provider_durably() {
     }
 }
 
+/// A command's result that waited at the runner starts a new run right after a blocked one, before
+/// the block is handled. The new run goes on; if it then fails for another reason, the work still
+/// ends as refused, so that no campaign launches the same brief again by itself.
+#[tokio::test]
+async fn a_blocked_run_never_ends_the_newer_run_and_is_not_forgotten() {
+    use crate::llm_runner_consumer::parse_subscription_event;
+    use crate::runtime_tests::runner::llm_runner_consumer_ephemeral_route::ScriptedBroca;
+    use crate::subscription_hub::ingest_subscription_control;
+
+    const SESSION: &str = "ses_policy_refused";
+    const BLOCKED: &str = "run-sid-paused";
+    const NEXT: &str = "run-sid-next";
+
+    let rt = runtime();
+    let item = seed_policy_refusal_item(&rt);
+    let runner = ScriptedBroca::new(Arc::new(move |_, request| {
+        Box::pin(async move {
+            match request["method"].as_str().unwrap() {
+                "run.status" => Ok(json!({"state":"active", "run_id":NEXT})),
+                "run.result" => {
+                    let mut result = broca_permanent_error_result();
+                    result["run_id"] = request["params"]["run_id"].clone();
+                    if result["run_id"] == BLOCKED {
+                        result["error"]["code"] = json!("provider_error");
+                        result["error"]["provider_code"] = json!("cyber_policy");
+                    }
+                    Ok(result)
+                }
+                "session.read" => {
+                    Ok(json!({"history_version":1,"incarnation":"blocked-then-next","messages":[]}))
+                }
+                method => panic!("unexpected worker request {method}: {request}"),
+            }
+        })
+    }));
+    rt.work
+        .set_llm_runner_consumer_for_test(runner.consumer_with_store(rt.store.clone()));
+    rt.prepare_harness_subscription(&json!({"session_id":SESSION}))
+        .unwrap();
+    rt.bootstrap_running_candidacy(SESSION);
+    let ingest = async |seq: u64, unit: Value| {
+        let frame = json!({"kind":"control","cursor":{"wal_seq":seq,"sub_index":0},"unit":unit});
+        let event =
+            parse_subscription_event(SESSION, &serde_json::to_vec(&frame).unwrap(), false).unwrap();
+        ingest_subscription_control(rt.as_ref(), SESSION, event).await;
+    };
+    ingest(1, json!({"type":"run_started","run_id":BLOCKED})).await;
+    ingest(
+        2,
+        json!({"type":"run_finished","run_id":BLOCKED,"reason":"error"}),
+    )
+    .await;
+    ingest(3, json!({"type":"run_started","run_id":NEXT})).await;
+    rt.work.drain_pending_errors(rt.work_context().ports).await;
+
+    let task = rt.store.get_task("bg_policy_refused").unwrap().unwrap();
+    assert_eq!(task.task_state.as_deref(), Some("running"));
+    assert!(rt.store.work_policy_refusals(&item).unwrap().is_empty());
+    assert!(worker_prompts(&rt, "").is_empty());
+
+    ingest(
+        4,
+        json!({"type":"run_finished","run_id":NEXT,"reason":"error"}),
+    )
+    .await;
+    rt.work.drain_pending_errors(rt.work_context().ports).await;
+    let task = rt.store.get_task("bg_policy_refused").unwrap().unwrap();
+    assert_eq!(
+        task.terminal_reason.as_deref(),
+        Some("provider_policy_refusal")
+    );
+    let last_error = task.last_error.unwrap();
+    assert!(
+        last_error.contains("openai: cyber_policy in run (an earlier one)"),
+        "{last_error}"
+    );
+    let refusals = rt.store.work_policy_refusals(&item).unwrap();
+    assert_eq!(refusals.len(), 1);
+    assert_eq!(refusals[0].provider_code, "cyber_policy");
+}
+
 #[tokio::test]
 async fn streamed_permanent_error_without_policy_evidence_stays_generic() {
     for result in [Some(broca_permanent_error_result()), None] {

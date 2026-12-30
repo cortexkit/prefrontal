@@ -9,7 +9,7 @@ use subc_protocol::{
 };
 
 fn params() -> Value {
-    json!({"batch_id":"batch-1","assignment_id":"assigned","revision":"12","source":"future_mail",
+    json!({"batch_id":"batch-1","assignment_id":"assigned","revision":"12","source":"gmail",
         "address":"billing@example.com","count":3,"checked_at_ms":100,"reference":"ref-3"})
 }
 
@@ -23,7 +23,7 @@ fn setup(store: &AlfonsoCoreStore) {
                 assignment_id: "assigned".into(),
                 agent_id: "head".into(),
                 revision: "12".into(),
-                source: "future_mail".into(),
+                source: "gmail".into(),
                 address: "billing@example.com".into(),
             }],
             100,
@@ -162,7 +162,9 @@ fn mail_notice_request_validation_is_strict_without_closing_source_names() {
     let mut request = params();
     request["agent_id"] = json!("another-head");
     assert!(decode::<Submit>(request).is_err());
-    let (_, about) = decode::<Submit>(params()).unwrap().checked().unwrap();
+    let mut request = params();
+    request["source"] = json!("future_mail");
+    let (_, about) = decode::<Submit>(request).unwrap().checked().unwrap();
     assert_eq!(about.source, "future_mail");
     assert!(revision_valid("0") && revision_valid("18446744073709551615"));
 }

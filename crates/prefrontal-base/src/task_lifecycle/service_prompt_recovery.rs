@@ -1759,6 +1759,14 @@ impl WorkService {
                 .as_ref()
                 .is_none_or(|snapshot| snapshot.error.as_ref().is_none_or(Value::is_null))
         {
+            let live_run = snapshot
+                .as_ref()
+                .filter(|snapshot| snapshot.state == Some(LlmRunnerLineageRunState::Active))
+                .and_then(|snapshot| snapshot.run_id.as_deref());
+            if heap_future(|| self.error_is_of_an_earlier_run(session_id, live_run, now)).await {
+                self.clear_pending_session_error(session_id);
+                return BrocaSessionErrorOutcome::Handled { terminal: false };
+            }
             if let Some(outcome) =
                 heap_future(|| self.recover_streamed_policy_refusal(ports, &task, session_id, now))
                     .await
@@ -2060,6 +2068,31 @@ impl WorkService {
         Some(BrocaSessionErrorOutcome::Handled { terminal })
     }
 
+    /// Record the refusal with the work item and the task. A retry then leaves this provider out.
+    pub(super) fn record_policy_refusal(
+        &self,
+        task: &ManagerTaskRecord,
+        refusal: &prefrontal_core::manager::provider_policy::ProviderPolicyRefusal,
+    ) -> Result<(), String> {
+        if let Some(item) = self
+            .ctx
+            .store
+            .work_item_for_execution(&task.background_task_id)
+            .map_err(|error| error.to_string())?
+        {
+            self.ctx.store.record_work_policy_refusal(&item, refusal)?;
+        }
+        if !self.persist_progress_key(
+            &task.background_task_id,
+            prefrontal_core::manager::provider_policy::PROGRESS_KEY,
+            Some(json!(refusal)),
+            refusal.refused_at,
+        ) {
+            return Err("policy-refusal progress could not be recorded".into());
+        }
+        Ok(())
+    }
+
     pub async fn terminalize_provider_policy_refusal(
         &self,
         ports: &dyn WorkPorts,
@@ -2069,34 +2102,16 @@ impl WorkService {
         blocked_run: Option<&str>,
         error: Option<&Value>,
     ) -> bool {
-        use prefrontal_core::manager::provider_policy::{PROGRESS_KEY, PROVIDER_POLICY_REFUSAL};
+        use prefrontal_core::manager::provider_policy::PROVIDER_POLICY_REFUSAL;
         if self
-            .continue_after_blocked_reply(ports, task, session_id, blocked_run, refusal.refused_at)
+            .continue_after_blocked_reply(ports, task, session_id, blocked_run, &refusal)
             .await
         {
             return false;
         }
         // Record routing evidence before minting the failure wake. If storage is
         // unavailable, leave the task running so a later observation retries the write.
-        let recorded = (|| -> Result<(), String> {
-            if let Some(item) = self
-                .ctx
-                .store
-                .work_item_for_execution(&task.background_task_id)
-                .map_err(|error| error.to_string())?
-            {
-                self.ctx.store.record_work_policy_refusal(&item, &refusal)?;
-            }
-            if !self.persist_progress_key(
-                &task.background_task_id,
-                PROGRESS_KEY,
-                Some(json!(refusal)),
-                refusal.refused_at,
-            ) {
-                return Err("policy-refusal progress could not be recorded".into());
-            }
-            Ok(())
-        })();
+        let recorded = self.record_policy_refusal(task, &refusal);
         if let Err(error) = recorded {
             eprintln!(
                 "[{PREFRONTAL_MODULE_ID}] could not persist provider policy refusal: {error}"

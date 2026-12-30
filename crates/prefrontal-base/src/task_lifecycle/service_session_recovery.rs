@@ -1149,6 +1149,27 @@ impl WorkService {
         {
             return true;
         }
+        let earlier = (terminal_reason == "session_error")
+            .then(|| self.earlier_refusal(&task))
+            .flatten();
+        let (terminal_reason, last_error) = match &earlier {
+            Some(refusal) => match self.record_policy_refusal(&task, refusal) {
+                Ok(()) => (
+                    prefrontal_core::manager::provider_policy::PROVIDER_POLICY_REFUSAL,
+                    Some(format!(
+                        "provider_policy_refusal: provider {}: {} in run (an earlier one). The worker went on and then ended with: {}",
+                        refusal.provider,
+                        refusal.provider_code,
+                        last_error.as_deref().unwrap_or("an error without a message")
+                    )),
+                ),
+                Err(error) => {
+                    tracing::warn!(%error, "could not record an earlier provider refusal");
+                    (terminal_reason, last_error)
+                }
+            },
+            None => (terminal_reason, last_error),
+        };
         // Recovery handlers call this from many sites in one poll frame each. Building the
         // terminal transition through heap_future keeps this future, and so each of their
         // stack slots for it, small.

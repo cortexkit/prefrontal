@@ -41,7 +41,8 @@ fn reader(source: &str) -> (String, String) {
     )
 }
 
-fn mail_text(about: &MailNoticeAbout) -> String {
+/// What the Fonso reads. The apps build their own row from the notice's `about`.
+pub fn mail_text(about: &MailNoticeAbout) -> String {
     let (mails, them) = match about.count {
         1 => ("1 new mail".to_owned(), "it"),
         count => (format!("{count} new mails"), "them"),

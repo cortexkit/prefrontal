@@ -40,7 +40,8 @@ label for its key prefix, or "Notice". Draw the title as given; it is not a key
 to match on, so use `refs.family` for logic.
 
 `mail_notice` includes the assignment, count and opaque Mail reference under
-`refs.about`. The reference is local to the source and grants no access itself.
+`refs.about`. Build the row that a person sees from its `count` and `address`:
+the excerpt goes on with a line for the Fonso. The reference is local to the source and grants no access itself.
 
 To regenerate from the repository root:
 
