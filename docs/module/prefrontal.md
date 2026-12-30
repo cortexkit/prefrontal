@@ -67,13 +67,13 @@ Most of Prefrontal works the same on macOS, Linux and Windows. These parts diffe
 
 **Linux**
 
-- Folders such as `.venv` are cloned copy-on-write on file systems that support it, such as Btrfs and XFS; elsewhere files are copied. `node_modules` isn't cloned: each checkout gets its own install from the lockfile.
+- Folders such as `.venv` are cloned copy-on-write on file systems that support it, such as Btrfs and XFS; elsewhere files are copied. `node_modules` isn't cloned: a checkout gets the packages of a finished worker, if they fit, or its own install from the lockfile.
 - The shared compile limit and stall evidence work as on macOS.
 - When an ask's waiting time runs out, the agent keeps waiting while Alfonso reports that you are at a computer, for up to 30 minutes. Prefrontal doesn't read the idle time itself, so with Alfonso closed the ask goes ahead as its autonomy setting allows.
 
 **Windows**
 
-- Untracked inputs are always copied in full; there are no copy-on-write clones. `node_modules` is installed from the lockfile in each checkout.
+- Untracked inputs are always copied in full; there are no copy-on-write clones. For `node_modules`, a checkout gets the packages of a finished worker, if they fit, or its own install from the lockfile.
 - The shared compile limit is kept by a native launcher. Its slot files need the `LOCALAPPDATA` variable.
 - Prefrontal can't read the details of worker processes, so stall notices carry less evidence.
 - Whether you are at the computer when an ask's waiting time runs out comes from Alfonso, as on Linux.
@@ -307,7 +307,7 @@ Type: object. Layers: user, workspace, project. Applies: live.
 
 Gives each new worker checkout its Node packages, copies of folders like `.venv`, and the files your repository's `.worktreeinclude` lists. On disks without fast copies this takes time and space for every worker. On by default; can be set per project.
 
-For `node_modules`, a checkout gets a clone of an install that Prefrontal has checked (on macOS), or a fresh install from the lockfile. If that install fails, for example because the computer is offline, it gets a copy of the packages in your main checkout, if the lockfile and the `package.json` files are the same. Nobody checked these packages against the lockfile, and the worker's brief says so. The copy is the worker's own: its changes don't reach your main checkout. An empty `/worktrees/prepare` list turns the install off, and with it the copy.
+For `node_modules`, a checkout gets the packages of a finished worker, if the lockfile, the `package.json` files and the package manager are the same. Otherwise it gets a clone of an install that Prefrontal has checked (on macOS), or a fresh install from the lockfile. Prefrontal keeps at most two sets of finished workers' packages per project, each for at most three days, and none while less than 60 GB of the disk are free. If that install fails, for example because the computer is offline, it gets a copy of the packages in your main checkout, if the lockfile and the `package.json` files are the same. Nobody checked these packages against the lockfile, and the worker's brief says so. The copy is the worker's own: its changes don't reach your main checkout. An empty `/worktrees/prepare` list turns the install off, and with it the copy.
 
 Type: boolean. Default: `true`. Layers: user, workspace, project. Applies: live.
 
@@ -325,7 +325,7 @@ Type: number, 0 or more. Default: `60`. Layers: user. Applies: live.
 
 ### `/worktrees/cleanup/build_output`
 
-Deleting the build output of finished tasks (such as `target`, `node_modules` and `dist`), which can be regenerated, to free disk space. Cleanup runs one pass at a time; each pass stops at its checkout or time limit and the next pass carries on.
+Deleting the build output of finished tasks (such as `target`, `node_modules` and `dist`), which can be regenerated, to free disk space. Up to two sets of `node_modules` per project are kept for the next workers instead, as `/worktrees/hydrate/enabled` says. Cleanup runs one pass at a time; each pass stops at its checkout or time limit and the next pass carries on.
 
 Type: object. Layers: user. Applies: live.
 
