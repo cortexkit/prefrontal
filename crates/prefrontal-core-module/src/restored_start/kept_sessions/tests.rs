@@ -96,6 +96,7 @@ async fn session_kept_on_restore_records_real_management_replies() {
         &[
             ("qs_deleted", "chat-deleted", Some("Old title"), 1, 0),
             ("qs_backup", "backup-only", None, 2, 0),
+            ("qs_pending", "chat-pending-delete", None, 4, 0),
         ],
     );
     seed(
@@ -158,7 +159,8 @@ async fn session_kept_on_restore_records_real_management_replies() {
         kept["reply"]["result"],
         json!({"restore_run":FIRST,"this_computer":false,
         "kept":[{"session":"chat-kept","runner":"broca","harness":"broca"}],
-        "suppressed":[{"session":"chat-deleted","runner":"broca","harness":"broca"}]})
+        "suppressed":[{"session":"chat-deleted","runner":"broca","harness":"broca"},
+            {"session":"chat-pending-delete","runner":"broca","harness":"broca"}]})
     );
     let denied = exchange(
         &mut module,

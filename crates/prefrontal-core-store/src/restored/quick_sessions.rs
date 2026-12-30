@@ -81,13 +81,14 @@ fn carry_sessions(tx: &Transaction<'_>, run: &str) -> rusqlite::Result<usize> {
     )?;
     columns(tx, "quick_session_version", "singleton,version", &[])?;
 
-    // Keep the backup's chat address for deletions before the carried names
-    // displace its rows. The name survives deletion on the source computer.
+    // Keep the backup's chat address for deletions, finished or under way, before the
+    // carried names displace its rows. The name survives deletion on the source computer.
     tx.execute(
         "INSERT INTO main.restore_quick_sessions(restore_run,session,runner,harness,kept)
          SELECT ?1,s.session,s.runner,s.harness,0
            FROM main.quick_sessions s JOIN restore_here.quick_session_names n USING(id)
-          WHERE NOT EXISTS (SELECT 1 FROM restore_here.quick_sessions h WHERE h.id=n.id)",
+          WHERE NOT EXISTS (SELECT 1 FROM restore_here.quick_sessions h
+                              WHERE h.id=n.id AND h.delete_step=0)",
         [run],
     )?;
     tx.execute_batch(

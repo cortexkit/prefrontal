@@ -6,7 +6,8 @@ chat address (`quick_sessions.session`), not the `qs_` record ID or the runner's
 native reference. All identifiers in the samples are synthetic.
 
 - `kept-and-suppressed`: one live quick session carried from this computer and
-  one removed from the backup because it had already been deleted here.
+  two that the backup had but that don't come back: one was deleted here, and the
+  deletion of the other was under way here.
 - `same-computer`: both lists are empty for a restore of this computer's backup.
 - `unknown-restore-run`: the requested run is no longer the latest restore.
 - `not-chat-views`: a direct caller cannot read the list even when it uses Chat

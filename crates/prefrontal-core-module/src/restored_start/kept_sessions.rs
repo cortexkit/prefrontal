@@ -18,7 +18,7 @@ pub(crate) fn serve(
             && route.scope.is_none()
             && matches!(&route.carrier, Some(Principal::Reserved { module_id }) if module_id == "occipital")
     }) {
-        return error_body_outcome(ErrorBody::new("occipital_required", "TODO_HEAD_TEXT"));
+        return error_body_outcome(ErrorBody::new("occipital_required", "Only Chat Views can ask this."));
     }
 
     #[derive(Deserialize)]
@@ -38,10 +38,16 @@ pub(crate) fn serve(
     };
     match store.kept_on_restore(&request.restore_run) {
         Ok(Some(reply)) => result_outcome(json!(reply)),
-        Ok(None) => error_body_outcome(ErrorBody::new("unknown_restore_run", "TODO_HEAD_TEXT")),
+        Ok(None) => error_body_outcome(ErrorBody::new(
+            "unknown_restore_run",
+            "This isn't the last restore on this computer.",
+        )),
         Err(error) => {
             tracing::warn!(%error, "session.kept_on_restore failed");
-            error_body_outcome(ErrorBody::new("store_unavailable", "TODO_HEAD_TEXT"))
+            error_body_outcome(ErrorBody::new(
+                "store_unavailable",
+                "The list couldn't be read. Try again.",
+            ))
         }
     }
 }
