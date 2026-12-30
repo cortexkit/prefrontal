@@ -70,7 +70,7 @@ async fn thalamus_tool_result_errors_read_and_render_without_losing_the_outcome(
             }),
             "{name}"
         );
-        let detail = render_message(&full, "sample", call_ordinal as i64, 0).unwrap();
+        let detail = render_message(&full, "sample", call_ordinal as i64, 0, "").unwrap();
         assert!(
             detail.contains(&format!("output: {full_content}")),
             "{name}: {detail}"
