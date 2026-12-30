@@ -1,0 +1,9 @@
+{
+ "code": "sealed_history_unavailable",
+ "message": "the disk has 511 MiB free, and moving this chat needs 512 MiB",
+ "detail": {
+  "reason": "not_enough_space",
+  "free_bytes": 536870911,
+  "needed_bytes": 536870912
+ }
+}

@@ -496,17 +496,20 @@ fn every_refusal_the_contract_names_has_one_outcome_per_call() {
 
 #[test]
 fn a_freeze_refused_for_the_disk_keeps_its_sizes() {
+    let recorded: Value = serde_json::from_str(include_str!(
+        "../../../../../test-vectors/thalamus-switch-disk-full-v1/session.freeze.refusal.json"
+    ))
+    .unwrap();
     let freeze = |detail| {
-        decode_freeze(WireReply::Error(json!({
-            "code": "sealed_history_unavailable", "message": "no room", "detail": detail,
-        })))
-        .unwrap()
+        let mut refusal = recorded.clone();
+        refusal["detail"] = detail;
+        decode_freeze(WireReply::Error(refusal)).unwrap()
     };
     assert_eq!(
-        freeze(json!({"reason":"not_enough_space", "free_bytes":310, "needed_bytes":512})),
+        freeze(recorded["detail"].clone()),
         Answer::Accepted(SealedFreeze::NoSpace {
-            free_bytes: Some(310),
-            needed_bytes: 512,
+            free_bytes: Some(536_870_911),
+            needed_bytes: 536_870_912,
         })
     );
     // Third-Party Harnesses before 0.1.5 names no sizes.
