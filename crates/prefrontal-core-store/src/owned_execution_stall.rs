@@ -540,7 +540,7 @@ fn next_step(id: &str) -> String {
     )
 }
 
-/// Whether the consult is a review that a head started with the athena tool. A campaign is one, too,
+/// Whether the consult is a review that a Fonso started with the athena tool. A campaign is one, too,
 /// in the store, but its owner steers it with the work tool.
 fn is_review(tx: &Transaction<'_>, consult_id: &str) -> rusqlite::Result<bool> {
     Ok(tx

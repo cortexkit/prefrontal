@@ -2,7 +2,7 @@
 
 `lifecycle.json` records a synthetic exchange with Agent Coordination. The
 caller is the Automations module (`reserved:basal`) on its own management route,
-without a flow or agent scope stamp. It shows a retry before assignments are known, acceptance
+without the stamp that names an automation or a Fonso. It shows a retry before assignments are known, acceptance
 after a refresh, a read, a revision-specific withdrawal, and closing an
 accepted or unseen batch. A closed id cannot be accepted by a later submit.
 

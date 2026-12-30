@@ -823,7 +823,8 @@ fn runner_head_tool_upfront_requires_the_describe_group() {
     assert!(!runner_capabilities(&json!({"capabilities": ["tool_upfront"]})).declares_tool_upfront);
 }
 
-/// What Third-Party Harnesses describes for OpenCode 2 without and with the reminder.
+/// What Third-Party Harnesses describes for OpenCode 2, before and since it can remind a model
+/// that ended its turn without an answer to the person.
 #[cfg(test)]
 #[test]
 fn a_harness_that_can_remind_a_silent_model_is_read_as_such() {
