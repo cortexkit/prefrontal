@@ -11734,7 +11734,7 @@ fn mint_glob_fence_does_not_follow_external_directory_symlinks() {
     let refusal = mint_fence_citation_overlap_refusal(&plan, "", root).unwrap();
     assert_eq!(
         refusal,
-        "slice \"files\" file_fence \"**/ARCHITECTURE.md\": glob matches no repository files"
+        "slice \"files\" file_fence \"**/ARCHITECTURE.md\": glob matches no repository files; write a new folder as `new-folder/**`, and a new file by its full path"
     );
 
     std::fs::create_dir_all(root.join("docs/guide")).unwrap();
@@ -11761,7 +11761,7 @@ fn mint_glob_fence_refuses_untracked_only_matches() {
     let refusal = mint_fence_citation_overlap_refusal(&plan, "", root).unwrap();
     assert_eq!(
         refusal,
-        "slice \"files\" file_fence \"docs/*.md\": glob matches no repository files"
+        "slice \"files\" file_fence \"docs/*.md\": glob matches no repository files; write a new folder as `new-folder/**`, and a new file by its full path"
     );
 }
 

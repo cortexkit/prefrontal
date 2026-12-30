@@ -3135,7 +3135,7 @@ fn mint_slice_fence_refusals_at(
                                 .filter(|path| pattern.matches_with(path, match_options))
                                 .peekable();
                             if matches.peek().is_none() {
-                                Some("glob matches no repository files".to_string())
+                                Some("glob matches no repository files; write a new folder as `new-folder/**`, and a new file by its full path".to_string())
                             } else if matches.any(|path| {
                                 repo_root
                                     .join(path)
@@ -3710,7 +3710,7 @@ pub fn spec_mint_only_aggregator_prompt(
         &document.read_only,
     );
     let prompt = format!(
-        "MINT-ONLY SPEC AGGREGATOR LEG\nSPEC AGGREGATOR REPLY SCHEMA {SPEC_AGGREGATOR_REPLY_SCHEMA_V1}\nThis is the only generation leg in a mint-only refire. Regenerate the machine slice plan from the assembled folded specification below. File citations name concrete files. Configuration wildcards must be described on the same line as a tsconfig or biome setting, or labelled a config value or config literal; quoting alone is ambiguous. Structured file_fence globs must match repository files and no fence may name a path outside the repository. Chair rulings in the document are normative and override conflicting earlier text.\n{reply_fields}\n{execution_and_composition}\nFor this leg use findings: [], revised_sections: [], unrevised_sections: {{}}, and a populated slice_plan. Do not revise folded sections, call emit_section, or emit prose outside the JSON object. Every dependencies entry names an earlier slice in this generated plan. Every file_fence is a non-empty array of paths that obeys the fence and slice-size rules above.\n\nASSEMBLED FOLDED SPECIFICATION AND RULINGS\n{}",
+        "MINT-ONLY SPEC AGGREGATOR LEG\nSPEC AGGREGATOR REPLY SCHEMA {SPEC_AGGREGATOR_REPLY_SCHEMA_V1}\nThis is the only generation leg in a mint-only refire. Regenerate the machine slice plan from the assembled folded specification below. File citations name concrete files. Configuration wildcards must be described on the same line as a tsconfig or biome setting, or labelled a config value or config literal; quoting alone is ambiguous. A file_fence glob must match files that exist already, except new-folder/** for a folder that the slice creates (not new-folder/*); name a new file by its full path, and no fence may name a path outside the repository. Chair rulings in the document are normative and override conflicting earlier text.\n{reply_fields}\n{execution_and_composition}\nFor this leg use findings: [], revised_sections: [], unrevised_sections: {{}}, and a populated slice_plan. Do not revise folded sections, call emit_section, or emit prose outside the JSON object. Every dependencies entry names an earlier slice in this generated plan. Every file_fence is a non-empty array of paths that obeys the fence and slice-size rules above.\n\nASSEMBLED FOLDED SPECIFICATION AND RULINGS\n{}",
         serde_json::to_string_pretty(&document)
             .map_err(|error| ManagerOpError::corrupt(format!("spec document: {error}")))?
     );
