@@ -47,6 +47,7 @@ mod room_backfill;
 pub mod runner_delivery;
 mod runner_head_queue;
 mod runner_head_refusals;
+pub mod safety_filter;
 pub(crate) mod supply_changed;
 pub(crate) use runner_head_refusals::{refusal_model_sql, same_account_route_sql};
 pub use supply_changed::{sign_in_refusal, FOLDER_NOT_APPROVED, PROJECT_FOLDER_CHANGING};
