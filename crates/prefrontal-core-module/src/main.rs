@@ -2490,7 +2490,7 @@ impl ModuleHandler for CoreHandler {
     /// on module GOODBYE or EOF; the shutdown ledger names unfinished requests before they end.
     async fn handle(&self, ctx: RequestCtx, body: Vec<u8>) -> HandlerOutcome {
         if let Some(damage) = self.inner.startup_damage.get() {
-            return damage.refusal();
+            return damage.answer(&body);
         }
         if let Some(error) = prefrontal_core_module::lock_recovery::process().failure() {
             return prefrontal_core_module::lock_recovery::RefuseLock::refuse(error.clone());

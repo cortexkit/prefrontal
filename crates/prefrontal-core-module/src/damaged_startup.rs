@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use cortexkit_restore::run::{HereReply, HereSinceRequest};
 use cortexkit_store_types::{StorageBackend, StorageDescriptor};
 use prefrontal_core_module::health_report::HealthAssessment;
 use prefrontal_core_store::startup_damage::{Database, StartupDamage};
@@ -52,7 +53,24 @@ impl DamagedStartup {
         })
     }
 
-    pub(super) fn refusal(&self) -> HandlerOutcome {
+    pub(super) fn answer(&self, body: &[u8]) -> HandlerOutcome {
+        #[derive(serde::Deserialize)]
+        struct Request {
+            method: String,
+        }
+        // `ck restore` asks this before it replaces the data here. A refusal would stop
+        // the restore of every part, and with it the way out of this damage.
+        let asked = serde_json::from_slice::<Request>(body);
+        if asked.is_ok_and(|request| {
+            [HereReply::METHOD, HereSinceRequest::METHOD].contains(&request.method.as_str())
+        }) {
+            let here = prefrontal_core_module::restore::HereNow::Unreadable;
+            return crate::result_outcome(json!(HereReply::rows(here.rows())));
+        }
+        self.refusal()
+    }
+
+    fn refusal(&self) -> HandlerOutcome {
         HandlerOutcome::ErrorWithDetail {
             code: "store_damaged".into(),
             message: self.summary().into(),

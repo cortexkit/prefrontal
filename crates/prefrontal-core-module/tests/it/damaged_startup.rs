@@ -266,6 +266,20 @@ async fn damaged_store_stays_registered_refuses_requests_and_stops_without_writi
         assert_eq!(refusal.code, "store_damaged");
         assert_eq!(refusal.message, STORE_SUMMARY);
         assert_eq!(refusal.detail.unwrap()["retryable"], false);
+        for (corr, method, params) in [
+            (9, "restore.here", json!({})),
+            (10, "restore.here_since", json!({"since_ms": 1})),
+        ] {
+            let body = json!({"method":method, "params":params});
+            peer.send(FrameType::Request, 7, corr, body).await;
+            let reply = peer.response(corr).await;
+            assert_eq!(reply.header.ty, FrameType::Response);
+            let reply: Value = serde_json::from_slice(&reply.body).unwrap();
+            assert_eq!(
+                reply["result"],
+                json!({"here_now": [{"what": "unreadable"}]})
+            );
+        }
         assert_eq!(
             snapshot(&path),
             before,

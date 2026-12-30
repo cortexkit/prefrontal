@@ -215,7 +215,7 @@ impl Driver<'_> {
             return Ok(None);
         };
         if !*checked && self.active(Path::Forward)? {
-            // The end of the waiting turn would let the next turn take them.
+            // Once the waiting turn has ended, the next turn would take the open sends.
             self.take_back_open_sends(row).await?;
             let result = self
                 .await_rpc(tokio::time::timeout(
