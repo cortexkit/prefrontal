@@ -642,6 +642,32 @@ async fn paired_phone_reads_sealed_ask_attachment_from_a_temp_file() {
         .await;
     bytes(&frame, original);
 
+    // A reply with a newer copy of the file: the ask shows only that one, at index 0.
+    let newer = artifacts_v2::create_from_read_path(
+        json!({
+            "kind": "file", "title": "capture.png", "mime": "image/png",
+            "bytes_b64": base64::engine::general_purpose::STANDARD.encode(std::fs::read(&source).unwrap()),
+        }),
+        &state.store,
+        &ArtifactCaller {
+            agent_id: "range-owner".into(),
+            project_id: Some("range-project".into()),
+        },
+        &source,
+    )
+    .unwrap();
+    let newer = newer["artifact_id"].as_str().unwrap();
+    state
+        .store
+        .append_ask_context_with_artifacts(ask, "Newer", &[], &[newer.into()], 2 * 1024 * 1024, 1)
+        .unwrap();
+    let shown = state.store.ask_artifact_refresh_candidates(ask).unwrap();
+    assert_eq!(shown.len(), 1);
+    let frame = rig
+        .phone_call("artifact.stat", json!({"requestID": ask, "index": 0}))
+        .await;
+    assert_eq!(stat(&frame)["artifactId"], newer);
+
     state
         .store
         .update_user_ask(

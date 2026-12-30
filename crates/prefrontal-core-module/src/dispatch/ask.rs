@@ -635,12 +635,13 @@ pub(super) fn attachment_artifact_id(
     let inline_count = store
         .ask_attachment_count(id)
         .map_err(|error| store_err(error.to_string()))?;
-    let pointers = store
-        .ask_artifact_pointers(id)
+    // An index counts what the ask shows: one copy per source path, the newest.
+    let shown = store
+        .ask_artifact_refresh_candidates(id)
         .map_err(|error| store_err(error.to_string()))?;
-    pointers
+    shown
         .get(index.saturating_sub(inline_count))
-        .map(|pointer| pointer.artifact_id.clone())
+        .map(|(_, pointer)| pointer.artifact_id.clone())
         .ok_or_else(|| invalid("attachment not found"))
 }
 
