@@ -473,7 +473,8 @@ async fn fleet_status_watch_tells_when_a_turn_stands_still_and_goes_on() {
         .read(desktop, "agent.details", json!({"agentId":"agent-a"}))
         .await
         .unwrap();
-    assert_eq!(details["paused"], paused);
+    assert_eq!(details["turn_paused"], paused);
+    assert_eq!(details["paused"], json!([]));
 
     // Other news about the chat comes at every step and isn't the fleet's.
     let changes = store.change_feed().subscribe(Some(&["fonso_turn_pause"]));

@@ -173,4 +173,4 @@ quota left; new words can come, so show a general sentence for one that you don'
 `since_ms`, and `next_ms`, the time at which the chat program looks again, which doesn't
 promise that the turn goes on then. `next_ms` can be missing. Without a pause the member
 is missing, and a watch patch carries `paused: null` when the pause ends. `agent.details`
-has the same member.
+has the same object as `turn_paused`, because `paused` is the list of paused work there.

@@ -1123,7 +1123,8 @@ fn build_inner(
         .fonso_turn_pause(&request.agent_id)
         .map_err(|e| ManagerOpError::store(e.to_string()))?
     {
-        reply["paused"] = json!(pause);
+        // `paused` is the list of the paused work here.
+        reply["turn_paused"] = json!(pause);
     }
     if let Some(release) = store
         .released_here(&request.agent_id)
