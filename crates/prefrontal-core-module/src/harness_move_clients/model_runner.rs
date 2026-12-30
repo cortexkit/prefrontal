@@ -87,7 +87,7 @@ impl Clients {
         })?
         .map_err(|error| CallFailure::transport("staged_route_unavailable", error.message, true))?;
         let reply = port
-            .request_staged_history(method, body(method, params)?, options())
+            .request_staged_history(method, body(method, params)?, options(method))
             .await;
         WireReply::from_call(reply)
     }

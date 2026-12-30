@@ -9,7 +9,6 @@ use cortexkit_role_llm_runner::{
     describe::check_describe,
     errors,
     harness_move::{Model, FORMAT},
-    ops,
     read::HeadMeta,
     sealed::{
         ExportAnswer, ExportRequest, FreezeAnswer, FreezeDestination, FreezeRequest,

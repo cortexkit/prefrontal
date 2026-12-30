@@ -804,3 +804,11 @@ fn magic_contexts_refusal_of_every_bad_list_is_kept_as_it_is() {
         );
     }
 }
+
+#[test]
+fn a_call_that_carries_the_whole_chat_gets_more_time() {
+    for op in [ops::HARNESS_MOVE_EXPORT, ops::HARNESS_MOVE_IMPORT] {
+        assert_eq!(options(op).timeout, WHOLE_CHAT_TIMEOUT);
+    }
+    assert_eq!(options(ops::HARNESS_MOVE_FREEZE).timeout, CALL_TIMEOUT);
+}

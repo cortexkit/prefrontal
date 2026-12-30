@@ -8,6 +8,7 @@ impl Aft for Clients {
                 AFT_MODULE,
                 BindIdentity::new(prefrontal_core::MODULE_ID, "harness-move"),
                 copy_session_body(request)?,
+                options(COPY_SESSION_OP),
             )
             .await?;
         decode_copy_session(reply)

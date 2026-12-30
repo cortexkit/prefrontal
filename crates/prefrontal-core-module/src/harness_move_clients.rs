@@ -9,6 +9,7 @@ mod thalamus;
 
 use std::{sync::Arc, time::Duration};
 
+use cortexkit_role_llm_runner::ops;
 use prefrontal_base::{
     catalog_follower::CatalogConsumer,
     harness_move::{ports::*, DriverRegistry},
@@ -26,6 +27,9 @@ const THALAMUS: &str = "thalamus-harness";
 const MAGIC_CONTEXT: &str = "magic-context";
 const BROCA: &str = "broca";
 const CALL_TIMEOUT: Duration = Duration::from_secs(90);
+/// An export or import carries the whole chat in one call. One of 98,000 entries
+/// took 75 seconds on a fast computer, and a call that is cut off starts over.
+const WHOLE_CHAT_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 /// Magic Context serves its harness switch steps on this internal service,
 /// admitted only to prefrontal; its management surface doesn't carry them.
 const MC_HARNESS_SWITCH_SERVICE: &str = "mc-harness-switch/v1";
@@ -122,7 +126,7 @@ impl Clients {
         method: &str,
         params: Value,
     ) -> CallResult<WireReply> {
-        self.call_bytes(module, identity, body(method, params)?)
+        self.call_bytes(module, identity, body(method, params)?, options(method))
             .await
     }
 
@@ -131,10 +135,11 @@ impl Clients {
         module: &str,
         identity: BindIdentity,
         body: Vec<u8>,
+        options: CallOptions,
     ) -> CallResult<WireReply> {
         let consumer = self.connect().await?;
         let reply =
-            prefrontal_base::route_open::call(&consumer, target(module), identity, body, options())
+            prefrontal_base::route_open::call(&consumer, target(module), identity, body, options)
                 .await;
         WireReply::from_call(reply)
     }
@@ -171,9 +176,12 @@ fn target(module: &str) -> RouteTarget {
     }
 }
 
-fn options() -> CallOptions {
+fn options(method: &str) -> CallOptions {
     CallOptions {
-        timeout: CALL_TIMEOUT,
+        timeout: match method {
+            ops::HARNESS_MOVE_EXPORT | ops::HARNESS_MOVE_IMPORT => WHOLE_CHAT_TIMEOUT,
+            _ => CALL_TIMEOUT,
+        },
         ..Default::default()
     }
 }
