@@ -481,3 +481,38 @@ fn a_hold_keeps_the_note() {
     claim(&store, &[&note], ClaimTrigger::Wake, DUE);
     assert_eq!(state(&store, &note).0, ItemState::Pending);
 }
+
+#[test]
+fn a_head_goes_on_when_the_prompt_is_due_without_another_minute() {
+    let (store, prompt) = fixture();
+    // The end of the cut turn is read only once its program runs again.
+    execute(
+        &store,
+        &format!(
+            "UPDATE runner_head_observation SET observation_json=
+               json_set(observation_json,'$.last_turn_end_ms',{})",
+            CUT + 9_000
+        ),
+    );
+    assert!(!matches!(
+        claim(&store, &[&prompt], ClaimTrigger::Wake, CUT + 9_999),
+        ClaimReply::Claimed(_)
+    ));
+    assert_eq!(
+        claimed(claim(&store, &[&prompt], ClaimTrigger::Wake, CUT + 10_001)),
+        [prompt]
+    );
+}
+
+#[test]
+fn a_message_that_waits_beside_the_due_prompt_goes_at_once() {
+    let (store, prompt) = fixture();
+    let peer = post(&store, "peer_message", "peer", Attention::Wake, CUT + 2);
+    let claim_at = |now| claim(&store, &[&prompt, &peer], ClaimTrigger::Wake, now);
+    // Before the prompt is due, the program may still go on with the turn by itself.
+    assert!(matches!(
+        claim_at(CUT + 9_999),
+        ClaimReply::CoalescingUntil(_)
+    ));
+    assert_eq!(claimed(claim_at(CUT + 10_001)), [peer]);
+}
