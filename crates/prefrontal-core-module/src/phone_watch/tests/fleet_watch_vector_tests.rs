@@ -427,7 +427,11 @@ async fn fleet_status_watch_tells_when_a_turn_stands_still_and_goes_on() {
             model_json,plan_json,plan_identity,adopted_at_ms,created_at_ms,updated_at_ms)
          VALUES('agent-a','runner','opencode','ses-a','/p1','{}','{}','fixture',1,1,1)",
         [],
-    )
+    )?;
+            c.execute(
+                "INSERT INTO runner_head_observation(agent_id) VALUES('agent-a')",
+                [],
+            )
         })
         .unwrap();
     let binding = store.runner_head_binding("agent-a").unwrap().unwrap();
@@ -466,7 +470,7 @@ async fn fleet_status_watch_tells_when_a_turn_stands_still_and_goes_on() {
     assert_eq!(read["agents"][0]["paused"], paused);
     fleet_status_vector("response.paused", &read);
     let details = rig
-        .read(desktop, "agent.details", json!({"agent_id":"agent-a"}))
+        .read(desktop, "agent.details", json!({"agentId":"agent-a"}))
         .await
         .unwrap();
     assert_eq!(details["paused"], paused);
