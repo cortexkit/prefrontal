@@ -205,6 +205,7 @@ fn failure_cause(code: &str, last_error: Option<&str>, progress_json: Option<&st
             }
         }
         SPENDING_PLACEMENT_CHANGED => task::task_cost_changed(),
+        SPEND_LIMIT_DECLINED => task::task_cost_declined(),
         "routing_launch_changed" => task::task_changed_at_start(),
         "session_error" => task::task_run_failed(),
         "initial_prompt_failed"
@@ -303,6 +304,10 @@ mod tests {
             ("routing_launch_refused", "No model was available for it."),
             ("account_selection_final", "No model was available for it."),
             (
+                "spend_limit_declined",
+                "You didn't allow what its next step costs, so it stopped.",
+            ),
+            (
                 "spending_placement_changed",
                 "Its spending approval no longer fits. Start it again to check the current cost.",
             ),
@@ -394,6 +399,7 @@ mod tests {
             ("quota_model_move", "task_went_on_elsewhere"),
             ("routing_launch_refused", "no_model_available"),
             ("account_selection_final", "no_model_available"),
+            ("spend_limit_declined", "task_cost_declined"),
             ("spending_placement_changed", "task_cost_changed"),
             ("no_route", "no_model_available"),
             ("routing_launch_changed", "task_changed_at_start"),

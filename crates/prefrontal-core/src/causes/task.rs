@@ -50,6 +50,12 @@ define_cause!(
 );
 define_cause!(TASK_COST_CHANGED, task_cost_changed, "limit", "What the task can cost no longer fits what was approved, so it stopped before the next paid step. Starting it again checks the cost again.");
 define_cause!(
+    TASK_COST_DECLINED,
+    task_cost_declined,
+    "limit",
+    "The person didn't allow what the task's next step costs, so it ended. Nothing asks again by itself; it goes on only when somebody starts it again."
+);
+define_cause!(
     TASK_ENDED_WITHOUT_RESULT,
     task_ended_without_result,
     "other",

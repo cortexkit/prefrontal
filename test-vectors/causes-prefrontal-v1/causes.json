@@ -1762,6 +1762,11 @@
       "about": "What the task can cost no longer fits what was approved, so it stopped before the next paid step. Starting it again checks the cost again."
     },
     {
+      "code": "task_cost_declined",
+      "group": "limit",
+      "about": "The person didn't allow what the task's next step costs, so it ended. Nothing asks again by itself; it goes on only when somebody starts it again."
+    },
+    {
       "code": "task_ended_without_result",
       "group": "other",
       "about": "The run ended with an error and nothing was handed over."

@@ -267,6 +267,7 @@ pub const LIST: StaticCauseList = StaticCauseList::new(
         task::TASK_ACCOUNT_USED_UP,
         task::TASK_CHANGED_AT_START,
         task::TASK_COST_CHANGED,
+        task::TASK_COST_DECLINED,
         task::TASK_ENDED_WITHOUT_RESULT,
         task::TASK_FAILED,
         task::TASK_FILES_NOT_COPIED,
