@@ -199,7 +199,7 @@ Some values have no setting. They are rows of the `module_config` table, which n
 | Row | Default | What it does | Code |
 |---|---|---|---|
 | `llm_attempt_retention_days` | 7 | Days that the requests and replies of finished model calls are kept. | `crates/prefrontal-campaign/src/consult/runtime/admission.rs`, `load_consult_retention_days` |
-| `consult_child_retention_days` | 14 | Days that the other records of a finished consult are kept. | same |
+| `consult_child_retention_days` | 14 | Days that the other records of a finished consult are kept. The list of models that a review didn't choose shrinks to counts after at most 3 days. | same |
 | `projects_registry` | enabled, through the daemon's own connection | Replaces the project lookup set by `PREFRONTAL_CORE_PROJECTS_REGISTRY`. | `crates/prefrontal-core-module/src/manager_runtime/startup_projects.rs` |
 
 ## Approval policy

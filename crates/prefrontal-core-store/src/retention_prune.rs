@@ -390,6 +390,10 @@ fn prune_child_table_tx(
     )
 }
 
+/// Days that a finished review keeps why each model that it didn't choose was left out.
+/// These lists are the bulk of a round, and afterwards the counts per reason are enough.
+const CANDIDATE_LIST_DAYS: i64 = 3;
+
 impl AlfonsoCoreStore {
     pub(crate) fn write_retention_batches<T>(
         &self,
@@ -855,10 +859,11 @@ impl AlfonsoCoreStore {
         retention_days: i64,
         limit: usize,
     ) -> Result<usize, ConsultStoreError> {
-        match self.compact_ended_panel_shortfalls(now, terminal_cutoff(now, retention_days)) {
+        let days = retention_days.min(CANDIDATE_LIST_DAYS);
+        match self.compact_ended_panel_shortfalls(now, terminal_cutoff(now, days)) {
             Ok(report) if report.compacted != 0 || report.guarded != 0 => {
                 eprintln!(
-                    "[alfonso-core] INFO: shrinking ended panel rounds compacted={} guarded={} days={retention_days}",
+                    "[alfonso-core] INFO: shrinking ended panel rounds compacted={} guarded={} days={days}",
                     report.compacted, report.guarded
                 );
             }
