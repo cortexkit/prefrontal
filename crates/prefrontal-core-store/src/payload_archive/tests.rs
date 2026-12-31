@@ -392,7 +392,9 @@ fn pre_archive_breaker_lists_return_101_inline_tasks() {
         c.execute("UPDATE manager_task SET agent='mason',substrate='broca',task_state='running',recovery_state='live',started_at=1,substrate_run_json=json_set(substrate_run_json,'$.mason_report_retries',json('{\"run\":{\"started_at\":1,\"failures\":2}}')) WHERE background_task_id='task-000'", [])?;
         let triggers = c.prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND (name LIKE '%archive%' OR name='worker_prompt_deleted_with_instructions')")?.query_map([], |r| r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         for trigger in triggers { c.execute_batch(&format!("DROP TRIGGER {trigger}"))?; }
-        c.execute_batch("DROP TRIGGER manager_task_run_structure_invalidate; DROP TRIGGER manager_task_run_structure_insert; DROP TABLE manager_task_run_structure;
+        c.execute_batch("DROP TRIGGER work_score_insert; DROP TRIGGER work_score_update; DROP TRIGGER work_score_delete;
+            DROP VIEW work_score_source;
+            DROP TRIGGER manager_task_run_structure_invalidate; DROP TRIGGER manager_task_run_structure_insert; DROP TABLE manager_task_run_structure;
             DROP TRIGGER manager_task_mason_recovery_insert; DROP TRIGGER manager_task_mason_recovery_metadata;
             DROP TRIGGER manager_task_mason_recovery_invalidate; DROP TABLE manager_task_mason_recovery;
             DROP TABLE manager_task_mason_recovery_state;

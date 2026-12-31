@@ -79,56 +79,45 @@ pub struct ScoreReport {
     unknown_iq_count: usize,
 }
 
-const REPORT_SQL: &str =
-    "SELECT e.scorer_model_json,e.model_json,e.work_quality,e.outcome='rejected'
-    FROM manager_task_evaluation e INDEXED BY manager_task_evaluation_scored_time
-    WHERE e.work_quality IS NOT NULL AND e.outcome IN ('finalized', 'rejected')
-      AND e.created_at >= ?1 AND e.created_at < ?2
-      AND (?3 IS NULL OR (SELECT CASE WHEN json_valid(COALESCE(t.routing_json,t.routing_scan_json))
-           THEN json_extract(COALESCE(t.routing_json,t.routing_scan_json), '$.project_id') END
-           FROM manager_task t WHERE t.background_task_id=e.background_task_id) = ?3)";
+/// Read from the small table once it holds the whole period. Its columns come in the order
+/// and with the meaning of [`SOURCE_SQL`].
+const REPORT_SQL: &str = "SELECT scorer_json,worker_json,work_quality,rejected,iq
+    FROM work_score WHERE created_at >= ?1 AND created_at < ?2 AND (?3 IS NULL OR project_id = ?3)";
 
-const IQ_REPORT_SQL: &str =
-    "SELECT e.scorer_model_json,e.model_json,e.work_quality,e.outcome='rejected',
-           CASE WHEN json_valid(COALESCE(t.routing_json,t.routing_scan_json))
-                THEN json_extract(COALESCE(t.routing_json,t.routing_scan_json),
-                                  '$.project_id', '$.requirements.iq') END
-    FROM manager_task_evaluation e INDEXED BY manager_task_evaluation_scored_time
-    LEFT JOIN manager_task t ON t.background_task_id=e.background_task_id
-    WHERE e.work_quality IS NOT NULL AND e.outcome IN ('finalized', 'rejected')
-      AND e.created_at >= ?1 AND e.created_at < ?2";
+/// The same out of the evaluations, until the background pass got that far.
+const SOURCE_SQL: &str = "SELECT scorer_json,worker_json,work_quality,rejected,iq
+    FROM work_score_source WHERE created_at >= ?1 AND created_at < ?2 AND (?3 IS NULL OR project_id = ?3)";
+
+/// The start of the next piece: rows with the same time stay together.
+const FILL_FROM_SQL: &str = "SELECT created_at
+    FROM manager_task_evaluation INDEXED BY manager_task_evaluation_scored_time
+    WHERE work_quality IS NOT NULL AND outcome IN ('finalized', 'rejected') AND created_at < ?1
+    ORDER BY created_at DESC LIMIT 1 OFFSET ?2";
+const FILL_SQL: &str = "SELECT * FROM work_score_source WHERE created_at >= ?1 AND created_at < ?2";
+
+fn filled_from(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.query_row("SELECT from_ms FROM work_score_fill", [], |row| row.get(0))
+}
 
 fn report(conn: &Connection, query: &ScoreReportQuery) -> rusqlite::Result<ScoreReport> {
-    let iq_min = u64::from(query.iq_min.unwrap_or(0));
-    let iq_max = u64::from(query.iq_max.unwrap_or(100));
-    let full_iq_range = (iq_min, iq_max) == (0, 100);
-    // A full range does not need IQ at all, so an all-project report need not read routing.
-    let mut statement = conn.prepare_cached(if full_iq_range {
+    let iq_range = query.iq_min.unwrap_or(0)..=query.iq_max.unwrap_or(100);
+    let any_iq = iq_range == (0..=100);
+    let mut statement = conn.prepare_cached(if filled_from(conn)? <= query.from_ms {
         REPORT_SQL
     } else {
-        IQ_REPORT_SQL
+        SOURCE_SQL
     })?;
-    let mut records = if full_iq_range {
-        statement.query(params![query.from_ms, query.to_ms, query.project_id])?
-    } else {
-        statement.query(params![query.from_ms, query.to_ms])?
-    };
+    let mut records = statement.query(params![query.from_ms, query.to_ms, query.project_id])?;
     let mut groups = BTreeMap::<_, (Vec<i64>, usize)>::new();
     let mut report = ScoreReport::default();
     while let Some(row) = records.next()? {
-        if !full_iq_range {
-            // Read the project and launch IQ from the same scored execution.
-            let routing = row
-                .get::<_, Option<String>>(4)?
-                .and_then(|raw| serde_json::from_str::<[Value; 2]>(&raw).ok());
-            let (project_id, iq) = routing.as_ref().map_or((None, None), |[project_id, iq]| {
-                (project_id.as_str(), iq.as_u64().filter(|iq| *iq <= 100))
-            });
-            if query.project_id.is_some() && query.project_id.as_deref() != project_id {
-                continue;
-            }
+        if !any_iq {
+            let iq = row
+                .get::<_, Option<i64>>(4)?
+                .and_then(|iq| u8::try_from(iq).ok())
+                .filter(|iq| *iq <= 100);
             match iq {
-                Some(iq) if (iq_min..=iq_max).contains(&iq) => {}
+                Some(iq) if iq_range.contains(&iq) => {}
                 Some(_) => continue,
                 None => {
                     report.unknown_iq_count += 1;
@@ -142,9 +131,7 @@ fn report(conn: &Connection, query: &ScoreReportQuery) -> rusqlite::Result<Score
                 .and_then(|raw| serde_json::from_str(&raw).ok()))
         };
         let scorer = parse(0)?.as_ref().and_then(ScoreModel::from_value);
-        let worker = parse(1)?
-            .as_ref()
-            .and_then(|value| ScoreModel::from_value(value.get("runner_model").unwrap_or(value)));
+        let worker = parse(1)?.as_ref().and_then(ScoreModel::from_value);
         report.scored_total += 1;
         report.unknown_scorer_count += usize::from(scorer.is_none());
         report.unknown_worker_count += usize::from(worker.is_none());
@@ -190,6 +177,47 @@ impl AlfonsoCoreStore {
         query: &ScoreReportQuery,
     ) -> Result<ScoreReport, CoreStoreError> {
         self.with_read(|conn| report(conn, query))
+    }
+
+    /// Take over up to about `limit` older evaluations into the report's table. Returns false
+    /// once all are in. The wide rows are read before the write lock is taken.
+    pub fn fill_work_scores(&self, limit: u32) -> Result<bool, CoreStoreError> {
+        let (from, to, rows) = self.with_read(|conn| {
+            let to = filled_from(conn)?;
+            let from = conn
+                .query_row(FILL_FROM_SQL, params![to, limit], |row| row.get(0))
+                .optional()?
+                .unwrap_or(i64::MIN);
+            let mut query = conn.prepare(FILL_SQL)?;
+            let rows = query
+                .query_map([from, to], |row| {
+                    (0..8)
+                        .map(|column| row.get::<_, rusqlite::types::Value>(column))
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok((from, to, rows))
+        })?;
+        if to == i64::MIN {
+            return Ok(false);
+        }
+        self.with_conn(|conn| {
+            let tx = conn.unchecked_transaction()?;
+            {
+                // An evaluation that changed since the read is in the table already.
+                let mut insert = tx.prepare(
+                    "INSERT OR IGNORE INTO work_score SELECT ?1,?2,?3,?4,?5,?6,?7,?8
+                     WHERE EXISTS(SELECT 1 FROM manager_task_evaluation
+                       WHERE background_task_id=?2 AND created_at=?1 AND work_quality=?5)",
+                )?;
+                for row in rows {
+                    insert.execute(rusqlite::params_from_iter(row))?;
+                }
+            }
+            tx.execute("UPDATE work_score_fill SET from_ms=?1", [from])?;
+            tx.commit()
+        })?;
+        Ok(from != i64::MIN)
     }
 }
 

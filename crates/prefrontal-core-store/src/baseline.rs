@@ -474,6 +474,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
             statements: include_str!("../migrations/963_mail_notice.sql"),
         }],
     ),
+    (
+        "work_score",
+        &[Migration {
+            version: 1,
+            statements: include_str!("../migrations/965_work_score.sql"),
+        }],
+    ),
 ];
 
 /// A namespace whose recorded version differs from what this build expects.

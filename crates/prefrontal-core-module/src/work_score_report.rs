@@ -55,3 +55,28 @@ pub(crate) async fn build(
         .map_err(ManagerOpError::store)?;
     serde_json::to_value(report).map_err(ManagerOpError::store)
 }
+
+/// Take over the scores from before this version into the report's own table, in small steps,
+/// so that they don't get in anybody's way. The newest come first, for they are looked at.
+pub fn spawn_fill(store: std::sync::Arc<AlfonsoCoreStore>) -> tokio::task::JoinHandle<()> {
+    const STEP: u32 = 300;
+    const START: std::time::Duration = std::time::Duration::from_secs(30);
+    const PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
+    const RETRY: std::time::Duration = std::time::Duration::from_secs(60);
+    tokio::spawn(async move {
+        tokio::time::sleep(START).await;
+        loop {
+            let store = std::sync::Arc::clone(&store);
+            let step = tokio::task::spawn_blocking(move || store.fill_work_scores(STEP)).await;
+            match step {
+                Ok(Ok(true)) => tokio::time::sleep(PAUSE).await,
+                Ok(Ok(false)) => return,
+                Ok(Err(error)) => {
+                    tracing::warn!(%error, "older scores will be taken over later");
+                    tokio::time::sleep(RETRY).await;
+                }
+                Err(_) => return,
+            }
+        }
+    })
+}

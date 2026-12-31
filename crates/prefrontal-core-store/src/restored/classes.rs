@@ -452,6 +452,8 @@ pub(super) const TABLES: &[(Class, &[&str])] = &[
             "manager_completed_delivery_backfill_disposition",
             "manager_session_deleted_tombstone",
             "manager_task_evaluation",
+            "work_score",
+            "work_score_fill",
             "manager_task_pause_event",
             "manager_task_read_revision",
             "manager_task_result",

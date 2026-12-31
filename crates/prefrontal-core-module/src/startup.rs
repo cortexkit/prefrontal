@@ -502,6 +502,13 @@ impl CoreHandler {
                     reader_connection,
                 ));
         }
+        if breaker.is_none() {
+            background_tasks
+                ._handles
+                .push(prefrontal_core_module::work_score_report::spawn_fill(
+                    Arc::clone(&store),
+                ));
+        }
         let bus_health = Arc::new(std::sync::Mutex::new(
             prefrontal_core_module::bus::health::BusHealth::default(),
         ));

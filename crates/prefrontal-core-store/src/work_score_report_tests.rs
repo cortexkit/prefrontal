@@ -184,53 +184,157 @@ fn work_score_report_iq_uses_launch_routing_and_excludes_unknown_only_in_narrow_
             })
             .unwrap()
     };
-    let chosen = Some("chosen");
-    for (min, max) in [
-        (None, None),
-        (Some(0), Some(100)),
-        (None, Some(100)),
-        (Some(0), None),
-    ] {
-        let full = query(chosen, min, max);
-        assert_eq!(full.scored_total, 102);
-        assert_eq!(full.unknown_iq_count, 0);
-    }
+    let check = || {
+        let chosen = Some("chosen");
+        for (min, max) in [
+            (None, None),
+            (Some(0), Some(100)),
+            (None, Some(100)),
+            (Some(0), None),
+        ] {
+            let full = query(chosen, min, max);
+            assert_eq!(full.scored_total, 102);
+            assert_eq!(full.unknown_iq_count, 0);
+        }
 
-    let limited = query(chosen, Some(9), Some(10));
-    assert_eq!(limited.scored_total, 2);
-    assert_eq!(limited.rows.len(), 1);
-    assert_eq!((limited.rows[0].min, limited.rows[0].max), (9, 10));
-    assert_eq!(limited.rows[0].median, 9.5);
-    assert_eq!(limited.unknown_worker_count, 2);
-    assert_eq!(limited.unknown_iq_count, 1);
+        let limited = query(chosen, Some(9), Some(10));
+        assert_eq!(limited.scored_total, 2);
+        assert_eq!(limited.rows.len(), 1);
+        assert_eq!((limited.rows[0].min, limited.rows[0].max), (9, 10));
+        assert_eq!(limited.rows[0].median, 9.5);
+        assert_eq!(limited.unknown_worker_count, 2);
+        assert_eq!(limited.unknown_iq_count, 1);
 
-    let high = query(chosen, Some(90), None);
-    assert_eq!(high.scored_total, 11);
-    assert_eq!(high.unknown_iq_count, 1);
-    let low = query(chosen, None, Some(0));
-    assert_eq!(low.scored_total, 1);
-    assert_eq!(low.rows[0].min, 0);
+        let high = query(chosen, Some(90), None);
+        assert_eq!(high.scored_total, 11);
+        assert_eq!(high.unknown_iq_count, 1);
+        let low = query(chosen, None, Some(0));
+        assert_eq!(low.scored_total, 1);
+        assert_eq!(low.rows[0].min, 0);
 
-    let all_projects = query(None, None, Some(0));
-    assert_eq!(all_projects.scored_total, 1);
-    assert_eq!(all_projects.unknown_iq_count, 2);
-    let plan = conn
-        .prepare(&format!("EXPLAIN QUERY PLAN {IQ_REPORT_SQL}"))
-        .unwrap()
-        .query_map(params![100, 101], |row| row.get::<_, String>(3))
-        .unwrap()
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .unwrap();
+        let all_projects = query(None, None, Some(0));
+        assert_eq!(all_projects.scored_total, 1);
+        assert_eq!(all_projects.unknown_iq_count, 2);
+    };
+    // Once out of the evaluations, once out of the report's own table.
+    assert_eq!(filled_from(&conn).unwrap(), i64::MAX);
+    check();
+    while store.fill_work_scores(7).unwrap() {}
+    assert_eq!(filled_from(&conn).unwrap(), i64::MIN);
+    check();
+    let plan = |sql: &str| {
+        conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .unwrap()
+            .query_map(params![100, 101, None::<String>], |row| {
+                row.get::<_, String>(3)
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    };
+    let source = plan(SOURCE_SQL);
     assert!(
-        plan.iter()
+        source
+            .iter()
             .any(|step| step.contains("SEARCH e USING INDEX manager_task_evaluation_scored_time")),
-        "{plan:?}"
+        "{source:?}"
     );
+    assert!(
+        source.iter().any(|step| step.contains("SEARCH t ")),
+        "{source:?}"
+    );
+    let own = plan(REPORT_SQL);
+    assert!(
+        own.len() == 1 && own[0].starts_with("SEARCH work_score USING PRIMARY KEY"),
+        "{own:?}"
+    );
+}
+
+fn scores(conn: &Connection) -> Vec<(i64, String, i64, bool)> {
+    conn.prepare(
+        "SELECT created_at,background_task_id,work_quality,rejected FROM work_score ORDER BY 1,2",
+    )
+    .unwrap()
+    .query_map([], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    })
+    .unwrap()
+    .collect::<rusqlite::Result<_>>()
+    .unwrap()
+}
+
+/// The table follows every change of an evaluation, also of one that the background pass
+/// has not reached, and the pass brings the ones from before the table.
+#[test]
+fn work_score_table_follows_the_evaluations() {
+    let (_dir, store, conn) = fixture();
+    let add = |id: &str, at: i64, score: Option<i64>| {
+        conn.execute(
+            "INSERT INTO manager_task_evaluation(background_task_id,created_at,outcome,work_quality,model_json)
+             VALUES(?1,?2,'finalized',?3,'{\"runner_model\":{\"provider\":\"p\",\"model\":\"m\"},\"provider\":\"no\"}')",
+            params![id, at, score],
+        )
+        .unwrap();
+    };
+    for (id, at) in [("a", 10), ("b", 20), ("c", 20), ("d", 30)] {
+        add(id, at, Some(80));
+    }
+    add("unscored", 25, None);
+    let all = scores(&conn);
+    assert_eq!(all.len(), 4);
+    let row = |id: &str, at, score, rejected| (at, id.to_owned(), score, rejected);
+
+    // As a store from before the table looks when it is opened.
+    conn.execute("DELETE FROM work_score", []).unwrap();
+    conn.execute("UPDATE manager_task_evaluation SET work_quality=40,outcome='rejected',created_at=35 WHERE background_task_id='b'", []).unwrap();
+    assert_eq!(scores(&conn), [row("b", 35, 40, true)]);
+    assert!(store.fill_work_scores(1).unwrap());
+    assert_eq!(filled_from(&conn).unwrap(), 30);
+    assert!(store.fill_work_scores(1).unwrap());
+    assert!(!store.fill_work_scores(5).unwrap());
+    assert!(!store.fill_work_scores(5).unwrap());
     assert_eq!(
-        plan.iter()
-            .filter(|step| step.contains("SEARCH t "))
-            .count(),
-        1,
-        "{plan:?}"
+        scores(&conn),
+        [
+            row("a", 10, 80, false),
+            row("c", 20, 80, false),
+            row("d", 30, 80, false),
+            row("b", 35, 40, true)
+        ]
+    );
+    let worker: String = conn
+        .query_row(
+            "SELECT worker_json FROM work_score WHERE background_task_id='a'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&worker).unwrap(),
+        json!({"provider":"p","model":"m","variant":null})
+    );
+
+    conn.execute(
+        "UPDATE manager_task_evaluation SET work_quality=NULL WHERE background_task_id='d'",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "DELETE FROM manager_task_evaluation WHERE background_task_id='a'",
+        [],
+    )
+    .unwrap();
+    conn.execute(
+        "UPDATE manager_task_evaluation SET work_quality=90 WHERE background_task_id='unscored'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        scores(&conn),
+        [
+            row("c", 20, 80, false),
+            row("unscored", 25, 90, false),
+            row("b", 35, 40, true)
+        ]
     );
 }
