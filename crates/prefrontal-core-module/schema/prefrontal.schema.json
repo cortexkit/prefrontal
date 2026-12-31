@@ -681,7 +681,7 @@
         },
         "semantic_ranking": {
           "type": "boolean",
-          "title": "Use meaning-based search",
+          "title": "Search by meaning in this project",
           "description": "Turn off to keep this project’s searches and skill text out of the embedding service.",
           "x-ck-level": "advanced",
           "default": true,
