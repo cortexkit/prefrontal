@@ -565,6 +565,25 @@ async fn a_refused_model_leaves_the_session_as_it_was() {
     }
 }
 
+/// A new quick session with a model or an effort that the program doesn't know offers
+/// another model, not another program.
+#[test]
+fn a_first_message_refused_for_its_model_names_the_model() {
+    let recorded = include_str!(
+        "../../../../../test-vectors/thalamus-model-unavailable-v1.1/plan-unsupported-model.json"
+    );
+    let error: ErrorBody = serde_json::from_str(recorded).unwrap();
+    assert_eq!(
+        super::super::live::start_refusal_code(&error),
+        "model_unavailable"
+    );
+    let other = ErrorBody::new("invalid_params", "The plan is malformed.");
+    assert_eq!(
+        super::super::live::start_refusal_code(&other),
+        "host_unavailable"
+    );
+}
+
 #[tokio::test]
 async fn a_session_that_is_being_deleted_takes_no_other_model() {
     let session = opened().await;

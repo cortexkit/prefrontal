@@ -63,6 +63,16 @@ pub const OP_FRESH_SESSION: &str = "runner_head.fresh_session";
 pub const OP_IMPORT_HISTORY: &str = "runner_head.import_history";
 pub const OP_INSTALL_VIEW: &str = "runner_head.install_view";
 pub const OP_SET_MODEL: &str = "runner_head.set_model";
+
+/// Whether a runner's refusal says that the chat's program can't use the model, its
+/// effort or its service tier. The code is a plain `invalid_params`.
+pub fn refuses_the_model(detail: Option<&Value>) -> bool {
+    use cortexkit_role_llm_runner::head_selection::{UNSUPPORTED_MODEL, UNSUPPORTED_TIER};
+    matches!(
+        detail.and_then(|detail| detail["reason"].as_str()),
+        Some(UNSUPPORTED_MODEL | UNSUPPORTED_TIER)
+    )
+}
 pub const OP_FLUSH: &str = "runner_head.flush";
 pub const OP_PENDING_CHANGES: &str = "runner_head.pending_changes";
 pub const OP_MODEL_CHANGE_COSTS: &str = "runner_head.model_change_costs";

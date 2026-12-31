@@ -16,7 +16,7 @@ use prefrontal_base::{
     inbox::runner_head::{verdict, Verdict},
     llm_runner_consumer::session_retention,
     outbound_scope::{core_scope_selector, open_core_route_scoped_raw},
-    runner_head::{declared_groups, declares_group},
+    runner_head::{declared_groups, declares_group, refuses_the_model},
     scope_owner::{
         quick_sessions::quick_session_scope, scope_set_changed, wait_next_sync_pass,
         wait_scope_held, SCOPE_SYNC_WAIT,
@@ -519,13 +519,7 @@ impl SessionPort for QuickRuntime<'_> {
                 if error.code == session_retention::BACKUP_UNSUPPORTED {
                     return Err(FirstSendError::BackupUnsupported);
                 }
-                let code = match error.code.as_str() {
-                    "model_unavailable" | "model_not_supported" | "model_not_offered" => {
-                        "model_unavailable"
-                    }
-                    "session_persona_archive_missing" => "session_persona_archive_missing",
-                    _ => "host_unavailable",
-                };
+                let code = start_refusal_code(&error);
                 tracing::warn!(
                     runner = %row.runner,
                     harness = %row.harness,
@@ -686,6 +680,16 @@ pub(super) fn read_release(answer: Result<Value, CallError>) -> Result<(), Error
     }
 }
 
+/// What a refused first message says to the person.
+pub(super) fn start_refusal_code(error: &ErrorBody) -> &'static str {
+    match error.code.as_str() {
+        "model_unavailable" | "model_not_supported" | "model_not_offered" => "model_unavailable",
+        "session_persona_archive_missing" => "session_persona_archive_missing",
+        _ if refuses_the_model(error.detail.as_ref()) => "model_unavailable",
+        _ => "host_unavailable",
+    }
+}
+
 /// What the runner's answer to a changed plan says about the session.
 pub(super) fn read_change(
     row: &StoredSession,
@@ -693,9 +697,7 @@ pub(super) fn read_change(
     answer: Result<Value, CallError>,
 ) -> Result<Option<String>, ChangeError> {
     use cortexkit_role_llm_runner::{
-        errors::GENERATION_STALE,
-        head_selection::{UNSUPPORTED_MODEL, UNSUPPORTED_TIER},
-        session_change::GenerationStaleDetail,
+        errors::GENERATION_STALE, session_change::GenerationStaleDetail,
     };
     let error = match answer {
         Ok(answer) if answer["result"]["accepted_generation"] == *generation => {
@@ -720,13 +722,10 @@ pub(super) fn read_change(
         message = %error.message,
         "the runner refused another model for a quick session"
     );
-    let reason = error
-        .detail
-        .as_ref()
-        .and_then(|detail| detail["reason"].as_str());
-    let code = match reason {
-        Some(UNSUPPORTED_MODEL | UNSUPPORTED_TIER) => "model_unavailable",
-        _ => "host_unavailable",
+    let code = if refuses_the_model(error.detail.as_ref()) {
+        "model_unavailable"
+    } else {
+        "host_unavailable"
     };
     Err(ChangeError::Refused(runner_refused(
         row,

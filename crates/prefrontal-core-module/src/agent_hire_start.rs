@@ -20,7 +20,7 @@ use crate::clock::now_ms;
 use crate::fetch_plan::required::{Unserved, UNSERVED_CODE};
 use crate::inbox::runner_head::{verdict, Verdict};
 use crate::manager_runtime::ManagerRuntime;
-use crate::runner_head::PROVIDER_LATE;
+use crate::runner_head::{refuses_the_model, PROVIDER_LATE};
 use crate::runner_head_runtime::start_plan::CONFIGURATION_CHANGED;
 use crate::runner_head_runtime::RunnerHeadStartBackend;
 
@@ -492,27 +492,8 @@ impl ManagerRuntime {
             }
             Err(error) => {
                 tracing::warn!(code = %error.code, "could not start the hired agent's chat");
-                let code = match error.code.as_str() {
-                    "runner_head_host_start_unadvertised" | "runner_head_adopt_unadvertised" => {
-                        "runner_unsupported"
-                    }
-                    "runner_head_unsupported_harness" => "harness_not_supported",
-                    "persona_not_ready" => "persona_not_ready",
-                    "runner_head_residence_busy" | "runner_busy" | "busy" => "runner_busy",
-                    "runner_head_not_sent" | "module_unavailable" | "transport_failure" => {
-                        "runner_unavailable"
-                    }
-                    "placement_root_changed" => "placement_root_changed",
-                    ROOTLESS_WORKSPACE_UNAVAILABLE => ROOTLESS_WORKSPACE_UNAVAILABLE,
-                    "root_not_approved" => "folder_not_approved",
-                    "invalid_params" if !Path::new(&launch.bound_folder).is_dir() => {
-                        "folder_missing"
-                    }
-                    "workspace_root_unset" => "workspace_root_unset",
-                    "workspace_root_not_approved" => "workspace_root_not_approved",
-                    "workspace_root_not_on_this_computer" => "workspace_root_not_on_this_computer",
-                    _ => "start_failed",
-                };
+                let folder_exists = Path::new(&launch.bound_folder).is_dir();
+                let code = start_failure_code(&error, folder_exists);
                 Err(HireFailure {
                     code: code.into(),
                     detail: start_refusal_detail(&error),
@@ -843,6 +824,28 @@ impl ManagerRuntime {
     }
 }
 
+/// The reason that a hire keeps for a refused first start.
+fn start_failure_code(error: &ErrorBody, folder_exists: bool) -> &'static str {
+    match error.code.as_str() {
+        "runner_head_host_start_unadvertised" | "runner_head_adopt_unadvertised" => {
+            "runner_unsupported"
+        }
+        "runner_head_unsupported_harness" => "harness_not_supported",
+        "persona_not_ready" => "persona_not_ready",
+        "runner_head_residence_busy" | "runner_busy" | "busy" => "runner_busy",
+        "runner_head_not_sent" | "module_unavailable" | "transport_failure" => "runner_unavailable",
+        "placement_root_changed" => "placement_root_changed",
+        ROOTLESS_WORKSPACE_UNAVAILABLE => ROOTLESS_WORKSPACE_UNAVAILABLE,
+        "root_not_approved" => "folder_not_approved",
+        "invalid_params" if !folder_exists => "folder_missing",
+        "workspace_root_unset" => "workspace_root_unset",
+        "workspace_root_not_approved" => "workspace_root_not_approved",
+        "workspace_root_not_on_this_computer" => "workspace_root_not_on_this_computer",
+        _ if refuses_the_model(error.detail.as_ref()) => "model_not_offered",
+        _ => "start_failed",
+    }
+}
+
 /// Why the start or the first message was refused, when a person can do something
 /// about it: a module that the persona needs doesn't serve it, a module didn't
 /// answer while the plan was composed or the runner read it, or what the plan is
@@ -896,5 +899,23 @@ mod hire_note_tests {
              first task, from them or from one of these Fonsos. Until then, don't look for \
              work, and don't change anything."
         );
+    }
+}
+
+#[cfg(test)]
+mod start_failure_tests {
+    use super::start_failure_code;
+    use subc_protocol::ErrorBody;
+
+    #[test]
+    fn a_start_refused_for_its_model_keeps_that_as_the_reason() {
+        let recorded = include_str!(
+            "../../../test-vectors/thalamus-model-unavailable-v1.1/plan-unsupported-model.json"
+        );
+        let error: ErrorBody = serde_json::from_str(recorded).unwrap();
+        assert_eq!(start_failure_code(&error, true), "model_not_offered");
+        assert_eq!(start_failure_code(&error, false), "folder_missing");
+        let other = ErrorBody::new("invalid_params", "The plan is malformed.");
+        assert_eq!(start_failure_code(&other, true), "start_failed");
     }
 }
