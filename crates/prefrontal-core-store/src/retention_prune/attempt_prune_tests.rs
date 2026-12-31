@@ -169,7 +169,11 @@ fn attempt_prune_selects_use_reader_and_each_group_releases_writer() {
         "diagnostics and one writer entry per group"
     );
 
-    for query in [RAW_ATTEMPT_DIAGNOSTICS_SQL, RAW_ATTEMPT_CANDIDATES_SQL] {
+    for query in [
+        RAW_ATTEMPT_DIAGNOSTICS_SQL,
+        RAW_ATTEMPT_CANDIDATES_SQL,
+        ATTEMPT_READ_AHEAD_SQL,
+    ] {
         let selects: Vec<_> = trace
             .statements
             .iter()
@@ -193,8 +197,10 @@ fn attempt_prune_selects_use_reader_and_each_group_releases_writer() {
     let mut transaction = false;
     let mut deletes = 0;
     let mut delete_transactions = 0;
+    let mut read_ahead = false;
     for (sql, writer) in &trace.statements {
         if !writer {
+            read_ahead |= sql == ATTEMPT_READ_AHEAD_SQL;
             continue;
         }
         if sql == "BEGIN IMMEDIATE" {
@@ -205,6 +211,10 @@ fn attempt_prune_selects_use_reader_and_each_group_releases_writer() {
             assert!(transaction);
             deletes += 1;
             assert_eq!(deletes, 1, "two groups shared a writer transaction");
+            assert!(
+                std::mem::take(&mut read_ahead),
+                "the group's pages weren't read before its delete"
+            );
         } else if sql == "COMMIT" && transaction {
             assert!(transaction);
             delete_transactions += deletes;
@@ -213,6 +223,37 @@ fn attempt_prune_selects_use_reader_and_each_group_releases_writer() {
     }
     assert!(!transaction);
     assert_eq!(delete_transactions, 2);
+}
+
+#[test]
+fn the_read_ahead_of_a_group_reads_no_whole_table() {
+    let (_scratch, store) = fixture();
+    let plan = |sql: &str| {
+        store
+            .with_read(|conn| {
+                conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?
+                    .query_map(["consult"], |row| row.get::<_, String>(3))?
+                    .collect::<rusqlite::Result<Vec<_>>>()
+            })
+            .unwrap()
+    };
+    let steps = plan(ATTEMPT_READ_AHEAD_SQL);
+    // Only the group's own attempts, once materialized, are walked in full.
+    assert!(
+        steps
+            .iter()
+            .all(|step| !step.starts_with("SCAN ") || step == "SCAN a"),
+        "{steps:?}"
+    );
+
+    // A new computer has no snapshot index until its background build ends.
+    assert!(!store.consult_snapshot_indexes_ready().unwrap());
+    store.prepare_consult_snapshot_indexes().unwrap();
+    assert_eq!(
+        plan(SNAPSHOT_INDEX_READ_AHEAD_SQL),
+        ["SEARCH llm_attempt USING COVERING INDEX llm_attempt_snapshot_static_idx (consult_id=?)"]
+    );
+    assert_eq!(store.prune_raw_consult_attempts(NOW, 7, 128).unwrap(), 5);
 }
 
 #[test]

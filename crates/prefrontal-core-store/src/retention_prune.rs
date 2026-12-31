@@ -97,6 +97,12 @@ const RAW_ATTEMPT_DIAGNOSTICS_INTERVAL_MS: i64 = 60 * 60 * 1000;
 
 // Test retention guards once per consult, and count only groups on the page.
 const RAW_ATTEMPT_CANDIDATES_SQL: &str = include_str!("retention_prune/raw_attempt_candidates.sql");
+const ATTEMPT_READ_AHEAD_SQL: &str = include_str!("retention_prune/attempt_read_ahead.sql");
+/// The covering index repeats the attempts' long texts. It is built in the background
+/// after a start, so this runs only once the index is there.
+const SNAPSHOT_INDEX_READ_AHEAD_SQL: &str =
+    "SELECT length(CAST(registry_context_json AS BLOB))+length(CAST(error_json AS BLOB))
+     FROM llm_attempt INDEXED BY llm_attempt_snapshot_static_idx WHERE consult_id=?1";
 
 // Classify distinct consults from the narrow covering index. The send probe
 // runs only for terminal groups with a sufficiently old tombstone.
@@ -135,6 +141,20 @@ struct AttemptValidationInputs {
 const ATTEMPT_VALIDATION_INPUTS_SQL: &str = "SELECT attempt_id,model_key,usage_json,created_at
      FROM llm_attempt INDEXED BY llm_attempt_consult_session_idx
      WHERE consult_id=?1 ORDER BY session_id,rowid";
+
+fn read_attempts_ahead(
+    conn: &Connection,
+    consult_id: &str,
+    snapshot_indexes: bool,
+) -> rusqlite::Result<()> {
+    let index = snapshot_indexes.then_some(SNAPSHOT_INDEX_READ_AHEAD_SQL);
+    for sql in [ATTEMPT_READ_AHEAD_SQL].into_iter().chain(index) {
+        let mut statement = conn.prepare(sql)?;
+        let mut rows = statement.query([consult_id])?;
+        while rows.next()?.is_some() {}
+    }
+    Ok(())
+}
 
 fn attempt_validation_inputs(
     conn: &Connection,
@@ -707,7 +727,12 @@ impl AlfonsoCoreStore {
         limit: usize,
     ) -> Result<usize, CoreStoreError> {
         let mut deleted = 0;
+        let snapshot_indexes = self.consult_snapshot_indexes_ready()?;
         for (consult_id, inputs) in plan.groups {
+            // These rows are weeks old, so their pages are rarely in memory. On a busy
+            // disk, reading them under the write lock held up every other write for
+            // seconds; read here first, they come from the system's file cache.
+            self.with_read(|conn| read_attempts_ahead(conn, &consult_id, snapshot_indexes))?;
             let mut summary_changed = false;
             let result = self.with_conn(|conn| {
                 let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
