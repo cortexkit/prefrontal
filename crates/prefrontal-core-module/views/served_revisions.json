@@ -56,8 +56,8 @@
     "sha256": "9453aa9a5cf18a79b5b5cfd0a318a6d4b776004bf2bd62c50b081f107c643bcd"
   },
   "tp1:board:fc01b6598a912f79a0374f458b9e4d747eb62a502b6cb803f1dcdf453d0c3826:1": {
-    "template_revision": 0,
-    "sha256": "e0ae8fb00c64f90b3fc6480d3e986d0124ae31b2a4b837c7ef90d16be9456bb2"
+    "template_revision": 1,
+    "sha256": "0121e0276aa23eac286fb7a895fe01dd2bbc9c51b0502bdf1f6858ff7eb70d9c"
   },
   "tp1:peer_send:6b7aa77979e7b4c4ab4a75c5ad161a3ba54655470a84fe947c48f48d3292c73e:1": {
     "template_revision": 8,
@@ -184,8 +184,8 @@
     "sha256": "940d577f88768e89daa3568e38cf4f80cb7ce24fb785841523616783ab736c5c"
   },
   "tp2:board:fc01b6598a912f79a0374f458b9e4d747eb62a502b6cb803f1dcdf453d0c3826:1": {
-    "template_revision": 0,
-    "sha256": "317ce0dee1fb0e235d68b8d754178b3943c393d0465f51c4b23f2ee01a6ea178"
+    "template_revision": 1,
+    "sha256": "d299428a32e8ca55d621f8a6290a8e614d2caf0233622e47338a09958ecfbc62"
   },
   "tp2:peer_send:86e79372ef12077dc820fbe672dd9b944d79bfbe49dd35df8887d74e8d32dcfa:1": {
     "template_revision": 8,
