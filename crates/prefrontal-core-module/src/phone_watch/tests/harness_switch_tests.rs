@@ -267,12 +267,7 @@ async fn fleet_watch_publishes_running_stuck_and_terminal_switch_patches() {
         summary("app-done", "stuck")
     );
     view.check_drift_now_for_test().await;
-    assert_eq!(
-        store
-            .seed_legacy_copy_switch("unused", AGENT, None, "claude-code", &destination.model, 9)
-            .unwrap(),
-        StartSwitch::AlreadyHeld("app-done".into())
-    );
+    assert!(store.prepare_legacy_copy_finish("app-done", 9).unwrap());
     assert_eq!(
         next_switch_patch(&mut rig, phone, corr).await,
         summary("app-done", "running")
