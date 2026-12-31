@@ -815,7 +815,12 @@ fn source_cases() -> Vec<SourceCase> {
             ..ready(
                 "no owners",
                 |store| seed_source(store, "claude-code"),
-                ["move_unavailable", "same_harness", "move_unavailable", NO],
+                [
+                    "move_unavailable",
+                    "same_harness",
+                    "move_unavailable",
+                    "move_unavailable",
+                ],
             )
         },
     ]
