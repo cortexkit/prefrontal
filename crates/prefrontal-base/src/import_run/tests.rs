@@ -1123,6 +1123,37 @@ async fn owner_unavailable_at_fifteen_minutes_keeps_listing_and_install_attempt_
 
 /// A chat whose folder is gone goes into another one, and an older version of its program
 /// refuses the start there. The person has to hear that, not only the code.
+#[tokio::test(start_paused = true)]
+async fn a_program_that_never_learns_its_models_stops_the_import_after_minutes() {
+    let f = Fixture::new(
+        |req| {
+            (req.call == OwnerCall::HostStart && req.row.attempt == 0).then(|| {
+                OwnerOutcome::Retry {
+                    code: "transient".into(),
+                    retry_after: None,
+                    progress: None,
+                }
+            })
+        },
+        None,
+    );
+    f.start(vec![f.project(0, "pi", false)]);
+    let started = tokio::time::Instant::now();
+    f.driver().run(RUN).await.unwrap();
+    assert!(started.elapsed() < Duration::from_secs(6 * 60));
+    let run = f.run();
+    let head = find_row(&run, "head0");
+    let failure = head.failure.as_ref().unwrap();
+    assert_eq!(failure.code, "transient");
+    assert!(failure.retryable);
+
+    retry_row(&f.store, RUN, "head0", None, None, f.clock.now_ms())
+        .unwrap()
+        .unwrap();
+    f.driver().run(RUN).await.unwrap();
+    assert_eq!(f.run().state, ImportRunState::Done);
+}
+
 #[test]
 fn a_chat_that_looks_for_its_old_folder_says_so_and_can_be_tried_again() {
     for (call, names_folder) in [

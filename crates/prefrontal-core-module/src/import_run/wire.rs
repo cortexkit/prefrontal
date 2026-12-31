@@ -51,9 +51,7 @@ impl WireError {
             }
             // The owner asks to be asked again: a program that was only just started,
             // for example, doesn't know its models yet.
-            Self::Refusal { code, detail }
-                if !matches!(code.as_str(), "busy" | "transient" | "fetch_unavailable") =>
-            {
+            Self::Refusal { code, detail } if !matches!(code.as_str(), "busy" | "transient") => {
                 return OwnerOutcome::Stop { code, detail };
             }
             Self::Refusal { code, .. } => code,
