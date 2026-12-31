@@ -2287,7 +2287,7 @@ async fn ask_update_takes_an_edit_from_the_same_step() {
         {"path": path, "title": "Draft"}, {"path": new, "title": "Notes"},
     ]});
     let ((_, updated), ()) = tokio::join!(call(&mut module, route, "ask", attach.clone()), async {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         std::fs::write(&path, b"the edited draft").unwrap();
         std::fs::write(&new, b"notes").unwrap();
     });

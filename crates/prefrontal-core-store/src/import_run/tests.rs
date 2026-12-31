@@ -1031,7 +1031,7 @@ fn a_head_imported_from_pi_gets_its_runner_session_also_after_a_failed_step() {
     assert_eq!(residence_row(&s, "agent_test_import"), named);
 
     set_residence_address(&s, "agent_test_import", json!({"project_root":ROOT}), 0);
-    update(&s, "first", "head", |r| r.state = ImportRowState::Failed);
+    update(&s, "first", "head", |r| fail(r, true));
     assert_eq!(
         s.repair_imported_head_residences(40).unwrap().repaired,
         ["agent_test_import"]
