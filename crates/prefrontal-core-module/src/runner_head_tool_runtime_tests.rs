@@ -2272,6 +2272,50 @@ async fn ask_update_same_path_keeps_identical_bytes_unchanged_past_reshare_windo
     module.shutdown().await;
 }
 
+/// The edit of a file, a new file and the update can be calls of one step. The edit
+/// then lands after the update has read the edited file for the first time.
+#[tokio::test]
+async fn ask_update_takes_an_edit_from_the_same_step() {
+    let f = Fixture::new(&["ask"]).await;
+    let path = f.head.route_origin_path.join("draft.md");
+    let new = f.head.route_origin_path.join("notes.md");
+    std::fs::write(&path, b"old draft").unwrap();
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let route = f.bind(&mut module, RUNNER, 961).await;
+    let ask = ask_with_path_attachment(&f, &mut module, route, &path).await;
+    let attach = json!({"action": "update", "id": ask, "attachments": [
+        {"path": path, "title": "Draft"}, {"path": new, "title": "Notes"},
+    ]});
+    let ((_, updated), ()) = tokio::join!(call(&mut module, route, "ask", attach.clone()), async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        std::fs::write(&path, b"the edited draft").unwrap();
+        std::fs::write(&new, b"notes").unwrap();
+    });
+    assert_eq!(updated["isError"], false, "{updated}");
+    let sizes: Vec<_> = f
+        .state
+        .store
+        .ask_artifact_pointers(&ask)
+        .unwrap()
+        .into_iter()
+        .map(|pointer| pointer.byte_count)
+        .collect();
+    assert_eq!(sizes, [Some(16), Some(5)], "{updated}");
+    assert!(!reply_text(&updated).contains("same content"), "{updated}");
+
+    // With other changes, the reply still says which copies stayed.
+    let mut again = attach;
+    again["context"] = json!("The draft is ready.");
+    let (_, updated) = call(&mut module, route, "ask", again).await;
+    let text = reply_text(&updated);
+    assert!(text.contains("(revision 3)"), "{text}");
+    assert!(
+        text.contains("same content as before: Draft (16 bytes), Notes (5 bytes)"),
+        "{text}"
+    );
+    module.shutdown().await;
+}
+
 async fn attach_png_to_ask(
     f: &Fixture,
     module: &mut ModuleHarness,
