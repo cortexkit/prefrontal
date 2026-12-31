@@ -2684,6 +2684,52 @@
       ]
     },
     {
+      "code": "fonso_newest_chat",
+      "as": "title",
+      "about": "A Fonso's chat after CortexKit went back to an older state, by an undo of an update or a restore: it goes on in its newest chat, waits for it, or that chat can't be found.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        },
+        {
+          "name": "state",
+          "type": "choice",
+          "options": [
+            "goes_on",
+            "not_yet",
+            "not_found",
+            "not_known",
+            "newer_gone"
+          ]
+        }
+      ]
+    },
+    {
+      "code": "fonso_newest_chat_more",
+      "as": "sentence",
+      "about": "The text below the title of `fonso_newest_chat`: what happened and what is done next.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        },
+        {
+          "name": "state",
+          "type": "choice",
+          "options": [
+            "goes_on",
+            "not_yet",
+            "not_found",
+            "not_known",
+            "newer_gone"
+          ]
+        }
+      ]
+    },
+    {
       "code": "fonso_persona_missing",
       "as": "title",
       "about": "The package with a Fonso's persona (its instructions and settings) isn't installed on its computer any more, for example because the computer joined others that don't have it. The Fonso goes on working.",

@@ -142,6 +142,46 @@ pub fn notice_cases() -> Vec<(&'static str, UserNoticeContent)> {
             super::system::admission_wait("residence_pending", &names()),
         ),
         (
+            "fonso-newest-chat-goes-on",
+            FonsoNewestChat {
+                fonso: fonso(),
+                state: "goes_on",
+            }
+            .content(),
+        ),
+        (
+            "fonso-newest-chat-not-yet",
+            FonsoNewestChat {
+                fonso: fonso(),
+                state: "not_yet",
+            }
+            .content(),
+        ),
+        (
+            "fonso-newest-chat-not-found",
+            FonsoNewestChat {
+                fonso: fonso(),
+                state: "not_found",
+            }
+            .content(),
+        ),
+        (
+            "fonso-newest-chat-not-known",
+            FonsoNewestChat {
+                fonso: fonso(),
+                state: "not_known",
+            }
+            .content(),
+        ),
+        (
+            "fonso-newest-chat-newer-gone",
+            FonsoNewestChat {
+                fonso: fonso(),
+                state: "newer_gone",
+            }
+            .content(),
+        ),
+        (
             "fonso-chat-missing",
             super::system::admission_wait("restored_chat_missing", &names()),
         ),

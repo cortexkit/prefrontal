@@ -718,18 +718,16 @@ mod tests {
         )
         .unwrap();
         let rendered = reply["rendered_text"].as_str().unwrap();
-        let line = |reference: &str| {
-            rendered
-                .lines()
-                .find(|line| line.contains(reference))
-                .unwrap()
+        let line = |index| {
+            let item = waiting_id(index);
+            rendered.lines().find(|line| line.contains(&*item)).unwrap()
         };
         assert!(
-            line(&refs[0]).contains("lane retired, item not done: blocked"),
+            line(0).contains("lane retired, item not done: blocked"),
             "{rendered}"
         );
-        assert!(!line(&refs[0]).contains("DONE"), "{rendered}");
-        assert!(line(&refs[1]).contains("(DONE "), "{rendered}");
+        assert!(!line(0).contains("DONE"), "{rendered}");
+        assert!(line(1).contains("(DONE "), "{rendered}");
 
         let incoming = store
             .flow_board_waits_on_agent(peer, None, 16, now)

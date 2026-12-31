@@ -2785,7 +2785,7 @@ impl AlfonsoCoreStore {
                 return Ok(UpdateUserAskResult::AlreadyResolved(existing));
             }
             if crate::runner_head::follow_newest::open_choice_for_ask(&transaction, &input.request_id)?.is_some() {
-                return Err(refuse(AskRefusal::new("newest_chat_choice_owned", "TODO_HEAD_TEXT")));
+                return Err(refuse(AskRefusal::new("newest_chat_choice_owned", "CortexKit asked this question itself, so its text and its answers can't be changed.")));
             }
             let extras = ask_extras_for_mutation_conn(&transaction, &input.request_id)?.unwrap_or_default();
             // Clarification thread entries point at evidence they carried, by artifact id

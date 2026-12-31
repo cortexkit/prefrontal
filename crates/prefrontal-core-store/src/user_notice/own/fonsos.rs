@@ -1,5 +1,52 @@
 use super::*;
 
+/// CortexKit went back to an older state, and the Fonso's newest chat is another one
+/// than the store names.
+pub struct FonsoNewestChat {
+    pub fonso: Thing,
+    pub state: &'static str,
+}
+
+impl OwnNotice for FonsoNewestChat {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.fonso.name();
+        let (title, body) = match self.state {
+            "goes_on" => (
+                format!("{name} goes on in its newest chat."),
+                format!("After CortexKit went back to an older state, it knew only an older chat of {name}. It has found the newest one, and {name} works there now."),
+            ),
+            "not_yet" => (
+                format!("{name} can’t go on in its newest chat yet."),
+                format!("After CortexKit went back to an older state, {name} has to change over to its newest chat, and the program of that chat doesn’t take it yet. Its messages wait, and CortexKit keeps trying."),
+            ),
+            "not_found" => (
+                format!("{name}’s newest chat can’t be found."),
+                format!("After CortexKit went back to an older state, it knows only an older chat of {name}, which has ended. Its messages wait, and CortexKit looks again every hour. If {name} worked on another of your computers, start that computer."),
+            ),
+            "not_known" => (
+                format!("{name} can’t go on yet."),
+                format!("CortexKit went back to an older state, so it first has to find out which chat of {name} is the newest. The program that knows it doesn’t answer yet. The messages for {name} wait, and CortexKit keeps asking."),
+            ),
+            _ => (
+                format!("{name} stays in its present chat."),
+                format!("You chose the newer chat, but it isn’t there any more. {name} goes on where it is."),
+            ),
+        };
+        content(
+            if self.state == "goes_on" {
+                "info"
+            } else {
+                "attention"
+            },
+            Line::new(title, p::fonso_newest_chat(&self.fonso, self.state)),
+            Some(Line::new(
+                body,
+                p::fonso_newest_chat_more(&self.fonso, self.state),
+            )),
+        )
+    }
+}
+
 pub struct FonsoChatMissing {
     pub fonso: Thing,
 }
