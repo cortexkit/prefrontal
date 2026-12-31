@@ -1857,10 +1857,17 @@ impl<P: ScopeSyncPort> ScopeOwner<P> {
                     self.store
                         .recover_ended_worker_scope(&record.scope_ref, record.scope_epoch),
                 ),
+                // Undoing a restore brings back a head that the restored store didn't
+                // have, so the daemon had ended its scope in the meantime.
+                Some("scope_epoch_ended") if record.kind == ScopeKind::Head => (
+                    "ended head",
+                    self.store
+                        .raise_outdated_scope(&record.scope_ref, record.scope_epoch),
+                ),
                 Some("scope_epoch_regressed") => (
                     "regressed scope",
                     self.store
-                        .raise_regressed_scope(&record.scope_ref, record.scope_epoch),
+                        .raise_outdated_scope(&record.scope_ref, record.scope_epoch),
                 ),
                 _ => continue,
             };

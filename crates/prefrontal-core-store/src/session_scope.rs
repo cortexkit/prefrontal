@@ -1265,10 +1265,11 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// Raise a live scope whose epoch is below the one that the daemon holds, as happens when this
-    /// store was put back from a backup. The daemon names the epoch it holds only in the text of
-    /// its refusal, so the step is simply larger than the number of epochs a scope gets in a day.
-    pub fn raise_regressed_scope(
+    /// Raise a live scope whose epoch is below the one that the daemon holds or has already ended,
+    /// as happens when this store was put back from a copy. The daemon doesn't name that epoch in
+    /// a field of its refusal, so the step is simply larger than the number of epochs a scope gets
+    /// in a day.
+    pub fn raise_outdated_scope(
         &self,
         scope_ref: &str,
         expected_epoch: u64,

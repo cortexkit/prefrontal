@@ -334,6 +334,32 @@ async fn an_explicitly_ended_running_worker_recovers_above_its_floor_without_cha
     assert!(recovered[0].contains(&format!("epoch {} -> 85", before.scope_epoch)));
 }
 
+/// After a restore is undone, the daemon has ended the scope of a head that only
+/// this store knows.
+#[tokio::test]
+async fn a_head_whose_epoch_the_daemon_ended_is_registered_above_it() {
+    let fixture = Fixture::new("ended-head");
+    fixture.add_head("agent_head", "opencode", "ses_head");
+    let port = Arc::new(FakePort::default());
+    let owner = fixture.owner(&port);
+    owner.sync_once(1_000).await;
+    let sent = port.calls().last().unwrap().1.clone();
+    let [head] = &sent[..] else { panic!("expected one head: {sent:?}") };
+    port.replies.lock().unwrap().push_back(Ok(AcceptedSync {
+        generation: 1_001,
+        results: vec![ScopeRecordResult { scope_ref: head.scope_ref.clone(), scope_epoch: head.scope_epoch,
+            outcome: ScopeRecordOutcome::Refused, code: Some("scope_epoch_ended".into()), message: None, version: None, parent_state: None }],
+        ended: vec![],
+    }));
+    owner.state.lock().unwrap().last_accepted = None;
+    owner.sync_once(1_001).await;
+    assert!(matches!(owner.sync_once(1_002).await, SyncOutcome::Sent { refused, .. } if refused.is_empty()));
+    let again = port.calls().last().unwrap().1.clone();
+    assert_eq!(again[0].scope_ref, head.scope_ref);
+    assert!(again[0].scope_epoch > head.scope_epoch);
+    wait_until_synced(owner.synced_view(), &head.scope_ref, again[0].scope_epoch, Duration::from_millis(10)).await.unwrap();
+}
+
 #[tokio::test]
 async fn a_store_behind_the_daemon_raises_the_epochs_of_its_head_and_worker() {
     let fixture = Fixture::new("regressed-scopes");
