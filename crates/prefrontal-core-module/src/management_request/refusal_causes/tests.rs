@@ -106,6 +106,9 @@ fn exception(operation: &str, code: &str, reply: &Value) -> Option<&'static str>
             | "persona_not_head_persona",
         ) => "deferred: hire refusal needs a reviewed cause",
         ("review.round", "invalid_state") => "app sent an unsupported state for the note",
+        ("import.retry", "model_not_allowed") => {
+            "app sent a model for a row that doesn't list it in `retryWith`"
+        }
         _ => return None,
     })
 }
