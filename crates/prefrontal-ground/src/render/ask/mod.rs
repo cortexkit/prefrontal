@@ -582,7 +582,7 @@ fn render_update(input: &Value, now_ms: i64) -> Result<String, RenderError> {
 
 /// Name the files whose stored copy an update kept, with their sizes. An agent that
 /// edits a file and updates the ask in one batch of calls can have the old bytes
-/// read; the size shows it, and the rest of the reply doesn't.
+/// read. The size lets it notice, because nothing else in the reply differs.
 fn kept_files(input: &Value) -> String {
     let copies: Vec<_> = input["keptFiles"]
         .as_array()
