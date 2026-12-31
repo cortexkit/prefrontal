@@ -518,9 +518,13 @@ async fn move_checks(
 
     if !copy_can_move(&source, harness.name()) {
         let catalog = known(reads.catalog()).await?;
-        if !can_choose(&catalog, &source, harness)
-            || chosen(reads, &source, harness).await? != SwitchHistory::Sealed
-        {
+        // A part that is still starting, for example right after an update, isn't
+        // listed yet. That says nothing about what the harness can host.
+        let missing = not_running(&catalog, &source, harness);
+        if !missing.is_empty() {
+            return Err(Refusal::move_unavailable(missing));
+        }
+        if chosen(reads, &source, harness).await? != SwitchHistory::Sealed {
             return Err(Refusal("harness_unsupported", None));
         }
         sealed_checks(&catalog, &source, harness, reads).await?;
@@ -530,7 +534,7 @@ async fn move_checks(
 
     model_check.await?;
     let catalog = checked(reads.catalog()).await?;
-    if can_choose(&catalog, &source, harness)
+    if not_running(&catalog, &source, harness).is_empty()
         && chosen(reads, &source, harness).await? == SwitchHistory::Sealed
     {
         sealed_checks(&catalog, &source, harness, reads).await?;
@@ -553,17 +557,25 @@ async fn move_checks(
     Ok((source, SwitchHistory::Copy))
 }
 
-/// Whether every module that has a say in how the history moves is there to be
-/// asked. Without one of them only a copy is left, and its own checks name the
-/// module that is missing.
-fn can_choose(catalog: &CatalogList, source: &RunnerHeadBinding, harness: Harness) -> bool {
+/// The modules that have a say in how the history moves and aren't there to be asked.
+/// Without one of them only a copy is left, and its own checks name what is missing.
+fn not_running(
+    catalog: &CatalogList,
+    source: &RunnerHeadBinding,
+    harness: Harness,
+) -> Vec<MissingOperation> {
     [
-        source.runner_module.as_str(),
-        harness.runner_module(),
-        MAGIC_CONTEXT,
+        (THALAMUS, "role.describe"),
+        (BROCA, "role.describe"),
+        (MAGIC_CONTEXT, "move.check"),
     ]
-    .iter()
-    .all(|id| catalog.modules.iter().any(|module| module.module_id == *id))
+    .into_iter()
+    .filter(|(id, _)| {
+        *id == MAGIC_CONTEXT || *id == source.runner_module || *id == harness.runner_module()
+    })
+    .filter(|(id, _)| !catalog.modules.iter().any(|module| module.module_id == *id))
+    .map(|(module, operation)| MissingOperation { module, operation })
+    .collect()
 }
 
 async fn chosen(

@@ -36,6 +36,8 @@ pub(crate) struct Sealing {
     pub copies: bool,
     /// A harness whose module fails to say what it declares, or never answers.
     pub silent: Option<(&'static str, Silence)>,
+    /// A module that is still starting, so the catalog doesn't list it yet.
+    pub starting: Option<&'static str>,
 }
 
 #[derive(Clone, Copy)]
@@ -52,6 +54,7 @@ impl Sealing {
             history: Ok(SwitchHistory::Sealed),
             copies: true,
             silent: None,
+            starting: None,
         }
     }
 }
@@ -77,6 +80,10 @@ impl StartReads for Sealing {
                 let ops = catalog["modules"][module]["control_ops"].as_array_mut();
                 ops.unwrap().retain(|name| name != op);
             }
+        }
+        if let Some(id) = self.starting {
+            let modules = catalog["modules"].as_array_mut().unwrap();
+            modules.retain(|module| module["module_id"] != id);
         }
         Ok(serde_json::from_value(catalog).unwrap())
     }
@@ -449,6 +456,26 @@ async fn a_pair_that_seals_needs_none_of_the_calls_of_a_copy() {
         let list = listed(store, &reads).await;
         assert_eq!(entry(&list, target)["reason"], expected);
         assert_eq!(start(store, target, &reads).await.unwrap_err().0, expected);
+        assert_no_switch_or_hold(store);
+    }
+}
+
+#[tokio::test]
+async fn a_module_that_is_still_starting_is_named() {
+    for (source, target, module) in [
+        ("claude-code", "broca", "broca"),
+        ("broca", "opencode2", "thalamus-harness"),
+        ("pi", "claude-code", "magic-context"),
+    ] {
+        let handler = fixture(source);
+        let store = &handler.state().unwrap().store;
+        let reads = Sealing {
+            starting: Some(module),
+            ..Sealing::new()
+        };
+        let refusal = start(store, target, &reads).await.unwrap_err();
+        assert_eq!(refusal.0, "move_unavailable", "{source} -> {target}");
+        assert_eq!(refusal.1.unwrap()["module"], json!({"id": module}));
         assert_no_switch_or_hold(store);
     }
 }
