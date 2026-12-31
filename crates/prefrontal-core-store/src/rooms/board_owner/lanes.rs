@@ -607,14 +607,21 @@ pub(super) fn decline(
 ) -> rusqlite::Result<blocks::Outcome> {
     // The item must still name the agent whose session made the request.
     // Check both in the writer transaction, even for a repeated decline.
-    let target = input.r#ref.strip_prefix("item:").unwrap_or_default();
+    let link = input.r#ref.strip_prefix("item:").unwrap_or_default();
     let item_missing = || {
         sql_room_error(room_error(
             RoomStoreErrorCode::ItemNotFound,
             "item not found",
         ))
     };
-    let item = records::resolve_item(conn, target)?
+    let target = match item_refs::full_link(conn, link) {
+        Ok(target) => target,
+        Err(error) if err(&error).code == RoomStoreErrorCode::Validation => {
+            return Err(item_missing())
+        }
+        Err(error) => return Err(error),
+    };
+    let item = records::resolve_item(conn, &target)?
         .filter(|item| item.retired_at.is_none())
         .ok_or_else(item_missing)?;
     let (waiting_agent, _) = target.split_once('/').expect("resolved item ref");

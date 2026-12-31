@@ -107,7 +107,8 @@ async fn workspace_head_hire_supports_all_available_persona_kinds() {
     let state = f.handler.state().unwrap();
     let mut args = hire_cases::params(
         "nested-head",
-        json!({"role":"workspace_head", "workspace_id":WORKSPACE, "reports_to":builtin}),
+        // Its own workspace and id are what a proposer leaves out.
+        json!({"role":"workspace_head"}),
     );
     args.as_object_mut().unwrap().remove("request_key");
     args["action"] = json!("propose");

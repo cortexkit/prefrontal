@@ -288,7 +288,7 @@ pub(super) fn validate_lane_item(conn: &Connection, item: &LaneItemInput) -> rus
                 return sql_bail(
                     RoomStoreErrorCode::Validation,
                     format!(
-                        "lane item {:?} has invalid wait.ref {reference:?}; use an existing ask:, work:, consult:, artifact:, peer:, flow:, item:<agent_id>/<item_id>, or external:<text> ref",
+                        "lane item {:?} has invalid wait.ref {reference:?}; use an existing ask:, work:, consult:, artifact:, peer:, flow:, item:<item_id>, or external:<text> ref",
                         item.text
                     ),
                 );

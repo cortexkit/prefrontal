@@ -47,8 +47,8 @@ enum Input {
 
 fn refusal(code: &str) -> ErrorBody {
     let message = match code {
-        "placement_not_allowed" => "That hire isn't allowed. Propose a project hire into a project you lead, or into a project of the workspace you head, with placement {\"project_id\": \"<project id>\", \"hire\": true}. Only a workspace head may propose another workspace head. Hired Fonsos and probe heads can't use hire.".to_owned(),
-        "invalid_supervisor" => "A workspace head you propose must report to you, in the workspace you head: placement {\"role\": \"workspace_head\", \"workspace_id\": \"<your workspace id>\", \"reports_to\": \"<your agent id>\"}.".to_owned(),
+        "placement_not_allowed" => "That hire isn't allowed. Propose a hire into your own project with placement {\"hire\": true}, or into a project of the workspace you head with {\"project_id\": \"<project id>\", \"hire\": true}. Only a workspace head may propose another workspace head. Hired Fonsos and probe heads can't use hire.".to_owned(),
+        "invalid_supervisor" => "A workspace head you propose must report to you, in the workspace you head: placement {\"role\": \"workspace_head\"}.".to_owned(),
         HIERARCHY_UNAVAILABLE => "Entorhinal on this computer can't record that one head reports to another yet, so a workspace head can't be hired under you. Propose it after Entorhinal is updated.".to_owned(),
         "not_supervisor" => "You can propose retiring only a Fonso you supervise. hire(action=\"list\") shows them.".to_owned(),
         "invalid_params" => "These arguments don't fit hire. propose needs name, tag, placement, purpose and reason; persona may be left out for the default, and harness and model may be left out only while you run on a harness yourself. retire needs agent_id and reason.".to_owned(),
@@ -63,6 +63,36 @@ fn refusal(code: &str) -> ErrorBody {
 fn storage(error: impl std::fmt::Display) -> ErrorBody {
     tracing::warn!(%error, "could not read or write hire decision state");
     refusal("store_error")
+}
+
+/// Fill in what a placement leaves out with the proposer's own project, workspace and
+/// id, so that a Fonso needn't look up ids of its own.
+fn complete_placement(
+    store: &prefrontal_core_store::AlfonsoCoreStore,
+    proposer: &str,
+    placement: &mut Value,
+) -> Result<(), prefrontal_core_store::CoreStoreError> {
+    let Some(fields) = placement.as_object_mut() else {
+        return Ok(());
+    };
+    if fields
+        .get("role")
+        .is_some_and(|role| role == "workspace_head")
+    {
+        if !fields.contains_key("workspace_id") {
+            if let Some(workspace) = store.workspace_headed_by(proposer)? {
+                fields.insert("workspace_id".into(), workspace.into());
+            }
+        }
+        fields
+            .entry("reports_to")
+            .or_insert_with(|| proposer.into());
+    } else if fields.get("hire") == Some(&json!(true)) && !fields.contains_key("project_id") {
+        if let Some(project) = store.project_led_by(proposer)? {
+            fields.insert("project_id".into(), project.into());
+        }
+    }
+    Ok(())
 }
 
 pub(crate) async fn execute(
@@ -105,7 +135,7 @@ pub(crate) async fn execute(
         Input::Propose {
             name,
             tag,
-            placement,
+            mut placement,
             persona,
             configuration,
             purpose,
@@ -114,6 +144,7 @@ pub(crate) async fn execute(
             reason,
             start_folder,
         } => {
+            complete_placement(&state.store, &head.agent_id, &mut placement).map_err(storage)?;
             let Some((target, reports_to)) = parse_placement(&placement) else {
                 return Err(refusal("placement_not_allowed"));
             };

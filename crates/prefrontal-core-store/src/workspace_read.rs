@@ -88,6 +88,25 @@ impl AlfonsoCoreStore {
         self.with_read(|conn| Ok(workspace_head_workspace_in(conn, caller)?.is_some()))
     }
 
+    /// The workspace that this live agent heads.
+    pub fn workspace_headed_by(&self, agent: &str) -> Result<Option<String>, CoreStoreError> {
+        self.with_read(|conn| workspace_head_workspace_in(conn, agent))
+    }
+
+    /// The project that this live agent leads.
+    pub fn project_led_by(&self, agent: &str) -> Result<Option<String>, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.query_row(
+                "SELECT project_id FROM agent
+                 WHERE agent_id=?1 AND role='head' AND terminal_reason IS NULL",
+                [agent],
+                |row| row.get(0),
+            )
+            .optional()
+            .map(Option::flatten)
+        })
+    }
+
     pub fn is_live_workspace_head_in(
         &self,
         agent: &str,
