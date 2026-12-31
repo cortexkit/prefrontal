@@ -19,7 +19,7 @@
         "apply_at_next_view": {
           "type": "boolean",
           "title": "Apply during context reduction",
-          "description": "After the delay, apply the change the next time the conversation is shortened. Turn this off to wait for a cache rebuild instead.",
+          "description": "After the delay, apply the change the next time the chat is shortened. Turn this off to wait for a cache rebuild instead.",
           "x-ck-level": "advanced",
           "x-ck-layers": [
             "user"
@@ -166,7 +166,7 @@
     "cache": {
       "type": "object",
       "title": "Prompt cache",
-      "description": "Warming can make the next reply faster but may use extra quota. Coding workers normally warm only during tool calls.",
+      "description": "Warming can make the next reply faster but may use more of your plan’s limit. Workers normally warm only during tool calls.",
       "x-ck-level": "advanced",
       "x-ck-layers": [
         "user",
@@ -178,7 +178,7 @@
       "properties": {
         "keep_warm": {
           "type": "string",
-          "title": "Keep conversations ready between messages",
+          "title": "Keep chats ready between messages",
           "description": "Automatic lets the runner decide when to refresh a Fonso’s cache. The model provider controls how long cached text lasts.",
           "x-ck-level": "advanced",
           "x-ck-layers": [
@@ -348,7 +348,7 @@
     "worktrees": {
       "type": "object",
       "title": "Worker checkouts",
-      "description": "Each coding worker gets a separate copy of the repository.",
+      "description": "Each worker that changes files gets a separate copy of the repository.",
       "x-ck-level": "advanced",
       "x-ck-layers": [
         "user",
@@ -736,7 +736,7 @@
     },
     "remote_exec": {
       "type": "object",
-      "title": "Remote builds for workers",
+      "title": "Remote runs for workers",
       "description": "These settings apply to delegated workers, not commands a Fonso runs directly.",
       "x-ck-level": "advanced",
       "x-ck-layers": [
@@ -750,7 +750,7 @@
       "properties": {
         "enabled": {
           "type": "boolean",
-          "title": "Allow remote builds and tests",
+          "title": "Allow remote runs",
           "description": "Off unless you allow workers to send a copy of the project to a build server. A workspace or project can turn this off, but cannot grant permission.",
           "x-ck-level": "advanced",
           "x-ck-layers": [
@@ -769,8 +769,8 @@
         },
         "default_demand": {
           "type": "string",
-          "title": "Default server requirements",
-          "description": "Optional. Use these requirements when a worker requests a remote build without specifying them. For example, linux requests a Linux server.",
+          "title": "Default build server",
+          "description": "Optional. The build server to use when a worker starts a remote run without naming one. For example, linux means a Linux server.",
           "x-ck-level": "advanced",
           "x-ck-layers": [
             "user",
@@ -905,8 +905,8 @@
         },
         "compaction": {
           "type": "boolean",
-          "title": "Use Magic Context for coding workers",
-          "description": "On supported runners, coding workers can shorten long conversations and retrieve earlier details. This does not give them long-term memory.",
+          "title": "Use Magic Context for workers",
+          "description": "On supported runners, workers can shorten long chats and retrieve earlier details. This does not give them long-term memory.",
           "x-ck-level": "advanced",
           "x-ck-layers": [
             "user",
@@ -967,7 +967,7 @@
       "properties": {
         "masons": {
           "type": "integer",
-          "title": "Coding workers (days)",
+          "title": "Workers (days)",
           "description": "How many days a finished worker's chat, instructions and run record are kept. 0 deletes them soon after the work is settled.",
           "x-ck-level": "simple",
           "x-ck-layers": [
