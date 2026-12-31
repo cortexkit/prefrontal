@@ -551,14 +551,24 @@ async fn a_change_numbered_too_low_goes_again_above_the_runners_last_one() {
 async fn a_refused_model_leaves_the_session_as_it_was() {
     let session = opened().await;
     let before = session.stored();
-    for (reason, code) in [
-        ("unsupported_model", "model_unavailable"),
-        ("unsupported_tier", "model_unavailable"),
-        ("something_else", "host_unavailable"),
+    for (reason, code, field) in [
+        (
+            "unsupported_model",
+            "model_unavailable",
+            Some("model.variant"),
+        ),
+        (
+            "unsupported_tier",
+            "model_unavailable",
+            Some("model.variant"),
+        ),
+        ("something_else", "host_unavailable", None),
     ] {
-        session.answer([module_error("invalid_params", json!({"reason":reason}))]);
+        let detail = json!({"field":"model.variant", "reason":reason});
+        session.answer([module_error("invalid_params", detail)]);
         let error = session.set(second()).await.unwrap_err();
         assert_eq!(error.code, code, "{reason}");
+        assert_eq!(error.detail.unwrap()["field"].as_str(), field, "{reason}");
         assert_eq!(session.stored(), before);
         assert_eq!(session.sent().len(), 1);
         assert!(!session.open(), "a refusal leaves nothing to ask about");

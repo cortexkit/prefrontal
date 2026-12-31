@@ -735,13 +735,18 @@ pub(super) fn read_change(
 }
 
 fn runner_refused(row: &StoredSession, code: &str, detail: Option<&Value>) -> ErrorBody {
-    let error = refusal(code);
-    match detail.and_then(prefrontal_core::causes::Causes::from_detail) {
-        Some(causes) => {
-            error.with_detail(causes.add_to_detail(Some(json!({"refusing_module": row.runner}))))
-        }
-        None => error,
+    let mut error = refusal(code);
+    if let Some(causes) = detail.and_then(prefrontal_core::causes::Causes::from_detail) {
+        error.detail = Some(causes.add_to_detail(Some(json!({"refusing_module": row.runner}))));
     }
+    // Which part of the choice was refused, so that an app can name the effort.
+    if let Some(field) = detail
+        .filter(|detail| refuses_the_model(Some(detail)))
+        .and_then(|detail| detail["field"].as_str())
+    {
+        error.detail.get_or_insert_with(|| json!({}))["field"] = json!(field);
+    }
+    error
 }
 
 const CHAT_VIEWS: &str = "occipital";
