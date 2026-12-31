@@ -71,7 +71,7 @@ impl<'a> Request<'a> {
         ctx: RequestCtx,
         connection: u64,
     ) -> HandlerOutcome {
-        if let Err(refusal) = admit(route) {
+        if let Err(refusal) = admit(self.op, route) {
             return refusal.outcome();
         }
         if let Some(refusal) = crate::breaker_method_gate(state.breaker.as_ref(), self.method) {
@@ -123,8 +123,16 @@ impl<'a> Request<'a> {
     }
 }
 
-fn admit(route: Option<&RouteContext>) -> Reply<()> {
-    if route.is_some_and(crate::operator_app_authority::operator_desktop) {
+/// An import starts at the computer that has the chats. Seeing where it stands and
+/// letting a stopped chat go on is the person's from every device.
+fn admit(op: Op, route: Option<&RouteContext>) -> Reply<()> {
+    let admitted = match op {
+        Op::Status | Op::Retry => crate::operator_app_authority::operator_app(route),
+        Op::Start | Op::List | Op::Watch => {
+            route.is_some_and(crate::operator_app_authority::operator_desktop)
+        }
+    };
+    if admitted {
         Ok(())
     } else {
         Err(Refusal::new("operator_required"))

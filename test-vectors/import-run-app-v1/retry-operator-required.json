@@ -5,15 +5,6 @@
   "replies": [
     {
       "code": "operator_required",
-      "detail": {
-        "causes": [
-          {
-            "code": "only_from_your_apps",
-            "group": "permission",
-            "started": "no"
-          }
-        ]
-      },
       "message": "Only the desktop app on this computer can import chats."
     }
   ],

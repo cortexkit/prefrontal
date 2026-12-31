@@ -1773,14 +1773,21 @@ async fn capture_route_refusals(samples: &mut Samples) {
                 .with_principal(principal),
             )
             .await;
-        for (_, method) in OPS {
+        for (op, method) in OPS {
             let params = json!({});
+            let from_phone = channel == 210;
+            let on_every_device = matches!(op, Op::Status | Op::Retry);
             let corr = request(&mut module, route, method, params.clone()).await;
             let reply = module.read_reply(route, corr).await;
             assert_eq!(reply.header.ty, FrameType::Error, "{method}");
             let error: Value = serde_json::from_slice(&reply.body).unwrap();
+            if from_phone && on_every_device {
+                // The person's phone gets as far as the empty request.
+                assert_eq!(error["code"], "invalid_params", "{method}");
+                continue;
+            }
             assert_eq!(error["code"], "operator_required", "{method}");
-            if channel == 210 {
+            if from_phone || on_every_device {
                 samples.add(
                     &format!("{}-operator-required", &method[7..]),
                     method,
