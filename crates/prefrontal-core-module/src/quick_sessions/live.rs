@@ -397,6 +397,7 @@ impl SessionPort for QuickRuntime<'_> {
             persona_revision_json: String::new(),
             persona_templates_json: String::new(),
             title: request.title.clone(),
+            person_title: None,
             model_provider: request.model.provider.clone(),
             model_id: request.model.model.clone(),
             model_variant: request.model.variant.clone(),

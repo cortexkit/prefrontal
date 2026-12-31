@@ -204,6 +204,7 @@ pub(super) const ROWS: &[(&str, StaticCauseDefinition, &str)] = &[
     ("send_id_conflict", requests::APP_REPEATED_WRONGLY, "no"),
     ("send_id_reuse", requests::APP_REPEATED_WRONGLY, "no"),
     ("served_by_unknown", personas::ITEM_NOT_AVAILABLE, "no"),
+    ("session.rename:session_delete_waiting", fonsos::SESSION_DELETED_LATER, "no"),
     ("session_delete_waiting", fonsos::SESSION_DELETED_LATER, "yes"),
     ("session_delivery_unsupported", personas::PERSONA_ONLY_FOR_FONSOS, "no"),
     ("session_needs_folder", projects::PROJECT_WITHOUT_FOLDER, "no"),

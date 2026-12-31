@@ -110,10 +110,16 @@ fn read_quick_sessions(
     if !has_table(conn, "quick_sessions")? {
         return Ok(Vec::new());
     }
-    let mut stmt = conn.prepare(
-        "SELECT id, coalesce(title, '') FROM quick_sessions
+    // The destination may still be on a version without a person's title.
+    let title = if crate::older_schema::schema_has(conn, "quick_sessions", Some("person_title"))? {
+        "coalesce(person_title, title, '')"
+    } else {
+        "coalesce(title, '')"
+    };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT id, {title} FROM quick_sessions
           WHERE delete_step=0 AND (created_at_ms<=0 OR created_at_ms>=?1) ORDER BY id",
-    )?;
+    ))?;
     let rows = stmt.query_map([since_ms], |row| Ok((row.get(0)?, row.get(1)?)))?;
     rows.collect()
 }

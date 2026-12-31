@@ -19,6 +19,7 @@ pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
         | SessionList
         | SessionWatch
         | SessionDelete
+        | SessionRename
         | SessionPersonas
         | SessionSetPersonas
         | SessionSetModel

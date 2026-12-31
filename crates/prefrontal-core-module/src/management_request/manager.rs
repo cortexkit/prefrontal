@@ -318,6 +318,7 @@ pub(crate) async fn serve(
         | SessionKeptOnRestore
         | SessionWatch
         | SessionDelete
+        | SessionRename
         | SessionPersonas
         | ChatHosts
         | SessionSetPersonas

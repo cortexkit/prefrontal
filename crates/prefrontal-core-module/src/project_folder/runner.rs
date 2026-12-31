@@ -96,7 +96,7 @@ impl Chat {
             FolderChangeChatKind::Quick => {
                 if let Some(row) = store.quick_session(&chat.id)? {
                     chat.scope = Some(quick_session_scope(&row));
-                    chat.name = row.title;
+                    chat.name = row.person_title.or(row.title);
                     chat.runner = Some(row.runner);
                     chat.program = Some(row.harness);
                     chat.session = Some(row.session);

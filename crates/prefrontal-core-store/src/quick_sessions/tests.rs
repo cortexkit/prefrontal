@@ -27,6 +27,7 @@ pub(super) fn session(id: &str, name: &str, now: i64) -> StoredSession {
         persona_revision_json: r#"{"catalog_pin":{"head":"fixture"}}"#.into(),
         persona_templates_json: "{}".into(),
         title: None,
+        person_title: None,
         model_provider: "provider".into(),
         model_id: "model".into(),
         model_variant: None,

@@ -105,6 +105,7 @@ pub(crate) fn capability_declarations(projects_registry_enabled: bool) -> Capabi
             prefrontal_base::worker_escape::CAPABILITY.to_string(),
             // A module that serves a session may ask whom it belongs to.
             prefrontal_base::session_description::PROVIDES.to_string(),
+            "session-rename/v1".to_string(),
             // The inbox takes over the words of a finished voice call, so the module
             // that led the call no longer sends them itself.
             prefrontal_core_module::inbox::voice_call::CAPABILITY.to_string(),

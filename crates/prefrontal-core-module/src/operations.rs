@@ -466,6 +466,7 @@ operations! {
     SessionKeptOnRestore => session::SESSION_KEPT_ON_RESTORE,
     SessionWatch => session::SESSION_WATCH,
     SessionDelete => session::SESSION_DELETE,
+    SessionRename => session::SESSION_RENAME,
     SessionPersonas => session::SESSION_PERSONAS,
     ChatHosts => session::CHAT_HOSTS,
     SessionSetPersonas => session::SESSION_SET_PERSONAS,

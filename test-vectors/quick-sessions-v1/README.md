@@ -41,6 +41,8 @@ that has only the address can tell what it is.
 - `model-moment.json` shows a costs read and a model choice for a session that can change at the next step, and for one that cannot. `change_after_this_turn` is the choice to wait.
 - `folder.json` shows the Chat Views folder read for a project session, a projectless session, and an unknown session.
 - `watch.json` shows a change, a reconnect, and a deletion.
+- `rename.json` shows a rename, its exact replay, the list row with the person's title,
+  the watch notice, a reset to the automatic title, and refusals for a too-long title and a pending deletion.
 - `delete.json` shows the deletion reply.
 - `attribution.json` shows the spending attribution read.
 - `scope-stamp.json` shows that record as it is stamped on a call: without a Fonso.
@@ -98,6 +100,14 @@ Once the runner confirms release, the delete reply succeeds and the row drops
 from lists and is announced on watches. Saved context may still be erased in
 the background, including after a restart. Prefrontal calls the provider that
 was selected when the chat opened, even if its replacement is available.
+
+`session.rename {id, title, request_key}` returns the same row shape as `session.list` under `result.session`.
+It accepts a one-line title of 1–120 Unicode scalar values after trimming, or `null` to reset it.
+The row's `title` is the title to show. While a person's title is set, the row includes
+`title_by: "person"` and `auto_title` if there is an automatic title to return to.
+Subscribe as usual: the watch names the session in `changed` when its title changes.
+Repeating a successful request returns the current row without changing it or announcing
+another change. If the session was deleted in the meantime, the reply is `session_unknown`.
 
 Verify or, with the environment variable set, record the samples again:
 

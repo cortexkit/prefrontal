@@ -369,6 +369,7 @@ impl SessionPort for Fixture {
             persona_revision_json: String::new(),
             persona_templates_json: String::new(),
             title: request.title.clone(),
+            person_title: None,
             model_provider: request.model.provider.clone(),
             model_id: request.model.model.clone(),
             model_variant: request.model.variant.clone(),
@@ -709,6 +710,7 @@ mod mandatory_tools;
 mod model;
 mod opens;
 mod private_slots;
+mod rename;
 mod turn_failures;
 mod workspaces;
 
@@ -1238,6 +1240,18 @@ async fn quick_sessions_vectors_match_serving_handlers() {
         2
     );
     assert!(state.store.quick_session("qs_chat").unwrap().is_some());
+    let rename_during_delete = exchange(
+        &mut module,
+        paired,
+        &paired_label,
+        RENAME,
+        json!({"id":"qs_chat","title":"A new title","request_key":"rename-chat-while-deleting"}),
+    )
+    .await;
+    assert_eq!(
+        rename_during_delete["reply"]["code"],
+        "session_delete_waiting"
+    );
     fixture.hold_erase.as_ref().unwrap().notify_one();
 
     let mut attribution = exchange(
@@ -1460,6 +1474,17 @@ async fn quick_sessions_vectors_match_serving_handlers() {
     samples.insert(
         "model-moment.json",
         model::moment_samples(&mut module, paired, &paired_label, &fixture).await,
+    );
+    samples.insert(
+        "rename.json",
+        rename::samples(
+            &mut module,
+            paired,
+            &paired_label,
+            service(&state),
+            rename_during_delete,
+        )
+        .await,
     );
     module.shutdown().await;
     assert_samples("quick-sessions-v1", samples);

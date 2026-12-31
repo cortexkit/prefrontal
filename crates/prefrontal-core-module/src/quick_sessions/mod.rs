@@ -30,6 +30,7 @@ pub(crate) mod own_folder;
 mod personas;
 mod picked_folder;
 mod plan;
+mod rename;
 mod text;
 mod turn_failures;
 mod watch;
@@ -42,6 +43,7 @@ const OPEN: &str = "session.open";
 const LIST: &str = "session.list";
 pub(crate) const WATCH: &str = "session.watch";
 const DELETE: &str = "session.delete";
+const RENAME: &str = "session.rename";
 const PERSONAS: &str = "session.personas";
 const SET_PERSONAS: &str = "session.set_personas";
 const SET_MODEL: &str = "session.set_model";
@@ -83,6 +85,7 @@ pub(super) async fn serve(
         model_moment::COSTS => quick.model_change_costs(params, port).await,
         PERSONAS => quick.personas(params, state.manager.persona.catalog_consumer()),
         SET_PERSONAS => quick.set_personas(params, state.manager.persona.catalog_consumer()),
+        RENAME => quick.rename(params, port).await,
         SET_MODEL => {
             // As below: the change goes on when the app's route closes.
             let quick = Arc::clone(quick);
@@ -646,11 +649,21 @@ impl Service {
         deleted: bool,
         commit: impl FnOnce() -> Result<Option<i64>, CoreStoreError>,
     ) -> Result<(), ErrorBody> {
+        self.publish_change(id, deleted, || commit().map(|version| ((), version)))
+    }
+
+    fn publish_change<R>(
+        &self,
+        id: &str,
+        deleted: bool,
+        commit: impl FnOnce() -> Result<(R, Option<i64>), CoreStoreError>,
+    ) -> Result<R, ErrorBody> {
         let _guard = self
             .mutation
             .lock()
             .expect("quick session publication lock poisoned");
-        if let Some(version) = commit().map_err(store_error)? {
+        let (reply, version) = commit().map_err(store_error)?;
+        if let Some(version) = version {
             if deleted {
                 self.working().remove(id);
             }
@@ -660,7 +673,7 @@ impl Service {
                 deleted,
             });
         }
-        Ok(())
+        Ok(reply)
     }
 }
 
@@ -857,7 +870,13 @@ fn session_value(row: &ListedSession, computer: &Value) -> Value {
     if row.own_folder {
         value["own_folder"] = json!(true);
     }
-    if let Some(title) = &row.title {
+    if let Some(title) = &row.person_title {
+        value["title"] = json!(title);
+        value["title_by"] = json!("person");
+        if let Some(automatic) = &row.title {
+            value["auto_title"] = json!(automatic);
+        }
+    } else if let Some(title) = &row.title {
         value["title"] = json!(title);
     }
     value

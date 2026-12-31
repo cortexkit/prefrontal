@@ -445,6 +445,7 @@ pub(crate) fn call(
         | SessionKeptOnRestore
         | SessionWatch
         | SessionDelete
+        | SessionRename
         | SessionPersonas
         | ChatHosts
         | RestoreHere

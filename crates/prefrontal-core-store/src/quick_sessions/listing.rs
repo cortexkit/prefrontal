@@ -15,6 +15,7 @@ pub struct ListedSession {
     pub persona_version: String,
     pub persona_incarnation: String,
     pub title: Option<String>,
+    pub person_title: Option<String>,
     pub model_provider: String,
     pub model_id: String,
     pub model_variant: Option<String>,
@@ -40,17 +41,20 @@ pub struct LiveScope {
 
 const LISTED: &str = "SELECT id,project_id,folder,own_folder,persona,persona_version,persona_incarnation,title,
                              model_provider,model_id,model_variant,model_service_tier,runner,harness,session,
-                             created_at_ms,open_request_key,last_activity_at_ms,last_turn_failure_json
+                             created_at_ms,open_request_key,last_activity_at_ms,last_turn_failure_json,person_title
                       FROM quick_sessions WHERE opened=1 AND delete_step=0";
 
-/// [`LISTED`] for this store. Read-only startup skips migrations, so a store from an older
-/// version can lack the column of the failed turn.
+/// Read-only startup skips migrations, so columns added later may be absent.
 fn listed_sql(conn: &Connection, read_only: bool) -> rusqlite::Result<Cow<'static, str>> {
-    let failure = "last_turn_failure_json";
-    if read_only && !crate::older_schema::schema_has(conn, "quick_sessions", Some(failure))? {
-        return Ok(LISTED.replace(failure, "NULL").into());
+    let mut sql = Cow::Borrowed(LISTED);
+    if read_only {
+        for column in ["last_turn_failure_json", "person_title"] {
+            if !crate::older_schema::schema_has(conn, "quick_sessions", Some(column))? {
+                sql = sql.replace(column, "NULL").into();
+            }
+        }
     }
-    Ok(LISTED.into())
+    Ok(sql)
 }
 
 fn decode_listed(row: &Row<'_>) -> rusqlite::Result<ListedSession> {
@@ -74,10 +78,57 @@ fn decode_listed(row: &Row<'_>) -> rusqlite::Result<ListedSession> {
         open_request_key: row.get(16)?,
         last_activity_at_ms: row.get(17)?,
         last_turn_failed: turn_failures::read_failure(row, 18)?.map(|record| record.failure),
+        person_title: row.get(19)?,
     })
 }
 
+#[derive(Debug)]
+pub enum RenameResult {
+    Listed(Box<ListedSession>),
+    Deleting,
+    Unknown,
+}
+
 impl AlfonsoCoreStore {
+    /// Keep the request receipt in the commit that changes the row and its watch version.
+    pub fn rename_quick_session(
+        &self,
+        key: &str,
+        id: &str,
+        title: Option<&str>,
+        receipt: &str,
+    ) -> Result<(RenameResult, Option<i64>), CoreStoreError> {
+        self.with_conn(|conn| {
+            let tx = transaction(conn)?;
+            let state: Option<(bool, bool)> = tx
+                .query_row(
+                    "SELECT opened,delete_request_key IS NOT NULL FROM quick_sessions WHERE id=?1",
+                    [id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
+            let mut version = None;
+            let row = match state {
+                Some((_, true)) => RenameResult::Deleting,
+                Some((true, false)) => {
+                    let written = tx.execute(
+                        "UPDATE quick_sessions SET person_title=?2 WHERE id=?1 AND person_title IS NOT ?2",
+                        params![id, title],
+                    )?;
+                    if written != 0 {
+                        version = Some(next_version(&tx)?);
+                    }
+                    let row = tx.query_row(&format!("{LISTED} AND id=?1"), [id], decode_listed)?;
+                    requests::save_reply(&tx, key, receipt)?;
+                    RenameResult::Listed(Box::new(row))
+                }
+                _ => RenameResult::Unknown,
+            };
+            tx.commit()?;
+            Ok((row, version))
+        })
+    }
+
     pub fn list_quick_sessions(
         &self,
         project: Option<&str>,
@@ -182,7 +233,10 @@ mod tests {
         // After a failed update the store is read as the older version left it.
         store
             .with_conn(|conn| {
-                conn.execute_batch("ALTER TABLE quick_sessions DROP COLUMN last_turn_failure_json")
+                conn.execute_batch(
+                    "ALTER TABLE quick_sessions DROP COLUMN last_turn_failure_json;
+                     ALTER TABLE quick_sessions DROP COLUMN person_title;",
+                )
             })
             .unwrap();
         store.enter_read_only().unwrap();

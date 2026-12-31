@@ -65,7 +65,7 @@ impl Service {
         Ok(self.listed_value(&row, &port.computer(&self.store)?))
     }
 
-    fn listed_value(&self, row: &ListedSession, computer: &Value) -> Value {
+    pub(super) fn listed_value(&self, row: &ListedSession, computer: &Value) -> Value {
         let mut value = session_value(row, computer);
         self.add_activity(&mut value, row);
         value

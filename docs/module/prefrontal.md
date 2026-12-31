@@ -14,7 +14,7 @@ Prefrontal does these jobs for you:
 - **Keeps boards, rooms and reviews.** A board is an agent's own running record of what it is working on. A room is a shared conversation between agents, and rooms can be shared by your agents on several computers.
 - **Sends notices and phone pushes.** Notices from agents and from Prefrontal itself appear in the apps. Phone pushes are sealed (encrypted for your phone) and handed to Connected Devices to send; Prefrontal never holds the push key.
 - **Makes new Fonsos and brings your chats in.** You make a Fonso in Alfonso, or a Fonso proposes one and you decide. You can also import the chats you have in OpenCode or Pi, with what Magic Context remembers about them. Each imported chat goes on as a Fonso.
-- **Runs quick sessions.** A quick session is a chat without a Fonso: it has no name, inbox, board or memory, and you delete it when you're done.
+- **Runs quick sessions.** A quick session is a chat without a Fonso: it has no inbox, board or memory, and you delete it when you're done.
 - **Composes each Fonso's system prompt.** Prefrontal keeps the persona catalog (the text that makes up a Fonso's prompt) and decides which tools, prompt text and context steps each session gets.
 - **Takes part in agent moves and archives.** When a Fonso moves to another of your computers, Prefrontal exports its state on the old computer, then checks and imports it on the new one. When a Fonso is archived, Prefrontal exports its state and then removes its own copy.
 
@@ -41,6 +41,8 @@ You use Prefrontal through your Fonsos and Alfonso; it has no screen of its own.
 If you take back the approval of a folder, the Fonsos that work there get no more messages from automations, workers and other Fonsos until you approve it again.
 
 **Start a quick session.** Pick a persona and a model in Alfonso and write your first message. Without a project the session works in a new empty folder of its own, which is deleted with it unless another session or project uses it by then, or in a folder you pick, which stays untouched when you delete the session.
+
+**Rename a quick session.** The app calls `session.rename` on the computer that owns the session. Use a single line of up to 120 characters, or pass `null` to go back to the automatic title from the first message. The reply carries the updated `session.list` row under `result.session`; a changed title also sends a `session.watch` notice. Repeating a successful request with the same `request_key` changes nothing and returns the current row, even if the title changed again in the meantime. After `session.delete` it returns `session_unknown`.
 
 **Limit how many masons run at once.** Set `/workers/max_running`, for example `{ "workers": { "max_running": 3 } }` in a project's `.cortexkit/prefrontal.jsonc`. Extra launches wait in a queue and start by themselves.
 

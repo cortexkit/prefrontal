@@ -119,6 +119,8 @@ fn quick_sessions_own_folder_migration_keeps_rows_and_schema_objects() {
         row.extend([Value::Integer(1), Value::Null]);
         // Existing sessions have no reserved restore epoch.
         row.push(Value::Null);
+        // Existing sessions still display their automatic title.
+        row.push(Value::Null);
     }
     let before_objects = objects(&conn);
     let before_revision = revision(&conn);
@@ -127,10 +129,9 @@ fn quick_sessions_own_folder_migration_keeps_rows_and_schema_objects() {
     production_open(&path);
     production_open(&path);
     let conn = Connection::open(&path).unwrap();
-    // Version 8 adds the restore epoch, version 9 the list of sessions a restore kept.
     assert_eq!(
         recorded_versions(&conn).unwrap().get("quick_sessions"),
-        Some(&9)
+        Some(&10)
     );
     assert_eq!(rows(&conn), before);
     assert_eq!(objects(&conn), before_objects);
@@ -1207,6 +1208,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("quick_sessions", 7),
             ("quick_sessions", 8),
             ("quick_sessions", 9),
+            ("quick_sessions", 10),
             ("replaced_computer", 1),
             ("room_hub", 20),
             ("room_hub", 21),

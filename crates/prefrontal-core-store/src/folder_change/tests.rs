@@ -452,7 +452,8 @@ fn rewrite_resumes_then_a_second_move_leaves_the_reused_old_path_alone() {
         .with_board_write_for_test(|conn| {
             quick(conn, "chat", "project", "/a/b")?;
             conn.execute_batch(
-                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<68)
+                "UPDATE quick_sessions SET person_title='Moved chat' WHERE id='chat';
+               WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<68)
               INSERT INTO work_items(id,type,title,status,created_at,updated_at,origin_directory)
               SELECT printf('item-%03d',i),'item','test','open',1,1,
                 CASE WHEN i<67 THEN '/a/b' WHEN i=67 THEN '/a/b/sub' ELSE '/a/bc' END FROM n;",
@@ -493,6 +494,7 @@ fn rewrite_resumes_then_a_second_move_leaves_the_reused_old_path_alone() {
         .unwrap();
     finish_rewrite(&store, second.id, None);
     let chat = store.quick_session("chat").unwrap().unwrap();
+    assert_eq!(chat.person_title.as_deref(), Some("Moved chat"));
     assert_eq!((chat.folder.as_str(), chat.scope_epoch), ("/final", 5));
     assert_eq!(
         store.quick_session("reused").unwrap().unwrap().folder,

@@ -35,6 +35,11 @@ fn add_sessions(store: &Path, indexes: std::ops::Range<u32>) {
         let id = format!("qs_example_{i:04}");
         let session = format!("chat-example-{i:04}");
         let title = (i != 2).then(|| format!("Chat {i}"));
+        let person_title = match i {
+            0 => Some("Renamed before backup"),
+            1 => Some("Renamed after backup"),
+            _ => None,
+        };
         tx.execute(
             "INSERT INTO quick_session_names VALUES(?1,?2)",
             [&session, &id],
@@ -43,9 +48,9 @@ fn add_sessions(store: &Path, indexes: std::ops::Range<u32>) {
         tx.execute(
             "INSERT INTO quick_sessions(id,session,folder,persona,persona_version,persona_incarnation,
                 persona_revision_json,persona_templates_json,model_provider,model_id,runner,harness,scope,
-                created_at_ms,open_request_key,opened,title)
-             VALUES(?1,?2,'/work','persona','1','I','{}','{}','provider','model','broca','broca',?2,?4,?2,1,?3)",
-            rusqlite::params![id, session, title, i],
+                created_at_ms,open_request_key,opened,title,person_title)
+             VALUES(?1,?2,'/work','persona','1','I','{}','{}','provider','model','broca','broca',?2,?4,?2,1,?3,?5)",
+            rusqlite::params![id, session, title, i, person_title],
         ).unwrap();
     }
     tx.commit().unwrap();
@@ -87,7 +92,10 @@ fn check_names_only_quick_sessions_that_the_computers_own_backup_would_lose() {
         row.ids,
         Some(vec!["qs_example_0001".into(), "qs_example_0002".into()])
     );
-    assert_eq!(row.names, Some(vec!["Chat 1".into(), "".into()]));
+    assert_eq!(
+        row.names,
+        Some(vec!["Renamed after backup".into(), "".into()])
+    );
     set_mode(&mut rig, false);
     assert!(checked(&rig, false).here_now.is_empty());
 }
@@ -193,6 +201,10 @@ fn a_plan_from_here_since_can_place_when_the_check_finds_fewer_losses() {
     let reply = rig.ask(&place, Some(rig.reply_for(Phase::Place, lost, true)));
     assert_eq!(reply.result, AnswerResult::Placed, "{reply:?}");
     assert!(restore_check::has_restored_run(&live, RUN).unwrap());
+    assert_eq!(
+        restore_check::quick_sessions_here(&live).unwrap(),
+        [("qs_example_0000".into(), "Renamed before backup".into())]
+    );
     assert!(rig.undo.join("data/store.db").is_file());
 }
 

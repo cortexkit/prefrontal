@@ -96,6 +96,7 @@ fn add_quick_with_project(
         persona_revision_json: "{}".into(),
         persona_templates_json: "{}".into(),
         title: None,
+        person_title: None,
         model_provider: "example".into(),
         model_id: "example".into(),
         model_variant: None,

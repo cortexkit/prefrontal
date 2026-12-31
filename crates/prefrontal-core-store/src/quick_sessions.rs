@@ -11,7 +11,7 @@ mod runs;
 #[cfg(test)]
 mod tests;
 mod turn_failures;
-pub use listing::{ListedSession, LiveScope};
+pub use listing::{ListedSession, LiveScope, RenameResult};
 pub use model_changes::OpenModelChange;
 pub use requests::{DeleteStep, RequestState};
 pub use runs::{RecordedRun, RunPosition};
@@ -28,6 +28,7 @@ pub struct StoredSession {
     pub persona_revision_json: String,
     pub persona_templates_json: String,
     pub title: Option<String>,
+    pub person_title: Option<String>,
     pub model_provider: String,
     pub model_id: String,
     pub model_variant: Option<String>,
@@ -58,7 +59,7 @@ pub(crate) const SELECT: &str = "SELECT id,project_id,folder,persona,title,model
                              model_service_tier,runner,harness,session,
                              scope,created_at_ms,open_request_key,context_provider,
                              persona_version,persona_incarnation,persona_revision_json,persona_templates_json,own_folder,
-                              last_activity_at_ms,last_turn_failure_json,scope_epoch,restore_folder
+                              last_activity_at_ms,last_turn_failure_json,scope_epoch,restore_folder,person_title
                       FROM quick_sessions";
 
 pub(crate) fn decode(row: &Row<'_>) -> rusqlite::Result<StoredSession> {
@@ -88,6 +89,7 @@ pub(crate) fn decode(row: &Row<'_>) -> rusqlite::Result<StoredSession> {
         last_turn_failed: turn_failures::read_failure(row, 22)?.map(|record| record.failure),
         scope_epoch: crate::sql_int::get(row, 23)?,
         restore_folder: row.get(24)?,
+        person_title: row.get(25)?,
     })
 }
 

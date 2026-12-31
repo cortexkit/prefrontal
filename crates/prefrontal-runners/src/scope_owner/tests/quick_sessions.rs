@@ -15,6 +15,7 @@ pub(crate) fn reserve(fixture: &Fixture, id: &str, runner: &str, harness: &str) 
         persona_revision_json: "{}".into(),
         persona_templates_json: "{}".into(),
         title: None,
+        person_title: None,
         model_provider: "provider".into(),
         model_id: "model".into(),
         model_variant: None,
