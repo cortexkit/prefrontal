@@ -241,6 +241,44 @@ fn read_run_snapshot(row: &Row<'_>) -> rusqlite::Result<ImportRunSnapshot> {
     })
 }
 
+/// An import that keeps a Fonso's chat from starting: it stopped before the chat was
+/// taken over, or it is trying the start again.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImportedStart {
+    pub import_id: String,
+    pub row: ImportRowSnapshot,
+}
+
+/// The fleet reads this on every pass, so it seeks by agent and leaves the owners'
+/// large replies in `calls_json` alone.
+pub(crate) const IMPORTED_STARTS: &str = "SELECT r.import_id, r.row_id, r.project_id, r.role, r.chat_harness, r.chat_session,
+           r.step, r.state, r.agent_id, r.supervisor_agent_id, r.waiting_on, r.failure_json,
+           r.name_override, r.tag_override, NULL AS converting_json, 0 AS uses_prepare,
+           json_extract(r.binding_json,'$.runner_module') AS failed_runner,
+           CASE WHEN r.failure_json IS NOT NULL THEN r.binding_json -> '$.model' END AS failed_unadopted_model,
+           NULL AS brought
+      FROM json_each(?1) listed CROSS JOIN import_run_row r ON r.agent_id=listed.value
+     WHERE (r.state='failed' OR (r.state IN ('pending','running') AND r.step='adopt' AND r.attempt>0))
+       AND json_extract(r.binding_json,'$.adopted_at_ms') IS NULL
+       AND NOT EXISTS(SELECT 1 FROM runner_head_binding b WHERE b.agent_id=r.agent_id AND b.adopted_at_ms IS NOT NULL)";
+
+pub(crate) fn imported_starts(
+    c: &Connection,
+    agents: &[&str],
+) -> rusqlite::Result<BTreeMap<String, ImportedStart>> {
+    let mut statement = c.prepare_cached(IMPORTED_STARTS)?;
+    let mut rows = statement.query([encode_json(&agents)?])?;
+    let mut starts = BTreeMap::new();
+    while let Some(row) = rows.next()? {
+        let start = ImportedStart {
+            import_id: row.get("import_id")?,
+            row: read_row_snapshot(row)?,
+        };
+        starts.insert(row.get("agent_id")?, start);
+    }
+    Ok(starts)
+}
+
 pub(super) const APP_ROWS: &str = "SELECT r.import_id, r.row_id, r.project_id, r.role, r.chat_harness, r.chat_session,
            r.step, r.state, r.agent_id, r.supervisor_agent_id, r.waiting_on, r.failure_json,
            r.name_override, r.tag_override, r.converting_json,

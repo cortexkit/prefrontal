@@ -12,8 +12,10 @@ pub use checkpoint::ImportCheckpointCache;
 pub use residence::ImportResidenceRepair;
 pub use start::WAITED_CHAT_TAKEN_OVER;
 pub use supervisor::{ImportHeadCreate, HEAD_SLOT_TAKEN};
-pub(crate) use watch::ImportFeed;
-pub use watch::{Brought, ImportChange, ImportRowSnapshot, ImportRunSnapshot, ImportWatch};
+pub(crate) use watch::{imported_starts, ImportFeed};
+pub use watch::{
+    Brought, ImportChange, ImportRowSnapshot, ImportRunSnapshot, ImportWatch, ImportedStart,
+};
 
 #[cfg(test)]
 mod tests;

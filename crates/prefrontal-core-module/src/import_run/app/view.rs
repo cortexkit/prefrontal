@@ -129,12 +129,15 @@ pub(super) fn row_view(
             "retryable": retryable, "detail": stopped.detail});
         if can_retry_with_model(row) {
             view["stopped"]["retryWith"] = json!(["model"]);
-            if let Some((provider, model)) = failed_model(row, stopped) {
+            if let Some(choice) = failed_model(row, stopped) {
                 let detail = &mut view["stopped"]["detail"];
                 if !detail.is_object() {
                     *detail = json!({});
                 }
-                detail["model"] = json!({"provider": provider, "model": model});
+                detail["model"] = json!({"provider": choice["provider"], "model": choice["model"]});
+                if choice["variant"].is_string() {
+                    detail["model"]["variant"] = choice["variant"].clone();
+                }
             }
         }
         if let Some(local) = cause_answer::for_answer([failure_cause(row, stopped)]) {

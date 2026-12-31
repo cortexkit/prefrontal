@@ -93,7 +93,8 @@
                 "field": "plan.model",
                 "model": {
                   "model": "claude",
-                  "provider": "anthropic"
+                  "provider": "anthropic",
+                  "variant": "fast"
                 },
                 "reason": "unsupported_model"
               },

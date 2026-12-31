@@ -448,9 +448,10 @@ fn more_agents_dont_add_statements_to_the_fleets_residence_read() {
             .unwrap()
     };
     let one = statements();
-    // One residence read, one placement check and three hire-status reads.
+    // One residence read, one placement check, three hire-status reads and one of
+    // stopped imports.
     // The identity cut adds its state and pair checks, but no admission query.
-    assert_eq!(one, if store.fleet_status_cut() { 7 } else { 5 });
+    assert_eq!(one, if store.fleet_status_cut() { 8 } else { 6 });
     for i in 0..30 {
         let agent = format!("fleet-{i}");
         store
@@ -465,7 +466,7 @@ fn more_agents_dont_add_statements_to_the_fleets_residence_read() {
 }
 
 #[test]
-fn admission_status_without_markers_adds_no_statement_to_app_reads() {
+fn app_reads_add_one_statement_for_imports_and_none_without_markers() {
     let store = store();
     store
         .with_read(|conn| {
@@ -476,8 +477,9 @@ fn admission_status_without_markers_adds_no_statement_to_app_reads() {
                 let (new, new_count) = counted(conn, || app_start_statuses(conn, false, agents));
                 assert!(old?.is_empty() && new?.is_empty());
                 assert_eq!(
-                    new_count, old_count,
-                    "no additional statement without markers"
+                    new_count,
+                    old_count + 1,
+                    "one statement for all imports, none for markers that aren't there"
                 );
             }
             Ok(())

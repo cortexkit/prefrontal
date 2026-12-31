@@ -217,7 +217,7 @@ pub(crate) fn residence_touched(tables: &std::collections::HashSet<String>) -> b
 }
 
 /// One live agent as the residence group reads it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct FleetAgent {
     pub agent_id: String,
     /// The agent's last accepted location, when the claim includes an id and name.

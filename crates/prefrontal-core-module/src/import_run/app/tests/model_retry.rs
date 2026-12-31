@@ -77,7 +77,7 @@ pub(super) async fn capture(samples: &mut Samples) {
     assert_eq!(stopped["retryable"], true);
     assert_eq!(
         stopped["detail"]["model"],
-        json!({"provider":"anthropic", "model":"claude"})
+        json!({"provider":"anthropic", "model":"claude", "variant":"fast"})
     );
     assert_eq!(
         stopped["causes"][0],
@@ -123,6 +123,11 @@ pub(super) async fn capture(samples: &mut Samples) {
 
     // The existing on-disk row decoder reads the changed binding before the driver resumes.
     let pending = f.store.import_row(&id, &row_id).unwrap().unwrap();
+    assert_eq!(
+        details(&f)["status"],
+        json!({"state":"waiting", "text":"Its imported chat is being started again.",
+            "import":{"importId":id, "rowId":row_id}})
+    );
     assert_eq!(pending.binding.as_ref().unwrap().model, replacement());
     assert_eq!(pending.agent_id, old.agent_id);
     assert_eq!(pending.attempt, old.attempt + 1);

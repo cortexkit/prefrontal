@@ -8,33 +8,6 @@ pub(super) fn chat_adopted(c: &Connection, agent_id: Option<&str>) -> rusqlite::
     )
 }
 
-impl AlfonsoCoreStore {
-    pub fn stopped_import_for_agent(
-        &self,
-        agent_id: &str,
-    ) -> Result<Option<(String, ImportRowSnapshot)>, CoreStoreError> {
-        self.with_read(|c| {
-            let row = c
-                .query_row(
-                    "SELECT * FROM import_run_row WHERE agent_id=?1 AND state='failed'",
-                    [agent_id],
-                    read_row,
-                )
-                .optional()?;
-            let Some(row) = row else { return Ok(None) };
-            if row
-                .binding
-                .as_ref()
-                .is_some_and(|b| b.adopted_at_ms.is_some())
-                || chat_adopted(c, Some(agent_id))?
-            {
-                return Ok(None);
-            }
-            Ok(Some((row.import_id.clone(), (&row).into())))
-        })
-    }
-}
-
 pub(super) fn staged_address(row: &ImportRow) -> Option<(&str, &str)> {
     if row.record_committed || row.failure.as_ref().is_some_and(|f| !f.retryable) {
         return None;

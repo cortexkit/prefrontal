@@ -9,6 +9,7 @@ use crate::ask::hire_decision::{
     active_approved_hire_in, active_edited_hire_in, approval_runner_goes_on,
 };
 use crate::fonso_admission::{AdmissionMarkers, FonsoWait};
+use crate::import_run::{imported_starts, ImportedStart};
 
 /// Why an agent has no chat yet, or takes no turn in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,10 +26,11 @@ pub enum CatalogHireStartStatus {
     WaitsForModule(serde_json::Value),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum AppStartStatus {
     Hire(CatalogHireStartStatus),
     Admission(FonsoWait),
+    Import(Box<ImportedStart>),
 }
 
 /// The deferred starts that `resume_deferred_catalog_hires` goes on with.
@@ -133,7 +135,8 @@ pub(crate) fn app_start_statuses(
 ) -> rusqlite::Result<BTreeMap<String, AppStartStatus>> {
     let mut markers = AdmissionMarkers::default();
     let hires = read_start_statuses(conn, read_only, agents, Some(&mut markers))?;
-    with_admission_statuses(conn, agents, hires, &markers)
+    let statuses = with_admission_statuses(conn, agents, hires, &markers)?;
+    with_imported_starts(conn, read_only, agents, statuses)
 }
 
 pub(crate) fn fleet_start_statuses(
@@ -142,12 +145,29 @@ pub(crate) fn fleet_start_statuses(
     agents: &[&str],
     markers: &AdmissionMarkers,
 ) -> rusqlite::Result<BTreeMap<String, AppStartStatus>> {
-    with_admission_statuses(
-        conn,
-        agents,
-        start_statuses(conn, read_only, agents)?,
-        markers,
-    )
+    let hires = start_statuses(conn, read_only, agents)?;
+    let statuses = with_admission_statuses(conn, agents, hires, markers)?;
+    with_imported_starts(conn, read_only, agents, statuses)
+}
+
+/// Every other reason comes first: it says why the Fonso can't work even if its import
+/// went on.
+fn with_imported_starts(
+    conn: &Connection,
+    read_only: bool,
+    agents: &[&str],
+    mut statuses: BTreeMap<String, AppStartStatus>,
+) -> rusqlite::Result<BTreeMap<String, AppStartStatus>> {
+    // Read-only startup skips migrations, so the table can be missing.
+    if read_only {
+        return Ok(statuses);
+    }
+    for (agent, start) in imported_starts(conn, agents)? {
+        statuses
+            .entry(agent)
+            .or_insert_with(|| AppStartStatus::Import(Box::new(start)));
+    }
+    Ok(statuses)
 }
 
 fn with_admission_statuses(

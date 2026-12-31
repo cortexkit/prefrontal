@@ -233,10 +233,9 @@ pub fn can_retry_with_model(row: &ImportRowSnapshot) -> bool {
             .is_some_and(|stop| host_start(stop.failed_call.as_deref()))
 }
 
-pub fn failed_model<'a>(
-    row: &'a ImportRowSnapshot,
-    stopped: &ImportFailure,
-) -> Option<(&'a str, &'a str)> {
+/// The choice that the chat's program can't use, with its effort: that alone can be
+/// what doesn't fit.
+pub fn failed_model<'a>(row: &'a ImportRowSnapshot, stopped: &ImportFailure) -> Option<&'a Value> {
     if !model_not_usable(
         stopped.failed_call.as_deref(),
         &stopped.code,
@@ -244,8 +243,7 @@ pub fn failed_model<'a>(
     ) {
         return None;
     }
-    let model = row.failed_unadopted_model.as_ref()?;
-    Some((model["provider"].as_str()?, model["model"].as_str()?))
+    row.failed_unadopted_model.as_ref()
 }
 
 /// Explain the stored stop without interpreting any stored sentence.
@@ -266,7 +264,9 @@ pub fn failure_cause(row: &ImportRowSnapshot, stopped: &ImportFailure) -> Cause 
     } else if code == super::identity::SUPERVISOR_GONE {
         import::import_main_fonso_gone()
     } else if model_not_usable(stopped.failed_call.as_deref(), code, &stopped.detail) {
-        import::import_model_not_usable(failed_model(row, stopped).map(|(_, model)| model))
+        import::import_model_not_usable(
+            failed_model(row, stopped).and_then(|choice| choice["model"].as_str()),
+        )
     } else if let Some((_, cause)) = retryable
         .then(|| retry_message(stopped.failed_call.as_deref(), code, &stopped.detail))
         .flatten()
