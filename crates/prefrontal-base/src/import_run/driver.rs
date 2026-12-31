@@ -21,6 +21,9 @@ use policy::Disposition;
 
 const MAX_RUNNING: usize = 3;
 const OWNER_BUDGET: Duration = Duration::from_secs(15 * 60);
+/// How long a program may answer that it doesn't know its models yet. It gives the
+/// same answer for a model that it never offers, so a longer wait helps nobody.
+const STARTING_PROGRAM_BUDGET: Duration = Duration::from_secs(3 * 60);
 /// Converting a chat for its import has a limit of 15 minutes of its own. This
 /// one is longer, so that the owner's refusal arrives and says what happened.
 const PREPARE_BUDGET: Duration = Duration::from_secs(20 * 60);
@@ -428,6 +431,22 @@ impl Driver {
                     Ok(result) => result?,
                     Err(_) => break,
                 }
+            };
+            let outcome = match outcome {
+                OwnerOutcome::Retry { code, .. }
+                    if call == Call::Owner(OwnerCall::HostStart)
+                        && code == "transient"
+                        && started_at.elapsed() >= STARTING_PROGRAM_BUDGET =>
+                {
+                    OwnerOutcome::Stop {
+                        code,
+                        detail: serde_json::json!({"gave_up_after": {
+                            "calls": sent_calls,
+                            "elapsed_ms": started_at.elapsed().as_millis(),
+                        }}),
+                    }
+                }
+                outcome => outcome,
             };
             match outcome {
                 OwnerOutcome::Done { reply, binding } => {
