@@ -1337,11 +1337,14 @@ async fn ask_inner(
             } else {
                 None
             };
+            let mut kept = Vec::new();
             if args.get("attachments").is_some() {
+                let before = state.store.ask_artifact_pointers(id).unwrap_or_default();
                 params["artifact_ids"] = json!(
                     materialize_attachments(state, route, args.get("attachments"), Some(id))
                         .await?
                 );
+                kept = kept_files(&args["attachments"], &params["artifact_ids"], &before);
             }
             let updated = ask_op(
                 state,
@@ -1354,6 +1357,7 @@ async fn ask_inner(
             let mut input =
                 json!({"operation": "update", "request_id": id, "status": updated["status"]});
             input["attachmentRefresh"] = updated["attachmentRefresh"].clone();
+            input["keptFiles"] = json!(kept);
             if let Some(change) = before_attachments.as_ref().and_then(|before| {
                 updated
                     .get("request")
@@ -1451,6 +1455,7 @@ async fn prepare_attachments(
     protected_read_pending: &Arc<AtomicBool>,
 ) -> Result<Vec<String>, ErrorBody> {
     let mut ids = Vec::new();
+    let mut unchanged_files = Vec::new();
     for (index, item) in items.iter().enumerate() {
         let refused = |detail: String| invalid_argument(&format!("attachments[{index}]: {detail}"));
         let (selector, title, mime) = match item {
@@ -1491,8 +1496,13 @@ async fn prepare_attachments(
             )
             .await?
         } else {
-            let (path, copy) =
-                resolve_attachment_file(&state.store, route, &selector, protected_read_pending)
+            let file = AttachedFile {
+                selector,
+                title,
+                mime,
+            };
+            let (id, unchanged) =
+                attach_file(state, route, &file, updating_ask, protected_read_pending)
                     .await
                     .map_err(|error| {
                         if error.code == "invalid_argument" {
@@ -1501,28 +1511,11 @@ async fn prepare_attachments(
                             error
                         }
                     })?;
-            if let Some(ask) = updating_ask {
-                let store = state.store.clone();
-                let route = route.clone();
-                let ask = ask.to_owned();
-                let path = path.clone();
-                let digest = copy.digest().to_owned();
-                let existing = run_attachment_io(move || {
-                    matching_ask_file(&store, &route, &ask, &path, &digest)
-                })
-                .await?;
-                if let Some(id) = existing {
-                    ids.push(id);
-                    continue;
-                }
+            if unchanged {
+                unchanged_files.push((ids.len(), file));
             }
-            let title = title.unwrap_or_else(|| {
-                path.file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| selector.clone())
-            });
-            let mime = mime.unwrap_or_else(|| mime_for_path(&path).to_owned());
-            store_file_artifact(state, route, copy, title, mime, path).await?
+            ids.push(id);
+            continue;
         };
         let id = created["artifact_id"]
             .as_str()
@@ -1530,7 +1523,95 @@ async fn prepare_attachments(
             .ok_or_else(|| refused("artifact.create returned an invalid artifact_id".into()))?;
         ids.push(id.to_owned());
     }
+    if !unchanged_files.is_empty() {
+        // An edit in the same step may land only after the file was read. Give it a
+        // moment, then look once more. If that fails, the first look counts.
+        tokio::time::sleep(ATTACHMENT_SETTLED_AFTER).await;
+        for (index, file) in unchanged_files {
+            if let Ok((id, _)) =
+                attach_file(state, route, &file, updating_ask, protected_read_pending).await
+            {
+                ids[index] = id;
+            }
+        }
+    }
     Ok(ids)
+}
+
+/// A local file as an ask names it.
+struct AttachedFile {
+    selector: String,
+    title: Option<String>,
+    mime: Option<String>,
+}
+
+/// Copy and store one local file. The flag says that the ask being updated already
+/// holds the same bytes from this path; then its copy stays.
+async fn attach_file(
+    state: &Arc<CoreState>,
+    route: &RouteContext,
+    file: &AttachedFile,
+    updating_ask: Option<&str>,
+    protected_read_pending: &Arc<AtomicBool>,
+) -> Result<(String, bool), ErrorBody> {
+    let (path, copy) =
+        resolve_attachment_file(&state.store, route, &file.selector, protected_read_pending)
+            .await?;
+    if let Some(ask) = updating_ask {
+        let store = state.store.clone();
+        let route = route.clone();
+        let ask = ask.to_owned();
+        let path = path.clone();
+        let digest = copy.digest().to_owned();
+        let existing =
+            run_attachment_io(move || matching_ask_file(&store, &route, &ask, &path, &digest))
+                .await?;
+        if let Some(id) = existing {
+            return Ok((id, true));
+        }
+    }
+    let title = file.title.clone().unwrap_or_else(|| {
+        path.file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| file.selector.clone())
+    });
+    let mime = file
+        .mime
+        .clone()
+        .unwrap_or_else(|| mime_for_path(&path).to_owned());
+    let created = store_file_artifact(state, route, copy, title, mime, path).await?;
+    let id = created["artifact_id"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    Ok((id, false))
+}
+
+/// The files that an update named by path and whose stored copy it kept, with the
+/// size of that copy.
+fn kept_files(
+    attachments: &Value,
+    ids: &Value,
+    before: &[prefrontal_core_store::AskArtifactPointer],
+) -> Vec<Value> {
+    let (Some(attachments), Some(ids)) = (attachments.as_array(), ids.as_array()) else {
+        return Vec::new();
+    };
+    attachments
+        .iter()
+        .zip(ids)
+        .filter(|(item, id)| {
+            let named_by_id = item.as_str() == id.as_str()
+                || item.get("artifact_id").is_some_and(|named| named == *id);
+            !named_by_id
+        })
+        .filter_map(|(_, id)| {
+            before.iter().find(|pointer| {
+                Some(pointer.artifact_id.as_str()) == id.as_str() && pointer.source_path.is_some()
+            })
+        })
+        .map(|pointer| json!({"title": pointer.title, "byteCount": pointer.byte_count}))
+        .collect()
 }
 
 /// Compare against this ask's current copy, so re-attaching identical bytes changes

@@ -558,15 +558,16 @@ fn render_update(input: &Value, now_ms: i64) -> Result<String, RenderError> {
     let attachments = attachments.as_deref().unwrap_or("");
     Ok(match status {
         "updated" if request.and_then(|r| r.get("recipientKind")).and_then(Value::as_str) == Some("supervisor") =>
-            format!("{request_id} · updated in place (revision {revision}); the Fonso you report to sees the new version.{attachments}"),
+            format!("{request_id} · updated in place (revision {revision}); the Fonso you report to sees the new version.{attachments}{}", kept_files(input)),
         "updated" => format!(
-            "{request_id} · updated in place (revision {revision}); same id, so anything referencing it stays valid. The user sees the updated ask in the chat and on the phone, so don't restate it in your reply · {}{attachments}",
-            policy()
+            "{request_id} · updated in place (revision {revision}); same id, so anything referencing it stays valid. The user sees the updated ask in the chat and on the phone, so don't restate it in your reply · {}{attachments}{}",
+            policy(),
+            kept_files(input)
         ),
         "unchanged" => format!(
             "{request_id} · unchanged (revision {revision}): the update matched what is already recorded · {}{attachments}{}",
             policy(),
-            kept_file_copies(request).unwrap_or_default()
+            kept_files(input)
         ),
         "already_answered" => format!(
             "Error: {request_id} was already answered; the recorded answer wins and the ask cannot be updated. Ask a new question if the decision is still open."
@@ -579,26 +580,27 @@ fn render_update(input: &Value, now_ms: i64) -> Result<String, RenderError> {
     })
 }
 
-/// Name the stored copies with their sizes when an update found nothing new. An
-/// agent that edits a file and updates the ask in one batch of calls can have the
-/// old bytes read; the size shows it, and "unchanged" alone doesn't.
-fn kept_file_copies(request: Option<&Map<String, Value>>) -> Option<String> {
-    let copies = request?
-        .get("attachments")?
-        .as_array()?
-        .iter()
-        .filter_map(|attachment| {
-            let title = attachment.get("title")?.as_str()?;
-            let bytes = attachment.get("byteCount")?.as_i64()?;
+/// Name the files whose stored copy an update kept, with their sizes. An agent that
+/// edits a file and updates the ask in one batch of calls can have the old bytes
+/// read; the size shows it, and the rest of the reply doesn't.
+fn kept_files(input: &Value) -> String {
+    let copies: Vec<_> = input["keptFiles"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|file| {
+            let title = file.get("title")?.as_str()?;
+            let bytes = file.get("byteCount")?.as_i64()?;
             Some(format!("{title} ({bytes} bytes)"))
         })
-        .collect::<Vec<_>>();
-    (!copies.is_empty()).then(|| {
-        format!(
-            " · attached files as stored: {}. If one has changed since, update again in a step after the edit.",
-            copies.join(", ")
-        )
-    })
+        .collect();
+    if copies.is_empty() {
+        return String::new();
+    }
+    format!(
+        " · same content as before: {}. If you changed one in this step, update again in a step after the edit.",
+        copies.join(", ")
+    )
 }
 
 /// Name what an attachment replacement removed: sending `attachments` on an
