@@ -4756,6 +4756,15 @@ impl crate::subscription_hub::HeadSubscriptionStream for RunnerHeadSubscription 
         self.flush_observation(true)
     }
 
+    fn chat_left(&self) {
+        if let Err(error) = self
+            .store
+            .note_chat_left(&self.binding, crate::clock::now_ms())
+        {
+            tracing::warn!(agent_id = %self.binding.agent_id, %error, "Couldn't remember that the runner chat left");
+        }
+    }
+
     fn read_access_refused(&self) {
         self.read_access.refused();
         self.observation

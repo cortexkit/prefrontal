@@ -151,6 +151,8 @@ pub trait HeadSubscriptionStream: Send + Sync {
     fn forget_cursor(&self) -> Result<(), String>;
     fn read_access_refused(&self);
     fn read_access_succeeded(&self);
+    /// The runner says that this chat has moved to another program.
+    fn chat_left(&self) {}
     fn request_head_refresh(&self) {}
     fn head_refresh_requested(&self) -> SubscriptionFuture<'_> {
         Box::pin(std::future::pending())
@@ -1171,6 +1173,12 @@ impl SubscriptionHub {
                             continue;
                         }
                     }
+                    if matches!(&error, LlmRunnerConsumerError::Module { code, .. } if code == "session_left")
+                    {
+                        if let Some(head) = consumer.head_stream() {
+                            head.chat_left();
+                        }
+                    }
                     if consumer.head_stream().is_none()
                         && matches!(&error, crate::llm_runner_consumer::LlmRunnerConsumerError::Module { code, .. } if code == "wal_newer_writer")
                     {
@@ -1407,6 +1415,12 @@ impl SubscriptionHub {
                 if let Some(head) = consumer.head_stream() {
                     head.read_access_refused();
                     continue;
+                }
+            }
+            if matches!(&closed, Err(subc_client_rs::CallError::Module(body)) if body.code == "session_left")
+            {
+                if let Some(head) = consumer.head_stream() {
+                    head.chat_left();
                 }
             }
             if matches!(&closed, Err(subc_client_rs::CallError::Module(body)) if body.code == "wal_newer_writer")

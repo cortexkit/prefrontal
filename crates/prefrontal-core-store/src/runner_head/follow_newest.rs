@@ -171,6 +171,38 @@ impl AlfonsoCoreStore {
         Ok(requested)
     }
 
+    /// The runner refused a Fonso's stream because its chat has left. That is often the
+    /// first sign of it, before anybody writes to the Fonso. The stream is tried again and
+    /// again, so this only writes once.
+    pub fn note_chat_left(
+        &self,
+        binding: &RunnerHeadBinding,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        if self.follow_newest_attempt(&binding.agent_id)?.is_some() {
+            return Ok(false);
+        }
+        let epoch = self.with_read(|conn| {
+            conn.query_row(
+                "SELECT residence_epoch FROM agent WHERE agent_id=?1",
+                [&binding.agent_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .optional()
+        })?;
+        let Some(epoch) = epoch else {
+            return Ok(false);
+        };
+        self.request_follow_newest(
+            &binding.agent_id,
+            &binding.harness,
+            &binding.runner_module,
+            &binding.native_session,
+            epoch,
+            now,
+        )
+    }
+
     pub fn postpone_follow_newest(
         &self,
         agent: &str,
