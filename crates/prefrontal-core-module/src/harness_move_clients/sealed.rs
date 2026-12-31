@@ -31,6 +31,37 @@ const OP_INSTALL_VIEW: &str = "session.install_view";
 const OP_DESCRIBE: &str = "role.describe";
 const OP_HEAD: &str = "session.head";
 
+pub(crate) async fn read_recovery_chat(
+    runtime: std::sync::Arc<crate::manager_runtime::ManagerRuntime>,
+    runner: &str,
+    harness: &str,
+    session: &str,
+    method: &'static str,
+    params: Value,
+) -> Result<Value, subc_protocol::ErrorBody> {
+    let clients = Clients { runtime };
+    let chat = Chat {
+        runner: runner.into(),
+        harness: harness.into(),
+        session: session.into(),
+    };
+    let reply = tokio::time::timeout(
+        Duration::from_secs(5),
+        clients.sealed_call(&chat, method, params),
+    )
+    .await
+    .map_err(|_| subc_protocol::ErrorBody::new("follow_newest_runner_timeout", "TODO_HEAD_TEXT"))?
+    .map_err(|_| {
+        subc_protocol::ErrorBody::new("follow_newest_runner_unreachable", "TODO_HEAD_TEXT")
+    })?;
+    match reply {
+        WireReply::Result(result) => Ok(result),
+        WireReply::Error(error) => Err(serde_json::from_value(error).unwrap_or_else(|_| {
+            subc_protocol::ErrorBody::new("follow_newest_runner_reply_unreadable", "TODO_HEAD_TEXT")
+        })),
+    }
+}
+
 impl Clients {
     async fn restore_call(
         &self,

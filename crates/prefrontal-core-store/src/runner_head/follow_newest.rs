@@ -1,0 +1,450 @@
+//! Durable state for following the registered chat after a local store rollback.
+
+use super::{store_error, switch_harness, RunnerHeadBinding};
+use crate::{AlfonsoCoreStore, CoreStoreError};
+use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attempt {
+    pub harness: String,
+    pub runner: String,
+    pub session: String,
+    pub residence_epoch: i64,
+    pub phase: Phase,
+    pub retry_at_ms: i64,
+    pub retries: u32,
+    pub started_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Find,
+    Adopt,
+    Stopped,
+}
+
+impl Attempt {
+    pub fn matches_binding(&self, binding: &RunnerHeadBinding) -> bool {
+        self.harness == binding.harness
+            && self.runner == binding.runner_module
+            && self.session == binding.native_session
+    }
+}
+
+const PATH: &str = "$.follow_newest";
+
+fn load(conn: &Connection, agent: &str) -> rusqlite::Result<Option<Attempt>> {
+    let json: Option<String> = conn
+        .query_row(
+            "SELECT json_extract(observation_json, ?2) FROM runner_head_observation WHERE agent_id=?1",
+            params![agent, PATH],
+            |r| r.get::<_, Option<String>>(0),
+        )
+        .optional()?
+        .flatten();
+    json.map(|json| serde_json::from_str(&json).map_err(json_error))
+        .transpose()
+}
+
+fn save(conn: &Connection, agent: &str, attempt: Option<&Attempt>) -> rusqlite::Result<()> {
+    super::ensure_observation_row(conn, agent)?;
+    if let Some(attempt) = attempt {
+        let json = serde_json::to_string(attempt).map_err(json_error)?;
+        conn.execute(
+            "UPDATE runner_head_observation SET observation_json=json_set(observation_json, ?2, json(?3))
+              WHERE agent_id=?1",
+            params![agent, PATH, json],
+        )?;
+    } else {
+        conn.execute(
+            "UPDATE runner_head_observation SET observation_json=json_remove(observation_json, ?2)
+              WHERE agent_id=?1",
+            params![agent, PATH],
+        )?;
+    }
+    Ok(())
+}
+
+fn json_error(error: serde_json::Error) -> rusqlite::Error {
+    rusqlite::Error::ToSqlConversionFailure(Box::new(error))
+}
+
+impl AlfonsoCoreStore {
+    pub fn follow_newest_attempt(&self, agent: &str) -> Result<Option<Attempt>, CoreStoreError> {
+        self.with_read(|conn| load(conn, agent))
+            .map_err(store_error)
+    }
+
+    pub fn follow_newest_due(&self, now: i64, limit: i64) -> Result<Vec<String>, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.prepare_cached(
+                "SELECT o.agent_id FROM runner_head_observation o JOIN agent a USING(agent_id)
+                 WHERE a.terminal_reason IS NULL
+                   AND json_extract(o.observation_json,'$.follow_newest.phase') IN ('find','adopt')
+                   AND json_extract(o.observation_json,'$.follow_newest.retry_at_ms') <= ?1
+                 ORDER BY json_extract(o.observation_json,'$.follow_newest.retry_at_ms'),o.agent_id LIMIT ?2",
+            )?
+            .query_map(params![now, limit], |r| r.get(0))?
+            .collect()
+        }).map_err(store_error)
+    }
+
+    /// Remember a refusal only if it names the current local binding, never if
+    /// another switch or move already owns that binding.
+    pub fn request_follow_newest(
+        &self,
+        agent: &str,
+        harness: &str,
+        runner: &str,
+        session: &str,
+        epoch: i64,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        self.with_conn(|conn| {
+            let tx = crate::board_generations::transaction_with_behavior(conn, TransactionBehavior::Immediate)?;
+            let valid = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM runner_head_binding b JOIN agent a USING(agent_id)
+                    JOIN machine_binding m ON m.machine_id=a.residence_machine_id AND m.binding_kind='local'
+                  WHERE b.agent_id=?1 AND b.harness=?2 AND b.runner_module=?3 AND b.native_session=?4
+                    AND a.residence_epoch=?5 AND a.residence_state='live' AND a.terminal_reason IS NULL
+                    AND a.residence_harness=b.harness AND COALESCE(json_extract(a.residence_address_json,'$.session'),
+                        json_extract(a.residence_address_json,'$.lineage'))=b.native_session
+                    AND b.probe=0)",
+                params![agent, harness, runner, session, epoch], |r| r.get::<_, bool>(0),
+            )?;
+            if !valid || switch_harness::switch_is_open(&tx, agent)?
+                || crate::agent_move::reserved(&tx, agent)? || load(&tx, agent)?.is_some()
+            {
+                return Ok(false);
+            }
+            save(&tx, agent, Some(&Attempt {
+                harness: harness.into(), runner: runner.into(), session: session.into(),
+                residence_epoch: epoch, phase: Phase::Find, retry_at_ms: now, retries: 0,
+                started_at_ms: now,
+            }))?;
+            crate::inbox::establish_agent_move_hold(&tx, agent, now)?;
+            tx.commit_at(now)?;
+            Ok(true)
+        }).map_err(store_error)
+    }
+
+    pub fn postpone_follow_newest(
+        &self,
+        agent: &str,
+        expected: &Attempt,
+        code: &str,
+        now: i64,
+    ) -> Result<(), CoreStoreError> {
+        self.with_conn(|conn| {
+            let tx = crate::board_generations::transaction_with_behavior(
+                conn,
+                TransactionBehavior::Immediate,
+            )?;
+            if load(&tx, agent)?.as_ref() != Some(expected) {
+                return Ok(());
+            }
+            let mut next = expected.clone();
+            let delay = 1_000_i64 << expected.retries.min(8);
+            next.retries = next.retries.saturating_add(1);
+            next.retry_at_ms = now.saturating_add(delay);
+            save(&tx, agent, Some(&next))?;
+            if expected.phase == Phase::Adopt
+                && now.saturating_sub(expected.started_at_ms) >= 15 * 60 * 1_000
+            {
+                notice(
+                    &tx,
+                    agent,
+                    expected.residence_epoch,
+                    "newest-chat-adoption-wait",
+                    Some(code),
+                    now,
+                )?;
+            }
+            tx.commit_at(now)
+        })
+        .map_err(store_error)
+    }
+
+    pub fn stop_follow_newest(
+        &self,
+        agent: &str,
+        expected: &Attempt,
+        tell_person: bool,
+        now: i64,
+    ) -> Result<(), CoreStoreError> {
+        self.with_conn(|conn| {
+            let tx = crate::board_generations::transaction_with_behavior(
+                conn,
+                TransactionBehavior::Immediate,
+            )?;
+            if load(&tx, agent)?.as_ref() != Some(expected) {
+                return Ok(());
+            }
+            let mut stopped = expected.clone();
+            stopped.phase = Phase::Stopped;
+            save(&tx, agent, Some(&stopped))?;
+            if tell_person {
+                notice(
+                    &tx,
+                    agent,
+                    expected.residence_epoch,
+                    "no-newest-chat",
+                    None,
+                    now,
+                )?;
+            }
+            tx.commit_at(now)
+        })
+        .map_err(store_error)
+    }
+
+    pub fn bind_follow_newest(
+        &self,
+        source: &RunnerHeadBinding,
+        expected: &Attempt,
+        destination: &RunnerHeadBinding,
+        sends: &[(
+            crate::inbox::FollowNewestSend,
+            crate::inbox::FollowNewestReceipt,
+        )],
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        use crate::agent_registry::{ResidenceHarness, ResidenceState};
+
+        let agent = &source.agent_id;
+        self.with_conn(|conn| {
+            let tx = crate::board_generations::transaction_with_behavior(
+                conn,
+                TransactionBehavior::Immediate,
+            )?;
+            if source.agent_id != destination.agent_id
+                || expected.phase != Phase::Find
+                || !expected.matches_binding(source)
+                || expected.matches_binding(destination)
+                || !current(&tx, agent, expected)?
+                || crate::session_scope::bound_session_conflicts(
+                    &tx,
+                    agent,
+                    &destination.harness,
+                    &destination.native_session,
+                )?
+            {
+                return Ok(false);
+            }
+            let Some(residence) = crate::agent_registry::load_agent(&tx, agent)?
+                .and_then(|a| a.residence)
+                .filter(|r| r.epoch == expected.residence_epoch && r.state == ResidenceState::Live)
+            else {
+                return Ok(false);
+            };
+            let mut next = residence.clone();
+            next.harness = ResidenceHarness::parse(&destination.harness)
+                .ok_or(rusqlite::Error::InvalidQuery)?;
+            next.epoch = residence
+                .epoch
+                .checked_add(1)
+                .ok_or(rusqlite::Error::InvalidQuery)?;
+            next.address_json = switch_harness::runner_address(
+                &destination.runner_module,
+                &destination.harness,
+                &destination.native_session,
+                &destination.project_root,
+            )
+            .to_string();
+
+            // Recheck the exact set under the writer. Closing a send and then
+            // changing the binding must not admit a new, unprobed send between them.
+            if !crate::inbox::apply_follow_newest_receipts(&tx, source, sends, now)? {
+                return Ok(false);
+            }
+            if self
+                .set_runner_head_residence_tx(
+                    &tx,
+                    agent,
+                    Some(&residence),
+                    &next,
+                    now,
+                    true,
+                    false,
+                )?
+                .is_err()
+                || !switch_harness::replace_switched_binding(&tx, source, destination, None, now)?
+            {
+                return Ok(false);
+            }
+            crate::session_scope::raise_head_epoch_to_wall_clock_tx(&tx, agent, now)?;
+            save(
+                &tx,
+                agent,
+                Some(&Attempt {
+                    harness: destination.harness.clone(),
+                    runner: destination.runner_module.clone(),
+                    session: destination.native_session.clone(),
+                    residence_epoch: next.epoch,
+                    phase: Phase::Adopt,
+                    retry_at_ms: now,
+                    retries: 0,
+                    started_at_ms: now,
+                }),
+            )?;
+            tx.commit_at(now)?;
+            Ok(true)
+        })
+        .map_err(store_error)
+    }
+
+    pub fn finish_follow_newest(
+        &self,
+        binding: &RunnerHeadBinding,
+        expected: &Attempt,
+        runner_generation: i64,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        let agent = &binding.agent_id;
+        let changed = self.with_conn(|conn| {
+            let tx = crate::board_generations::transaction_with_behavior(conn, TransactionBehavior::Immediate)?;
+            if expected.phase != Phase::Adopt || !expected.matches_binding(binding)
+                || binding.plan_identity.is_empty() || !current(&tx, agent, expected)?
+                || !Self::mark_runner_head_tx(&tx, agent, &binding.plan_identity, "adopted_at_ms", now)?
+            {
+                return Ok(false);
+            }
+            tx.execute("UPDATE runner_head_binding SET host_started_at_ms=COALESCE(host_started_at_ms,?2),
+                refresh_generation=MAX(refresh_generation,?3) WHERE agent_id=?1",
+                params![agent, now, runner_generation])?;
+            save(&tx, agent, None)?;
+            switch_harness::clear_hold(&tx, agent, now)?;
+            notice(&tx, agent, expected.residence_epoch, "followed-newest-chat", None, now)?;
+            tx.commit_at(now)?;
+            Ok(true)
+        }).map_err(store_error)?;
+        if changed {
+            self.inbox_changed_for(&crate::inbox::InboxTarget::Head(agent.clone()));
+        }
+        Ok(changed)
+    }
+
+    pub fn pin_follow_newest_plan(
+        &self,
+        binding: &RunnerHeadBinding,
+        expected: &Attempt,
+        guard: Option<&crate::catalog_plan::Guard>,
+        routes: Option<crate::runner_head_typed::RouteProjection>,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        let plan =
+            crate::runner_head_typed::PreparedPlan::new(&binding.plan_identity, &binding.plan)
+                .map_err(store_error)?
+                .with_route_projection(routes);
+        let agent = &binding.agent_id;
+        self.with_conn(|conn| {
+            let tx = crate::board_generations::transaction_with_behavior(
+                conn,
+                TransactionBehavior::Immediate,
+            )?;
+            if expected.phase != Phase::Adopt
+                || !expected.matches_binding(binding)
+                || !current(&tx, agent, expected)?
+            {
+                return Ok(false);
+            }
+            let projection = self.read_catalog_projection();
+            if let Some(guard) = guard {
+                if !self.check_catalog_plan(&tx, agent, guard, *projection)? {
+                    return Ok(false);
+                }
+            }
+            if tx.execute(
+                "UPDATE runner_head_binding SET plan_json=?2, plan_identity=?3, updated_at_ms=?4
+                 WHERE agent_id=?1 AND harness=?5 AND runner_module=?6 AND native_session=?7
+                   AND plan_identity='' AND adopted_at_ms IS NULL",
+                params![
+                    agent,
+                    plan.full_json(),
+                    binding.plan_identity,
+                    now,
+                    binding.harness,
+                    binding.runner_module,
+                    binding.native_session
+                ],
+            )? != 1
+            {
+                return Ok(false);
+            }
+            crate::runner_head_typed::initialize_admission_conn(&tx, agent, Some(false), &plan)?;
+            if let Some(guard) = guard {
+                crate::catalog_plan::apply(&tx, agent, 0, 0, guard, now)?;
+            }
+            tx.commit_at(now)?;
+            Ok(true)
+        })
+        .map_err(store_error)
+    }
+
+    pub fn unpin_follow_newest_plan(
+        &self,
+        binding: &RunnerHeadBinding,
+        expected: &Attempt,
+        now: i64,
+    ) -> Result<(), CoreStoreError> {
+        self.with_conn(|conn| {
+            let tx = crate::board_generations::transaction_with_behavior(
+                conn,
+                TransactionBehavior::Immediate,
+            )?;
+            if !current(&tx, &binding.agent_id, expected)? {
+                return Ok(());
+            }
+            tx.execute(
+                "UPDATE runner_head_binding SET plan_json='null',plan_identity='',updated_at_ms=?3
+                        WHERE agent_id=?1 AND plan_identity=?2 AND adopted_at_ms IS NULL",
+                params![binding.agent_id, binding.plan_identity, now],
+            )?;
+            tx.commit_at(now)
+        })
+        .map_err(store_error)
+    }
+}
+
+fn current(conn: &Connection, agent: &str, expected: &Attempt) -> rusqlite::Result<bool> {
+    Ok(load(conn, agent)?.as_ref() == Some(expected)
+        && !switch_harness::switch_is_open(conn, agent)?
+        && !crate::agent_move::reserved(conn, agent)?
+        && !crate::entorhinal_residence::not_held_here(conn, agent)?
+        && conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM runner_head_binding b JOIN agent a USING(agent_id)
+               JOIN machine_binding m ON m.machine_id=a.residence_machine_id AND m.binding_kind='local'
+             WHERE b.agent_id=?1 AND b.harness=?2 AND b.runner_module=?3 AND b.native_session=?4
+               AND a.residence_epoch=?5 AND a.residence_state='live' AND a.terminal_reason IS NULL
+               AND a.residence_harness=b.harness AND COALESCE(json_extract(a.residence_address_json,'$.session'),
+                   json_extract(a.residence_address_json,'$.lineage'))=b.native_session)",
+            params![agent, expected.harness, expected.runner, expected.session, expected.residence_epoch],
+            |r| r.get::<_, bool>(0),
+        )?)
+}
+
+fn notice(
+    conn: &Connection,
+    agent: &str,
+    epoch: i64,
+    kind: &str,
+    code: Option<&str>,
+    now: i64,
+) -> rusqlite::Result<()> {
+    crate::user_notice::send_system_notice_content_conn(
+        conn,
+        Some(agent),
+        &format!("{kind}:{agent}:{epoch}"),
+        || crate::user_notice::UserNoticeContent {
+            title: "TODO_HEAD_TEXT".into(),
+            body: code.map(str::to_owned),
+            words_json: None,
+            severity: "attention".into(),
+            key: None,
+            attachments: None,
+        },
+        || now,
+    )
+}

@@ -706,31 +706,9 @@ impl AlfonsoCoreStore {
             let plan = PreparedPlan::new(&binding.plan_identity, &binding.plan)
                 .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?
                 .with_route_projection(routes);
-            let candidates = discard_candidates_conn(&tx, agent)?;
-            // Observation and plan-refresh state belong to the old session.
-            // Removing the local binding does not release the runner session.
-            if tx.execute("DELETE FROM runner_head_binding WHERE agent_id=?1 AND harness=?2 AND native_session=?3 AND runner_module=?4",
-                params![agent,switch.source.harness,switch.source.native_session,switch.source.runner_module])? != 1 {
+            if !replace_switched_binding(&tx, &switch.source, &binding, Some(&plan), now)? {
                 return Ok(false);
             }
-            crate::inbox::head_catalog::retire_head(&tx, agent, now)?;
-            tx.execute("INSERT INTO runner_head_binding(agent_id,runner_module,harness,native_session,project_root,model_json,
-                plan_json,plan_identity,host_started_at_ms,adopted_at_ms,created_at_ms,updated_at_ms)
-                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11)",
-                params![agent,binding.runner_module,binding.harness,binding.native_session,binding.project_root,binding.model.to_string(),
-                    plan.full_json(),binding.plan_identity,binding.host_started_at_ms,binding.adopted_at_ms,now])?;
-            crate::runner_head_session_hold::adopt_staged_evidence(&tx, &(&binding).into())?;
-            // Only now: an aborted switch must leave its consults with the source.
-            crate::consult::head_session::follow_head_session(
-                &tx, agent, &switch.source.native_session, &binding.harness, &binding.native_session,
-            )?;
-            // The new session starts its own turns, so nothing continues the old one's.
-            crate::inbox::account_continuation::withdraw_for_left_session(
-                &tx, agent, &switch.source.native_session, now,
-            )?;
-            initialize_admission_conn(&tx, agent, None, &plan)?;
-            candidates.collect_unreferenced(&tx)?;
-            ensure_observation_row(&tx, agent)?;
             crate::attribution::record_head(&tx, agent, now)?;
             tx.execute("UPDATE runner_head_harness_switch SET phase='committed',state='done',scope_staged=0,
                      progress_json=nullif(json_remove(progress_json,'$.owner_transport','$._session_hold'),'{}'),
@@ -992,7 +970,11 @@ pub(crate) fn close_restored_switch(
     Ok(())
 }
 
-fn clear_hold(tx: &rusqlite::Transaction<'_>, agent: &str, now: i64) -> rusqlite::Result<()> {
+pub(super) fn clear_hold(
+    tx: &rusqlite::Transaction<'_>,
+    agent: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
     AlfonsoCoreStore::inbox_dnd_clear_for_tx(
         tx,
         &DndLayerKey::MoveHold(agent.into()),
@@ -1000,4 +982,49 @@ fn clear_hold(tx: &rusqlite::Transaction<'_>, agent: &str, now: i64) -> rusqlite
         MoveHoldOwner::Move,
     )?;
     Ok(())
+}
+
+/// Move local ownership to a different chat without releasing the old runner
+/// session. Its observations and plan admission must not follow the binding.
+pub(super) fn replace_switched_binding(
+    tx: &rusqlite::Transaction<'_>,
+    source: &RunnerHeadBinding,
+    binding: &RunnerHeadBinding,
+    plan: Option<&PreparedPlan>,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let agent = &binding.agent_id;
+    let candidates = discard_candidates_conn(tx, agent)?;
+    if tx.execute("DELETE FROM runner_head_binding WHERE agent_id=?1 AND harness=?2 AND native_session=?3 AND runner_module=?4",
+        params![agent,source.harness,source.native_session,source.runner_module])? != 1 {
+        return Ok(false);
+    }
+    crate::inbox::head_catalog::retire_head(tx, agent, now)?;
+    tx.execute("INSERT INTO runner_head_binding(agent_id,runner_module,harness,native_session,project_root,model_json,
+        plan_json,plan_identity,host_started_at_ms,adopted_at_ms,created_at_ms,updated_at_ms)
+        VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?11)",
+        params![agent,binding.runner_module,binding.harness,binding.native_session,binding.project_root,binding.model.to_string(),
+            plan.map_or("null", PreparedPlan::full_json),binding.plan_identity,binding.host_started_at_ms,binding.adopted_at_ms,now])?;
+    if binding.adopted_at_ms.is_some() {
+        crate::runner_head_session_hold::adopt_staged_evidence(tx, &binding.into())?;
+    }
+    crate::consult::head_session::follow_head_session(
+        tx,
+        agent,
+        &source.native_session,
+        &binding.harness,
+        &binding.native_session,
+    )?;
+    crate::inbox::account_continuation::withdraw_for_left_session(
+        tx,
+        agent,
+        &source.native_session,
+        now,
+    )?;
+    if let Some(plan) = plan {
+        initialize_admission_conn(tx, agent, None, plan)?;
+    }
+    candidates.collect_unreferenced(tx)?;
+    ensure_observation_row(tx, agent)?;
+    Ok(true)
 }

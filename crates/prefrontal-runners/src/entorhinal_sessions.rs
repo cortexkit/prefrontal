@@ -471,44 +471,29 @@ impl SessionService for SubcSessionService {
             .await
     }
 
+    async fn runner_head(
+        &self,
+        runner: &str,
+        harness: &str,
+        session: &str,
+    ) -> Result<Value, ErrorBody> {
+        match self.call_runner_head(runner, harness, session).await? {
+            Ok(bytes) => read_runner_head(&bytes).map(|(head, _)| head),
+            Err(CallError::Module(body)) => Err(body),
+            Err(error) => Err(ErrorBody::new("status_unreadable", error.to_string())),
+        }
+    }
+
     async fn runner_head_held(
         &self,
         runner: &str,
         harness: &str,
         session: &str,
     ) -> Result<bool, ErrorBody> {
-        use cortexkit_role_llm_runner::ops::SESSION_HEAD;
-
-        let timeout = Duration::from_secs(4);
-        let read = async {
-            let route = crate::entorhinal_route::ManagementRoute::shared(
-                &self.connection_file,
-                BindIdentity::new(prefrontal_core::MODULE_ID, "agent-sessions"),
-            );
-            let consumer = route
-                .consumer()
-                .await
-                .map_err(|error| ErrorBody::new("status_unreadable", error.to_string()))?;
-            let reply = consumer
-                .call(
-                    RouteTarget::ManagementSurface {
-                        module_id: runner.into(),
-                    },
-                    // A Broca head may have a bare ID. Adding the worker prefix
-                    // would read a different session and could falsely report absence.
-                    BindIdentity::new(harness, session),
-                    request_bytes(SESSION_HEAD, json!({})),
-                    CallOptions {
-                        timeout,
-                        ..Default::default()
-                    },
-                )
-                .await;
-            runner_head_result_held(reply, runner)
-        };
-        tokio::time::timeout(timeout, read)
-            .await
-            .map_err(|_| ErrorBody::new("timeout", "Runner head status read timed out"))?
+        runner_head_result_held(
+            self.call_runner_head(runner, harness, session).await?,
+            runner,
+        )
     }
 
     async fn worker_session_finished(
@@ -640,6 +625,47 @@ impl SessionService for SubcSessionService {
     }
 }
 
+impl SubcSessionService {
+    async fn call_runner_head(
+        &self,
+        runner: &str,
+        harness: &str,
+        session: &str,
+    ) -> Result<Result<Vec<u8>, CallError>, ErrorBody> {
+        use cortexkit_role_llm_runner::ops::SESSION_HEAD;
+
+        let timeout = Duration::from_secs(4);
+        let read = async {
+            let route = crate::entorhinal_route::ManagementRoute::shared(
+                &self.connection_file,
+                BindIdentity::new(prefrontal_core::MODULE_ID, "agent-sessions"),
+            );
+            let consumer = route
+                .consumer()
+                .await
+                .map_err(|error| ErrorBody::new("status_unreadable", error.to_string()))?;
+            Ok(consumer
+                .call(
+                    RouteTarget::ManagementSurface {
+                        module_id: runner.into(),
+                    },
+                    // A Broca head may have a bare ID. Adding the worker prefix
+                    // would read a different session and could falsely report absence.
+                    BindIdentity::new(harness, session),
+                    request_bytes(SESSION_HEAD, json!({})),
+                    CallOptions {
+                        timeout,
+                        ..Default::default()
+                    },
+                )
+                .await)
+        };
+        tokio::time::timeout(timeout, read)
+            .await
+            .map_err(|_| ErrorBody::new("timeout", "Runner head status read timed out"))?
+    }
+}
+
 fn runner_head_result_held(
     reply: Result<Vec<u8>, CallError>,
     runner: &str,
@@ -658,7 +684,9 @@ fn runner_head_result_held(
     }
 }
 
-fn runner_head_reply_held(bytes: &[u8], accepts_unwritten: bool) -> Result<bool, ErrorBody> {
+fn read_runner_head(
+    bytes: &[u8],
+) -> Result<(Value, cortexkit_role_llm_runner::read::HeadMeta), ErrorBody> {
     use cortexkit_role_llm_runner::{ops::SESSION_HEAD, read::HeadMeta};
 
     let head: Value = crate::llm_runner_consumer::parse_envelope(SESSION_HEAD, bytes)
@@ -671,6 +699,13 @@ fn runner_head_reply_held(bytes: &[u8], accepts_unwritten: bool) -> Result<bool,
             "Runner head reply has no incarnation",
         ));
     }
+    Ok((head, meta))
+}
+
+fn runner_head_reply_held(bytes: &[u8], accepts_unwritten: bool) -> Result<bool, ErrorBody> {
+    use cortexkit_role_llm_runner::read::HeadMeta;
+
+    let (head, meta) = read_runner_head(bytes)?;
     // Third-Party Harnesses returns an unwritten head for an absent record. Compare
     // the whole wire value; unrecognized metadata is not proof of absence.
     let unwritten = serde_json::to_value(HeadMeta::empty(meta.history_version, meta.incarnation))

@@ -31,6 +31,7 @@ pub fn binding_payload_reads_on_this_thread() -> usize {
 }
 
 mod canary;
+pub mod follow_newest;
 
 pub mod move_wait;
 #[cfg(test)]
@@ -526,6 +527,8 @@ pub struct RunnerHeadObservation {
     /// The latest reply that a provider's safety filter blocked and that got a note.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub safety_note: Option<RunnerHeadSafetyNote>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub follow_newest: Option<follow_newest::Attempt>,
 }
 
 impl RunnerHeadObservation {
@@ -576,6 +579,7 @@ impl RunnerHeadObservation {
             outage,
             restart_cuts,
             safety_note,
+            follow_newest,
         } = self;
         *busy == other.busy
             && *current_run == other.current_run
@@ -595,6 +599,7 @@ impl RunnerHeadObservation {
             && *outage == other.outage
             && *restart_cuts == other.restart_cuts
             && *safety_note == other.safety_note
+            && *follow_newest == other.follow_newest
     }
 
     /// This reading with the stored marks of what Routing said about its account wait, or `None`
@@ -1030,9 +1035,17 @@ impl AlfonsoCoreStore {
                 }
                 let stored_json = stored;
                 let stored = serde_json::from_str::<RunnerHeadObservation>(&stored_json).ok();
-                let kept = stored
+                let mut kept = stored
                     .as_ref()
                     .and_then(|stored| observation.keeping_routing_marks(stored));
+                // Only recovery changes this continuation; subscription readings can
+                // be older than a bind, retry or completed adoption.
+                if let Some(stored) = &stored {
+                    if observation.follow_newest != stored.follow_newest {
+                        kept.get_or_insert_with(|| observation.clone())
+                            .follow_newest = stored.follow_newest.clone();
+                    }
+                }
                 let observation = kept.as_ref().unwrap_or(observation);
                 let kept_json = kept
                     .as_ref()

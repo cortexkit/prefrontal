@@ -694,6 +694,7 @@ const RECOVERY_LOOP_PASS: &str = "recovery_loop";
 #[derive(Clone, Default)]
 struct RecoveryLoopShared {
     entorhinal_session_sync_in_flight: Arc<AtomicBool>,
+    follow_newest_in_flight: Arc<AtomicBool>,
     /// When the next Entorhinal session sync may start. Shared so a restarted loop keeps the
     /// once-a-minute spacing instead of syncing again at once.
     entorhinal_session_sync_due: Arc<AtomicI64>,
@@ -5335,6 +5336,7 @@ impl ManagerRuntime {
         let recovery_rt = Arc::clone(self);
         let RecoveryLoopShared {
             entorhinal_session_sync_in_flight,
+            follow_newest_in_flight,
             entorhinal_session_sync_due,
             project_revalidation_in_flight,
             consent_in_flight,
@@ -5615,31 +5617,21 @@ impl ManagerRuntime {
                         {
                             let rt = Arc::clone(&recovery_rt);
                             move || async move {
-                                let advertised =
-                                    crate::entorhinal_sessions::LifecycleGate::shared()
-                                        .advertised(
-                                            &rt.core_ctx.connection_file,
-                                            &rt.core_ctx.catalog_consumer,
-                                        )
-                                        .await;
-                                let service = rt.session_service();
-                                let report = crate::entorhinal_session_sync::run_pass(
-                                    &rt.store,
-                                    &service,
-                                    advertised,
-                                    now_ms(),
-                                    crate::entorhinal_session_sync::PASS_LIMIT,
-                                )
-                                .await;
-                                if report != Default::default() {
-                                    eprintln!("[{PREFRONTAL_MODULE_ID}] entorhinal session sync: {report:?}");
-                                }
+                                rt.sync_head_registry_pass().await;
                             }
                         },
                     );
                 }
                 recovery_telemetry.record("entorhinal_session_sync", phase_started, 0);
                 phase_watch.idle();
+                schedule_driver_contract::claim_and_spawn_single_flight(
+                    "follow_newest_chat",
+                    &follow_newest_in_flight,
+                    {
+                        let rt = Arc::clone(&recovery_rt);
+                        move || async move { rt.follow_newest_pass(now_ms()).await }
+                    },
+                );
                 let phase_started = phase_watch.enter("project_id_revalidation");
                 // Re-checks provisional project ids against the projects registry. Its
                 // requests can wait on a slow registry, so it runs on its own single-flight

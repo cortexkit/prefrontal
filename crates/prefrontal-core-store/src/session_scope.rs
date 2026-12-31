@@ -590,6 +590,24 @@ fn begin_next_epoch(
     Ok(())
 }
 
+/// A local rollback can leave the runner ahead of the stored counter. After
+/// advancing the head scope, raise its epoch and floor to wall-clock seconds.
+pub(crate) fn raise_head_epoch_to_wall_clock_tx(
+    connection: &Connection,
+    agent: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let updated = connection.execute(
+        "UPDATE session_scope SET scope_epoch=MAX(scope_epoch, ?2), epoch_floor=MAX(epoch_floor, ?2)
+          WHERE agent_id=?1 AND kind='head' AND removed_at IS NULL",
+        params![agent, now.div_euclid(1_000)],
+    )?;
+    if updated != 1 {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
+    Ok(())
+}
+
 /// Keep the scope reference when a restored head gets its new working folder.
 pub(crate) fn begin_next_restored_head_epoch_tx(
     connection: &Connection,
@@ -608,7 +626,8 @@ pub(crate) fn begin_next_restored_head_epoch_tx(
         row.bound_session.as_deref(),
         None,
         now,
-    )
+    )?;
+    raise_head_epoch_to_wall_clock_tx(connection, agent, now)
 }
 
 /// Start the next epoch of a task's live worker scope because the worker's
@@ -2395,6 +2414,30 @@ mod tests {
                 .unwrap()
                 .expect("head scope row")
         }
+    }
+
+    #[test]
+    fn restored_head_epoch_uses_wall_time_then_advances_from_it() {
+        let fixture = Fixture::new("restored-head-epoch");
+        fixture.add_head("agent-a", "project-a", "ses-a");
+        fixture.store().reconcile_session_scopes(5, WINDOW).unwrap();
+        let before = fixture.head("agent-a");
+        let now = 1_800_000_000_123;
+        let advance = || {
+            fixture
+                .store()
+                .with_board_write_for_test(|connection| {
+                    begin_next_restored_head_epoch_tx(connection, "agent-a", now)
+                })
+                .unwrap();
+            fixture.head("agent-a")
+        };
+
+        let restored = advance();
+        assert_eq!(restored.scope_ref, before.scope_ref);
+        assert_eq!(restored.bound_session, before.bound_session);
+        assert_eq!(restored.scope_epoch, 1_800_000_000);
+        assert_eq!(advance().scope_epoch, 1_800_000_001);
     }
 
     /// The runner refused the messages because it couldn't open the old folder. Without a

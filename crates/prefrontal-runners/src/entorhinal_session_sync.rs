@@ -139,12 +139,12 @@ fn held_on_present<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<
     Ok(true)
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 enum RunnerPresence {
     #[default]
     Unknown,
     Runnerless,
-    Recorded,
+    Recorded(String),
 }
 
 fn runner_presence<'de, D: serde::Deserializer<'de>>(
@@ -153,7 +153,7 @@ fn runner_presence<'de, D: serde::Deserializer<'de>>(
     Ok(
         match <Value as serde::Deserialize>::deserialize(deserializer)? {
             Value::Null => RunnerPresence::Runnerless,
-            Value::String(runner) if !runner.is_empty() => RunnerPresence::Recorded,
+            Value::String(runner) if !runner.is_empty() => RunnerPresence::Recorded(runner),
             _ => RunnerPresence::Unknown,
         },
     )
@@ -217,7 +217,7 @@ impl OpenHeads {
     fn observe(&mut self, binding: &ListedSession) {
         if binding.ended_at_ms.is_none() && binding.is_head() {
             self.count += 1;
-            self.has_runner |= binding.runner == RunnerPresence::Recorded;
+            self.has_runner |= matches!(binding.runner, RunnerPresence::Recorded(_));
         }
     }
 
@@ -574,6 +574,74 @@ async fn read_session_page(
         .map(|reply| reply.result)
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct RegisteredHead {
+    pub harness: String,
+    pub runner: String,
+    pub session: String,
+    pub project_root: Option<String>,
+}
+
+pub(crate) async fn newest_registered_local_head(
+    service: &dyn SessionService,
+    agent: &str,
+    local_machine: &str,
+) -> Result<Option<RegisteredHead>, String> {
+    let mut latest: Option<ListedSession> = None;
+    let mut tied = false;
+    let mut cursor = None;
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        let page = read_session_page(service, agent, true, cursor.as_deref()).await?;
+        for row in page.sessions {
+            let RunnerPresence::Recorded(runner) = &row.runner else {
+                continue;
+            };
+            let valid_pair = match row.harness.as_str() {
+                "broca" => runner == "broca",
+                "opencode2" | "claude-code" | "antigravity" | "pi" => runner == "thalamus-harness",
+                _ => false,
+            };
+            if !row.is_head()
+                || row.ended_at_ms.is_some()
+                || row.held_on
+                || row
+                    .machine
+                    .as_ref()
+                    .is_some_and(|id| id.as_str() != Some(local_machine))
+                || !valid_pair
+            {
+                continue;
+            }
+            match latest.as_ref() {
+                Some(prev) if prev.registered_at_ms > row.registered_at_ms => {}
+                Some(prev) if prev.registered_at_ms == row.registered_at_ms => tied = true,
+                _ => {
+                    latest = Some(row);
+                    tied = false;
+                }
+            }
+        }
+        let Some(next) = page.next_cursor else { break };
+        if !seen.insert(next.clone()) {
+            return Err("Entorhinal repeated a session page cursor".into());
+        }
+        cursor = Some(next);
+    }
+    let Some(row) = latest.filter(|_| !tied) else {
+        return Ok(None);
+    };
+    let RunnerPresence::Recorded(runner) = row.runner else {
+        unreachable!("selection requires a runner");
+    };
+    Ok(Some(RegisteredHead {
+        harness: row.harness,
+        runner,
+        session: row.session,
+        project_root: row.project_root,
+    }))
+}
+
 impl RunnerlessHead {
     fn no_local_owner(&self, store: &AlfonsoCoreStore) -> bool {
         matches!(
@@ -904,16 +972,50 @@ async fn sync_heads(
             .entorhinal_head_candidates(&machine.machine_id, now, agent_id, limit)
             .map_err(|error| error.to_string())?;
         for head in heads {
+            let Some(runner) = head.runner.as_deref() else {
+                report.head_no_runner += 1;
+                continue;
+            };
+            if store
+                .follow_newest_attempt(&head.agent_id)
+                .map_err(|error| error.to_string())?
+                .is_some_and(|attempt| {
+                    attempt.harness == head.harness
+                        && attempt.runner == runner
+                        && attempt.session == head.native_session
+                })
+            {
+                continue;
+            }
+            // Registering a chat that has left can replace the only record of
+            // its successor. Permit first registration, but not a failed read.
+            if let Err(error) = service
+                .runner_head(runner, &head.harness, &head.native_session)
+                .await
+            {
+                if error.code == "session_left" {
+                    store
+                        .request_follow_newest(
+                            &head.agent_id,
+                            &head.harness,
+                            runner,
+                            &head.native_session,
+                            head.residence_epoch,
+                            now,
+                        )
+                        .map_err(|error| error.to_string())?;
+                }
+                if !matches!(error.code.as_str(), "session_unknown" | "unknown_session") {
+                    report.retried += 1;
+                    continue;
+                }
+            }
             let current = store
                 .entorhinal_head_candidates(&machine.machine_id, now, Some(&head.agent_id), 1)
                 .map_err(|error| error.to_string())?;
             if current.first() != Some(&head) {
                 continue;
             }
-            let Some(runner) = head.runner.as_deref() else {
-                report.head_no_runner += 1;
-                continue;
-            };
             let mut request = Registration::head(
                 &head.agent_id,
                 &head.harness,

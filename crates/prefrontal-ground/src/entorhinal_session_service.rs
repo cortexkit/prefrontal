@@ -135,6 +135,18 @@ pub fn request_bytes(method: &str, params: Value) -> Vec<u8> {
 pub trait SessionService: Send + Sync {
     async fn call(&self, method: &str, params: Value) -> Result<Vec<u8>, ErrorBody>;
 
+    async fn runner_head(
+        &self,
+        _runner: &str,
+        _harness: &str,
+        _session: &str,
+    ) -> Result<Value, ErrorBody> {
+        Err(ErrorBody::new(
+            "status_unreadable",
+            "Runner head status unavailable",
+        ))
+    }
+
     /// Only `Ok(false)` is a confirmed absence; a failed read cannot clear a binding.
     async fn runner_head_held(
         &self,
@@ -326,6 +338,20 @@ pub async fn check_not_moving(
         return Err(archived_refusal());
     }
     Ok(())
+}
+
+pub async fn read_held_here(service: &dyn SessionService, agent: &str) -> Result<bool, ErrorBody> {
+    let view = where_agent(service, agent).await?;
+    if !view.known || view.stale {
+        return Err(ErrorBody::new("claim_unknown", "TODO_HEAD_TEXT"));
+    }
+    Ok(matches!(view.status, WhereStatus::HeldHere)
+        && view.epoch > 0
+        && view
+            .holder
+            .as_ref()
+            .is_some_and(|holder| !holder.is_empty())
+        && !matches!(view.moving, Presence::Present(_)))
 }
 
 pub fn archived_refusal() -> ErrorBody {

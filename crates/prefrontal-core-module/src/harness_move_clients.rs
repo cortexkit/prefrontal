@@ -6,6 +6,7 @@ pub(crate) mod model_runner;
 mod notices;
 mod sealed;
 mod thalamus;
+pub(crate) use sealed::read_recovery_chat;
 
 use std::{sync::Arc, time::Duration};
 

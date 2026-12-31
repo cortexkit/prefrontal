@@ -161,9 +161,37 @@ pub struct RunnerHeadQueueState {
     /// on an answer that is no longer true. No store lock is held meanwhile.
     session_users:
         std::sync::Mutex<std::collections::HashMap<String, Arc<tokio::sync::RwLock<()>>>>,
+    dispatches: std::sync::Mutex<
+        std::collections::HashMap<String, std::sync::Weak<tokio::sync::RwLock<()>>>,
+    >,
 }
 
 impl RunnerHeadQueueState {
+    fn dispatch_lock(&self, head: &str) -> Arc<tokio::sync::RwLock<()>> {
+        let mut heads = self.dispatches.lock().unwrap();
+        if let Some(lock) = heads.get(head).and_then(std::sync::Weak::upgrade) {
+            return lock;
+        }
+        heads.retain(|_, lock| lock.strong_count() > 0);
+        let lock = Arc::new(tokio::sync::RwLock::new(()));
+        heads.insert(head.to_owned(), Arc::downgrade(&lock));
+        lock
+    }
+
+    /// Old sends and their followers must finish using their routes before a
+    /// binding changes; a late dispatcher could otherwise open the new chat.
+    pub(crate) fn try_follow_newest_locks(
+        &self,
+        head: &str,
+    ) -> Option<(
+        tokio::sync::OwnedRwLockWriteGuard<()>,
+        tokio::sync::OwnedRwLockWriteGuard<()>,
+    )> {
+        let dispatch = self.dispatch_lock(head).try_write_owned().ok()?;
+        let users = self.session_users(head).try_write_owned().ok()?;
+        Some((dispatch, users))
+    }
+
     pub fn held_memory(&self, report: &mut prefrontal_core::held_memory::HeldReport) {
         report.collection("inbox.head_deadlines", &self.deadlines);
         report.collection("inbox.pause_refreshes", &self.pause_refreshes);
@@ -1308,6 +1336,9 @@ impl RunnerHeadAdapter {
             let Some(head) = Self::head(&attempt) else {
                 continue;
             };
+            if self.store.follow_newest_attempt(head)?.is_some() {
+                continue;
+            }
             let id = &attempt.attempt_id;
             let send_id = Self::queued_send_id(&attempt);
             if self.store.inbox_send_is_final_unknown(id)? {
@@ -1585,6 +1616,9 @@ impl RunnerHeadAdapter {
         let Some(head) = Self::head(attempt) else {
             return Ok(());
         };
+        if self.store.follow_newest_attempt(head)?.is_some() {
+            return Ok(());
+        }
         let id = &attempt.attempt_id;
         let send_id = Self::queued_send_id(attempt);
         if self.catalog.is_none()
@@ -1596,6 +1630,9 @@ impl RunnerHeadAdapter {
             return Ok(());
         }
         let status = bounded_receipt_rpc(self.sender.queued_status(head, &send_id)).await;
+        if self.store.follow_newest_attempt(head)?.is_some() {
+            return Ok(());
+        }
         if self.catalog.is_none()
             && accepted
             && matches!(&status, Ok(None))
@@ -2166,6 +2203,9 @@ impl RunnerHeadAdapter {
             let Some(head) = Self::head(attempt) else {
                 continue;
             };
+            if self.store.follow_newest_attempt(head)?.is_some() {
+                continue;
+            }
             let Ok(_following) = self.queue_state.session_users(head).try_read_owned() else {
                 continue;
             };
@@ -2181,6 +2221,9 @@ impl RunnerHeadAdapter {
             }
             let send_id = Self::queued_send_id(attempt);
             let status = bounded_receipt_rpc(self.sender.queued_status(head, &send_id)).await;
+            if self.store.follow_newest_attempt(head)?.is_some() {
+                continue;
+            }
             if status.as_ref().is_err_and(final_unknown_send) {
                 self.settle_final_unknown_send(attempt, &send_id, now)?;
                 continue;
@@ -2707,6 +2750,23 @@ impl RunnerHeadAdapter {
         let Some(agent_id) = Self::head(&attempt).map(str::to_owned) else {
             return;
         };
+        let dispatch = self.queue_state.dispatch_lock(&agent_id).read_owned().await;
+        match self.store.follow_newest_attempt(&agent_id) {
+            Ok(None) => {}
+            Ok(Some(_)) => return,
+            Err(error) => {
+                tracing::warn!(%error, agent_id, "Could not check the newest-chat hold before dispatch");
+                return;
+            }
+        }
+        match self.store.inbox_target_residence(&attempt.target) {
+            Ok(Some(residence)) if residence.epoch == attempt.residence_epoch => {}
+            Ok(_) => return,
+            Err(error) => {
+                tracing::warn!(%error, agent_id, "Could not recheck inbox residence before dispatch");
+                return;
+            }
+        }
         {
             let pending = self.queue_state.direct_outcomes.lock().unwrap();
             if pending.contains_key(&attempt.attempt_id) {
@@ -2765,6 +2825,7 @@ impl RunnerHeadAdapter {
                 &mut catalog_send_error,
             )
             .await;
+        drop(dispatch);
         if reply
             .as_ref()
             .is_err_and(|error| error.code == prefrontal_core_store::fonso_admission::WAIT_CODE)
@@ -2783,6 +2844,36 @@ impl RunnerHeadAdapter {
         let _following = self.queue_state.session_users(&agent_id).read_owned().await;
         let now = self.receipt_now();
         let id = attempt.attempt_id.as_str();
+        if reply
+            .as_ref()
+            .is_err_and(|error| error.code == "session_left")
+        {
+            if let (Some(harness), Some(runner), Some(session)) = (
+                attempt.address["harness"].as_str(),
+                attempt.address["runner_module"].as_str(),
+                attempt.address["session"].as_str(),
+            ) {
+                match self.store.request_follow_newest(
+                    &agent_id,
+                    harness,
+                    runner,
+                    session,
+                    attempt.residence_epoch,
+                    now,
+                ) {
+                    Ok(true) => {
+                        self.stamp_for_followup(id, now).await;
+                        return;
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        tracing::warn!(%error, agent_id, "Could not remember that the runner chat left");
+                        self.stamp_for_followup(id, now).await;
+                        return;
+                    }
+                }
+            }
+        }
         if reply
             .as_ref()
             .is_ok_and(|send| send["state"] == "pending" && delivery_pending(send))

@@ -46,6 +46,7 @@ mod configured_plan;
 mod core_tools;
 mod diagnostics;
 mod flush;
+mod follow_newest;
 mod fresh_session;
 mod history_port;
 #[path = "import_run/mod.rs"]

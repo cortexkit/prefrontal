@@ -57,6 +57,7 @@ pub use prefrontal_ground::entorhinal_route;
 pub use prefrontal_ground::entorhinal_session_service;
 pub mod entorhinal_session_sync;
 pub mod entorhinal_sessions;
+pub mod follow_newest;
 pub use prefrontal_ground::external_rooms;
 pub mod fetch_plan;
 pub mod finalization_contract;

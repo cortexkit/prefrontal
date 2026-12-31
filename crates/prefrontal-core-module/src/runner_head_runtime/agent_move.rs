@@ -224,23 +224,41 @@ pub async fn send_moved_plan(
     port: &dyn crate::runner_head::RunnerHeadPort,
     binding: &RunnerHeadBinding,
 ) -> Result<MoveAdoption, MoveError> {
+    send_moved_plan_using(port, binding, None).await
+}
+
+pub(super) async fn send_moved_plan_using(
+    port: &dyn crate::runner_head::RunnerHeadPort,
+    binding: &RunnerHeadBinding,
+    follow_refusal: Option<&mut Option<String>>,
+) -> Result<MoveAdoption, MoveError> {
+    let following = follow_refusal.is_some();
     let refused = |error: ErrorBody| match incoming::frozen_core_scope(&error) {
         Some(frozen) => Ok(MoveAdoption::ScopeFrozenElsewhere(frozen)),
         None if crate::runner_head::plan_stale(&error) => {
             Ok(MoveAdoption::PlanStale(error.message))
         }
-        None if incoming::session_missing(&error) => {
+        None if incoming::session_missing(&error)
+            || following && matches!(error.code.as_str(), "unknown_session" | "session_left") =>
+        {
             Ok(MoveAdoption::SessionMissing(error.message))
         }
         None => Err(unavailable(error.message)),
     };
     let baseline = match port.call("session.baseline", json!({})).await {
         Ok(reply) => reply,
-        Err(error) => return refused(error),
+        Err(error) => {
+            if let Some(code) = follow_refusal {
+                *code = Some(error.code.clone());
+            }
+            return refused(error);
+        }
     };
-    let generation = baseline["baseline"]["accepted_generation"]
-        .as_u64()
-        .unwrap_or(0)
+    let accepted_generation = baseline["baseline"]["accepted_generation"].as_u64();
+    if following && accepted_generation.is_none() {
+        return Err(unavailable("TODO_HEAD_TEXT"));
+    }
+    let generation = accepted_generation.unwrap_or(0)
         .checked_add(1)
         .ok_or_else(|| {
             unavailable("the runner's accepted plan generation is at its limit, so the moved Fonso's plan can't be resent")
@@ -260,7 +278,12 @@ pub async fn send_moved_plan(
         Ok(_) => Err(unavailable(
             "the runner accepted a different plan change than the one sent for the moved Fonso",
         )),
-        Err(error) => refused(error),
+        Err(error) => {
+            if let Some(code) = follow_refusal {
+                *code = Some(error.code.clone());
+            }
+            refused(error)
+        }
     }
 }
 
@@ -274,6 +297,16 @@ pub async fn start_moved_host(
     binding: &RunnerHeadBinding,
     model: &crate::runner_head::ModelRef,
 ) -> Result<MoveAdoption, MoveError> {
+    start_moved_host_using(port, describe, binding, model, None).await
+}
+
+pub(super) async fn start_moved_host_using(
+    port: &dyn crate::runner_head::RunnerHeadPort,
+    describe: &Value,
+    binding: &RunnerHeadBinding,
+    model: &crate::runner_head::ModelRef,
+    follow_refusal: Option<&mut Option<String>>,
+) -> Result<MoveAdoption, MoveError> {
     let started = crate::runner_head::start_and_adopt_classified(
         port,
         describe,
@@ -284,27 +317,42 @@ pub async fn start_moved_host(
     )
     .await;
     match started {
+        Ok(outcome) if follow_refusal.is_some() && outcome.adopt.is_none() => {
+            Err(unavailable("TODO_HEAD_TEXT"))
+        }
         Ok(_) => Ok(MoveAdoption::Taken),
         Err(failure)
             if failure.host_start_refused && crate::runner_head::plan_stale(&failure.error) =>
         {
             Ok(MoveAdoption::PlanStale(failure.error.message))
         }
-        Err(failure) if incoming::session_missing(&failure.error) => {
+        Err(failure)
+            if incoming::session_missing(&failure.error)
+                || follow_refusal.is_some()
+                    && matches!(
+                        failure.error.code.as_str(),
+                        "unknown_session" | "session_left"
+                    ) =>
+        {
             Ok(MoveAdoption::SessionMissing(failure.error.message))
         }
         Err(failure)
             if !failure.host_start_refused
                 && incoming::chat_has_another_plan(&failure.error, true) =>
         {
-            send_moved_plan(port, binding).await
+            send_moved_plan_using(port, binding, follow_refusal).await
         }
-        Err(failure) => Err(unavailable(failure.error.message)),
+        Err(failure) => {
+            if let Some(code) = follow_refusal {
+                *code = Some(failure.error.code.clone());
+            }
+            Err(unavailable(failure.error.message))
+        }
     }
 }
 
 /// Whether the runner starts a program for its chats. Model Runner doesn't.
-fn starts_host(describe: &Value) -> bool {
+pub(super) fn starts_host(describe: &Value) -> bool {
     serde_json::from_value::<cortexkit_role_llm_runner::describe::RoleDescribe>(describe.clone())
         .is_ok_and(|describe| {
             cortexkit_role_llm_runner::host_start::advertises_host_start(&describe)

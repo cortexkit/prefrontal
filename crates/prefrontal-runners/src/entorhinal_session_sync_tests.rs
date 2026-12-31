@@ -176,6 +176,8 @@ pub struct Fake {
     pub session_role_advertised: bool,
     pub pages: Mutex<VecDeque<Result<Vec<u8>, ErrorBody>>>,
     pub heads: Mutex<VecDeque<Result<Value, ErrorBody>>>,
+    pub registration_head_checks: Mutex<Vec<(String, String, String)>>,
+    pub registration_head_replies: Mutex<VecDeque<Result<Value, ErrorBody>>>,
     pub opencode2_head_checks: Mutex<Vec<String>>,
     pub opencode2_head_held: Option<Result<bool, ErrorBody>>,
     pub other_head_checks: Mutex<Vec<(String, String, String)>>,
@@ -205,6 +207,24 @@ impl Fake {
 
 #[async_trait::async_trait]
 impl SessionService for Fake {
+    async fn runner_head(
+        &self,
+        runner: &str,
+        harness: &str,
+        session: &str,
+    ) -> Result<Value, ErrorBody> {
+        self.registration_head_checks.lock().unwrap().push((
+            runner.into(),
+            harness.into(),
+            session.into(),
+        ));
+        self.registration_head_replies
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Err(ErrorBody::new("session_unknown", "First registration")))
+    }
+
     async fn runner_head_held(
         &self,
         runner: &str,
@@ -516,6 +536,39 @@ async fn sync_pass_skips_unhosted_heads_without_registering_until_a_runner_binds
     let request: Value = serde_json::from_str(&service.calls(REGISTER)[0]).unwrap();
     assert_eq!(request["params"]["runner"], "thalamus-harness");
     assert_eq!(request["params"]["session_id"], HEAD_SESSION);
+}
+
+#[tokio::test]
+async fn registration_checks_the_runner_only_before_writing_a_head() {
+    let (_scratch, store) = store("entorhinal-guarded-head-registration");
+    let agent = head_agent(&store);
+    runner_head_binding(&store, &agent);
+    let service = Fake {
+        registration_head_replies: Mutex::new(VecDeque::from([
+            Err(ErrorBody::new("status_unreadable", "Runner unavailable")),
+            Err(ErrorBody::new("session_unknown", "First registration")),
+        ])),
+        ..Fake::default()
+    };
+
+    let report = sync_head_bindings(&store, &service, true, NOW, Some(&agent)).await;
+    assert_eq!(report.registered, 0);
+    assert!(service.calls(REGISTER).is_empty());
+    sync_head_bindings(&store, &service, true, NOW + 1, Some(&agent)).await;
+    assert_eq!(service.calls(REGISTER).len(), 1);
+    sync_head_bindings(&store, &service, true, NOW + 3, Some(&agent)).await;
+    assert_eq!(service.calls(REGISTER).len(), 1);
+    assert_eq!(
+        *service.registration_head_checks.lock().unwrap(),
+        vec![
+            (
+                "thalamus-harness".to_owned(),
+                "opencode".to_owned(),
+                HEAD_SESSION.to_owned()
+            );
+            2
+        ]
+    );
 }
 
 #[tokio::test]

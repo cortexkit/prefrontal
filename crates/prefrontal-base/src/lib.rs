@@ -137,6 +137,7 @@ pub use prefrontal_ground::flow_relay;
 pub use prefrontal_runners::flow_package_resolve;
 pub use prefrontal_runners::flow_read_scope;
 pub use prefrontal_runners::flow_reconcile;
+pub use prefrontal_runners::follow_newest;
 pub mod flow_scope_gate;
 pub mod flow_service;
 pub mod flow_sinks;

@@ -157,6 +157,100 @@ pub enum ReceiptOutcome {
     Unknown,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FollowNewestSend {
+    pub attempt_id: String,
+    pub send_id: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FollowNewestReceipt {
+    Landed,
+    UnknownSend,
+    Closed,
+}
+
+fn follow_newest_sends(
+    conn: &Connection,
+    binding: &crate::runner_head::RunnerHeadBinding,
+) -> rusqlite::Result<Vec<FollowNewestSend>> {
+    conn.prepare_cached(
+        "SELECT DISTINCT a.attempt_id,
+                CASE WHEN json_type(a.wire_request_json,'$._core_media.fallback_reason')='text'
+                     THEN a.send_id || '-text' ELSE a.send_id END
+         FROM inbox_item i JOIN inbox_attempt a ON a.attempt_id=i.attempt_id
+         WHERE i.target_kind='head' AND i.target_id=?1 AND i.state IN ('in_flight','unconfirmed')
+           AND a.adapter=?2 AND a.sending_at_ms IS NOT NULL
+           AND json_extract(a.address_json,'$.harness')=?3
+           AND json_extract(a.address_json,'$.runner_module')=?4
+           AND json_extract(a.address_json,'$.session')=?5
+         ORDER BY a.attempt_id",
+    )?
+    .query_map(
+        params![
+            binding.agent_id,
+            super::RUNNER_HEAD_ADAPTER,
+            binding.harness,
+            binding.runner_module,
+            binding.native_session
+        ],
+        |r| {
+            Ok(FollowNewestSend {
+                attempt_id: r.get(0)?,
+                send_id: r.get(1)?,
+            })
+        },
+    )?
+    .collect()
+}
+
+impl AlfonsoCoreStore {
+    pub fn inbox_follow_newest_sends(
+        &self,
+        binding: &crate::runner_head::RunnerHeadBinding,
+    ) -> Result<Vec<FollowNewestSend>, CoreStoreError> {
+        self.with_read(|conn| follow_newest_sends(conn, binding))
+            .map_err(|error| CoreStoreError::new(error.to_string()))
+    }
+}
+
+pub(crate) fn apply_follow_newest_receipts(
+    tx: &Transaction<'_>,
+    source: &crate::runner_head::RunnerHeadBinding,
+    receipts: &[(FollowNewestSend, FollowNewestReceipt)],
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let active = follow_newest_sends(tx, source)?;
+    if !active.iter().eq(receipts.iter().map(|(send, _)| send)) {
+        return Ok(false);
+    }
+    for (send, receipt) in receipts {
+        let id = &send.attempt_id;
+        match receipt {
+            FollowNewestReceipt::Landed => {
+                receipt_tx(
+                    tx,
+                    id,
+                    &ReceiptOutcome::Landed,
+                    now,
+                    "follow_newest_send_status",
+                )?;
+            }
+            FollowNewestReceipt::UnknownSend => {
+                receipt_tx(
+                    tx,
+                    id,
+                    &ReceiptOutcome::Unsent(ReturnCause::Unblocked),
+                    now,
+                    "follow_newest_send_status",
+                )?;
+            }
+            FollowNewestReceipt::Closed => final_unknown_send_tx(tx, id, now)?,
+        }
+    }
+    Ok(true)
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum AdoptionOutcome {
     Delivered,
