@@ -125,7 +125,8 @@ pub(super) async fn capture(samples: &mut Samples) {
     let pending = f.store.import_row(&id, &row_id).unwrap().unwrap();
     assert_eq!(
         details(&f)["status"],
-        json!({"state":"waiting", "text":"Its imported chat is being started again.",
+        json!({"state":"waiting", "code":"import_starting",
+            "text":"Its imported chat is being started again.",
             "import":{"importId":id, "rowId":row_id}})
     );
     assert_eq!(pending.binding.as_ref().unwrap().model, replacement());

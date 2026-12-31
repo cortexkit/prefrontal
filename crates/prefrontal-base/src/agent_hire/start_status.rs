@@ -24,7 +24,8 @@ fn imported(start: &ImportedStart) -> Value {
             cause_answer::add_to(&mut status, [cause]);
             status
         }
-        None => json!({"state":"waiting", "text":"Its imported chat is being started again."}),
+        None => json!({"state":"waiting", "code":"import_starting",
+            "text":"Its imported chat is being started again."}),
     };
     status["import"] = json!({"importId":start.import_id, "rowId":start.row.row_id});
     status
