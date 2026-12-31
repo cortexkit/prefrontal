@@ -754,7 +754,7 @@ impl CampaignService {
             LlmAttemptState::Failed | LlmAttemptState::Dead
                 if crate::consult::runtime::spend_recovery::spending_declined(attempt) =>
             {
-                self.park_spec_merge_exhausted(ports.as_ref(), snapshot, attempt, "TODO_HEAD_TEXT")
+                self.park_spec_merge_exhausted(ports.as_ref(), snapshot, attempt, "the person didn't allow what the merge costs, so ask the person before you resume it")
             }
             // Older harvests recorded the runner's resume refusal as a failed
             // provider request. Recover those rows without changing the model.

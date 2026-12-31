@@ -12,6 +12,7 @@ use cortexkit_role_llm_runner::{
     send::REASON_SPEND_LIMIT_REACHED,
 };
 use cortexkit_role_routing::{capabilities::COST_NOTHING_EXTRA, cost::Cost};
+use prefrontal_core::effects::DispatchOutcome;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use subc_client_rs::CallError;
@@ -20,6 +21,11 @@ pub use cortexkit_role_llm_runner::send::{OnSpendLimit, ON_SPEND_LIMIT_FIELD};
 
 const DECLINED_REASON: &str = "declined";
 pub use prefrontal_core_store::inbox::SPEND_LIMIT_DECLINED;
+
+/// Why a request ended, for the agent that made it.
+pub const DECLINED_REQUEST: &str = "The person didn't allow what this request costs.";
+/// The same for a worker, read by the agent it works for.
+pub const DECLINED_WORKER: &str = "The person didn't allow what the next request of this worker costs, so it stopped. Its work so far is kept. Don't start it again on your own: ask the person first. A new start asks about the cost again.";
 
 /// A pin is a person's choice. An unpinned run can switch only when the router
 /// can select a restricted decision and the runner can follow that restriction.
@@ -160,13 +166,45 @@ pub fn worker_send_refuses_at_limit(send: &RecordedSend) -> bool {
 }
 
 pub fn worker_send_declined(state: &super::LlmRunnerRunState) -> bool {
-    state.last_send_refusal.as_ref().is_some_and(|refusal| {
-        refusal.reason == SPEND_LIMIT_DECLINED
-            && state
-                .last_send
-                .as_ref()
-                .is_some_and(|send| send.send_id == refusal.send_id)
-    })
+    state
+        .last_send
+        .as_ref()
+        .is_some_and(|send| send_declined(state, &send.send_id))
+}
+
+pub(super) fn send_declined(state: &super::LlmRunnerRunState, send_id: &str) -> bool {
+    state
+        .last_send_refusal
+        .as_ref()
+        .is_some_and(|refusal| refusal.reason == SPEND_LIMIT_DECLINED && refusal.send_id == send_id)
+}
+
+/// Whether a stored refusal, with its `code` and `detail`, is the person's no.
+pub(super) fn refusal_declined(refusal: &Value) -> bool {
+    matches!(
+        SpendLimitEvidence::from_refusal(
+            refusal["code"].as_str().unwrap_or_default(),
+            refusal.get("detail"),
+        ),
+        SpendLimitEvidence::Declined { .. }
+    )
+}
+
+pub(super) fn declined_outcome(error_json: Option<String>) -> DispatchOutcome {
+    DispatchOutcome::Terminal {
+        error_code: Some(SPEND_LIMIT_DECLINED.into()),
+        error_json,
+    }
+}
+
+/// The runner's answer to a declined send, rebuilt from the stored refusal.
+pub(super) fn declined_reply(
+    refusal: Option<&Value>,
+) -> Option<serde_json::Result<LlmRunnerSendReply>> {
+    let refusal = refusal.filter(|refusal| refusal_declined(refusal))?;
+    Some(serde_json::from_value(json!({
+        "state": "not_delivered", "reason": refusal["code"], "detail": refusal["detail"],
+    })))
 }
 
 impl SpendRestriction {

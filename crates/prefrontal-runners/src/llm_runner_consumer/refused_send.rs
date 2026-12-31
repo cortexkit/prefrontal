@@ -801,7 +801,9 @@ impl super::LlmRunnerEffectExecutor {
                 self.drop_kept_send(task, effect_id)?;
                 return Ok(Some(DispatchOutcome::Terminal {
                     error_code: Some(SPEND_LIMIT_DECLINED.into()),
-                    error_json: Some(json!({"message": "TODO_HEAD_TEXT"}).to_string()),
+                    error_json: Some(
+                        json!({"message": super::spend_limit::DECLINED_REQUEST}).to_string(),
+                    ),
                 }));
             }
             SpendLimitEvidence::NoLimit => return Ok(None),

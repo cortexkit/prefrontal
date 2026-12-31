@@ -4155,21 +4155,10 @@ impl LlmRunnerConsumer {
         let known_refusal = self
             .known_send_refusal(project_root, session, send_id)
             .await?;
-        if let Some(refusal) = known_refusal.as_ref().filter(|refusal| {
-            matches!(
-                spend_limit::SpendLimitEvidence::from_refusal(
-                    refusal["code"].as_str().unwrap_or_default(),
-                    refusal.get("detail")
-                ),
-                spend_limit::SpendLimitEvidence::Declined { .. }
-            )
-        }) {
-            // A run event can be stale. It cannot replace a recorded decline,
-            // and a coarse not-delivered observation would lose its detail.
-            return serde_json::from_value(json!({
-                "state": "not_delivered", "reason": refusal["code"], "detail": refusal["detail"],
-            }))
-            .map_err(LlmRunnerConsumerError::Json);
+        // A run event can be stale. It cannot replace a recorded decline,
+        // and a coarse not-delivered observation would lose its detail.
+        if let Some(reply) = spend_limit::declined_reply(known_refusal.as_ref()) {
+            return reply.map_err(LlmRunnerConsumerError::Json);
         }
         if let Some(run_id) = event_run {
             if let Some(store) = self.worker_store.as_ref() {
@@ -4207,12 +4196,7 @@ impl LlmRunnerConsumer {
             ));
         }
         if let Some(refusal) = known_refusal {
-            let response = LlmRunnerSendResponse::NotDelivered {
-                reason: refusal["code"]
-                    .as_str()
-                    .unwrap_or("send_refused")
-                    .to_owned(),
-            };
+            let response = send_evidence::refused_response(&refusal);
             self.resolve_send_evidence(project_root, session, send_id, &response)
                 .await;
             return Ok(LlmRunnerSendReply::observed(response));
@@ -4319,12 +4303,7 @@ impl LlmRunnerConsumer {
             .as_str()
             .ok_or_else(|| msg("frozen send has no send_id"))?;
         if let Some(refusal) = self.known_send_refusal(root, session, send_id).await? {
-            let response = LlmRunnerSendResponse::NotDelivered {
-                reason: refusal["code"]
-                    .as_str()
-                    .unwrap_or("send_refused")
-                    .to_owned(),
-            };
+            let response = send_evidence::refused_response(&refusal);
             self.resolve_send_evidence(root, session, send_id, &response)
                 .await;
             return Ok(response);
@@ -6833,18 +6812,6 @@ fn record_send_refusal(state: &mut LlmRunnerRunState, send_id: &str, reason: Str
     state.prune_refused_admissions();
 }
 
-/// The routing pool provider a launch target draws its key from: `runner.pool`
-/// on a routing model object, or `pool` on a bare launch target.
-fn pool_provider_of(model: &Value) -> Option<String> {
-    model
-        .get("runner")
-        .and_then(|runner| runner.get("pool"))
-        .or_else(|| model.get("pool"))
-        .and_then(Value::as_str)
-        .filter(|pool| !pool.is_empty())
-        .map(str::to_string)
-}
-
 /// The full credential id a run was pinned to, read from the recorded send that
 /// admitted it (`auth` plus the model's provider): `method:provider[:account]`.
 pub fn pinned_credential_for_run(state: &LlmRunnerRunState, run: Option<&str>) -> Option<String> {
@@ -8467,7 +8434,17 @@ impl LlmRunnerEffectExecutor {
                     .find(|(_, pending)| pending.request["send_id"] == send_id)
                     .map(|(id, _)| id.clone())
                     .unwrap_or_else(|| send_id.clone());
-                record_send_refusal(&mut state, &original, refusal.to_string());
+                if spend_limit::refusal_declined(&refusal) {
+                    // The process ended between the answer and this record. The
+                    // worker stops on it by the send's own ID.
+                    record_send_refusal(
+                        &mut state,
+                        &send_id,
+                        spend_limit::SPEND_LIMIT_DECLINED.into(),
+                    );
+                } else {
+                    record_send_refusal(&mut state, &original, refusal.to_string());
+                }
                 if !state.queued_send_ids.contains(&send_id) {
                     self.store
                         .resolve_reconciled_intent(
@@ -9557,7 +9534,7 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                         .as_deref()
                         .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
                     {
-                        let pool = pool_provider_of(&model);
+                        let pool = account_routing::pool_provider_of(&model);
                         let method = model
                             .get("runner")
                             .and_then(|runner| runner.get("auth"))
@@ -9914,17 +9891,8 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                 // success while the late admission went on to race the retry.
                 // The same write persists a session frame captured above.
                 let wire_send_id = request["send_id"].as_str().unwrap_or(effect_id).to_string();
-                if state.last_send_refusal.as_ref().is_some_and(|refusal| {
-                    refusal.send_id == wire_send_id
-                        && refusal.reason == spend_limit::SPEND_LIMIT_DECLINED
-                }) {
-                    return Ok((
-                        DispatchOutcome::Terminal {
-                            error_code: Some(spend_limit::SPEND_LIMIT_DECLINED.into()),
-                            error_json: None,
-                        },
-                        None,
-                    ));
+                if spend_limit::send_declined(&state, &wire_send_id) {
+                    return Ok((spend_limit::declined_outcome(None), None));
                 }
                 let earlier_call_open = state.queued_send_ids.contains(&wire_send_id);
                 let continuation =

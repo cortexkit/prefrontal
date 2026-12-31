@@ -30,7 +30,10 @@ const FAILURE_SENTENCES: &[(&str, &str)] = &[
     ),
     (ROUTING_LAUNCH_REFUSED, NO_MODEL),
     ("account_selection_final", NO_MODEL),
-    (SPEND_LIMIT_DECLINED, "TODO_HEAD_TEXT"),
+    (
+        SPEND_LIMIT_DECLINED,
+        "You didn't allow what its next step costs, so it stopped.",
+    ),
     (
         SPENDING_PLACEMENT_CHANGED,
         "Its spending approval no longer fits. Start it again to check the current cost.",

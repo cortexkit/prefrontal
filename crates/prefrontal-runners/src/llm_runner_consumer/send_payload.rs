@@ -105,7 +105,7 @@ pub(super) fn send_model(
                     let mut runner = crate::routing_wire::RunnerModel::broca(
                         provider, model, m.get("variant").and_then(Value::as_str),
                     );
-                    runner.pool = pool_provider_of(m);
+                    runner.pool = super::account_routing::pool_provider_of(m);
                     runner
                 }
             };

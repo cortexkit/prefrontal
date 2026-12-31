@@ -10,6 +10,18 @@ pub fn attach_routing_send(payload: &mut Value, decision: &str, provider: &str, 
 }
 use serde_json::Value;
 
+/// The routing pool provider a launch target draws its key from: `runner.pool`
+/// on a routing model object, or `pool` on a bare launch target.
+pub(super) fn pool_provider_of(model: &Value) -> Option<String> {
+    model
+        .get("runner")
+        .and_then(|runner| runner.get("pool"))
+        .or_else(|| model.get("pool"))
+        .and_then(Value::as_str)
+        .filter(|pool| !pool.is_empty())
+        .map(str::to_string)
+}
+
 /// The admission-time advertisements for one runner's account choices.
 /// Missing or invalid sources stay absent, so recovery cannot grant ownership.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

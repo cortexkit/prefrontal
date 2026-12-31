@@ -476,9 +476,7 @@ impl LlmRunnerEffectExecutor {
     ) -> Result<FirstSendProbeOutcome, String> {
         let session = task.session_id.as_deref().unwrap_or_default();
         let send_id = recorded.send_id.as_str();
-        if state.last_send_refusal.as_ref().is_some_and(|refusal| {
-            refusal.send_id == send_id && refusal.reason == spend_limit::SPEND_LIMIT_DECLINED
-        }) {
+        if spend_limit::send_declined(state, send_id) {
             return Ok(FirstSendProbeOutcome::Failed(
                 spend_limit::SPEND_LIMIT_DECLINED.into(),
             ));

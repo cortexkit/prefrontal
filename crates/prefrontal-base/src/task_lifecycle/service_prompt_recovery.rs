@@ -7,7 +7,7 @@ use crate::llm_runner_consumer::service_items::routing_select_input;
 use crate::llm_runner_consumer::service_items::task_route_completion;
 use crate::llm_runner_consumer::spend_limit::{
     worker_restriction, worker_send_declined, worker_send_refuses_at_limit, SpendLimitEvidence,
-    SpendRestriction, SPEND_LIMIT_DECLINED, WORKER_RESTRICTION,
+    SpendRestriction, DECLINED_WORKER, SPEND_LIMIT_DECLINED, WORKER_RESTRICTION,
 };
 use crate::llm_runner_consumer::LlmRunnerLineageRunState;
 #[cfg(any(test, feature = "test-support"))]
@@ -117,7 +117,7 @@ impl WorkService {
             session,
             TaskTransitionEvent::SessionError,
             SPEND_LIMIT_DECLINED,
-            Some("TODO_HEAD_TEXT".into()),
+            Some(DECLINED_WORKER.into()),
         )
         .await;
         true
@@ -153,7 +153,7 @@ impl WorkService {
                 session,
                 TaskTransitionEvent::SessionError,
                 SPEND_LIMIT_DECLINED,
-                Some("TODO_HEAD_TEXT".into()),
+                Some(DECLINED_WORKER.into()),
                 RunFailure::from_error(task, snapshot.error.as_ref()),
             )
             .await,

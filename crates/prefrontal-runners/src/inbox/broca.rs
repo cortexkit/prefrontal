@@ -41,7 +41,7 @@ use crate::llm_runner_consumer::{
     catalog_policy::CatalogPolicy,
     refusal_rule,
     send_restart::SESSION_SEND_TIMEOUT,
-    spend_limit::{SpendLimitEvidence, SPEND_LIMIT_DECLINED},
+    spend_limit::{SpendLimitEvidence, DECLINED_REQUEST, SPEND_LIMIT_DECLINED},
     worker_catalog::stopped_turn_blocks,
 };
 use crate::llm_runner_consumer::{
@@ -709,7 +709,7 @@ impl BrocaWorkerAdapter {
         self.store.inbox_block_target_refusal(
             &attempt.attempt_id,
             SPEND_LIMIT_DECLINED,
-            "TODO_HEAD_TEXT",
+            DECLINED_REQUEST,
             now_ms,
         )?;
         Ok(())

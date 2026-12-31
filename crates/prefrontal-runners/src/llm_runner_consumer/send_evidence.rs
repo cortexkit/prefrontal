@@ -21,6 +21,16 @@ pub(super) mod shared_request {
 }
 use prefrontal_core::manager::store::ManagerTaskStore;
 
+/// The answer to a send whose refusal is stored.
+pub(super) fn refused_response(refusal: &Value) -> LlmRunnerSendResponse {
+    LlmRunnerSendResponse::NotDelivered {
+        reason: refusal["code"]
+            .as_str()
+            .unwrap_or("send_refused")
+            .to_owned(),
+    }
+}
+
 impl LlmRunnerConsumer {
     /// Follow one send by its send id and keep the delivery receipt:
     /// `session.send_status` when the runner advertises it, else `request` again under
@@ -326,19 +336,13 @@ impl LlmRunnerConsumer {
         if let Some(refusal) = prior_refusal
             .into_iter()
             .chain(stored.as_ref())
-            .find(|row| {
-                matches!(
-                    super::spend_limit::SpendLimitEvidence::from_refusal(
-                        row["code"].as_str().unwrap_or_default(),
-                        row.get("detail")
-                    ),
-                    super::spend_limit::SpendLimitEvidence::Declined { .. }
-                )
-            })
+            .find(|row| super::spend_limit::refusal_declined(row))
         {
             let mut body = subc_protocol::ErrorBody::new(
                 cortexkit_role_llm_runner::errors::SPEND_LIMIT_REACHED,
-                refusal["message"].as_str().unwrap_or("TODO_HEAD_TEXT"),
+                refusal["message"]
+                    .as_str()
+                    .unwrap_or(super::spend_limit::DECLINED_REQUEST),
             );
             body.detail = refusal.get("detail").cloned();
             return Err(CallError::Module(body));

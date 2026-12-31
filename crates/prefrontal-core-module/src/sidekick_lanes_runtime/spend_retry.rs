@@ -435,7 +435,7 @@ impl BrocaSession {
             abandon.disarm();
             return Some(Err(spend_error(
                 crate::llm_runner_consumer::spend_limit::SPEND_LIMIT_DECLINED,
-                "TODO_HEAD_TEXT",
+                "The person didn't allow what this lookup costs, so it ended without an answer. Don't send the same question again on your own.",
             )));
         }
         if !self.handles_spend_limit(index) {

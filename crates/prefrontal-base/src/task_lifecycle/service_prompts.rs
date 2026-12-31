@@ -2869,7 +2869,7 @@ impl WorkService {
                 TaskTransitionEvent::SessionError,
                 reason,
                 if spending_declined {
-                    Some("TODO_HEAD_TEXT".into())
+                    Some(crate::llm_runner_consumer::spend_limit::DECLINED_WORKER.into())
                 } else {
                     (!spending_changed).then_some(error)
                 },
