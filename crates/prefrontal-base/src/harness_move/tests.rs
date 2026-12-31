@@ -971,6 +971,32 @@ async fn translate_not_frozen_stops_before_check() {
     assert!(!f.held());
 }
 
+/// A chat program that no longer copies chats refuses the repeated call. That
+/// settles it, so the undo goes on and the Fonso can be reached again.
+#[tokio::test(start_paused = true)]
+async fn an_undo_goes_on_when_the_source_no_longer_translates() {
+    let mut f = Fixture::new();
+    let task = f.start("claude-code");
+    f.freeze(Ok(Freeze::Frozen)).await;
+    f.anchor().await;
+    let Call::Translate(first, lost) = f.call().await else {
+        panic!("expected translate")
+    };
+    assert_eq!(f.cancel(), AppSwitchCancel::Started);
+    assert!(lost.send(Err(transport_lost())).is_ok());
+    let Call::Translate(retry, reply) = f.call().await else {
+        panic!("the undo overtook the unanswered translate")
+    };
+    assert_eq!(retry, first);
+    assert!(reply
+        .send(Ok(Answer::Refused(TranslateRefusal::InvalidParams)))
+        .is_ok());
+    f.confirm_abort().await;
+    done(task).await;
+    assert_eq!(f.row().state, SwitchState::Aborted);
+    assert!(!f.held());
+}
+
 #[tokio::test(start_paused = true)]
 async fn import_refusal_settles_abort_before_absent_release() {
     let mut f = Fixture::new();
