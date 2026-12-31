@@ -15,15 +15,15 @@
         },
         {
           "harness": "claude-code",
-          "history": "copy",
-          "offered": true,
+          "offered": false,
+          "reason": "sealed_history_source_unsupported",
           "runnerModule": "thalamus-harness",
           "title": "Claude Code"
         },
         {
           "harness": "antigravity",
           "offered": false,
-          "reason": "harness_unsupported",
+          "reason": "sealed_history_source_unsupported",
           "runnerModule": "thalamus-harness",
           "title": "Antigravity"
         },
@@ -32,13 +32,12 @@
             "missing": [
               {
                 "module": "broca",
-                "operation": "harness_move.list_page"
-              },
-              {
-                "module": "broca",
-                "operation": "session.import"
+                "operation": "role.describe"
               }
             ],
+            "module": {
+              "id": "broca"
+            },
             "retryable": false
           },
           "harness": "broca",

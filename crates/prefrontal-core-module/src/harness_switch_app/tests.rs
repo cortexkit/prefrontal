@@ -55,6 +55,12 @@ pub(crate) fn start_params(harness: &str) -> Value {
     json!({"agentId": AGENT, "harness": harness, "model":{"provider":"anthropic", "model":"claude"}})
 }
 
+fn start_shown(harness: &str) -> Value {
+    let mut params = start_params(harness);
+    params["noticeShown"] = json!(true);
+    params
+}
+
 pub(crate) fn owner_catalog() -> Value {
     json!({"generation": 1, "modules": [
         {"module_id": THALAMUS, "roles": [], "control_ops": [
@@ -91,7 +97,7 @@ pub(super) fn compatible_destination_describe(harness: Harness) -> Value {
                 .push(json!("adopt"));
             describe
         }
-        Harness::Broca => panic!("a Broca move doesn't read a Thalamus destination"),
+        Harness::Broca => json!({"harness_move":{"format":"harness-move/v1","imports":["broca"]}}),
     }
 }
 
@@ -109,8 +115,7 @@ pub(crate) type Choice = Result<SwitchHistory, HistoryRefusal>;
 
 struct FakeReads {
     catalog: Value,
-    /// Thalamus's `role.describe` answer; the default declares no
-    /// `harness_move` member.
+    /// The source runner's `role.describe` answer.
     describe: Value,
     antigravity_describe: Value,
     calls: Mutex<Vec<Read>>,
@@ -125,14 +130,14 @@ impl FakeReads {
     fn new() -> Self {
         Self {
             catalog: owner_catalog(),
-            describe: json!({}),
+            describe: declares_default_pairs(),
             antigravity_describe: compatible_destination_describe(Harness::Antigravity),
             calls: Mutex::default(),
             error: None,
             timeout: false,
             location: AgentWhere::Ready,
             served: true,
-            history: Ok(SwitchHistory::Copy),
+            history: Ok(SwitchHistory::Sealed),
         }
     }
 
@@ -173,8 +178,7 @@ impl StartReads for FakeReads {
         })
     }
 
-    async fn runner_describe(&self, source: &RunnerHeadBinding) -> Result<Value, String> {
-        assert_eq!(source.runner_module, THALAMUS);
+    async fn runner_describe(&self, _: &RunnerHeadBinding) -> Result<Value, String> {
         self.attempt(Read::Describe).await?;
         Ok(self.describe.clone())
     }
@@ -277,10 +281,9 @@ async fn start_refuses_when_only_aft_copy_session_is_missing() {
 #[tokio::test]
 async fn every_move_direction_requires_the_named_owners_operations() {
     for (source, target, owner, required) in [
-        ("opencode2", "claude-code", 0, "harness_move.install_view"),
+        ("opencode2", "claude-code", 1, "move.run"),
         ("claude-code", "opencode2", 1, "summarizer.watch"),
-        ("opencode2", "broca", 2, "session.import"),
-        ("opencode2", "broca", 0, "harness_move.list_page"),
+        ("opencode2", "broca", 1, "move.check"),
     ] {
         let (handler, _) = crate::bind_identity_tests::initialized_handler_at();
         let state = handler.state().unwrap();
@@ -319,7 +322,7 @@ async fn every_move_direction_requires_the_named_owners_operations() {
             );
             assert_eq!(
                 *reads.calls.lock().unwrap(),
-                [Read::Where, Read::Choices, Read::Catalog, Read::History]
+                [Read::Where, Read::Catalog, Read::History]
             );
             assert_no_switch_or_hold(&state.store);
             assert!(signals.lock().unwrap().is_empty());
@@ -329,20 +332,13 @@ async fn every_move_direction_requires_the_named_owners_operations() {
         reads.catalog["modules"][owner]["roles"] = json!([
             {"role":"internal_service","service_id":"moves","transport":"bulk","agent_facing":false,"operations":[required]}
         ]);
-        let started = ops.start(start_params(target), &reads).await.unwrap();
+        let started = ops.start(start_shown(target), &reads).await.unwrap();
         let id = started["switchId"].as_str().unwrap();
         assert_eq!(*signals.lock().unwrap(), [id]);
         let record = status(&state.store, json!({"agentId": AGENT})).unwrap()["switch"].clone();
         assert_eq!(record["switchId"], id);
         assert_eq!(record["to"]["harness"], target);
-        assert_eq!(
-            record["steps"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|step| step["name"] == "import"),
-            target == "broca"
-        );
+        assert_eq!(record["step"], "seal");
         assert!(record.get("stopped").is_none());
         assert!(record.get("endedAtMs").is_some_and(Value::is_null));
     }
@@ -359,8 +355,8 @@ async fn move_unavailable_names_each_missing_module_and_operation() {
         signal_switch_driver: &|id| signals.lock().unwrap().push(id.to_owned()),
     };
     let mut reads = FakeReads::new();
-    remove_catalog_op(&mut reads.catalog, 0, "harness_move.translate");
     remove_catalog_op(&mut reads.catalog, 1, "move.check");
+    remove_catalog_op(&mut reads.catalog, 3, "agent_data.copy_session");
     let refusal = ops
         .start(start_params("claude-code"), &reads)
         .await
@@ -380,8 +376,8 @@ async fn move_unavailable_names_each_missing_module_and_operation() {
             assert_eq!(
                 detail,
                 json!({"missing": [
-                    {"module": THALAMUS, "operation": "harness_move.translate"},
                     {"module": MAGIC_CONTEXT, "operation": "move.check"},
+                    {"module": "aft", "operation": "agent_data.copy_session"},
                 ], "retryable": false}),
             );
         }
@@ -391,10 +387,7 @@ async fn move_unavailable_names_each_missing_module_and_operation() {
     assert!(signals.lock().unwrap().is_empty());
 
     let reads = FakeReads::new();
-    let started = ops
-        .start(start_params("claude-code"), &reads)
-        .await
-        .unwrap();
+    let started = ops.start(start_shown("claude-code"), &reads).await.unwrap();
     assert!(started["switchId"].is_string());
 }
 
@@ -409,11 +402,11 @@ async fn start_read_failures_are_retryable_and_write_no_row_or_hold() {
     };
     let order = [
         Read::Where,
-        Read::Choices,
         Read::Catalog,
         Read::History,
         Read::Describe,
         Read::DestinationDescribe("claude-code"),
+        Read::Choices,
     ];
     for (index, failed) in order.into_iter().enumerate() {
         for timeout in [false, true] {
@@ -522,12 +515,12 @@ async fn local_checks_precede_owner_reads_and_app_and_operator_ids_never_coalesc
         };
         let refused = ops.start(params, &reads).await.unwrap_err();
         assert_eq!(refused.0, "model_not_served");
-        assert_eq!(*reads.calls.lock().unwrap(), [Read::Where, Read::Choices]);
+        assert_eq!(reads.calls.lock().unwrap().last(), Some(&Read::Choices));
     }
     assert_no_switch_or_hold(store);
 
     let source = store.runner_head_binding(AGENT).unwrap().unwrap();
-    let params = start_params("claude-code");
+    let params = start_shown("claude-code");
     let model = &params["model"];
     insert_open_operator_switch(store, "operator", &source, "claude-code", model, 1);
     let reads = FakeReads::new();
@@ -557,6 +550,13 @@ async fn local_checks_precede_owner_reads_and_app_and_operator_ids_never_coalesc
     let id = started["switchId"].as_str().unwrap();
     let reads = FakeReads::new();
     assert_eq!(ops.start(params.clone(), &reads).await.unwrap(), started);
+    use prefrontal_core_store::runner_head::switch_harness::app::{SealedFreezeReply, SwitchCall};
+    assert!(store
+        .mark_app_runner_head_switch_call_attempted(id, SwitchCall::Freeze, 3)
+        .unwrap());
+    assert!(store
+        .record_sealed_freeze_reply(id, SealedFreezeReply::Busy(None), 3)
+        .unwrap());
     assert!(store.mark_runner_head_switch_drained(id, 4).unwrap());
     assert_eq!(
         store.enter_app_runner_head_switch_postpoint(id, 5).unwrap(),
@@ -596,10 +596,7 @@ async fn cancel_waits_only_for_the_first_request_and_returns_the_stored_record()
         store,
         signal_switch_driver: &|id| signal.lock().unwrap().push(id.to_string()),
     };
-    let id = ops
-        .start(start_params("claude-code"), &reads)
-        .await
-        .unwrap()["switchId"]
+    let id = ops.start(start_shown("claude-code"), &reads).await.unwrap()["switchId"]
         .as_str()
         .unwrap()
         .to_string();
@@ -626,8 +623,8 @@ async fn cancel_waits_only_for_the_first_request_and_returns_the_stored_record()
 }
 
 /// One way a Fonso can stand before a move. `expected` is the list's verdict
-/// per harness in `Harness::ALL` order without Pi, which a list of copy moves
-/// never names: "" for offered, else the refusal code.
+/// per harness in `Harness::ALL` order without Pi, which these fixtures never
+/// offer: "" for offered, else the refusal code.
 struct SourceCase {
     name: &'static str,
     seed: fn(&AlfonsoCoreStore),
@@ -654,8 +651,12 @@ fn declares_within(within: &[(&str, &str)]) -> Value {
         .map(|(from, to)| json!({"from": from, "to": to}))
         .collect();
     json!({"harness_move": {
-        "format": "harness-move/v1", "exports": [], "imports": [], "within": within,
+        "format": "harness-move/v1", "exports": ["opencode2"], "imports": [], "within": within,
     }})
+}
+
+fn declares_default_pairs() -> Value {
+    declares_within(&[("opencode2", "claude-code"), ("claude-code", "opencode2")])
 }
 
 /// The pairs Thalamus declares once it moves heads onto Antigravity.
@@ -679,7 +680,7 @@ fn source_cases() -> Vec<SourceCase> {
             seed,
             location: AgentWhere::Ready,
             catalog: owner_catalog,
-            describe: || json!({}),
+            describe: declares_default_pairs,
             expected,
         }
     }
@@ -716,7 +717,7 @@ fn source_cases() -> Vec<SourceCase> {
         },
         SourceCase {
             // A declared member is the whole list: a pair it leaves out is
-            // refused, even one an undeclared runner is assumed to move.
+            // refused unless both ends can move it by package.
             describe: || declares_within(&[("opencode2", "antigravity")]),
             ..ready(
                 "opencode2, only the antigravity pair",
@@ -756,7 +757,7 @@ fn source_cases() -> Vec<SourceCase> {
             ..ready(
                 "opencode2, another harness_move format",
                 |store| seed_source(store, "opencode2"),
-                ["same_harness", "", NO, ""],
+                ["same_harness", NO, NO, NO],
             )
         },
         ready(
@@ -884,7 +885,7 @@ async fn switch_targets_offer_exactly_the_harnesses_the_start_accepts() {
                 store: fresh_store,
                 signal_switch_driver: &|_| {},
             };
-            let started = ops.start(start_params(harness.name()), &reads).await;
+            let started = ops.start(start_shown(harness.name()), &reads).await;
             assert_eq!(entry["offered"], started.is_ok(), "{what}");
             if let Err(Refusal(code, detail)) = started {
                 assert_eq!(entry["reason"], code, "{what}");
@@ -899,6 +900,7 @@ async fn switch_targets_offer_exactly_the_harnesses_the_start_accepts() {
                 assert_eq!(entry.get("detail"), detail.as_ref(), "{what}");
             } else {
                 assert!(entry.get("reason").is_none() && entry.get("detail").is_none());
+                assert_eq!(entry["history"], "sealed", "{what}");
                 let record =
                     status(fresh_store, json!({"agentId": AGENT})).unwrap()["switch"].clone();
                 assert_eq!(record["to"]["harness"], harness.name(), "{what}");
@@ -926,15 +928,21 @@ async fn switch_targets_gate_thalamus_destinations_on_its_declared_pairs() {
             .collect()
     };
     let unsupported = Some("harness_unsupported".to_owned());
-    for (describe, antigravity, claude) in [
+    for (describe, antigravity, claude, broca) in [
         // Thalamus lists the move: Antigravity is offered.
-        (declares_antigravity(), None, None),
-        // No member: today's pair only.
-        (json!({}), unsupported.clone(), None),
+        (declares_antigravity(), None, None, None),
+        // No member: there is no declared move by sealed history.
+        (
+            json!({}),
+            unsupported.clone(),
+            unsupported.clone(),
+            unsupported.clone(),
+        ),
         // A member that leaves Antigravity out refuses it.
         (
             declares_within(&[("opencode2", "claude-code")]),
             unsupported.clone(),
+            None,
             None,
         ),
     ] {
@@ -951,7 +959,7 @@ async fn switch_targets_gate_thalamus_destinations_on_its_declared_pairs() {
                 ("opencode2".to_owned(), Some("same_harness".to_owned())),
                 ("claude-code".to_owned(), claude),
                 ("antigravity".to_owned(), antigravity),
-                ("broca".to_owned(), None),
+                ("broca".to_owned(), broca),
             ],
             "{describe}"
         );
@@ -997,18 +1005,6 @@ async fn unsupported_antigravity_destination_is_neither_offered_nor_started() {
                 .retain(|op| op != "session.baseline");
             describe
         }),
-        ("neither a declared pair nor the host-start extension", {
-            let mut describe = compatible.clone();
-            describe["extensions"] = json!([]);
-            describe.as_object_mut().unwrap().remove("harness_move");
-            describe
-        }),
-        ("destination only accepts a different pair", {
-            let mut describe = compatible;
-            describe["harness_move"] =
-                declares_within(&[("claude-code", "antigravity")])["harness_move"].clone();
-            describe
-        }),
     ];
     let seq = store.change_feed().current_seq();
     for (case, antigravity_describe) in cases {
@@ -1042,7 +1038,7 @@ async fn unsupported_antigravity_destination_is_neither_offered_nor_started() {
 }
 
 #[tokio::test]
-async fn a_start_to_antigravity_records_the_target_without_an_import_step() {
+async fn a_start_to_antigravity_records_the_target() {
     let (handler, _) = crate::bind_identity_tests::initialized_handler_at();
     let state = handler.state().unwrap();
     seed_source(&state.store, "claude-code");
@@ -1055,7 +1051,7 @@ async fn a_start_to_antigravity_records_the_target_without_an_import_step() {
         describe: declares_antigravity(),
         ..FakeReads::new()
     };
-    let mut params = start_params("antigravity");
+    let mut params = start_shown("antigravity");
     params["model"] = json!({"provider": "google", "model": "gemini"});
     let started = ops.start(params, &reads).await.unwrap();
     let id = started["switchId"].as_str().unwrap();
@@ -1064,11 +1060,11 @@ async fn a_start_to_antigravity_records_the_target_without_an_import_step() {
         *reads.calls.lock().unwrap(),
         [
             Read::Where,
-            Read::Choices,
             Read::Catalog,
             Read::History,
             Read::Describe,
             Read::DestinationDescribe("antigravity"),
+            Read::Choices,
         ]
     );
     let row = state.store.app_runner_head_switch(id).unwrap().unwrap();
@@ -1086,7 +1082,7 @@ async fn a_start_to_antigravity_records_the_target_without_an_import_step() {
         .iter()
         .map(|step| step["name"].clone())
         .collect();
-    assert!(!steps.contains(&json!("import")), "{steps:?}");
+    assert!(steps.contains(&json!("import")), "{steps:?}");
 
     // Without the declaration the same start is refused before any row exists.
     let (handler, _) = crate::bind_identity_tests::initialized_handler_at();
@@ -1112,12 +1108,7 @@ async fn switch_targets_fail_whole_when_a_read_fails_and_name_unknown_agents() {
     let (handler, _) = crate::bind_identity_tests::initialized_handler_at();
     let store = &handler.state().unwrap().store;
     seed_source(store, "opencode2");
-    for failed in [
-        Read::Where,
-        Read::Catalog,
-        Read::Describe,
-        Read::DestinationDescribe("claude-code"),
-    ] {
+    for failed in [Read::Where, Read::Catalog] {
         let reads = FakeReads {
             error: Some(failed),
             ..FakeReads::new()

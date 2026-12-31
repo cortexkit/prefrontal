@@ -199,7 +199,7 @@ impl Default for Reads {
             location: Ok(AgentWhere::Ready),
             model_served: true,
             owners_served: true,
-            history: SwitchHistory::Copy,
+            history: SwitchHistory::Sealed,
         }
     }
 }
@@ -240,13 +240,14 @@ impl StartReads for Reads {
         })
     }
 
-    /// Thalamus before it declares its moves: these samples move between
-    /// OpenCode 2 and Claude Code, which it moves without a declaration.
+    /// The sample runner declares the sealed move from OpenCode 2 to Claude Code.
     async fn runner_describe(
         &self,
         _: &prefrontal_core_store::runner_head::RunnerHeadBinding,
     ) -> Result<Value, String> {
-        Ok(json!({}))
+        Ok(json!({"harness_move":{"format":"harness-move/v1","within":[
+            {"from":"opencode2","to":"claude-code"}
+        ]}}))
     }
 
     async fn destination_describe(&self, harness: Harness) -> Result<Value, String> {
@@ -352,6 +353,9 @@ async fn capture_start(samples: &mut Samples) {
         store,
         signal_switch_driver: &|id| signals.lock().unwrap().push(id.to_owned()),
     };
+    // Keep the accepted reply for a request without a notice: this chat has
+    // already moved with sealed parts, so the first-move notice is not needed.
+    crate::harness_switch_app::tests::sealed::commit_sealed_switch(store);
     let mut reply = start.start(params.clone(), &ready).await.unwrap();
     let row = store.latest_app_runner_head_switch(AGENT).unwrap().unwrap();
     assert_eq!(reply["switchId"], row.id);

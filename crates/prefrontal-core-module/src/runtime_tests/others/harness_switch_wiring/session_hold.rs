@@ -475,7 +475,7 @@ async fn session_hold_is_not_rewritten_after_restart_when_sleep_still_wants_it()
 
 #[tokio::test]
 async fn session_hold_reaches_the_staged_chat_before_the_first_send() {
-    let mut rig = Rig::new("opencode2", false).await;
+    let rig = Rig::new("opencode2", false).await;
     let mut describe: Value = serde_json::from_slice(include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../test-vectors/broca-head-selection-v2/after/role.describe.json"
@@ -516,7 +516,7 @@ async fn session_hold_reaches_the_staged_chat_before_the_first_send() {
         }
     });
     dnd(&rig, "dnd.set", MoveHoldOwner::Person, None).await;
-    let id = rig.start(BROCA).await;
+    let id = rig.drive_legacy_copy(BROCA);
     rig.owners.settle_release.notify_one();
     rig.wait(
         "Sleep does not stop cutover of the queued first send",

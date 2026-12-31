@@ -473,7 +473,12 @@ impl Driver<'_> {
             return Ok(());
         };
         if reply(&row, SwitchCall::Freeze)? == Some(FreezeReceipt::Unsealed) {
-            return self.continue_as_copy(&row).await;
+            return self.stop_sealed(
+                SwitchStep::Hold,
+                SwitchStopCode::SealedHistoryUnavailable,
+                UNAVAILABLE,
+                json!({"reason": "source_cannot_seal"}),
+            );
         }
         let sealed = sealed_history(&row)?;
         let saved = self
@@ -496,8 +501,8 @@ impl Driver<'_> {
         Ok(())
     }
 
-    /// The source can't seal this chat. Thaw it and start over as a copy, unless
-    /// a copy would lose older messages or no runner can copy between the two.
+    /// The old fallback path is kept until support for settling copy rows is removed.
+    #[allow(dead_code)]
     async fn continue_as_copy(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
         if !self.store().sealed_switch_can_become_copy(self.id)? {
             return self.stop_sealed(

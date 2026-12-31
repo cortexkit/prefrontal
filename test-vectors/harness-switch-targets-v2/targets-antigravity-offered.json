@@ -15,22 +15,22 @@
         },
         {
           "harness": "claude-code",
-          "history": "copy",
-          "offered": true,
+          "offered": false,
+          "reason": "sealed_history_source_unsupported",
           "runnerModule": "thalamus-harness",
           "title": "Claude Code"
         },
         {
           "harness": "antigravity",
-          "history": "copy",
-          "offered": true,
+          "offered": false,
+          "reason": "sealed_history_source_unsupported",
           "runnerModule": "thalamus-harness",
           "title": "Antigravity"
         },
         {
           "harness": "broca",
-          "history": "copy",
-          "offered": true,
+          "offered": false,
+          "reason": "sealed_history_source_unsupported",
           "runnerModule": "broca",
           "title": "Model Runner"
         }

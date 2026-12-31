@@ -27,7 +27,7 @@ async fn terminal(name: &str, reason: &str, runner_reason: Option<&str>) {
     let sample = sample(name);
     let mut rig = Rig::new("opencode2", false).await;
     rig.owners.mc_start_replies([start_reply(&sample)]);
-    let id = rig.start("claude-code").await;
+    let id = rig.drive_legacy_copy("claude-code");
     rig.wait("final wrap-up answer did not abort", || {
         rig.row(&id).state == SwitchState::Aborted
     })
@@ -155,9 +155,9 @@ terminal_sample!(
 
 async fn retries(name: &str) {
     let sample = sample(name);
-    let mut rig = Rig::new("opencode2", false).await;
+    let rig = Rig::new("opencode2", false).await;
     rig.owners.mc_start_replies([start_reply(&sample)]);
-    let id = rig.start("claude-code").await;
+    let id = rig.drive_legacy_copy("claude-code");
     rig.wait("wrap-up did not enter retry wait", || {
         rig.row(&id).app.unwrap().until_ms.is_some()
     })
@@ -198,7 +198,7 @@ async fn chat_held_retries_same_request() {
 }
 
 async fn scheduled(hint: Option<Value>, finish: bool) -> (Rig, String, Value) {
-    let mut rig = Rig::new("opencode2", false).await;
+    let rig = Rig::new("opencode2", false).await;
     rig.owners
         .mc_start_replies([start_reply(&sample(SCHEDULED))]);
     let read = sample(READ)["reply"].clone();
@@ -211,7 +211,7 @@ async fn scheduled(hint: Option<Value>, finish: bool) -> (Rig, String, Value) {
         rig.owners.mc_read_replies([finished]);
     }
     rig.owners.mc_watch(hint);
-    let id = rig.start("claude-code").await;
+    let id = rig.drive_legacy_copy("claude-code");
     (rig, id, read["result"]["row"]["summarizer"].clone())
 }
 
@@ -271,7 +271,7 @@ async fn route_open_refusal_is_a_retry_with_visible_cause() {
         "internal_service_unavailable",
         "Magic Context is warming up",
     );
-    let id = rig.start("claude-code").await;
+    let id = rig.drive_legacy_copy("claude-code");
     let cause = json!({
         "module":"magic-context", "call":"wrap_up_start", "code":"route_open_refused",
         "owner_code":"internal_service_unavailable", "message":"Magic Context is warming up",

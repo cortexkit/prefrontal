@@ -67,7 +67,11 @@ async fn broca_import_view_and_first_send_keep_the_staged_scope_across_restart()
 
     // Keep the first driver on its own runtime so shutting it down cancels any
     // in-flight work, not the fake daemon or its record of the import route.
-    let release_check = rig.owners.hold_next_check();
+    let mut first_run = true;
+    rig.owners.script(move |call| {
+        (call.method == "move.run" && std::mem::take(&mut first_run))
+            .then_some(super::owners::Reply::Silence)
+    });
     let (stop, stopped) = oneshot::channel();
     let manager = Arc::clone(&rig.state.manager);
     let driver = tokio::task::spawn_blocking(move || {
@@ -77,15 +81,15 @@ async fn broca_import_view_and_first_send_keep_the_staged_scope_across_restart()
             .unwrap()
             .block_on(async {
                 let registry = prefrontal_core_module::harness_move_clients::registry(&manager);
-                registry.start_existing().unwrap();
+                registry.signal(ID);
                 let _ = stopped.await;
             });
     });
-    rig.wait("import reply was not saved before move.check", || {
+    rig.wait("copy did not pass the point of no return", || {
         rig.owners
             .calls()
             .iter()
-            .any(|call| call.method == "move.check")
+            .any(|call| call.method == "move.run")
     })
     .await;
     assert!(rig.row(ID).scope_staged);
@@ -97,7 +101,6 @@ async fn broca_import_view_and_first_send_keep_the_staged_scope_across_restart()
         .contains_key(&SwitchCall::Import));
     stop.send(()).unwrap();
     driver.await.unwrap();
-    drop(release_check);
 
     let Rig {
         state,

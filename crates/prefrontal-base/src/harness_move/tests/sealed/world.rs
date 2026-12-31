@@ -118,6 +118,8 @@ pub struct State {
     pub view: Value,
     pub stop: Option<(usize, Stop)>,
     pub seals: bool,
+    pub broca_reads: Option<Vec<String>>,
+    pub translates: bool,
     /// What a runner's describe says it reads, or that it doesn't answer.
     pub readable: CallResult<Option<Formats>>,
     /// What the old chat's `session.head` says it needs.
@@ -341,9 +343,14 @@ impl SealedRunner for World {
     async fn sealed_stores(&self, runner: &str, _: &str) -> CallResult<Option<SealedStores>> {
         let state = self.state();
         let formats = state.readable.clone()?;
-        Ok(state.seals.then(|| SealedStores {
+        let reads = if runner == "broca" {
+            state.broca_reads.clone()
+        } else {
+            Some(vec!["thalamus-harness".into(), "broca".into()])
+        };
+        Ok(reads.filter(|_| state.seals).map(|reads| SealedStores {
             store: runner.into(),
-            reads: vec!["thalamus-harness".into(), "broca".into()],
+            reads,
             formats,
         }))
     }
@@ -615,7 +622,7 @@ pub fn claim_move_wait_at(
         .unwrap()
 }
 
-/// The calls of a copy switch, for a sealed one that starts over as a copy.
+/// Calls needed by an old copy row.
 #[async_trait]
 impl Thalamus for World {
     async fn freeze(&self, switch_id: &str, source: &RunnerHeadBinding) -> CallResult<Freeze> {
@@ -638,14 +645,22 @@ impl Thalamus for World {
             .session_name
             .clone()
             .unwrap_or_else(|| format!("ses_minted_{switch_id}"));
-        self.call("translate", |state| {
-            let mut copy = state.chat(&source.native_session).clone();
-            assert!(copy.parts.is_empty(), "a copy would lose the sealed parts");
-            copy.staged = true;
-            copy.frozen_by = None;
-            state.chats.insert(session.clone(), copy);
-        })
-        .await;
+        let translated = self
+            .call("translate", |state| {
+                if !state.translates {
+                    return false;
+                }
+                let mut copy = state.chat(&source.native_session).clone();
+                assert!(copy.parts.is_empty(), "a copy would lose the sealed parts");
+                copy.staged = true;
+                copy.frozen_by = None;
+                state.chats.insert(session.clone(), copy);
+                true
+            })
+            .await;
+        if !translated {
+            return Ok(Answer::Refused(TranslateRefusal::InvalidParams));
+        }
         Ok(Answer::Accepted(Translation::Thalamus {
             session_ref_new: format!("ref:{session}"),
             session_id_new: session,
@@ -1097,6 +1112,8 @@ impl Rig {
                 view: json!({"moved": true}),
                 stop: None,
                 seals: true,
+                broca_reads: Some(vec!["thalamus-harness".into(), "broca".into()]),
+                translates: true,
                 readable: Ok(Some(formats(&["record/v1", "record/v2"]))),
                 needed: Ok(Some(formats(&["record/v1"]))),
                 head_reads: 0,
@@ -1189,20 +1206,27 @@ impl Rig {
     /// Drive a switch until its driver has nothing left to do, starting a new
     /// driver whenever the world stopped the last one.
     pub async fn drive(&self, id: &str, after_a_stop: impl Fn(&Self)) {
-        while let Some(mut task) = self.registry.spawn_or_signal(id) {
-            tokio::select! {
-                done = &mut task => {
-                    done.unwrap();
-                    return;
-                }
-                _ = self.world.stopped.notified() => {
-                    task.abort();
-                    assert!(task.await.unwrap_err().is_cancelled());
-                    after_a_stop(self);
-                }
+        while self.drive_to_stop(id).await {
+            after_a_stop(self);
+        }
+    }
+
+    pub async fn drive_to_stop(&self, id: &str) -> bool {
+        let mut task = self
+            .registry
+            .spawn_or_signal(id)
+            .expect("one driver per switch");
+        tokio::select! {
+            done = &mut task => {
+                done.unwrap();
+                false
+            }
+            _ = self.world.stopped.notified() => {
+                task.abort();
+                assert!(task.await.unwrap_err().is_cancelled());
+                true
             }
         }
-        panic!("another driver runs this switch");
     }
 
     pub fn assert_running_only(&self, session: &str) {

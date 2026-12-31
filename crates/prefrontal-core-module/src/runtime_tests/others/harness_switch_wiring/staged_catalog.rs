@@ -82,7 +82,7 @@ async fn staged_broca_can_fetch_runner_head_catalog_and_system_text_before_cutov
         }), None, "Fixture persona.", true)
     }).await;
     let release_check = rig.owners.hold_next_check();
-    let id = rig.start(BROCA).await;
+    let id = rig.drive_legacy_copy(BROCA);
     rig.wait("destination was not staged before move.check", || {
         rig.owners
             .calls()
@@ -217,7 +217,7 @@ async fn same_runner_keeps_its_stored_binding_and_plan_before_cutover() {
         })
         .unwrap();
     let release_check = rig.owners.hold_next_check();
-    let id = rig.start("claude-code").await;
+    let id = rig.drive_legacy_copy("claude-code");
     rig.wait("same-runner destination was not staged", || {
         rig.row(&id).scope_staged
     })

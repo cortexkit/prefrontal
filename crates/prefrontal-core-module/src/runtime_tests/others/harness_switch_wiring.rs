@@ -178,6 +178,33 @@ impl Rig {
             .to_owned()
     }
 
+    /// Simulate a driver from before admission required sealed history.
+    fn drive_legacy_copy(&self, to: &str) -> String {
+        let id = "legacy-copy";
+        let source = self
+            .state
+            .store
+            .runner_head_binding(AGENT)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            self.state
+                .store
+                .start_app_runner_head_switch(
+                    id,
+                    AGENT,
+                    Some(&source),
+                    to,
+                    &start_params(to)["model"],
+                    now_ms() as i64,
+                )
+                .unwrap(),
+            StartSwitch::Held,
+        );
+        app::drivers(&self.state).signal(id);
+        id.into()
+    }
+
     fn row(&self, id: &str) -> HarnessSwitch {
         self.state
             .store
@@ -335,12 +362,13 @@ async fn live_targets_read_the_destination_role_without_a_session_scope() {
         .find(|t| t["harness"] == "antigravity")
         .unwrap();
     assert_eq!(antigravity["offered"], false);
-    assert_eq!(antigravity["reason"], "harness_unsupported");
+    assert_eq!(antigravity["reason"], "sealed_history_source_unsupported");
     let claude = entries
         .iter()
         .find(|t| t["harness"] == "claude-code")
         .unwrap();
-    assert_eq!(claude["offered"], true);
+    assert_eq!(claude["offered"], false);
+    assert_eq!(claude["reason"], "sealed_history_source_unsupported");
 
     let descriptions: Vec<_> = rig
         .owners
@@ -348,12 +376,12 @@ async fn live_targets_read_the_destination_role_without_a_session_scope() {
         .into_iter()
         .filter(|call| call.owner == THALAMUS && call.method == "role.describe")
         .collect();
-    // Only the old chat is asked on its own route.
+    // History admission uses management routes. There is no reason to inspect
+    // the old chat once the runner says it can't seal.
     let (scoped, unscoped): (Vec<_>, Vec<_>) = descriptions
         .into_iter()
         .partition(|call| !call.route["scope"].is_null());
-    assert_eq!(scoped.len(), 1, "{scoped:?}");
-    assert_eq!(scoped[0].route["identity"]["session"], app::tests::OLD);
+    assert!(scoped.is_empty(), "{scoped:?}");
     let mut asked = std::collections::BTreeMap::<_, usize>::new();
     for call in unscoped {
         let harness = call.route["identity"]["harness"].as_str().unwrap();
@@ -370,13 +398,12 @@ async fn live_targets_read_the_destination_role_without_a_session_scope() {
         );
         assert_eq!(call.params, json!({}));
     }
-    // Every harness says whether it seals, the old one once for all pairs. A
-    // harness that a copy may go to is asked again whether it can host the chat.
+    // Each harness says whether it seals, the old one once for all pairs.
     assert_eq!(
         asked,
         [
-            ("antigravity", 2),
-            ("claude-code", 2),
+            ("antigravity", 1),
+            ("claude-code", 1),
             ("opencode2", 1),
             ("pi", 1)
         ]
@@ -389,15 +416,15 @@ async fn live_targets_read_the_destination_role_without_a_session_scope() {
 }
 
 #[tokio::test]
-async fn live_start_drives_every_offered_direction_through_the_owner_ports() {
+async fn legacy_copy_driver_uses_the_owner_ports_in_each_direction() {
     let mut done_prompt = None;
     for (from, to) in [
         ("opencode2", "claude-code"),
         ("claude-code", "opencode2"),
         ("opencode2", BROCA),
     ] {
-        let mut rig = Rig::new(from, false).await;
-        let id = rig.start(to).await;
+        let rig = Rig::new(from, false).await;
+        let id = rig.drive_legacy_copy(to);
         if to == BROCA {
             rig.wait("old Thalamus chat was not released", || {
                 rig.owners
@@ -524,7 +551,7 @@ async fn refused_memory_check_reaches_the_switch_row_and_app_status() {
     rig.owners
         .reply_to_next_check(json!({"ok":false,"obstacles":obstacles}));
 
-    let id = rig.start("claude-code").await;
+    let id = rig.drive_legacy_copy("claude-code");
     rig.wait("switch did not abort after refused memory check", || {
         rig.row(&id).state == SwitchState::Aborted
     })
@@ -650,7 +677,7 @@ async fn live_try_again_after_source_advanced_and_late_landing_adopts_once() {
 
     let mut rig = Rig::new("opencode2", true).await;
     let attempt = awaiting_receipt(&rig.state.store);
-    let id = rig.start("claude-code").await;
+    let id = rig.drive_legacy_copy("claude-code");
     rig.wait("Magic Context did not receive move.run", || {
         rig.owners
             .switch_calls()

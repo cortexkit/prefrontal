@@ -51,7 +51,7 @@ impl StartReads for TargetReads {
         _: &prefrontal_core_store::runner_head::RunnerHeadBinding,
         _: Harness,
     ) -> Result<Result<SwitchHistory, HistoryRefusal>, String> {
-        Ok(Ok(SwitchHistory::Copy))
+        Ok(Err(HistoryRefusal::SourceCannotSeal))
     }
 }
 
@@ -81,7 +81,7 @@ async fn harness_switch_targets_real_handler_samples() {
             AgentWhere::Ready,
             owner_catalog(),
             undeclared.clone(),
-            [false, true, false, true],
+            [false; 4],
         ),
         (
             "targets-antigravity-offered",
@@ -89,7 +89,7 @@ async fn harness_switch_targets_real_handler_samples() {
             AgentWhere::Ready,
             owner_catalog(),
             declares_antigravity,
-            [false, true, true, true],
+            [false; 4],
         ),
         (
             "targets-model-runner",
@@ -113,7 +113,7 @@ async fn harness_switch_targets_real_handler_samples() {
             AgentWhere::Ready,
             without_model_runner.clone(),
             undeclared.clone(),
-            [false, true, false, false],
+            [false; 4],
         ),
     ] {
         let (handler, _) = initialized_handler_at();

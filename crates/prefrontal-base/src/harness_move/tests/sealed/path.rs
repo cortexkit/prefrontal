@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 
 use super::{
     checks::part,
-    world::{model, Rig, Stop, FIRST, HEAD},
+    world::{formats, model, Rig, State, Stop, FIRST, HEAD},
 };
 use crate::harness_move::{
     ports::{CallFailure, SealedFreeze, SEALED_HISTORY_UNAVAILABLE},
@@ -657,22 +657,6 @@ async fn the_person_and_the_fonso_hear_of_a_switch_that_a_module_ended() {
     }
 }
 
-/// A sealed switch names the new chat itself. A copy to a harness that picks its
-/// own name must not be held to that one.
-#[tokio::test(start_paused = true)]
-async fn the_copy_after_the_fallback_takes_the_name_the_harness_picks() {
-    let rig = Rig::new();
-    rig.world.state().size = 0;
-    let row = rig.switch(ID, "antigravity").await;
-    assert_eq!(
-        (row.state, row.history),
-        (SwitchState::Done, SwitchHistory::Copy)
-    );
-    assert_eq!(row.destination.unwrap().native_session, "ses_minted_switch");
-    let replies = row.app.unwrap().call_replies;
-    assert_eq!(replies[&SwitchCall::SummaryReason], json!("copy"));
-}
-
 #[tokio::test(start_paused = true)]
 async fn the_fonso_learns_that_its_undo_history_stayed_behind() {
     const LEFT: &str = "undo history didn't come along";
@@ -691,69 +675,7 @@ async fn the_fonso_learns_that_its_undo_history_stayed_behind() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_source_that_cannot_seal_is_thawed_and_copied_once() {
-    // A size of 0 makes the source answer that it can't seal the chat.
-    let rig = Rig::new();
-    rig.world.state().size = 0;
-    rig.switch(ID, "claude-code").await;
-    let calls = rig.world.state().calls.clone();
-    for at in 0..=calls.len() {
-        for stop in [Stop::BeforeTheOwnerActed, Stop::BeforeTheReplyArrived] {
-            // A copy's freeze has no key to repeat it under, so stop only
-            // while the switch is still a sealed one.
-            if calls[..at].iter().any(|call| call == "copy_freeze") {
-                continue;
-            }
-            let rig = Rig::new();
-            rig.world.state().size = 0;
-            rig.world.state().stop = Some((at, stop));
-            let row = rig.switch(ID, "claude-code").await;
-            assert_eq!(
-                (row.state, row.history, row.sealed),
-                (SwitchState::Done, SwitchHistory::Copy, None)
-            );
-            let state = rig.world.state();
-            let count = |call| state.calls.iter().filter(|made| *made == call).count();
-            assert_eq!((count("copy_freeze"), count("translate")), (1, 1));
-            assert_eq!(count("export") + count("leave"), 0);
-            state.chats[&row.destination.unwrap().native_session].assert_whole(10);
-            drop(state);
-            assert_eq!(rig.store.runner_head_sealed_parts(HEAD).unwrap(), None);
-        }
-    }
-}
-
-/// The copy that follows a sealed freeze has a thaw of its own to do.
-#[tokio::test(start_paused = true)]
-async fn a_cancelled_copy_after_the_fallback_is_thawed_too() {
-    let rig = Rig::new();
-    rig.world.state().size = 0;
-    rig.switch(ID, "claude-code").await;
-    let translate = rig
-        .world
-        .state()
-        .calls
-        .iter()
-        .position(|call| call == "wrap_up")
-        .unwrap();
-    let rig = Rig::new();
-    rig.world.state().size = 0;
-    rig.world.state().stop = Some((translate + 1, Stop::BeforeTheOwnerActed));
-    rig.open(ID, "claude-code");
-    rig.drive(ID, |rig| {
-        rig.store
-            .cancel_app_runner_head_switch(ID, "cancel", rig.registry.now())
-            .unwrap();
-    })
-    .await;
-    rig.assert_stopped_at(FIRST, SwitchStopCode::Cancelled);
-    assert!(rig.made("copy_abort"));
-}
-
-/// Without a copy to fall back to, the switch stops instead: the chat depends
-/// on its parts, its runner says so, or no runner copies to that harness.
-#[tokio::test(start_paused = true)]
-async fn a_source_that_cannot_seal_stops_the_switch_when_a_copy_is_no_way_out() {
+async fn a_source_that_cannot_seal_stops_the_switch() {
     for case in ["committed parts", "the runner says so", "pi"] {
         let rig = Rig::new();
         if case == "committed parts" {
@@ -814,16 +736,6 @@ async fn any_other_refusal_of_the_source_stops_under_its_own_code() {
 
 #[tokio::test(start_paused = true)]
 async fn the_start_decides_once_and_a_refusal_touches_nothing() {
-    // Nothing depends on parts yet, so a runner that can't seal means a copy.
-    let rig = Rig::new();
-    rig.world.state().seals = false;
-    assert_eq!(
-        rig.start(ID, "claude-code").await.unwrap(),
-        StartSwitch::Held
-    );
-    assert_eq!(rig.row(ID).history, SwitchHistory::Copy);
-    assert!(rig.held());
-
     let rig = Rig::new();
     assert_eq!(rig.start(ID, "broca").await.unwrap(), StartSwitch::Sealing);
     assert_eq!(rig.row(ID).history, SwitchHistory::Sealed);
@@ -848,5 +760,37 @@ async fn the_start_decides_once_and_a_refusal_touches_nothing() {
         assert!(rig.store.runner_head_switch("next").unwrap().is_none());
         assert!(!rig.held());
         assert_eq!(rig.world.state().calls.len(), before);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_sealing_obstacle_refuses_a_chat_without_parts_before_freezing() {
+    use HistoryRefusal::*;
+
+    let cases: [(HistoryRefusal, fn(&mut State)); 6] = [
+        (SourceCannotSeal, |state| state.seals = false),
+        (DestinationCannotSeal, |state| state.broca_reads = None),
+        (DestinationCannotReadParts, |state| {
+            state.broca_reads = Some(vec!["broca".into()])
+        }),
+        (SourceOutdated, |state| state.needed = Ok(None)),
+        (DestinationOutdated, |state| {
+            state.readable = Ok(Some(formats(&["record/v9"])))
+        }),
+        (CompactionProviderCannotFollow, |state| {
+            state.compaction = false
+        }),
+    ];
+    for (expected, configure) in cases {
+        let rig = Rig::new();
+        configure(&mut rig.world.state());
+        let refusal = rig.start(ID, "broca").await;
+        assert!(
+            matches!(refusal, Err(StartRefusal::History(actual)) if actual == expected),
+            "{refusal:?}"
+        );
+        assert!(rig.store.runner_head_switch(ID).unwrap().is_none());
+        assert!(rig.world.state().calls.is_empty());
+        rig.assert_running_only(FIRST);
     }
 }

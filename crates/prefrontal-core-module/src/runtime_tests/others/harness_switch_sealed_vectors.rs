@@ -177,7 +177,7 @@ async fn capture_start_refusals(samples: &mut Samples) {
     };
     for (request, code) in [
         (start_params("not-a-harness"), "invalid_params"),
-        // Pi is a harness now, but nothing can copy a chat into it.
+        // The sample runner doesn't declare a move to Pi.
         (start_params("pi"), "harness_unsupported"),
     ] {
         let reply = ops.start(request.clone(), &Reads::default()).await;

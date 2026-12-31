@@ -27,7 +27,7 @@ mod wrap_up;
 use owner::Owner;
 use sealed::is_sealed;
 
-const STOP_MESSAGE: &str = "The move to another harness stopped before it finished.";
+pub(super) const STOP_MESSAGE: &str = "The move to another harness stopped before it finished.";
 /// The check named what it can't move. The obstacles stay in the stop's detail.
 const CHECK_REFUSED_MESSAGE: &str =
     "Magic Context checked this chat's memory and found something it can't move. Nothing moved.";

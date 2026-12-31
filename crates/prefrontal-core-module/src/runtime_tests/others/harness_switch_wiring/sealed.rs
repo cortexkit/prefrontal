@@ -7,7 +7,10 @@ use cortexkit_role_llm_runner::{
     capabilities::{self, SEALED_HISTORY},
     ops, vectors,
 };
-use prefrontal_base::harness_move::start::NewSwitch;
+use prefrontal_base::harness_move::{
+    sealed::HistoryRefusal,
+    start::{NewSwitch, StartRefusal},
+};
 use prefrontal_core_module::harness_move_clients;
 use prefrontal_core_store::runner_head::switch_harness::SwitchHistory;
 use tokio::sync::{mpsc, oneshot};
@@ -588,11 +591,22 @@ fn sealing_describe(store: &str, reads: &[&str]) -> Value {
 }
 
 /// The choice reads each side where it declares itself: the runner for the
-/// harness in question, Magic Context in the catalog. A side that declares
-/// nothing means today's copy, and then no new member and no new call goes out.
+/// harness in question, Magic Context in the catalog. A missing declaration
+/// prevents the switch from freezing or holding the chat.
 #[tokio::test]
-async fn only_a_switch_where_everyone_declares_the_group_uses_the_new_calls() {
-    for undeclared in [None, Some("source"), Some("destination"), Some(CONTEXT)] {
+async fn a_switch_requires_every_owner_to_declare_sealed_history() {
+    for (undeclared, refusal) in [
+        (None, None),
+        (Some("source"), Some(HistoryRefusal::SourceCannotSeal)),
+        (
+            Some("destination"),
+            Some(HistoryRefusal::DestinationCannotSeal),
+        ),
+        (
+            Some(CONTEXT),
+            Some(HistoryRefusal::CompactionProviderCannotFollow),
+        ),
+    ] {
         let rig = Rig::new("opencode2", false).await;
         for (side, harness) in [("source", "opencode2"), ("destination", "claude-code")] {
             if undeclared != Some(side) {
@@ -619,12 +633,18 @@ async fn only_a_switch_where_everyone_declares_the_group_uses_the_new_calls() {
                 harness: "claude-code",
                 model: &source.model,
             })
-            .await
-            .unwrap();
-        let history = rig.row(ID).history;
-        if undeclared.is_none() {
+            .await;
+        if let Some(expected) = refusal {
+            assert!(
+                matches!(started, Err(StartRefusal::History(actual)) if actual == expected),
+                "{started:?}"
+            );
+            assert!(rig.state.store.runner_head_switch(ID).unwrap().is_none());
+            assert!(rig.owners.switch_calls().is_empty());
+            assert!(!rig.held());
+        } else {
             assert_eq!(
-                (started, history),
+                (started.unwrap(), rig.row(ID).history),
                 (StartSwitch::Sealing, SwitchHistory::Sealed)
             );
             rig.wait("the source was not asked to seal", || {
@@ -635,32 +655,6 @@ async fn only_a_switch_where_everyone_declares_the_group_uses_the_new_calls() {
             })
             .await;
             assert!(rig.held());
-        } else {
-            assert_eq!(
-                (started, history),
-                (StartSwitch::Held, SwitchHistory::Copy),
-                "{undeclared:?}"
-            );
-            // Its describe declares no adoption, so this copy may stop later.
-            rig.wait("the copy did not reach Magic Context's check", || {
-                rig.owners
-                    .calls()
-                    .iter()
-                    .any(|call| call.method == "move.check")
-            })
-            .await;
-            for call in rig.owners.calls() {
-                assert!(
-                    !call.method.starts_with("sealed_history.")
-                        && call.method != ops::HARNESS_MOVE_EXPORT
-                        && call.method != ops::HARNESS_MOVE_IMPORT,
-                    "{undeclared:?}: {call:?}"
-                );
-                if call.method == ops::HARNESS_MOVE_FREEZE {
-                    assert_eq!(call.params, json!({}), "{undeclared:?}");
-                }
-                assert!(call.params.get("sealed").is_none(), "{call:?}");
-            }
         }
         // Each side was asked for the harness it runs in this switch.
         let asked: Vec<_> = rig

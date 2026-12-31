@@ -776,7 +776,7 @@ async fn prepoint_restart_replays_unanswered_translate_and_check_without_repeati
     task.abort();
     assert!(task.await.unwrap_err().is_cancelled());
     assert!(lost.is_closed());
-    f.registry.start_existing().unwrap();
+    let _task = f.registry.spawn_or_signal(ID).unwrap();
     let Call::Check(replay, reply) = f.call().await else {
         panic!("expected check replay")
     };

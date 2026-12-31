@@ -291,11 +291,6 @@ fn a_copy_to_a_declared_pair_needs_no_listed_host_start() {
 async fn the_limits_are_announced_only_before_the_first_sealed_move() {
     let handler = fixture("opencode2");
     let store = &handler.state().unwrap().store;
-    let copied = listed(store, &FakeReads::new()).await;
-    let copy = entry(&copied, "claude-code");
-    assert_eq!(copy["history"], "copy");
-    assert!(copy.get("notice").is_none());
-
     // An app that can't show them can't start the first one.
     for shown in [None, Some(false)] {
         let mut params = start_params("claude-code");
@@ -434,7 +429,7 @@ async fn a_pair_that_seals_needs_none_of_the_calls_of_a_copy() {
         ("claude-code", "broca"),
         ("broca", "opencode2"),
     ] {
-        let mut reads = Sealing {
+        let reads = Sealing {
             copies: false,
             ..Sealing::new()
         };
@@ -442,21 +437,6 @@ async fn a_pair_that_seals_needs_none_of_the_calls_of_a_copy() {
         let store = &sealing.state().unwrap().store;
         assert_eq!(entry(&listed(store, &reads).await, target)["offered"], true);
         start(store, target, &reads).await.unwrap();
-
-        // Without sealing, a pair that can be copied still needs those calls.
-        // Model Runner's chats can't be copied at all, and Claude Code's not to it.
-        reads.history = Ok(SwitchHistory::Copy);
-        let copying = fixture(source);
-        let store = &copying.state().unwrap().store;
-        let expected = if source == "broca" || (source, target) == ("claude-code", "broca") {
-            "harness_unsupported"
-        } else {
-            "move_unavailable"
-        };
-        let list = listed(store, &reads).await;
-        assert_eq!(entry(&list, target)["reason"], expected);
-        assert_eq!(start(store, target, &reads).await.unwrap_err().0, expected);
-        assert_no_switch_or_hold(store);
     }
 }
 
@@ -512,29 +492,51 @@ async fn a_pair_nobody_answers_for_is_left_out_and_the_others_are_served() {
     }
 }
 
-/// Whatever a runner lists, a whole chat can be copied only out of OpenCode 2 and
-/// Claude Code. A chat on another harness can move only when its older messages can
-/// stay where they are.
 #[tokio::test]
-async fn a_chat_that_cant_be_copied_is_offered_nothing_when_it_cant_seal() {
-    for source in ["pi", "antigravity", "broca"] {
-        for describe in [all_pairs(), compatible_destination_describe(Harness::Pi)] {
-            let handler = fixture(source);
-            let store = &handler.state().unwrap().store;
-            let reads = Sealing {
-                source: describe.clone(),
-                destination: describe,
-                history: Ok(SwitchHistory::Copy),
-                ..Sealing::new()
-            };
-            for listed in listed(store, &reads).await {
-                assert_eq!(listed["offered"], false, "{source}: {listed}");
+async fn sealed_history_obstacles_refuse_the_start_and_target_without_a_hold() {
+    let handler = fixture("opencode2");
+    let store = &handler.state().unwrap().store;
+    for (obstacle, expected) in [
+        (
+            HistoryRefusal::SourceCannotSeal,
+            "sealed_history_source_unsupported",
+        ),
+        (
+            HistoryRefusal::SourceOutdated,
+            "sealed_history_source_unsupported",
+        ),
+        (
+            HistoryRefusal::DestinationCannotSeal,
+            "sealed_history_destination_unsupported",
+        ),
+        (
+            HistoryRefusal::DestinationOutdated,
+            "sealed_history_destination_unsupported",
+        ),
+        (
+            HistoryRefusal::DestinationCannotReadParts,
+            "sealed_history_parts_unreadable",
+        ),
+        (
+            HistoryRefusal::CompactionProviderCannotFollow,
+            "sealed_history_compaction_unsupported",
+        ),
+    ] {
+        let reads = Sealing {
+            history: Err(obstacle),
+            ..Sealing::new()
+        };
+        for target in listed(store, &reads).await {
+            assert_eq!(target["offered"], false);
+            assert!(target.get("history").is_none());
+            if target["harness"] != "opencode2" {
+                assert_eq!(target["reason"], expected);
             }
-            assert_eq!(
-                start(store, "claude-code", &reads).await.unwrap_err().0,
-                "harness_unsupported"
-            );
-            assert_no_switch_or_hold(store);
         }
+        assert_eq!(
+            start(store, "claude-code", &reads).await.unwrap_err().0,
+            expected
+        );
+        assert_no_switch_or_hold(store);
     }
 }

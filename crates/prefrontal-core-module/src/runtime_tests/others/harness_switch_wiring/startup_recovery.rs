@@ -30,8 +30,9 @@ async fn startup_switch_recovery_survives_one_failed_read() {
 
     rig.wait(
         "the open switch was never driven after one failed startup read",
-        || !rig.owners.switch_calls().is_empty(),
+        || rig.row(id).state == SwitchState::Aborted,
     )
     .await;
+    assert!(!rig.held());
     rig.close().await;
 }

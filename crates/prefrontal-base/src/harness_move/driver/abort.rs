@@ -34,6 +34,9 @@ impl Driver<'_> {
                         .translate(self.id, &row.source, &request)
                         .await
                         .and_then(|answer| {
+                            // A runner that no longer serves translate answers
+                            // InvalidParams. A refusal creates no destination,
+                            // but the source still needs to be thawed.
                             translation_matches(row, &answer)
                                 .then_some(Answer::Accepted(answer))
                                 .ok_or(CallFailure::UnreadableReply)

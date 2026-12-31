@@ -562,6 +562,37 @@ async fn after_an_abort_a_waiting_message_goes_to_the_old_session_exactly_once()
     assert_eq!(rig.inbox().state(&item), ItemState::Landed);
 }
 
+#[tokio::test(start_paused = true)]
+async fn an_unsealed_freeze_thaws_the_old_chat_and_delivers_waiting_messages_once() {
+    let rig = Rig::new();
+    let item = rig.waiting_message().await;
+    rig.world.state().size = 0;
+    rig.begin(History::Sealed);
+    rig.drive(ID, |_| {}).await;
+
+    let row = rig.ended();
+    assert_eq!(row.state, SwitchState::Aborted);
+    let stop = row.app.unwrap().stopped.unwrap();
+    assert_eq!(stop.code, SwitchStopCode::SealedHistoryUnavailable);
+    assert!(stop.message.contains("the Fonso stays where it is"));
+    assert_eq!(rig.calls("abort"), 1);
+    assert_eq!(rig.calls("copy_freeze") + rig.calls("translate"), 0);
+    rig.assert_running_only(FIRST);
+
+    rig.sends.record().busy = false;
+    rig.inbox().pass(60).await;
+    rig.inbox().pass(120).await;
+    assert_eq!(
+        rig.sends.fates(),
+        [
+            (FIRST.into(), Fate::Retracted),
+            (FIRST.into(), Fate::Received)
+        ]
+    );
+    assert_eq!(rig.inbox().state(&item), ItemState::Landed);
+    assert_eq!(rig.alarms(), 0);
+}
+
 /// Two messages that went out one after the other, both without a receipt.
 #[tokio::test(start_paused = true)]
 async fn every_open_send_is_settled_and_not_only_the_oldest() {

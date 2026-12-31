@@ -16,17 +16,15 @@ fn stores(store: &str, reads: &[&str]) -> SealedStores {
 }
 
 #[test]
-fn a_chat_that_depends_on_nothing_is_sealed_when_everyone_can_and_copied_otherwise() {
+fn a_chat_without_sealed_parts_refuses_each_obstacle_by_name() {
     let source = stores("thalamus-harness", &["thalamus-harness"]);
     let destination = stores("broca", &["broca", "thalamus-harness"]);
     let everyone = HistoryFacts {
         stored_parts: None,
-        runner_requires_parts: false,
         source: Some(&source),
         destination: Some(&destination),
         missing_format: None,
         compaction_provider: true,
-        can_copy: true,
     };
     assert_eq!(choose_history(everyone), Ok(SwitchHistory::Sealed));
     let blind = stores("broca", &["broca"]);
@@ -36,29 +34,39 @@ fn a_chat_that_depends_on_nothing_is_sealed_when_everyone_can_and_copied_otherwi
         ..everyone
     };
     assert_eq!(choose_history(moved_whole), Ok(SwitchHistory::Sealed));
-    for facts in [
-        HistoryFacts {
-            source: None,
-            ..moved_whole
-        },
-        HistoryFacts {
-            source: None,
-            ..everyone
-        },
-        HistoryFacts {
-            destination: None,
-            ..everyone
-        },
-        HistoryFacts {
-            destination: Some(&blind),
-            ..everyone
-        },
-        HistoryFacts {
-            compaction_provider: false,
-            ..everyone
-        },
-    ] {
-        assert_eq!(choose_history(facts), Ok(SwitchHistory::Copy), "{facts:?}");
+    for ready in [everyone, moved_whole] {
+        for (facts, refusal) in [
+            (
+                HistoryFacts {
+                    source: None,
+                    ..ready
+                },
+                HistoryRefusal::SourceCannotSeal,
+            ),
+            (
+                HistoryFacts {
+                    destination: None,
+                    ..ready
+                },
+                HistoryRefusal::DestinationCannotSeal,
+            ),
+            (
+                HistoryFacts {
+                    destination: Some(&blind),
+                    ..ready
+                },
+                HistoryRefusal::DestinationCannotReadParts,
+            ),
+            (
+                HistoryFacts {
+                    compaction_provider: false,
+                    ..ready
+                },
+                HistoryRefusal::CompactionProviderCannotFollow,
+            ),
+        ] {
+            assert_eq!(choose_history(facts), Err(refusal), "{facts:?}");
+        }
     }
 }
 
@@ -67,61 +75,51 @@ fn a_chat_that_depends_on_its_parts_is_sealed_or_refused_by_name_but_never_copie
     let source = stores("broca", &["broca", "thalamus-harness"]);
     let destination = stores("thalamus-harness", &["thalamus-harness", "broca"]);
     let parts = [part("thalamus-harness", 1, 5), part("broca", 6, 9)];
-    let empty: [_; 0] = [];
-    for (stored_parts, runner_requires_parts) in [
-        (Some(&parts[..]), false),
-        (Some(&parts[..]), true),
-        (None, true),
-        (Some(&empty[..]), true),
+    let everyone = HistoryFacts {
+        stored_parts: Some(&parts),
+        source: Some(&source),
+        destination: Some(&destination),
+        missing_format: None,
+        compaction_provider: true,
+    };
+    assert_eq!(choose_history(everyone), Ok(SwitchHistory::Sealed));
+    let blind = stores("thalamus-harness", &["thalamus-harness"]);
+    for (facts, refusal, code) in [
+        (
+            HistoryFacts {
+                source: None,
+                ..everyone
+            },
+            HistoryRefusal::SourceCannotSeal,
+            "sealed_history_source_unsupported",
+        ),
+        (
+            HistoryFacts {
+                destination: None,
+                ..everyone
+            },
+            HistoryRefusal::DestinationCannotSeal,
+            "sealed_history_destination_unsupported",
+        ),
+        (
+            HistoryFacts {
+                destination: Some(&blind),
+                ..everyone
+            },
+            HistoryRefusal::DestinationCannotReadParts,
+            "sealed_history_parts_unreadable",
+        ),
+        (
+            HistoryFacts {
+                compaction_provider: false,
+                ..everyone
+            },
+            HistoryRefusal::CompactionProviderCannotFollow,
+            "sealed_history_compaction_unsupported",
+        ),
     ] {
-        let everyone = HistoryFacts {
-            stored_parts,
-            runner_requires_parts,
-            source: Some(&source),
-            destination: Some(&destination),
-            missing_format: None,
-            compaction_provider: true,
-            can_copy: false,
-        };
-        assert_eq!(choose_history(everyone), Ok(SwitchHistory::Sealed));
-        let blind = stores("thalamus-harness", &["thalamus-harness"]);
-        for (facts, refusal, code) in [
-            (
-                HistoryFacts {
-                    source: None,
-                    ..everyone
-                },
-                HistoryRefusal::SourceCannotSeal,
-                "sealed_history_source_unsupported",
-            ),
-            (
-                HistoryFacts {
-                    destination: None,
-                    ..everyone
-                },
-                HistoryRefusal::DestinationCannotSeal,
-                "sealed_history_destination_unsupported",
-            ),
-            (
-                HistoryFacts {
-                    destination: Some(&blind),
-                    ..everyone
-                },
-                HistoryRefusal::DestinationCannotReadParts,
-                "sealed_history_parts_unreadable",
-            ),
-            (
-                HistoryFacts {
-                    compaction_provider: false,
-                    ..everyone
-                },
-                HistoryRefusal::CompactionProviderCannotFollow,
-                "sealed_history_compaction_unsupported",
-            ),
-        ] {
-            assert_eq!(choose_history(facts), Err(refusal), "{facts:?}");
-            assert_eq!(refusal.code(), code);
-        }
+        assert_eq!(choose_history(facts), Err(refusal), "{facts:?}");
+        assert_eq!(refusal.code(), code);
     }
 }
 
@@ -139,12 +137,10 @@ fn one_unreadable_older_part_refuses_the_switch() {
     assert_eq!(
         choose_history(HistoryFacts {
             stored_parts: Some(&parts),
-            runner_requires_parts: false,
             source: Some(&source),
             destination: Some(&destination),
             missing_format: None,
             compaction_provider: true,
-            can_copy: false,
         }),
         Err(HistoryRefusal::DestinationCannotReadParts)
     );
@@ -187,10 +183,8 @@ fn a_missing_format_names_the_side_that_needs_an_update() {
     }
 }
 
-/// An outdated program is named also for a chat without parts when no copy is
-/// possible. Every other obstacle then answers as before.
 #[test]
-fn a_missing_format_is_refused_unless_a_copy_can_take_its_place() {
+fn a_missing_format_is_refused_even_without_parts() {
     let source = stores("broca", &["broca"]);
     let destination = stores("thalamus-harness", &["thalamus-harness", "broca"]);
     let blind = stores("thalamus-harness", &["thalamus-harness"]);
@@ -198,25 +192,18 @@ fn a_missing_format_is_refused_unless_a_copy_can_take_its_place() {
     let missing = missing_name();
     let free = HistoryFacts {
         stored_parts: None,
-        runner_requires_parts: false,
         source: Some(&source),
         destination: Some(&destination),
         missing_format: Some(&missing),
         compaction_provider: true,
-        can_copy: true,
     };
     let bound = HistoryFacts {
         stored_parts: Some(&parts),
         ..free
     };
-    let no_copy = HistoryFacts {
-        can_copy: false,
-        ..free
-    };
     let outdated = Err(HistoryRefusal::DestinationOutdated);
-    assert_eq!(choose_history(free), Ok(SwitchHistory::Copy));
+    assert_eq!(choose_history(free), outdated);
     assert_eq!(choose_history(bound), outdated);
-    assert_eq!(choose_history(no_copy), outdated);
 
     // The stores come before the formats, and the formats before the provider.
     let unread_store = |facts| HistoryFacts {
@@ -232,16 +219,16 @@ fn a_missing_format_is_refused_unless_a_copy_can_take_its_place() {
         Err(HistoryRefusal::DestinationCannotReadParts)
     );
     assert_eq!(
-        choose_history(unread_store(no_copy)),
-        Ok(SwitchHistory::Copy)
+        choose_history(unread_store(free)),
+        Err(HistoryRefusal::DestinationCannotReadParts)
     );
     assert_eq!(choose_history(no_provider(bound)), outdated);
-    assert_eq!(choose_history(no_provider(no_copy)), outdated);
+    assert_eq!(choose_history(no_provider(free)), outdated);
     assert_eq!(
         choose_history(HistoryFacts {
             missing_format: None,
-            ..no_provider(no_copy)
+            ..no_provider(free)
         }),
-        Ok(SwitchHistory::Copy)
+        Err(HistoryRefusal::CompactionProviderCannotFollow)
     );
 }

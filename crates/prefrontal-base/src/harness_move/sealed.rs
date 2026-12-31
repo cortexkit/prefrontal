@@ -6,14 +6,12 @@ use prefrontal_core_store::runner_head::switch_harness::SwitchHistory;
 
 use super::ports::{PartEnd, SealedPart, SealedStores};
 
-/// What the choice between the two kinds of switch depends on.
+/// What a move with sealed history depends on.
 #[derive(Clone, Copy, Debug)]
 pub struct HistoryFacts<'a> {
     /// The parts of the chat's newest committed sealed switch. The list is empty
     /// when nothing of the chat was closed by then.
     pub stored_parts: Option<&'a [SealedPart]>,
-    /// The chat's runner refused earlier to move it without its parts.
-    pub runner_requires_parts: bool,
     pub source: Option<&'a SealedStores>,
     pub destination: Option<&'a SealedStores>,
     /// Why the destination couldn't read the chat's messages, although it reads
@@ -21,12 +19,9 @@ pub struct HistoryFacts<'a> {
     /// where nothing is compared.
     pub missing_format: Option<&'a contract::MissingFormat>,
     pub compaction_provider: bool,
-    /// Whether a runner can copy a whole chat between the two harnesses.
-    pub can_copy: bool,
 }
 
-/// Why a chat can't switch now, because its messages can't stay behind and it
-/// can't be copied either.
+/// Why a chat can't switch with sealed history.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HistoryRefusal {
     SourceCannotSeal,
@@ -68,27 +63,9 @@ impl From<&contract::MissingFormat> for HistoryRefusal {
     }
 }
 
-/// Choose the kind of switch before anything is frozen or held. A chat that
-/// depends on its parts is never copied: the copy would lack its older messages.
-/// An outdated program is also named when no runner can copy this pair, because
-/// an update lets the chat move. The other obstacles then answer `Copy`, and the
-/// checks of a copy refuse the pair.
+/// Check whether the chat can move with sealed history before anything is frozen or held.
 pub fn choose_history(facts: HistoryFacts<'_>) -> Result<SwitchHistory, HistoryRefusal> {
-    match sealing_obstacle(&facts) {
-        None => Ok(SwitchHistory::Sealed),
-        Some(refusal) if depends_on_parts(&facts) => Err(refusal),
-        Some(refusal @ (HistoryRefusal::SourceOutdated | HistoryRefusal::DestinationOutdated))
-            if !facts.can_copy =>
-        {
-            Err(refusal)
-        }
-        Some(_) => Ok(SwitchHistory::Copy),
-    }
-}
-
-/// A switch with an empty list moved the whole chat, so nothing stayed behind.
-fn depends_on_parts(facts: &HistoryFacts<'_>) -> bool {
-    facts.runner_requires_parts || facts.stored_parts.is_some_and(|parts| !parts.is_empty())
+    sealing_obstacle(&facts).map_or(Ok(SwitchHistory::Sealed), Err)
 }
 
 fn sealing_obstacle(facts: &HistoryFacts<'_>) -> Option<HistoryRefusal> {

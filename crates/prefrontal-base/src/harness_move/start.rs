@@ -30,8 +30,7 @@ pub struct NewSwitch<'a> {
 #[derive(Debug)]
 pub enum StartRefusal {
     History(HistoryRefusal),
-    /// A module didn't say whether it can seal. Unknown isn't "no": taken for
-    /// one, it would start the slow copy only because a module was restarting.
+    /// A module didn't say whether it can seal. It may still be starting.
     DeclarationUnread(CallFailure),
     Store(CoreStoreError),
 }
@@ -77,29 +76,21 @@ pub fn harness_title(harness: &str) -> &str {
     }
 }
 
-/// Open the row of a switch whose kind was chosen. The caller signals the
-/// driver once this answers with a row.
+/// Open the row of a sealed switch. The caller signals the driver once this
+/// answers with a row.
 pub fn open_switch(
     store: &AlfonsoCoreStore,
     new: &NewSwitch<'_>,
-    history: SwitchHistory,
     now: i64,
 ) -> Result<StartSwitch, CoreStoreError> {
-    let agent = &new.source.agent_id;
-    let source = Some(new.source);
-    match history {
-        SwitchHistory::Copy => {
-            store.start_app_runner_head_switch(new.id, agent, source, new.harness, new.model, now)
-        }
-        SwitchHistory::Sealed => store.start_sealed_runner_head_switch(
-            new.id,
-            agent,
-            source,
-            new.harness,
-            new.model,
-            now,
-        ),
-    }
+    store.start_sealed_runner_head_switch(
+        new.id,
+        &new.source.agent_id,
+        Some(new.source),
+        new.harness,
+        new.model,
+        now,
+    )
 }
 
 /// What the modules around the old chat declare. It is the same for every
@@ -175,13 +166,10 @@ impl DriverRegistry {
         let stored = shared.store.runner_head_sealed_parts(&source.agent_id)?;
         choose_history(HistoryFacts {
             stored_parts: stored.as_deref(),
-            runner_requires_parts: stored.as_ref().is_none_or(Vec::is_empty)
-                && shared.store.runner_head_chat_depends_on_parts(source)?,
             source: declared.stores.as_ref(),
             destination: to.as_ref(),
             missing_format: missing.as_ref(),
             compaction_provider: declared.compaction_provider,
-            can_copy: copy_can_move(source, harness),
         })
         .map_err(StartRefusal::History)
     }
@@ -190,9 +178,9 @@ impl DriverRegistry {
     /// driver. Nothing is frozen or held when this refuses.
     pub async fn start_switch(&self, new: NewSwitch<'_>) -> Result<StartSwitch, StartRefusal> {
         let declared = self.source_declarations(new.source).await?;
-        let history = self.choose(new.source, &declared, new.harness).await?;
+        self.choose(new.source, &declared, new.harness).await?;
         let shared = self.shared();
-        let started = open_switch(&shared.store, &new, history, shared.now())?;
+        let started = open_switch(&shared.store, &new, shared.now())?;
         match &started {
             StartSwitch::Held | StartSwitch::Sealing => self.signal(new.id),
             StartSwitch::AlreadyHeld(id) => self.signal(id),

@@ -44,7 +44,7 @@ impl Rig {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_harness_of_another_module_needs_every_format_or_a_copy() {
+async fn a_harness_of_another_module_needs_every_format() {
     use HistoryRefusal::{DestinationOutdated, SourceOutdated};
     let known = || Some(formats(&["record/v1"]));
     let newer = || Some(formats(&["record/v1", "record/v2"]));
@@ -55,15 +55,13 @@ async fn a_harness_of_another_module_needs_every_format_or_a_copy() {
         (None, newer(), Some(SourceOutdated)),
         (None, None, Some(SourceOutdated)),
     ] {
-        // Only OpenCode 2 and Claude Code have a copy to fall back to.
-        for (from, copies) in [("opencode2", true), ("antigravity", false), ("pi", false)] {
+        for from in ["opencode2", "antigravity", "pi"] {
             let what = format!("{from}: {needed:?} of {readable:?}");
             let rig = Rig::on(from);
             rig.world.state().needed = Ok(needed.clone());
             rig.world.state().readable = Ok(readable.clone());
             let choice = match expected {
                 None => Ok(SwitchHistory::Sealed),
-                Some(_) if copies => Ok(SwitchHistory::Copy),
                 Some(refusal) => Err(refusal),
             };
             assert_eq!(rig.choice("broca").await, choice, "{what}");

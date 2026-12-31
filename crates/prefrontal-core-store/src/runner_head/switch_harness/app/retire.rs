@@ -1,6 +1,6 @@
 use super::{
-    read_switch, resume_stuck, start_abort, HarnessSwitch, SwitchCall, SwitchHistory, SwitchPhase,
-    SwitchState, SwitchStep, SwitchStepState, SwitchStopCode,
+    read_switch, resume_stuck, retry_deadline, start_abort, HarnessSwitch, SwitchCall,
+    SwitchHistory, SwitchPhase, SwitchState, SwitchStep, SwitchStepState, SwitchStopCode,
 };
 use crate::runner_head::RunnerHeadBinding;
 use crate::{board_generations, AlfonsoCoreStore, CoreStoreError};
@@ -78,33 +78,64 @@ pub(super) fn agent_is_retired(
 }
 
 impl AlfonsoCoreStore {
-    /// Undo once more every switch that stopped halfway through being undone. Its
-    /// Fonso can't be reached until its old chat is free again.
-    pub fn resume_stuck_app_switch_aborts(&self, now: i64) -> Result<usize, CoreStoreError> {
-        const STUCK: &str = "SELECT * FROM runner_head_harness_switch
-             WHERE origin='app' AND phase='open' AND state='stuck'
-               AND abort_code IS NOT NULL AND point_of_no_return_at_ms IS NULL";
+    /// Undo reversible copies left by older versions and retry interrupted undo
+    /// work. Both must thaw the old chat before its delivery hold can be lifted.
+    pub fn prepare_app_switches_at_startup(
+        &self,
+        message: &str,
+        now: i64,
+    ) -> Result<(), CoreStoreError> {
+        const REVERSIBLE: &str = "SELECT * FROM runner_head_harness_switch
+             WHERE origin='app' AND phase='open' AND point_of_no_return_at_ms IS NULL
+               AND ((state='stuck' AND abort_code IS NOT NULL)
+                 OR (history='copy' AND abort_code IS NULL))";
+        const EXPIRED_COPY: &str = "origin='app' AND phase='open' AND state='running'
+             AND history='copy' AND point_of_no_return_at_ms IS NOT NULL AND retry_deadline_ms<=?1";
         let any = self.with_read(|conn| {
-            conn.query_row(&format!("SELECT EXISTS({STUCK})"), [], |row| {
-                row.get::<_, bool>(0)
-            })
+            conn.query_row(
+                &format!(
+                    "SELECT EXISTS({REVERSIBLE}) OR EXISTS(
+                    SELECT 1 FROM runner_head_harness_switch WHERE {EXPIRED_COPY})"
+                ),
+                [now],
+                |row| row.get::<_, bool>(0),
+            )
         })?;
         if !any {
-            return Ok(0);
+            return Ok(());
         }
         self.with_conn(|c| {
             let tx =
                 board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
             let rows = tx
-                .prepare(STUCK)?
+                .prepare(REVERSIBLE)?
                 .query_map([], read_switch)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            let mut resumed = 0;
             for row in &rows {
-                resumed += usize::from(resume_stuck(&tx, row, now, self.is_agent_identity_cut())?);
+                if row.state == SwitchState::Stuck {
+                    resume_stuck(&tx, row, now, self.is_agent_identity_cut())?;
+                }
+                let app = row.app.as_ref().ok_or(rusqlite::Error::InvalidQuery)?;
+                if app.abort.is_none() {
+                    start_abort(
+                        &tx,
+                        &row.id,
+                        app.step,
+                        SwitchStopCode::Cancelled,
+                        message,
+                        None,
+                        now,
+                    )?;
+                }
             }
+            // A running copy past cutover must finish. Give it time to reach
+            // the owners if its deadline elapsed while Prefrontal was offline.
+            tx.execute(
+                &format!("UPDATE runner_head_harness_switch SET retry_deadline_ms=?2 WHERE {EXPIRED_COPY}"),
+                params![now, retry_deadline(now)],
+            )?;
             tx.commit_at(now)?;
-            Ok(resumed)
+            Ok(())
         })
     }
 

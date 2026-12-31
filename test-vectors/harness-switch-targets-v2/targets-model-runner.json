@@ -9,21 +9,21 @@
         {
           "harness": "opencode2",
           "offered": false,
-          "reason": "harness_unsupported",
+          "reason": "sealed_history_source_unsupported",
           "runnerModule": "thalamus-harness",
           "title": "OpenCode 2"
         },
         {
           "harness": "claude-code",
           "offered": false,
-          "reason": "harness_unsupported",
+          "reason": "sealed_history_source_unsupported",
           "runnerModule": "thalamus-harness",
           "title": "Claude Code"
         },
         {
           "harness": "antigravity",
           "offered": false,
-          "reason": "harness_unsupported",
+          "reason": "sealed_history_source_unsupported",
           "runnerModule": "thalamus-harness",
           "title": "Antigravity"
         },

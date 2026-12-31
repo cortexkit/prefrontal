@@ -133,7 +133,7 @@ fn release_status(rig: &Rig, id: &str) -> Value {
 
 async fn stuck_before_start(rig: &mut Rig, to: &str) -> (String, String) {
     rig.owners.reject_first_view.store(true, Ordering::SeqCst);
-    let id = rig.start(to).await;
+    let id = rig.drive_legacy_copy(to);
     rig.wait("first view rejection did not stop the switch", || {
         rig.row(&id).state == SwitchState::Stuck
     })
@@ -303,11 +303,11 @@ async fn retirement_cleanup_does_not_resend_a_recorded_release_after_restart() {
 #[tokio::test]
 async fn retirement_ends_a_stuck_switch_without_releasing_its_started_destination() {
     for reply_held in [false, true] {
-        let mut rig = Rig::new("opencode2", false).await;
+        let rig = Rig::new("opencode2", false).await;
         rig.owners
             .hold_first_send
             .store(reply_held, Ordering::SeqCst);
-        let id = rig.start(BROCA).await;
+        let id = rig.drive_legacy_copy(BROCA);
         rig.wait("first send did not reach expected milestone", || {
             if reply_held {
                 rig.owners
@@ -395,8 +395,8 @@ async fn retirement_records_a_terminal_release_failure() {
 
 #[tokio::test]
 async fn retirement_releases_a_running_post_point_switch_source_without_closing_the_switch() {
-    let mut rig = Rig::new("opencode2", true).await;
-    let id = rig.start(BROCA).await;
+    let rig = Rig::new("opencode2", true).await;
+    let id = rig.drive_legacy_copy(BROCA);
     rig.wait("switch did not reach move.run", || {
         rig.owners
             .calls()
@@ -440,8 +440,8 @@ async fn retirement_releases_a_running_post_point_switch_source_without_closing_
 #[tokio::test]
 async fn a_switch_that_stops_after_the_retirement_cleanup_still_releases_its_destination() {
     // Magic Context answers move.run late, and with a source that went on meanwhile.
-    let mut rig = Rig::new("opencode2", true).await;
-    let id = rig.start(BROCA).await;
+    let rig = Rig::new("opencode2", true).await;
+    let id = rig.drive_legacy_copy(BROCA);
     rig.wait("switch did not reach move.run", || {
         rig.owners
             .calls()

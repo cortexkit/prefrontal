@@ -2,6 +2,7 @@
 
 mod checks;
 mod choice;
+mod copy_recovery;
 mod formats;
 mod hold_limit;
 mod nothing_closed;

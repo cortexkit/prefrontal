@@ -2,8 +2,10 @@ use std::time::Duration;
 
 use prefrontal_base::catalog_follower::contains_management_operation;
 use prefrontal_base::fetch_plan::admission::{describe_advertises_plans, LLM_RUNNER_V1};
-use prefrontal_base::harness_move::start::{copy_can_move, open_switch, NewSwitch};
-use prefrontal_base::runner_head::{declares_group, ADOPT_GROUP, OP_HOST_START, OP_SESSION_ADOPT};
+use prefrontal_base::harness_move::start::{open_switch, NewSwitch};
+#[cfg(test)]
+use prefrontal_base::runner_head::OP_HOST_START;
+use prefrontal_base::runner_head::{declares_group, ADOPT_GROUP, OP_SESSION_ADOPT};
 use prefrontal_core_store::runner_head::switch_harness::{
     app::{
         app_switch_steps, sealed_switch_steps, AppSwitchCancel, AppSwitchProgress, SwitchStep,
@@ -110,8 +112,6 @@ impl Refusal {
             "switch_notice_required" => "The app has to show first what this move changes. Update the app, then start the move again.",
             "switch_not_cancellable" => "The move is past the point where it can be cancelled; it finishes or stops on its own.",
             "switch_unknown" => "No harness move with that id exists.",
-            // A copy would leave this chat's older messages behind, so each of
-            // these refuses instead of copying.
             "sealed_history_source_unsupported" => "The harness this Fonso runs on can't pass on its older messages yet. Update CortexKit on this computer and try again.",
             "sealed_history_destination_unsupported" => "That harness can't take over this Fonso's older messages yet. Pick another one, or update CortexKit on this computer and try again.",
             "sealed_history_parts_unreadable" => "That harness can't open this Fonso's older messages, so they would be missing there. Pick another one.",
@@ -336,6 +336,15 @@ impl AppSwitchOps<'_> {
             {
                 return Err(with_fonso("switch_in_progress"));
             }
+            // Startup will undo an old copy that has not reached cutover.
+            // Don't let a repeated app request drive it forward before recovery.
+            if open.history == SwitchHistory::Copy
+                && open.app.as_ref().is_some_and(|app| {
+                    app.abort.is_none() && app.point_of_no_return_at_ms.is_none()
+                })
+            {
+                return Ok(json!({"switchId": open.id}));
+            }
             if open.state != SwitchState::Stuck {
                 return Ok(self.started(&open.id));
             }
@@ -399,20 +408,16 @@ impl AppSwitchOps<'_> {
             harness: target,
             model: &selection,
         };
-        match open_switch(self.store, &new, history, prefrontal_base::clock::now_ms()).map_err(
-            |error| {
-                if error.refusal()
-                    == Some(prefrontal_core_store::StoreRefusal::ProjectFolderChanging)
-                {
-                    Refusal(
-                        "project_folder_changing",
-                        Some(json!({"group":"wait","retryable":true})),
-                    )
-                } else {
-                    store_error(error)
-                }
-            },
-        )? {
+        match open_switch(self.store, &new, prefrontal_base::clock::now_ms()).map_err(|error| {
+            if error.refusal() == Some(prefrontal_core_store::StoreRefusal::ProjectFolderChanging) {
+                Refusal(
+                    "project_folder_changing",
+                    Some(json!({"group":"wait","retryable":true})),
+                )
+            } else {
+                store_error(error)
+            }
+        })? {
             StartSwitch::Held | StartSwitch::Sealing => Ok(self.started(&id)),
             StartSwitch::DependsOnParts => Err(with_fonso("switch_depends_on_parts")),
             StartSwitch::AlreadyHeld(id) => Ok(self.started(&id)),
@@ -478,12 +483,7 @@ impl AppSwitchOps<'_> {
 /// can never offer a harness the start would refuse, or name another kind of
 /// move than the start makes.
 ///
-/// `model_check` runs where the start checks the chosen model: after the
-/// checks on the Fonso and its current harness, and before the owner modules
-/// are read. That keeps the start's order of refusals, and its reads, as they
-/// were before the target list shared these checks. Once the catalog shows
-/// every owner the move needs, a Thalamus pair needs source translation and
-/// destination support for hosting and adopting the translated session.
+/// `model_check` checks the chosen model once the harnesses can move the chat.
 async fn move_checks(
     store: &AlfonsoCoreStore,
     agent_id: &str,
@@ -516,49 +516,21 @@ async fn move_checks(
         .filter(|source| source.adopted_at_ms.is_some())
         .ok_or(Refusal("harness_unsupported", None))?;
 
-    if !copy_can_move(&source, harness.name()) {
-        let catalog = known(reads.catalog()).await?;
-        // A part that is still starting, for example right after an update, isn't
-        // listed yet. That says nothing about what the harness can host.
-        let missing = not_running(&catalog, &source, harness);
-        if !missing.is_empty() {
-            return Err(Refusal::move_unavailable(missing));
-        }
-        if chosen(reads, &source, harness).await? != SwitchHistory::Sealed {
-            return Err(Refusal("harness_unsupported", None));
-        }
-        sealed_checks(&catalog, &source, harness, reads).await?;
-        model_check.await?;
-        return Ok((source, SwitchHistory::Sealed));
-    }
-
-    model_check.await?;
     let catalog = checked(reads.catalog()).await?;
-    if not_running(&catalog, &source, harness).is_empty()
-        && chosen(reads, &source, harness).await? == SwitchHistory::Sealed
-    {
-        sealed_checks(&catalog, &source, harness, reads).await?;
-        return Ok((source, SwitchHistory::Sealed));
-    }
-    let missing = owners_available(&catalog, harness);
+    let missing = not_running(&catalog, &source, harness);
     if !missing.is_empty() {
         return Err(Refusal::move_unavailable(missing));
     }
-    if harness.runner_module() == THALAMUS {
-        let describe = checked(reads.runner_describe(&source)).await?;
-        if !thalamus_moves_within(&describe, &source.harness, harness) {
-            return Err(Refusal("harness_unsupported", None));
-        }
-        let destination = checked(reads.destination_describe(harness)).await?;
-        if !thalamus_can_adopt(&destination, &source.harness, harness) {
-            return Err(Refusal("harness_unsupported", None));
-        }
+    if chosen(reads, &source, harness).await? != SwitchHistory::Sealed {
+        return Err(Refusal("harness_unsupported", None));
     }
-    Ok((source, SwitchHistory::Copy))
+    sealed_checks(&catalog, &source, harness, reads).await?;
+    model_check.await?;
+    Ok((source, SwitchHistory::Sealed))
 }
 
-/// The modules that have a say in how the history moves and aren't there to be asked.
-/// Without one of them only a copy is left, and its own checks name what is missing.
+/// Name a missing module before asking what it can do. A module that is still
+/// starting has not refused to move the chat.
 fn not_running(
     catalog: &CatalogList,
     source: &RunnerHeadBinding,
@@ -631,6 +603,7 @@ const HARNESS_MOVE_FORMAT: &str = "harness-move/v1";
 ///
 /// The member's `exports` and `imports` lists are for moves by a package, which
 /// only a move with sealed history uses.
+#[cfg(test)]
 fn thalamus_moves_within(describe: &Value, from: &str, to: Harness) -> bool {
     match harness_move_declaration(describe) {
         Some(member) => member
@@ -707,6 +680,7 @@ pub(super) fn can_leave_declared<'a>(
 /// brings, even where a new chat of that harness starts with its first message and
 /// the operation isn't listed. Older Thalamus roles can adopt without declaring
 /// their pairs; those have to list it.
+#[cfg(test)]
 fn thalamus_can_adopt(describe: &Value, from: &str, to: Harness) -> bool {
     thalamus_adopts(describe)
         && match harness_move_declaration(describe).and_then(|member| member.get("within")) {
@@ -836,6 +810,8 @@ async fn known<T>(read: impl std::future::Future<Output = Result<T, String>>) ->
         .map_err(|_| Refusal(HISTORY_UNREAD, None))
 }
 
+// Copy admission is disabled; the copy implementation is still present for old rows.
+#[allow(dead_code)]
 fn owners_available(catalog: &CatalogList, target: Harness) -> Vec<MissingOperation> {
     let mut missing = Vec::new();
     collect_missing(
