@@ -216,7 +216,7 @@ impl AlfonsoCoreStore {
         &self,
         link: &str,
     ) -> Result<Option<ItemKey>, crate::CoreStoreError> {
-        self.with_read(|conn| remote_key(conn, link))
+        self.with_read(|conn| remote_key(conn, &super::item_refs::full_link(conn, link)?))
     }
 
     pub fn remote_board_wait_is_cached(&self, key: &ItemKey) -> bool {
@@ -346,7 +346,7 @@ pub(super) fn validate_board_wait_with_fleet(
             );
         }
         if reference.chars().any(char::is_control) {
-            return sql_bail(RoomStoreErrorCode::Validation, format!("unknown wait.ref {reference:?}; copy an existing ask:, work:, consult:, artifact:, peer:, flow:, or item:<agent_id>/<item_id> ref from its read result (item refs must be unambiguous), or use external:<text> for an untracked event"));
+            return sql_bail(RoomStoreErrorCode::Validation, format!("unknown wait.ref {reference:?}; copy an existing ask:, work:, consult:, artifact:, peer:, flow:, or item:<item_id> ref from its read result (item refs must be unambiguous), or use external:<text> for an untracked event"));
         }
         let target_exists = || {
             if let Some(target) = reference.strip_prefix("item:") {
@@ -363,7 +363,7 @@ pub(super) fn validate_board_wait_with_fleet(
                     format!("wait.ref {reference:?} refers to an item that does not exist or whose lane was retired (item refs must be unambiguous)"),
                 );
             }
-            return sql_bail(RoomStoreErrorCode::Validation, format!("unknown wait.ref {reference:?}; copy an existing ask:, work:, consult:, artifact:, peer:, flow:, or item:<agent_id>/<item_id> ref from its read result (item refs must be unambiguous), or use external:<text> for an untracked event"));
+            return sql_bail(RoomStoreErrorCode::Validation, format!("unknown wait.ref {reference:?}; copy an existing ask:, work:, consult:, artifact:, peer:, flow:, or item:<item_id> ref from its read result (item refs must be unambiguous), or use external:<text> for an untracked event"));
         }
     }
     Ok(())

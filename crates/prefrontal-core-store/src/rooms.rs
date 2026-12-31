@@ -52,6 +52,7 @@ pub(crate) use leave_presence::departed_room_agents;
 use leave_presence::{departed_agents, fold_latest_member_presence, require_leaving_member};
 pub(crate) mod board_receipts;
 mod flow_refusals;
+mod item_refs;
 mod lane_ref;
 use board_receipts::stored_request_fingerprint;
 mod board_update_input;
@@ -3799,7 +3800,7 @@ struct LaneWaitInput {
     r#ref: Option<String>,
 }
 
-const WAIT_REF_REQUIRED: &str = "a blocked item's wait needs wait.ref: ask:<id>, work:<id>, consult:<id>, artifact:<id>, peer:<agent>, item:<agent_id>/<item_id>, flow:<id>, or external:<text> with an eta";
+const WAIT_REF_REQUIRED: &str = "a blocked item's wait needs wait.ref: ask:<id>, work:<id>, consult:<id>, artifact:<id>, peer:<agent>, item:<item_id>, flow:<id>, or external:<text> with an eta";
 
 /// The label readers show for who a wait is on (the phone's column, board
 /// renders, the fleet summary), derived from the ref so it always names
@@ -4066,16 +4067,14 @@ fn ambiguous_lane_title_error(title: &str, ids: &[String]) -> rusqlite::Error {
     ))
 }
 
-/// Prepares every wait the request supplies: the ref is required, a `peer:`
-/// ref resolves to the peer's agent id, and the label is derived from the
+/// Prepares every wait the request supplies: the ref is required, a `peer:` or
+/// `item:` ref gets the agent id it leaves out, and the label is derived from the
 /// ref. Waits already stored on other items of the lane are left as they are.
 fn label_board_wait(conn: &Connection, wait: &mut LaneWaitInput) -> rusqlite::Result<()> {
     let Some(reference) = wait.r#ref.as_deref().filter(|r| !r.trim().is_empty()) else {
         return sql_bail(RoomStoreErrorCode::Validation, WAIT_REF_REQUIRED);
     };
-    if let Some(peer) = reference.strip_prefix("peer:") {
-        wait.r#ref = Some(format!("peer:{}", resolve_board_peer_id(conn, peer)?));
-    }
+    wait.r#ref = Some(item_refs::full_ref(conn, reference)?);
     wait.on = wait_label(conn, wait.r#ref.as_deref().unwrap_or_default())?;
     Ok(())
 }

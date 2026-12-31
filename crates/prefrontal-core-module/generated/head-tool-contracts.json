@@ -399,7 +399,7 @@
           "description": "show only: render only these lanes, by exact title or id; one or a list"
         },
         "ops": {
-          "description": "update ops: {op:\"post\",lane:\"status\",blockId:\"status.main\",kind:\"status\",props:{text,state}}; {op:\"item\",lane,item:\"<id or exact text>\",text?,state?,wait?,eta?,follow_up?,reopen?} changes one item; {op:\"add_item\",lane,item:{text,state,wait?,eta?,follow_up?}} appends one; {op:\"lane\",lane:{id?,title,status,items?,attach?,drop?}} creates or replaces a lane: omit items to keep them, an item sent with its id keeps it, and leaving out an open item is refused unless drop names it; {op:\"retire_lane\",id or title}; {op:\"retire\",blockId}; {op:\"decline\",ref:\"item:<agent_id>/<item_id>\",reason}. show takes {op:\"detail\"}. Only a blocked item has a wait {ref}: ask:, work:, consult:, peer:<agent>, item:<agent_id>/<item_id>, artifact:, flow: or external:<text> with an eta. Caps: title 40, status 100, item text 120, follow_up 600, 20 lanes, 25 items. Send only ids that board(show) or an update reply gave you; never send since_ms or updated_at_ms. Ops that pass apply even when another is refused.",
+          "description": "update ops: {op:\"post\",lane:\"status\",blockId:\"status.main\",kind:\"status\",props:{text,state}}; {op:\"item\",lane,item:\"<id or exact text>\",text?,state?,wait?,eta?,follow_up?,reopen?} changes one item; {op:\"add_item\",lane,item:{text,state,wait?,eta?,follow_up?}} appends one; {op:\"lane\",lane:{id?,title,status,items?,attach?,drop?}} creates or replaces a lane: omit items to keep them, an item sent with its id keeps it, and leaving out an open item is refused unless drop names it; {op:\"retire_lane\",id or title}; {op:\"retire\",blockId}; {op:\"decline\",ref:\"item:<item_id>\",reason}. show takes {op:\"detail\"}. Only a blocked item has a wait {ref}: ask:, work:, consult:, peer:<agent>, item:<item_id> (item:<agent>/<item_id> for a Fonso on another computer), artifact:, flow: or external:<text> with an eta. Caps: title 40, status 100, item text 120, follow_up 600, 20 lanes, 25 items. Send only ids that board(show) or an update reply gave you; never send since_ms or updated_at_ms. Ops that pass apply even when another is refused.",
           "items": {
             "additionalProperties": true,
             "propertyNames": {
@@ -445,7 +445,7 @@
         "name": {"description": "propose: the new Fonso's display name.", "type": "string"},
         "tag": {"description": "propose: a short tag that names the new Fonso in messages and rooms, unique among all Fonsos.", "type": "string"},
         "placement": {
-          "description": "propose: where the hire works. A project hire: {\"project_id\": \"<project id>\", \"hire\": true}, for a project you lead or one in the workspace you head. A workspace head under you (workspace heads only): {\"role\": \"workspace_head\", \"workspace_id\": \"<your workspace id>\", \"reports_to\": \"<your agent id>\"}.",
+          "description": "propose: where the hire works. In your own project: {\"hire\": true}. In another project of the workspace you head: {\"project_id\": \"<project id>\", \"hire\": true}. A workspace head under you (workspace heads only): {\"role\": \"workspace_head\"}.",
           "type": "object",
           "properties": {
             "project_id": {"type": "string"},

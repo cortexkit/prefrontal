@@ -633,6 +633,59 @@ fn native_decline_after_the_owner_ended_the_wait_says_nothing_waits() {
     );
 }
 
+#[test]
+fn an_item_is_named_by_its_id_alone_or_with_its_fonsos_name() {
+    let store = boot();
+    let waiting = agent(&store, "waiting", "waiting", AgentRole::Head);
+    let peer = agent(&store, "peer", "peer", AgentRole::Head);
+    let promise = replace(
+        &store,
+        &owner("peer"),
+        1_000,
+        json!({"title":"Promise","status":"","items":[{"text":"Deliver","state":"active"}]}),
+    );
+    let delivery = item_id(&promise, 0);
+    let wait_on = |reference: String| {
+        op(
+            &store,
+            &owner("waiting"),
+            2_000,
+            json!({"op":"lane","lane":{"title":"Ship","status":"","items":[
+                {"text":"Ship","state":"blocked","wait":{"ref":reference}}
+            ]}}),
+        )
+    };
+    let mut waits = Vec::new();
+    for reference in [format!("item:{delivery}"), format!("item:peer/{delivery}")] {
+        let lane = applied(wait_on(reference));
+        let item = items(&store, &waiting, lane_id(&lane)).remove(0);
+        assert_eq!(
+            item.wait.unwrap().reference,
+            Some(format!("item:{peer}/{delivery}"))
+        );
+        waits.push(item.id);
+    }
+    let refused = wait_on("item:it_unknown".into());
+    assert!(
+        refused["refused"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no board on this computer has the item"),
+        "{refused}"
+    );
+
+    let decline = |item: &str| {
+        op(
+            &store,
+            &owner("peer"),
+            3_000,
+            json!({"op":"decline","ref":format!("item:{item}"),"reason":"No capacity"}),
+        )
+    };
+    applied(decline(waits.last().unwrap()));
+    assert_eq!(decline("it_unknown")["refused"]["code"], "item_not_found");
+}
+
 fn resolve(store: &AlfonsoCoreStore, target: &str) -> Option<Item> {
     store
         .with_read(|c| records::resolve_item(c, target))
