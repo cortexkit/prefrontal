@@ -10,15 +10,14 @@ pub(crate) enum SessionResidence {
     /// The residence is on another harness or names another session, and the
     /// caller asked to leave such a residence alone.
     LeftAlone,
-    /// The harness's residence address isn't `{session, project_root}` (Pi
-    /// needs its plugin registration), so nothing was written.
+    /// No runner hosts sessions of this harness, so nothing was written.
     NoRunnerAddress,
 }
 
 impl AlfonsoCoreStore {
     /// Point a head's residence at the runner session its binding names, the
-    /// way `runner_head.start` does before it adopts: the binding's harness,
-    /// address `{"session", "project_root"}`, the next epoch, state live. Apps
+    /// way `runner_head.start` does before it adopts: the binding's harness, the
+    /// address that `runner_address` builds, the next epoch, state live. Apps
     /// find a head's chat through its residence, so a head whose residence
     /// names only a folder has no chat to open even when its runner binding
     /// names a session. With `replace_other` false, a residence on another
@@ -27,6 +26,7 @@ impl AlfonsoCoreStore {
         &self,
         tx: &rusqlite::Transaction<'_>,
         agent_id: &str,
+        runner_module: &str,
         harness: &str,
         session: &str,
         project_root: &str,
@@ -40,6 +40,7 @@ impl AlfonsoCoreStore {
                     | ResidenceHarness::ClaudeCode
                     | ResidenceHarness::Antigravity
                     | ResidenceHarness::Broca
+                    | ResidenceHarness::Pi
             )
         }) else {
             return Ok(Ok(SessionResidence::NoRunnerAddress));
@@ -76,7 +77,12 @@ impl AlfonsoCoreStore {
             return Ok(Err(AgentRegistryError::LocalMachineIdUnavailable));
         };
         let Ok(address_json) = prefrontal_core::rfc8785::canonical_json(
-            &serde_json::json!({"session": session, "project_root": project_root}),
+            &crate::runner_head::switch_harness::runner_address(
+                runner_module,
+                harness.as_str(),
+                session,
+                project_root,
+            ),
         ) else {
             return Ok(Err(AgentRegistryError::InvalidResidence {
                 reason: InvalidResidenceReason::InvalidAddressJson,

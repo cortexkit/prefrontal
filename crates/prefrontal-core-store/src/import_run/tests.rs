@@ -1003,6 +1003,42 @@ fn finished_import_without_a_residence_session_is_repaired_once() {
     assert_eq!(residence_row(&s, "agent_test_import"), repaired);
 }
 
+/// Until 0.1.16 the residence of a head imported from Pi named only its folder. One
+/// whose import then failed at a later step has the same fault.
+#[test]
+fn a_head_imported_from_pi_gets_its_runner_session_also_after_a_failed_step() {
+    let s = store();
+    s.start_import_run(&request("first", "project-1", "old-head"))
+        .unwrap()
+        .unwrap();
+    add_agent_on(&s, "agent_test_import", "pi", json!({"project_root":ROOT}));
+    update(&s, "first", "head", |r| created(r, "agent_test_import"));
+    update(&s, "first", "head", |r| {
+        r.step = ImportStep::Adopt;
+        r.binding = Some(ImportBinding {
+            harness: "pi".into(),
+            ..opencode_binding("ses_imported")
+        });
+    });
+    record(&s, "first", "head");
+    let module = row(&s, "first", "head").binding.unwrap().runner_module;
+    let expected = json!({
+        "v":1, "route":"runner", "session":"ses_imported",
+        "registration_id":format!("runner:{module}:ses_imported"),
+        "project_root":ROOT, "connection_epoch":1, "generation":1,
+    });
+    let named = ("pi".to_owned(), expected, 1, "live".to_owned());
+    assert_eq!(residence_row(&s, "agent_test_import"), named);
+
+    set_residence_address(&s, "agent_test_import", json!({"project_root":ROOT}), 0);
+    update(&s, "first", "head", |r| r.state = ImportRowState::Failed);
+    assert_eq!(
+        s.repair_imported_head_residences(40).unwrap().repaired,
+        ["agent_test_import"]
+    );
+    assert_eq!(residence_row(&s, "agent_test_import"), named);
+}
+
 #[test]
 fn repair_leaves_a_residence_naming_another_session() {
     let s = store();

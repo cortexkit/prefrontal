@@ -49,7 +49,11 @@ impl WireError {
                     progress,
                 };
             }
-            Self::Refusal { code, detail } if code != "busy" => {
+            // The owner asks to be asked again: a program that was only just started,
+            // for example, doesn't know its models yet.
+            Self::Refusal { code, detail }
+                if !matches!(code.as_str(), "busy" | "transient" | "fetch_unavailable") =>
+            {
                 return OwnerOutcome::Stop { code, detail };
             }
             Self::Refusal { code, .. } => code,
@@ -175,6 +179,17 @@ mod tests {
     use super::*;
 
     mod media;
+
+    #[test]
+    fn a_program_that_does_not_know_its_models_yet_is_asked_again() {
+        let reply = json!({"error": {"code": "transient",
+            "message": "the host can't say yet which models it can select; ask again shortly"}});
+        let outcome = decode(reply).unwrap_err().outcome();
+        assert!(
+            matches!(&outcome, OwnerOutcome::Retry { code, .. } if code == "transient"),
+            "{outcome:?}"
+        );
+    }
 
     #[test]
     fn keeps_owner_detail_and_bounds_owner_message_on_a_utf8_boundary() {
