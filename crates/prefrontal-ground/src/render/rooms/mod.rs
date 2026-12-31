@@ -362,8 +362,7 @@ fn render_list_case(input: &Value) -> Result<String, RenderError> {
     if rows.is_empty() {
         return Ok(left_out.unwrap_or_else(|| "No rooms yet.".to_string()));
     }
-    let mut lines =
-        vec!["ROOM_ID\tMODE\tSTATE\tUNREAD\tPENDING_INVITE\tROLE\tRSVP\tTITLE".to_string()];
+    let mut lines = Vec::new();
     for row in rows {
         let room: Room = serde_json::from_value(
             row.get("room")
@@ -377,25 +376,26 @@ fn render_list_case(input: &Value) -> Result<String, RenderError> {
                 .ok_or_else(|| RenderError::invalid("room list row is missing member"))?,
         )
         .map_err(|error| RenderError::invalid(format!("room list member: {error}")))?;
-        lines.push(format!(
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-            room.room_id,
-            room.mode,
-            room.state,
-            row.get("unreadCount").and_then(Value::as_i64).unwrap_or(0),
-            if row
-                .get("pendingInvite")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-            {
-                "yes"
-            } else {
-                "no"
-            },
-            member.role,
-            member.rsvp,
-            room.title,
-        ));
+        // Most rooms are active channels with the caller as an ordinary member. Only what
+        // differs from that is worth a word.
+        let mut line = format!("{} · {}", room.title, room.room_id);
+        let unread = row.get("unreadCount").and_then(Value::as_i64).unwrap_or(0);
+        if unread > 0 {
+            line.push_str(&format!(" · {unread} unread"));
+        }
+        if row.get("pendingInvite").and_then(Value::as_bool) == Some(true) {
+            line.push_str(" · invites you");
+        }
+        for (value, usual) in [
+            (room.mode.to_string(), "channel"),
+            (room.state.to_string(), "active"),
+            (member.role.to_string(), "member"),
+        ] {
+            if value != usual {
+                line.push_str(&format!(" · {value}"));
+            }
+        }
+        lines.push(line);
     }
     lines.extend(left_out);
     Ok(lines.join("\n"))

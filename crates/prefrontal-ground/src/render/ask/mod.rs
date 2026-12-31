@@ -283,14 +283,41 @@ fn render_list(asks: &[Value], now_ms: i64, state: &str) -> Result<String, Rende
                 "  {request_id} · {question}{options} · asked {asked_age}{kept}{answer} · on silence: {mode}"
             )
         } else {
-            format!(
-                "  {request_id} · {question}{options} · {} {asked_age}{kept} · on silence: {mode}",
-                ask_state(ask)
-            )
+            match ask_state(ask) {
+                word @ "open" => format!(
+                    "  {request_id} · {question}{options} · {word} {asked_age}{kept} · on silence: {mode}"
+                ),
+                // What was decided matters now, not what could have been chosen.
+                word => {
+                    let closed_age = ["answeredAt", "answeredAtMs", "autoProceededAt", "canceledAt"]
+                        .into_iter()
+                        .find_map(|key| ask.get(key).and_then(Value::as_i64))
+                        .map_or(asked_age, |at| format_age(at, now_ms));
+                    let answer = ask
+                        .get("answer")
+                        .and_then(Value::as_str)
+                        .map(|answer| format!(": {}", one_line(answer, LISTED_ANSWER_CHARS)))
+                        .unwrap_or_default();
+                    format!("  {request_id} · {question}{kept} · {word} {closed_age}{answer}")
+                }
+            }
         };
         lines.push(line);
     }
     Ok(lines.join("\n"))
+}
+
+/// The list names an answer; `ask(action="read")` has it whole.
+const LISTED_ANSWER_CHARS: usize = 160;
+
+fn one_line(text: &str, limit: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() <= limit {
+        return line;
+    }
+    let mut cut: String = line.chars().take(limit - 1).collect();
+    cut.push('…');
+    cut
 }
 
 fn ask_state(ask: &Map<String, Value>) -> &'static str {
@@ -779,12 +806,14 @@ mod tests {
         let all = render(&json!({
             "operation": "list", "state": "all", "now_ms": now,
             "asks": [{"requestID": "ask_done", "question": "Done?", "askedAt": now - 60_000,
+                      "options": [{"label": "Ship"}, {"label": "Wait"}],
+                      "answer": "Ship,\nbut only the first part.",
                       "answeredAt": now, "silencePolicy": {"mode": "block"}}]
         }))
         .unwrap();
         assert_eq!(
             all["rendered_text"],
-            "1 question(s):\n  ask_done · Done? · answered 1m ago · on silence: block"
+            "1 question(s):\n  ask_done · Done? · answered 0m ago: Ship, but only the first part."
         );
         // A list of all questions tells a parked one from an open one, too.
         let parked = render(&json!({

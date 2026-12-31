@@ -523,6 +523,27 @@ fn wait_ref_label(wait: &Map<String, Value>, reference: &str) -> String {
     }
 }
 
+/// The reference as short as it still works in a call: another agent's item by its own id.
+/// A flow's id is only needed to end it, and the lane view has it.
+fn brief_wait_ref(wait: &Map<String, Value>, reference: &str) -> String {
+    if reference.starts_with("flow:") {
+        return String::new();
+    }
+    let Some((_, id)) = reference
+        .strip_prefix("item:")
+        .and_then(|item| item.split_once('/'))
+    else {
+        return reference.to_owned();
+    };
+    match string(
+        wait.get("target_item")
+            .and_then(|target| target.get("state")),
+    ) {
+        Some(state) => format!("{id} ({state})"),
+        None => id.to_owned(),
+    }
+}
+
 /// Where an item wait's chain really ends, after other agents' items: the reader acts
 /// on the end (often a question to the person), not on the first agent it names.
 fn render_wait_root(root: &Map<String, Value>, now_ms: i64) -> String {
@@ -571,8 +592,8 @@ fn terminal_word(reference: Option<&str>, ref_end: Option<&str>) -> &'static str
     }
 }
 
-/// `brief` is the whole-board view: it leaves out follow-ups, note refs and where an ETA
-/// came from, which a lane show prints in full, so a long board stays readable.
+/// `brief` is the whole-board view, which a Fonso reads often: what is open, when it is due
+/// and what it waits for. Follow-ups, histories and full references stand in the lane view.
 fn render_lane_item(item: &Map<String, Value>, now_ms: i64, brief: bool) -> String {
     let state = string(item.get("state")).unwrap_or_default();
     let glyph = match state {
@@ -597,16 +618,21 @@ fn render_lane_item(item: &Map<String, Value>, now_ms: i64, brief: bool) -> Stri
             } else {
                 format!("in {}", coarse_age(eta.saturating_sub(now_ms)))
             };
-            line.push_str(&format!(" · eta {} ({relative})", utc_minute(eta)));
+            if brief {
+                let due = if eta < now_ms { "" } else { "due " };
+                line.push_str(&format!(" · {due}{relative}"));
+            } else {
+                line.push_str(&format!(" · eta {} ({relative})", utc_minute(eta)));
+            }
             if !brief && string(item.get("eta_source")) == Some("wait") {
                 line.push_str(" · set by its wait");
             }
         }
     }
-    if let Some(badge) = eta_pushback_badge(item) {
+    if let Some(badge) = eta_pushback_badge(item).filter(|_| !brief) {
         line.push_str(&format!(" · {badge}"));
     }
-    if let Some(changed) = number(item.get("changed_at_ms")).filter(|_| state != "done") {
+    if let Some(changed) = number(item.get("changed_at_ms")).filter(|_| !brief && state != "done") {
         line.push_str(&format!(
             " · changed {} ago",
             coarse_age(now_ms.saturating_sub(changed))
@@ -642,13 +668,22 @@ fn render_lane_item(item: &Map<String, Value>, now_ms: i64, brief: bool) -> Stri
     let reference = string(wait.get("ref"));
     line.push_str(&format!(" wait: {}", wait_on_label(wait)));
     if let Some(reference) = reference {
-        line.push(' ');
-        line.push_str(&wait_ref_label(wait, reference));
+        let label = if brief {
+            brief_wait_ref(wait, reference)
+        } else {
+            wait_ref_label(wait, reference)
+        };
+        if !label.is_empty() {
+            line.push(' ');
+            line.push_str(&label);
+        }
     }
-    line.push(' ');
-    line.push_str(&coarse_age(
-        now_ms.saturating_sub(number(wait.get("since_ms")).unwrap_or(now_ms)),
-    ));
+    if !brief {
+        line.push(' ');
+        line.push_str(&coarse_age(
+            now_ms.saturating_sub(number(wait.get("since_ms")).unwrap_or(now_ms)),
+        ));
+    }
     let terminal_label = || {
         target_item_state.map_or_else(
             || terminal_word(reference, string(wait.get("ref_end"))).into(),
@@ -686,22 +721,28 @@ fn render_lane_item(item: &Map<String, Value>, now_ms: i64, brief: bool) -> Stri
     line
 }
 
-fn render_lane_header(lane: &Map<String, Value>, now_ms: i64) -> String {
-    let updated_at = number(lane.get("updated_at_ms")).unwrap_or(now_ms);
-    format!(
-        "[{}] ({}) {} (upd {})",
+fn render_lane_header(lane: &Map<String, Value>, now_ms: i64, brief: bool) -> String {
+    let mut line = format!(
+        "[{}] ({}) {}",
         string(lane.get("title")).unwrap_or_default(),
         string(lane.get("id")).unwrap_or_default(),
         string(lane.get("status")).unwrap_or_default(),
-        coarse_age(now_ms.saturating_sub(updated_at))
-    )
+    );
+    if !brief {
+        let updated_at = number(lane.get("updated_at_ms")).unwrap_or(now_ms);
+        line.push_str(&format!(
+            " (upd {})",
+            coarse_age(now_ms.saturating_sub(updated_at))
+        ));
+    }
+    line
 }
 
 /// A whole-board show (`brief`) folds each lane's done items into one count line and
 /// prints each open item without its follow-up, since a long board otherwise fills the
 /// reply; the board's footer says once how to see them. A lane show lists everything.
 fn render_lane(lane: &Map<String, Value>, now_ms: i64, brief: bool) -> Vec<String> {
-    let mut lines = vec![render_lane_header(lane, now_ms)];
+    let mut lines = vec![render_lane_header(lane, now_ms, brief)];
     let mut done = 0usize;
     for item in lane
         .get("items")
@@ -1618,9 +1659,12 @@ mod tests {
         }});
         for brief in [false, true] {
             let text = render_lane_item(item.as_object().unwrap(), 10 * 86_400_000, brief);
-            let first = text
-                .find("wait: Peer item:ag_peer/dependency (blocked)")
-                .unwrap_or_else(|| panic!("{text}"));
+            let reference = if brief {
+                "wait: Peer dependency (blocked)"
+            } else {
+                "wait: Peer item:ag_peer/dependency (blocked)"
+            };
+            let first = text.find(reference).unwrap_or_else(|| panic!("{text}"));
             let leaf = text.find("ask:ask_release").unwrap();
             assert!(
                 first < leaf && text.contains("Which release window?"),

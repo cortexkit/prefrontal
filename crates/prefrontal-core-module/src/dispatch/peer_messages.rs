@@ -3947,9 +3947,10 @@ mod tests {
         let text = rendered(droid);
         assert_eq!(
             text,
-            "name=Droid\tagent_id=".to_string()
-                + droid["agent_id"].as_str().unwrap()
-                + "\ttag=Peer tag droid\tworkspace=workspace-2"
+            format!(
+                "Droid ({}) · Peer tag droid · workspace workspace-2",
+                droid["agent_id"].as_str().unwrap()
+            )
         );
     }
 
@@ -3975,9 +3976,7 @@ mod tests {
         assert_eq!(rows["Peer"]["status"]["old"], true);
         assert_eq!(
             rendered(&rows["Peer"]).lines().nth(1),
-            Some(
-                "  old status (may no longer be current): \"Reviewing slice 3\" (working, 5h ago)"
-            )
+            Some("  old status: \"Reviewing slice 3\" (working, 5h ago)")
         );
         assert_eq!(rows["CEDAR"]["status"]["old"], false);
         assert_eq!(
@@ -4020,10 +4019,7 @@ mod tests {
         .await;
         assert_eq!(rows["Peer"]["activity"]["state"], "busy");
         assert_eq!(rows["Peer"]["activity"]["at_ms"], at);
-        assert_eq!(
-            rendered(&rows["Peer"]).lines().nth(1),
-            Some("  busy (last activity 1m ago)")
-        );
+        assert_eq!(rendered(&rows["Peer"]).lines().nth(1), Some("  busy"));
         // No reading since core started: no activity, never a guessed idle.
         assert!(rows["CEDAR"].get("activity").is_none());
         assert_eq!(rendered(&rows["CEDAR"]).lines().count(), 1);

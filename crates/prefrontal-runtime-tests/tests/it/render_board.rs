@@ -293,12 +293,11 @@ fn show_and_digest_annotate_eta_from_the_second_pushback() {
         let lane = render(&state, json!({"verb": "show", "lane": "beta"}));
         let digest = render_digest(state.clone(), now);
         if count == 2 {
-            for shown in [board, lane] {
-                assert!(
-                    shown.contains("eta 2100-01-01T01:00Z (in 1h) · date pushed back 2 times"),
-                    "{shown}"
-                );
-            }
+            assert!(
+                lane.contains("eta 2100-01-01T01:00Z (in 1h) · date pushed back 2 times"),
+                "{lane}"
+            );
+            assert!(board.contains("[it_open] · due in 1h\n"), "{board}");
             assert!(
                 digest.contains("[it_open] eta 2100-01-01T01:00Z · date pushed back 2 times"),
                 "{digest}"
@@ -352,7 +351,7 @@ fn whole_board_show_folds_done_items_and_lane_show_lists_them() {
     assert!(!board.contains("follow_up:"), "{board}");
     assert!(!board.contains("send parser notes"), "{board}");
     assert!(
-        board.contains("keep building [it_open] · eta 2099-12-31T21:00Z (overdue 3h)"),
+        board.contains("keep building [it_open] · overdue 3h"),
         "{board}"
     );
     let lane = render(json!({"verb": "show", "lane": "alpha"}));
