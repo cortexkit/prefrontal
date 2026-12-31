@@ -224,6 +224,9 @@ impl StartReads for Reads {
                 {"module_id": "magic-context", "roles": [], "control_ops": [
                     "wrapup.start", "summarizer.read", "summarizer.watch", "move.check", "move.run"
                 ]},
+                {"module_id": "broca", "roles": [], "control_ops": [
+                    "harness_move.list_page", "session.import"
+                ]},
                 {"module_id": "aft", "roles": [], "control_ops": ["agent_data.copy_session"]}
             ]))
             .unwrap()
