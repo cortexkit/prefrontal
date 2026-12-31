@@ -51,7 +51,7 @@ impl Default for Installed {
             coach: "1.0.0",
             flow: "1.0.0",
             skill: "1.0.0",
-            head_base: "1.4.0",
+            head_base: "1.4.1",
             options: json!([tone(&["warm", "firm"])]),
             capabilities: json!([]),
             coach_flows: vec![FLOW],
