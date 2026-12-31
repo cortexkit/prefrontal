@@ -856,6 +856,20 @@ fn malformed_owner_answers_are_not_transport_failures() {
     }
 }
 
+/// The answer of a Third-Party Harnesses that no longer copies chats.
+#[test]
+fn a_removed_translate_is_a_refusal() {
+    assert_eq!(
+        th::decode_translate(
+            wire(
+                r#"{"error":{"code":"invalid_params","message":"not served","detail":{"field":"method"}}}"#
+            ),
+            "claude-code"
+        ),
+        Ok(Answer::Refused(TranslateRefusal::InvalidParams))
+    );
+}
+
 #[test]
 fn unknown_error_code_preserves_the_owner_answer_for_each_decoder() {
     let reply = || refusal("future_owner_error");
