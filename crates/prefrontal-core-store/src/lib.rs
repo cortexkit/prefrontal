@@ -1283,6 +1283,7 @@ pub struct AlfonsoCoreStore {
     mail_assignments_current: AtomicBool,
     automatic_work: Mutex<replaced_computer::AutomaticWork>,
     phone_rings: AtomicBool,
+    follows_newest: runner_head::follow_newest::Open,
     #[cfg(feature = "test-support")]
     pub(crate) send_supervisor_v2_for_tests: AtomicBool,
     pub(crate) routing_reads_route_facts_from_stream: AtomicBool,
@@ -1770,6 +1771,7 @@ impl AlfonsoCoreStore {
             mail_assignments_current: AtomicBool::new(false),
             automatic_work: Mutex::default(),
             phone_rings: AtomicBool::new(false),
+            follows_newest: Default::default(),
             #[cfg(feature = "test-support")]
             send_supervisor_v2_for_tests: AtomicBool::new(false),
             routing_reads_route_facts_from_stream: AtomicBool::new(false),

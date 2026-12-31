@@ -150,7 +150,9 @@ async fn restored_folders_wait_for_a_later_project_feed_but_not_for_the_marker()
     assert!(!refresh(&store, &projects, &quick).await.unwrap());
     let current = scope();
     assert_eq!(current.scope_ref, initial.scope_ref);
-    assert_eq!(current.scope_epoch, initial.scope_epoch + 1);
+    // The runner's store may know a later epoch than the one that was restored here, so the
+    // new one is the time in seconds, which no counted epoch reaches.
+    assert!(current.scope_epoch > initial.scope_epoch + 1_000_000_000);
     let root = same_name.to_str().unwrap();
     assert_eq!(
         store

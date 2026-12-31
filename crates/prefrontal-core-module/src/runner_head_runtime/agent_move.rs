@@ -256,7 +256,7 @@ pub(super) async fn send_moved_plan_using(
     };
     let accepted_generation = baseline["baseline"]["accepted_generation"].as_u64();
     if following && accepted_generation.is_none() {
-        return Err(unavailable("TODO_HEAD_TEXT"));
+        return Err(unavailable("the runner didn't say which plan its chat has"));
     }
     let generation = accepted_generation.unwrap_or(0)
         .checked_add(1)
@@ -317,9 +317,9 @@ pub(super) async fn start_moved_host_using(
     )
     .await;
     match started {
-        Ok(outcome) if follow_refusal.is_some() && outcome.adopt.is_none() => {
-            Err(unavailable("TODO_HEAD_TEXT"))
-        }
+        Ok(outcome) if follow_refusal.is_some() && outcome.adopt.is_none() => Err(unavailable(
+            "the runner started the chat without confirming its plan",
+        )),
         Ok(_) => Ok(MoveAdoption::Taken),
         Err(failure)
             if failure.host_start_refused && crate::runner_head::plan_stale(&failure.error) =>

@@ -15,6 +15,7 @@ impl AlfonsoCoreStore {
             scan_path: _,
             runtime_read_only: _,
             phone_rings: _,
+            follows_newest: _,
             entorhinal_residence_current: _,
             mail_assignments_current: _,
             automatic_work: _,

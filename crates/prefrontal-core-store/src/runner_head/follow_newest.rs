@@ -4,6 +4,7 @@ use super::{store_error, switch_harness, RunnerHeadBinding};
 use crate::{AlfonsoCoreStore, CoreStoreError};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attempt {
@@ -22,7 +23,24 @@ pub struct Attempt {
 pub enum Phase {
     Find,
     Adopt,
-    Stopped,
+}
+
+/// Whether any Fonso may have an attempt, so that every delivery and every pass needn't read
+/// the observations for something that almost never happens. Zero says that a read found none;
+/// each change adds one, so a read from before it can't set the zero.
+#[derive(Debug)]
+pub(crate) struct Open(AtomicU64);
+
+impl Default for Open {
+    fn default() -> Self {
+        Self(AtomicU64::new(1))
+    }
+}
+
+impl Open {
+    fn changed(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 impl Attempt {
@@ -73,22 +91,43 @@ fn json_error(error: serde_json::Error) -> rusqlite::Error {
 
 impl AlfonsoCoreStore {
     pub fn follow_newest_attempt(&self, agent: &str) -> Result<Option<Attempt>, CoreStoreError> {
+        if self.follows_newest.0.load(Ordering::SeqCst) == 0 {
+            return Ok(None);
+        }
         self.with_read(|conn| load(conn, agent))
             .map_err(store_error)
     }
 
-    pub fn follow_newest_due(&self, now: i64, limit: i64) -> Result<Vec<String>, CoreStoreError> {
-        self.with_read(|conn| {
-            conn.prepare_cached(
-                "SELECT o.agent_id FROM runner_head_observation o JOIN agent a USING(agent_id)
-                 WHERE a.terminal_reason IS NULL
-                   AND json_extract(o.observation_json,'$.follow_newest.phase') IN ('find','adopt')
-                   AND json_extract(o.observation_json,'$.follow_newest.retry_at_ms') <= ?1
-                 ORDER BY json_extract(o.observation_json,'$.follow_newest.retry_at_ms'),o.agent_id LIMIT ?2",
-            )?
-            .query_map(params![now, limit], |r| r.get(0))?
-            .collect()
-        }).map_err(store_error)
+    pub fn follow_newest_due(&self, now: i64, limit: usize) -> Result<Vec<String>, CoreStoreError> {
+        let known = self.follows_newest.0.load(Ordering::SeqCst);
+        if known == 0 {
+            return Ok(Vec::new());
+        }
+        let open = self
+            .with_read(|conn| {
+                conn.prepare_cached(
+                    "SELECT o.agent_id, json_extract(o.observation_json,'$.follow_newest.retry_at_ms') AS at
+                     FROM runner_head_observation o JOIN agent a USING(agent_id)
+                     WHERE a.terminal_reason IS NULL AND at IS NOT NULL ORDER BY at, o.agent_id",
+                )?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<(String, i64)>>>()
+            })
+            .map_err(store_error)?;
+        if open.is_empty() {
+            let _ = self.follows_newest.0.compare_exchange(
+                known,
+                0,
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            );
+        }
+        Ok(open
+            .into_iter()
+            .filter(|(_, at)| *at <= now)
+            .take(limit)
+            .map(|(agent, _)| agent)
+            .collect())
     }
 
     /// Remember a refusal only if it names the current local binding, never if
@@ -102,7 +141,7 @@ impl AlfonsoCoreStore {
         epoch: i64,
         now: i64,
     ) -> Result<bool, CoreStoreError> {
-        self.with_conn(|conn| {
+        let requested = self.with_conn(|conn| {
             let tx = crate::board_generations::transaction_with_behavior(conn, TransactionBehavior::Immediate)?;
             let valid = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM runner_head_binding b JOIN agent a USING(agent_id)
@@ -127,14 +166,15 @@ impl AlfonsoCoreStore {
             crate::inbox::establish_agent_move_hold(&tx, agent, now)?;
             tx.commit_at(now)?;
             Ok(true)
-        }).map_err(store_error)
+        }).map_err(store_error)?;
+        self.follows_newest.changed();
+        Ok(requested)
     }
 
     pub fn postpone_follow_newest(
         &self,
         agent: &str,
         expected: &Attempt,
-        code: &str,
         now: i64,
     ) -> Result<(), CoreStoreError> {
         self.with_conn(|conn| {
@@ -150,28 +190,20 @@ impl AlfonsoCoreStore {
             next.retries = next.retries.saturating_add(1);
             next.retry_at_ms = now.saturating_add(delay);
             save(&tx, agent, Some(&next))?;
-            if expected.phase == Phase::Adopt
-                && now.saturating_sub(expected.started_at_ms) >= 15 * 60 * 1_000
-            {
-                notice(
-                    &tx,
-                    agent,
-                    expected.residence_epoch,
-                    "newest-chat-adoption-wait",
-                    Some(code),
-                    now,
-                )?;
+            if now.saturating_sub(expected.started_at_ms) >= 15 * 60 * 1_000 {
+                notice(&tx, agent, expected, Told::StillOnItsWay, now)?;
             }
             tx.commit_at(now)
         })
         .map_err(store_error)
     }
 
-    pub fn stop_follow_newest(
+    /// Nobody can name a newer chat now. Another computer or a later answer still may, so look
+    /// again every hour; the person hears of it once.
+    pub fn no_newest_chat_yet(
         &self,
         agent: &str,
         expected: &Attempt,
-        tell_person: bool,
         now: i64,
     ) -> Result<(), CoreStoreError> {
         self.with_conn(|conn| {
@@ -182,20 +214,34 @@ impl AlfonsoCoreStore {
             if load(&tx, agent)?.as_ref() != Some(expected) {
                 return Ok(());
             }
-            let mut stopped = expected.clone();
-            stopped.phase = Phase::Stopped;
-            save(&tx, agent, Some(&stopped))?;
-            if tell_person {
-                notice(
-                    &tx,
-                    agent,
-                    expected.residence_epoch,
-                    "no-newest-chat",
-                    None,
-                    now,
-                )?;
-            }
+            let mut next = expected.clone();
+            next.retry_at_ms = now.saturating_add(60 * 60 * 1_000);
+            save(&tx, agent, Some(&next))?;
+            notice(&tx, agent, expected, Told::NobodyNamesOne, now)?;
             tx.commit_at(now)
+        })
+        .map_err(store_error)
+    }
+
+    /// A switch, a move or another binding decides about this Fonso now. Whoever that is
+    /// also lifts the hold on its messages. If the old chat refuses one after that, a new
+    /// attempt begins.
+    pub fn forget_follow_newest(
+        &self,
+        agent: &str,
+        expected: &Attempt,
+        now: i64,
+    ) -> Result<(), CoreStoreError> {
+        self.with_conn(|conn| {
+            let tx = crate::board_generations::transaction_with_behavior(
+                conn,
+                TransactionBehavior::Immediate,
+            )?;
+            if load(&tx, agent)?.as_ref() == Some(expected) {
+                save(&tx, agent, None)?;
+                tx.commit_at(now)?;
+            }
+            Ok(())
         })
         .map_err(store_error)
     }
@@ -316,7 +362,7 @@ impl AlfonsoCoreStore {
                 params![agent, now, runner_generation])?;
             save(&tx, agent, None)?;
             switch_harness::clear_hold(&tx, agent, now)?;
-            notice(&tx, agent, expected.residence_epoch, "followed-newest-chat", None, now)?;
+            notice(&tx, agent, expected, Told::GoesOn, now)?;
             tx.commit_at(now)?;
             Ok(true)
         }).map_err(store_error)?;
@@ -425,21 +471,45 @@ fn current(conn: &Connection, agent: &str, expected: &Attempt) -> rusqlite::Resu
         )?)
 }
 
+enum Told {
+    GoesOn,
+    StillOnItsWay,
+    NobodyNamesOne,
+}
+
+/// Each of them once for one stay of the Fonso.
 fn notice(
     conn: &Connection,
     agent: &str,
-    epoch: i64,
-    kind: &str,
-    code: Option<&str>,
+    attempt: &Attempt,
+    told: Told,
     now: i64,
 ) -> rusqlite::Result<()> {
+    let name = crate::user_notice::system::agent_name(conn, agent)?;
+    let (kind, title, body) = match told {
+        Told::GoesOn => (
+            "followed-newest-chat",
+            format!("{name} goes on in its newest chat"),
+            format!("After CortexKit went back to an older state, it knew only an older chat of {name}. It has found the newest one, and {name} works there now."),
+        ),
+        Told::StillOnItsWay => (
+            "newest-chat-wait",
+            format!("{name} can't go on in its newest chat yet"),
+            format!("After CortexKit went back to an older state, {name} has to change over to its newest chat, and the program of that chat doesn't take it yet. Its messages wait, and CortexKit keeps trying."),
+        ),
+        Told::NobodyNamesOne => (
+            "no-newest-chat",
+            format!("{name}'s newest chat can't be found"),
+            format!("After CortexKit went back to an older state, it knows only an older chat of {name}, which has ended. Its messages wait, and CortexKit looks again every hour. If {name} worked on another of your computers, start that computer."),
+        ),
+    };
     crate::user_notice::send_system_notice_content_conn(
         conn,
         Some(agent),
-        &format!("{kind}:{agent}:{epoch}"),
+        &format!("{kind}:{agent}:{}", attempt.residence_epoch),
         || crate::user_notice::UserNoticeContent {
-            title: "TODO_HEAD_TEXT".into(),
-            body: code.map(str::to_owned),
+            title,
+            body: Some(body),
             words_json: None,
             severity: "attention".into(),
             key: None,

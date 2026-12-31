@@ -50,14 +50,25 @@ pub(crate) async fn read_recovery_chat(
         clients.sealed_call(&chat, method, params),
     )
     .await
-    .map_err(|_| subc_protocol::ErrorBody::new("follow_newest_runner_timeout", "TODO_HEAD_TEXT"))?
     .map_err(|_| {
-        subc_protocol::ErrorBody::new("follow_newest_runner_unreachable", "TODO_HEAD_TEXT")
+        subc_protocol::ErrorBody::new(
+            "follow_newest_runner_timeout",
+            "the chat's program didn't answer in time",
+        )
+    })?
+    .map_err(|_| {
+        subc_protocol::ErrorBody::new(
+            "follow_newest_runner_unreachable",
+            "the chat's program can't be reached",
+        )
     })?;
     match reply {
         WireReply::Result(result) => Ok(result),
         WireReply::Error(error) => Err(serde_json::from_value(error).unwrap_or_else(|_| {
-            subc_protocol::ErrorBody::new("follow_newest_runner_reply_unreadable", "TODO_HEAD_TEXT")
+            subc_protocol::ErrorBody::new(
+                "follow_newest_runner_reply_unreadable",
+                "the chat's program gave an answer that can't be read",
+            )
         })),
     }
 }

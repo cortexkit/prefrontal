@@ -104,7 +104,7 @@ impl Runner for Port {
         .map_err(|error| {
             refusal.map_or_else(
                 || unavailable(error),
-                |code| refuse(&code, "TODO_HEAD_TEXT"),
+                |code| refuse(&code, "the runner refused to take over the newest chat"),
             )
         })?;
         match adopted {
@@ -116,7 +116,7 @@ impl Runner for Port {
             MoveAdoption::SessionMissing(_) => Ok(Adoption::MissingSession),
             _ => Err(refuse(
                 "follow_newest_runner_adoption_pending",
-                "TODO_HEAD_TEXT",
+                "the runner hasn't confirmed the newest chat yet",
             )),
         }
     }
@@ -141,5 +141,8 @@ impl Compose for Port {
 
 fn unavailable(error: impl std::fmt::Debug) -> ErrorBody {
     tracing::warn!(?error, "Runner could not take over the newest chat");
-    refuse("follow_newest_runner_unavailable", "TODO_HEAD_TEXT")
+    refuse(
+        "follow_newest_runner_unavailable",
+        "the runner can't take over the newest chat now",
+    )
 }

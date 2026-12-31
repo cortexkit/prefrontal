@@ -71,13 +71,13 @@ pub async fn run_due(
         let Ok(Some(attempt)) = store.follow_newest_attempt(&agent) else {
             continue;
         };
-        if attempt.phase == Phase::Stopped || attempt.retry_at_ms > now {
+        if attempt.retry_at_ms > now {
             continue;
         }
         if let Err(error) = advance(store, sessions, runner, composer, &agent, &attempt, now).await
         {
             tracing::warn!(agent_id = %agent, code = %error.code, "Newest-chat attempt will retry");
-            if let Err(error) = store.postpone_follow_newest(&agent, &attempt, &error.code, now) {
+            if let Err(error) = store.postpone_follow_newest(&agent, &attempt, now) {
                 tracing::warn!(agent_id = %agent, %error, "Could not schedule newest-chat retry");
             }
         }
@@ -97,7 +97,7 @@ async fn advance(
         || store.runner_head_switch_open(agent).map_err(store_error)?
     {
         return store
-            .stop_follow_newest(agent, attempt, false, now)
+            .forget_follow_newest(agent, attempt, now)
             .map_err(store_error);
     }
     let Some(binding) = store
@@ -106,7 +106,7 @@ async fn advance(
         .filter(|binding| attempt.matches_binding(binding))
     else {
         return store
-            .stop_follow_newest(agent, attempt, false, now)
+            .forget_follow_newest(agent, attempt, now)
             .map_err(store_error);
     };
     match attempt.phase {
@@ -143,13 +143,12 @@ async fn advance(
                         return Err(retry("plan_stale"));
                     }
                     Adoption::MissingSession => {
-                        read_again_and_stop(store, sessions, agent, attempt, now).await?;
+                        read_again_and_wait(store, sessions, agent, attempt, now).await?;
                     }
                 }
             }
             Ok(())
         }
-        Phase::Stopped => Ok(()),
     }
 }
 
@@ -175,7 +174,7 @@ async fn find(
             || row.runner != binding.runner_module
     }) else {
         return store
-            .stop_follow_newest(agent, attempt, true, now)
+            .no_newest_chat_yet(agent, attempt, now)
             .map_err(store_error);
     };
 
@@ -208,7 +207,7 @@ async fn find(
     {
         Ok(head) => head,
         Err(error) if error.code == "session_left" => {
-            return read_again_and_stop(store, sessions, agent, attempt, now).await;
+            return read_again_and_wait(store, sessions, agent, attempt, now).await;
         }
         Err(error) => return Err(error),
     };
@@ -260,7 +259,7 @@ async fn find(
     };
     if !prefrontal_ground::entorhinal_session_service::read_held_here(sessions, agent).await? {
         return store
-            .stop_follow_newest(agent, attempt, false, now)
+            .forget_follow_newest(agent, attempt, now)
             .map_err(store_error);
     }
     if !store
@@ -272,7 +271,7 @@ async fn find(
     Ok(())
 }
 
-async fn read_again_and_stop(
+async fn read_again_and_wait(
     store: &AlfonsoCoreStore,
     sessions: &dyn SessionService,
     agent: &str,
@@ -284,7 +283,7 @@ async fn read_again_and_stop(
         .await
         .map_err(store_error)?;
     store
-        .stop_follow_newest(agent, attempt, true, now)
+        .no_newest_chat_yet(agent, attempt, now)
         .map_err(store_error)
 }
 
@@ -320,5 +319,5 @@ fn store_error(error: impl std::fmt::Display) -> ErrorBody {
 }
 
 fn retry(code: &str) -> ErrorBody {
-    ErrorBody::new(code, "TODO_HEAD_TEXT")
+    ErrorBody::new(code, "the change to the newest chat will be tried again")
 }

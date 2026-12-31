@@ -343,7 +343,10 @@ pub async fn check_not_moving(
 pub async fn read_held_here(service: &dyn SessionService, agent: &str) -> Result<bool, ErrorBody> {
     let view = where_agent(service, agent).await?;
     if !view.known || view.stale {
-        return Err(ErrorBody::new("claim_unknown", "TODO_HEAD_TEXT"));
+        return Err(ErrorBody::new(
+            "claim_unknown",
+            "nobody confirms now where this Fonso lives",
+        ));
     }
     Ok(matches!(view.status, WhereStatus::HeldHere)
         && view.epoch > 0

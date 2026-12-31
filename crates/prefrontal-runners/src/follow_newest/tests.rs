@@ -440,7 +440,7 @@ async fn moving_b_is_rechecked_after_backoff_and_then_adopted() {
 }
 
 #[tokio::test]
-async fn the_registry_naming_a_leaves_one_notice_and_no_more_attempts() {
+async fn the_registry_naming_a_leaves_one_notice_and_is_asked_again_after_an_hour() {
     let f = Fixture::new();
     f.trigger();
     let sessions = sessions(A);
@@ -452,8 +452,10 @@ async fn the_registry_naming_a_leaves_one_notice_and_no_more_attempts() {
     assert_eq!(f.binding().native_session, A);
     assert_eq!(
         f.store.follow_newest_attempt(AGENT).unwrap().unwrap().phase,
-        Phase::Stopped
+        Phase::Find
     );
+    f.pass(&sessions, &runner, NOW + 3_600_000).await;
+    assert_eq!(sessions.calls("agent.sessions").len(), 2);
     let conn = rusqlite::Connection::open(&f.db).unwrap();
     let notices: i64 = conn
         .query_row(
