@@ -24,7 +24,7 @@ pub struct ImportRowSnapshot {
     pub failure: Option<ImportFailure>,
     /// The runner bound to a stopped row, for attributing its refusal.
     pub failed_runner_module: Option<String>,
-    /// The selection of a stopped chat that has a binding but isn't adopted.
+    /// The model of a stopped chat that its program hasn't taken over yet.
     pub failed_unadopted_model: Option<Value>,
     pub name_override: Option<String>,
     pub tag_override: Option<String>,

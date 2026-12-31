@@ -123,8 +123,8 @@ impl<'a> Request<'a> {
     }
 }
 
-/// An import starts at the computer that has the chats. Seeing where it stands and
-/// letting a stopped chat go on is the person's from every device.
+/// An import starts at the computer that has the chats. The person can see where it
+/// stands, and let a stopped chat go on, from every device.
 fn admit(op: Op, route: Option<&RouteContext>) -> Reply<()> {
     let admitted = match op {
         Op::Status | Op::Retry => crate::operator_app_authority::operator_app(route),

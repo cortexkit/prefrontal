@@ -230,7 +230,7 @@ impl AlfonsoCoreStore {
             let state: ImportRunState = tx.query_row("SELECT state FROM import_run WHERE import_id=?1",
                 [&current.import_id], |r| r.get(0))?;
             if retry {
-                // The live binding can be adopted independently of the import row.
+                // The runner can have taken the chat over without the import row knowing it.
                 if replace_model && scope::chat_adopted(&tx, current.agent_id.as_deref())? {
                     return Ok(ImportAdvance::Refused(ImportRefusal {
                         code: "model_not_allowed",
