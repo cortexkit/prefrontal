@@ -1113,6 +1113,12 @@ fn build_inner(
     {
         reply["status"] = crate::agent_hire::start_status::app_value(&status);
     }
+    if let Some((import_id, row)) = store
+        .stopped_import_for_agent(&request.agent_id)
+        .map_err(|error| ManagerOpError::store(error.to_string()))?
+    {
+        crate::agent_hire::start_status::add_import_status(&mut reply["status"], &import_id, &row);
+    }
     if store
         .runner_head_is_probe(&request.agent_id)
         .map_err(|e| ManagerOpError::store(e.to_string()))?

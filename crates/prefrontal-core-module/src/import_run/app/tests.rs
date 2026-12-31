@@ -1,6 +1,7 @@
 mod converting;
 mod knowledge;
 mod media;
+mod model_retry;
 mod owners;
 
 use std::collections::BTreeMap;
@@ -602,6 +603,7 @@ async fn real_handler_samples() {
     converting::capture(&mut samples).await;
     capture_create_stops(&mut samples).await;
     capture_retries(&mut samples).await;
+    model_retry::capture(&mut samples).await;
     capture_route_refusals(&mut samples).await;
     samples.check_or_record(
         "import-run-app-v1",

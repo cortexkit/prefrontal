@@ -5,11 +5,22 @@ use prefrontal_core::causes::{hire, restore, Cause};
 use prefrontal_core_store::{
     fonso_admission::FonsoWait,
     hire_request::{AppStartStatus, CatalogHireStartStatus, HireFailure},
+    import_run::ImportRowSnapshot,
 };
 use prefrontal_ground::cause_answer;
 use serde_json::{json, Value};
 
 use crate::fetch_plan::required::Unserved;
+
+pub(crate) fn add_import_status(status: &mut Value, import_id: &str, row: &ImportRowSnapshot) {
+    let Some(stopped) = &row.failure else { return };
+    if status.is_null() {
+        let (text, _) = crate::import_run::failure_view(stopped);
+        *status = json!({"state":"failed", "code":stopped.code, "retrying":false, "text":text});
+        cause_answer::add_to(status, [crate::import_run::failure_cause(row, stopped)]);
+    }
+    status["import"] = json!({"importId":import_id, "rowId":row.row_id});
+}
 
 /// The `status` object of `agent.details` and of a fleet row.
 pub fn app_value(status: &AppStartStatus) -> Value {

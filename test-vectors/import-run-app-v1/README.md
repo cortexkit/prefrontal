@@ -77,5 +77,9 @@ include:
   `invalid_params` refusal is now retryable.
 - `retry-history-accepted.json`: Try again resumes the same row at `history`
   without creating another agent or repeating earlier steps.
+- `status-model-not-usable.json`: the program couldn't start with the chat's model;
+  `stopped.retryWith` offers `model` and `stopped.detail.model` names the old choice.
+- `retry-model-accepted.json`: another model is chosen for the same unadopted chat.
+- `retry-model-not-allowed.json`: a model is sent for a row that stopped before start.
 
 To regenerate, run that filtered test with `RECORD_IMPORT_RUN_APP_SAMPLES=1`.

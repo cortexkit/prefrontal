@@ -129,6 +129,7 @@ async fn a_failed_install_creates_nothing_and_try_again_repeats_it() {
         "head0",
         None,
         None,
+        None,
         fixture.clock.now_ms(),
     )
     .unwrap()

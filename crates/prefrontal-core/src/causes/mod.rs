@@ -112,6 +112,7 @@ pub const LIST: StaticCauseList = StaticCauseList::new(
         import::IMPORT_COPY_CHANGED,
         refusals::imports::IMPORT_GONE,
         import::IMPORT_MAIN_FONSO_GONE,
+        import::IMPORT_MODEL_NOT_USABLE,
         import::IMPORT_NOT_ENOUGH_SPACE,
         refusals::imports::IMPORT_NOT_STOPPED,
         import::IMPORT_OLD_FOLDER,

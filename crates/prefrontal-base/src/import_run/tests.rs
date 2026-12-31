@@ -1085,7 +1085,7 @@ async fn owner_unavailable_at_fifteen_minutes_keeps_listing_and_install_attempt_
         "The chat couldn’t be brought over. See in the import what stopped it, and try again."
     );
     let now = fixture.clock.now_ms();
-    let pending = retry_row(&fixture.store, RUN, "head0", None, None, now)
+    let pending = retry_row(&fixture.store, RUN, "head0", None, None, None, now)
         .unwrap()
         .unwrap();
     assert_eq!(pending.state, ImportRowState::Pending);
@@ -1146,8 +1146,13 @@ async fn a_program_that_never_learns_its_models_stops_the_import_after_minutes()
     let failure = head.failure.as_ref().unwrap();
     assert_eq!(failure.code, "transient");
     assert!(failure.retryable);
+    assert_eq!(
+        failure.message,
+        "The chat's program can't use the chat's model here."
+    );
+    assert!(policy::can_retry_with_model(&head.into()));
 
-    retry_row(&f.store, RUN, "head0", None, None, f.clock.now_ms())
+    retry_row(&f.store, RUN, "head0", None, None, None, f.clock.now_ms())
         .unwrap()
         .unwrap();
     f.driver().run(RUN).await.unwrap();
@@ -1234,7 +1239,7 @@ async fn a_refused_memory_step_can_be_tried_again_with_the_same_request() {
     let stopped = find_row(&fixture.run(), "head0").clone();
     assert_eq!(stopped.step, ImportStep::History);
     let now = fixture.clock.now_ms();
-    retry_row(&fixture.store, RUN, "head0", None, None, now)
+    retry_row(&fixture.store, RUN, "head0", None, None, None, now)
         .unwrap()
         .unwrap();
     fixture.driver().run(RUN).await.unwrap();
@@ -1310,7 +1315,7 @@ async fn restored_history_retries_on_its_first_try_and_adopts_in_the_confirmed_f
         .bind_restored_head_folder(&folder, &root, now)
         .unwrap());
 
-    retry_row(&fixture.store, RUN, "head0", None, None, now)
+    retry_row(&fixture.store, RUN, "head0", None, None, None, now)
         .unwrap()
         .unwrap();
     fixture.driver().run(RUN).await.unwrap();
@@ -1364,6 +1369,12 @@ fn causes_baseline_import_stops() {
             "This Fonso's persona isn't installed on this computer. Install it on the Packages page, then use Try again. The Fonso and the chat stay as they are."),
         (Adopt, Some(Call::HostStart), "session_moving", Value::Null, true, true,
             "This chat can't start in its new folder yet, because the program it runs in still looks for the old one. The Fonso and the chat stay as they are. After an update of CortexKit, use Try again."),
+        (Adopt, Some(Call::HostStart), "invalid_params", json!({"field":"model.variant", "reason":"unsupported_model"}), true, true,
+            "The chat's program can't use the chat's model here."),
+        (Adopt, Some(Call::HostStart), "invalid_params", json!({"field":"plan.model.service_tier", "reason":"unsupported_tier"}), true, true,
+            "The chat's program can't use the chat's model here."),
+        (Adopt, Some(Call::HostStart), "invalid_params", json!({"field":"plan.model"}), true, false,
+            "The import stopped after this chat's Fonso was created. The Fonso stays. To bring this chat over again, retire that Fonso, then start a new import."),
         (CodeHistory, Some(Call::CodeHistory), "invalid_params", Value::Null, true, true,
             "The import stopped while copying this chat's undo history. The Fonso stays, and Try again continues from this step without creating another Fonso."),
         (History, Some(Call::History), "list_mismatch", json!({"summary":2003}), true, true,
@@ -1388,6 +1399,9 @@ fn causes_baseline_import_stops() {
         "import_persona_refused",
         "import_persona_missing",
         "import_old_folder",
+        "import_model_not_usable",
+        "import_model_not_usable",
+        "import_stopped_for_good",
         "import_undo_history_stopped",
         "import_summaries_stopped",
         "import_stopped_for_good",
@@ -1460,7 +1474,7 @@ fn retry_tag_override_requires_a_create_name_or_tag_stop() {
             ImportAdvance::Applied
         ));
 
-        let retry = retry_row(&fixture.store, RUN, "head0", name, Some("Ada"), now).unwrap();
+        let retry = retry_row(&fixture.store, RUN, "head0", name, Some("Ada"), None, now).unwrap();
         if let Some(refusal) = refusal {
             assert_eq!(retry.unwrap_err().code, refusal, "{step:?}: {code}");
         } else {
@@ -1509,7 +1523,7 @@ async fn answered_name_conflict_waits_for_head_and_install_refusal_relists_on_bu
     assert_eq!(find_row(&run, "hire0").waiting_on.as_deref(), Some("head0"));
     assert_eq!(find_row(&run, "head1").state, ImportRowState::Done);
     let now = || fixture.clock.now_ms();
-    let head = retry_row(&fixture.store, RUN, "head0", Some("Ada"), None, now())
+    let head = retry_row(&fixture.store, RUN, "head0", Some("Ada"), None, None, now())
         .unwrap()
         .unwrap();
     assert_eq!(head.step, ImportStep::Check);
@@ -1528,7 +1542,7 @@ async fn answered_name_conflict_waits_for_head_and_install_refusal_relists_on_bu
         json!({"digest": "old"})
     );
     assert!(failed.calls[ListSources.as_str()].reply.is_some());
-    let hire = retry_row(&fixture.store, RUN, "hire0", None, None, now())
+    let hire = retry_row(&fixture.store, RUN, "hire0", None, None, None, now())
         .unwrap()
         .unwrap();
     assert_eq!(hire.attempt, 1);
@@ -1589,6 +1603,7 @@ async fn stale_adopt_plan_is_composed_recorded_and_synced_again_under_the_new_at
         &fixture.store,
         RUN,
         "head0",
+        None,
         None,
         None,
         fixture.clock.now_ms(),
@@ -1730,6 +1745,7 @@ async fn magic_context_stop_is_final_and_keeps_owner_detail_separate_from_create
             "head0",
             None,
             None,
+            None,
             fixture.clock.now_ms()
         )
         .unwrap()
@@ -1807,6 +1823,7 @@ async fn a_retried_import_leaves_its_first_end_notice_open() {
         "project0",
         None,
         None,
+        None,
         fixture.clock.now_ms(),
     )
     .unwrap()
@@ -1876,6 +1893,7 @@ async fn a_head_deleted_during_host_start_leaves_the_import_running_undriven() {
         &fixture.store,
         RUN,
         "head0",
+        None,
         None,
         None,
         fixture.clock.now_ms(),

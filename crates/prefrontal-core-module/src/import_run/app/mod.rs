@@ -10,7 +10,7 @@ mod tests;
 use prefrontal_base::import_run::{retry_row, Sources, SystemSources};
 use prefrontal_core_store::import_run::ImportRefusal;
 use prefrontal_core_store::{AlfonsoCoreStore, CoreStoreError};
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 use subc_client_rs::{HandlerOutcome, RequestCtx};
 
@@ -207,6 +207,7 @@ fn message(code: &str) -> &'static str {
         "row_not_retryable" => "That row stopped for a reason trying again can't fix.",
         "name_not_allowed" => "A new name can only be given when the chat stopped because its name was taken or not accepted.",
         "tag_not_allowed" => "A new tag can only be given when the chat stopped because its name or tag was not accepted.",
+        "model_not_allowed" => "Another model can only be chosen when the chat's program didn't start.",
         "watch_lagged" => "Updates came faster than they were read. Open the import again to see where it stands.",
         "watch_unavailable" => "Live updates for this import can't be opened right now. Read its status instead.",
         _ => "The import call was refused.",
@@ -245,6 +246,28 @@ struct Retry {
     row_id: String,
     name: Option<String>,
     tag: Option<String>,
+    model: Option<RetryModel>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct RetryModel {
+    provider: String,
+    model: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    variant: Option<String>,
+}
+
+impl RetryModel {
+    fn validate(self) -> Reply<Value> {
+        if self.provider.trim().is_empty()
+            || self.model.trim().is_empty()
+            || self.variant.as_deref().is_some_and(|s| s.trim().is_empty())
+        {
+            return Err(Refusal::invalid());
+        }
+        Ok(json!(self))
+    }
 }
 
 struct Ops<'a> {
@@ -282,7 +305,9 @@ impl Ops<'_> {
             row_id,
             name,
             tag,
+            model,
         } = parse(params)?;
+        let model = model.map(RetryModel::validate).transpose()?;
         // The projects are fixed when an import starts. They are read before the
         // retry, so that nothing after its commit can fail and make the app
         // report a retry that went through as one that didn't.
@@ -297,6 +322,7 @@ impl Ops<'_> {
             &row_id,
             name.as_deref(),
             tag.as_deref(),
+            model.as_ref(),
             self.sources.now_ms(),
         ))?;
         (self.kick)();

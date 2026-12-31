@@ -1,0 +1,23 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "code": "model_not_allowed",
+      "message": "Another model can only be chosen when the chat's program didn't start."
+    }
+  ],
+  "request": {
+    "method": "import.retry",
+    "params": {
+      "importId": "import-04040404040404040404040404040404",
+      "model": {
+        "model": "gpt-5",
+        "provider": "openai",
+        "variant": "low"
+      },
+      "rowId": "row-02020202020202020202020202020202"
+    }
+  }
+}

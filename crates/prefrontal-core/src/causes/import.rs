@@ -12,6 +12,20 @@ define_cause!(
     "The chat isn't the same any more as the copy that was checked. Trying again doesn't help."
 );
 define_cause!(IMPORT_MAIN_FONSO_GONE, import_main_fonso_gone, "not_found", "The chat should have joined as a hire under a Fonso that was retired meanwhile. Nothing was created.");
+pub const MODEL_NOT_USABLE_TEXT: &str = "The chat's program can't use the chat's model here.";
+
+pub const IMPORT_MODEL_NOT_USABLE: StaticCauseDefinition =
+    StaticCauseDefinition::new("import_model_not_usable", "limit", MODEL_NOT_USABLE_TEXT)
+        .with_values(&[StaticValueSpec::thing("model", "model").optional()]);
+
+pub fn import_model_not_usable(model: Option<&str>) -> Cause {
+    let cause = super::make(IMPORT_MODEL_NOT_USABLE);
+    match model.filter(|model| !model.is_empty()) {
+        Some(model) => cause.with_value("model", Value::thing(model)),
+        None => cause,
+    }
+}
+
 define_cause!(
     IMPORT_NOT_ENOUGH_SPACE,
     import_not_enough_space,

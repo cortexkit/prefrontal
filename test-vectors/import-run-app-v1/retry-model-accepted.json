@@ -1,0 +1,76 @@
+{
+  "consumers": [
+    "desktop"
+  ],
+  "replies": [
+    {
+      "row": {
+        "agentId": "agent_imported",
+        "chat": {
+          "harness": "pi",
+          "session": "chat-049"
+        },
+        "kind": "chat",
+        "name": "Ada",
+        "projectId": "pj-ada",
+        "role": "head",
+        "rowId": "row-02020202020202020202020202020202",
+        "state": "pending",
+        "step": "adopt",
+        "steps": [
+          {
+            "name": "check",
+            "state": "done"
+          },
+          {
+            "name": "prepare",
+            "state": "done"
+          },
+          {
+            "name": "create",
+            "state": "done"
+          },
+          {
+            "name": "scope",
+            "state": "done"
+          },
+          {
+            "name": "install",
+            "state": "done"
+          },
+          {
+            "name": "code_history",
+            "state": "done"
+          },
+          {
+            "name": "history",
+            "state": "done"
+          },
+          {
+            "name": "first_view",
+            "state": "done"
+          },
+          {
+            "name": "adopt",
+            "state": "pending"
+          }
+        ],
+        "supervisorAgentId": null,
+        "tag": "ADA",
+        "waitingOn": null
+      }
+    }
+  ],
+  "request": {
+    "method": "import.retry",
+    "params": {
+      "importId": "import-04040404040404040404040404040404",
+      "model": {
+        "model": "gpt-5",
+        "provider": "openai",
+        "variant": "low"
+      },
+      "rowId": "row-02020202020202020202020202020202"
+    }
+  }
+}

@@ -1098,7 +1098,7 @@ async fn a_retry_after_a_refused_start_composes_the_plan_again() {
         row(&f.store, "head").failure.unwrap().code,
         "fetch_unavailable"
     );
-    retry_row(&f.store, RUN, "head", None, None, NOW)
+    retry_row(&f.store, RUN, "head", None, None, None, NOW)
         .unwrap()
         .unwrap();
     f.driver().0.run(RUN).await.unwrap();

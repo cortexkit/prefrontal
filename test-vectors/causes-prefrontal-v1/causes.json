@@ -704,6 +704,19 @@
       "about": "The chat should have joined as a hire under a Fonso that was retired meanwhile. Nothing was created."
     },
     {
+      "code": "import_model_not_usable",
+      "group": "limit",
+      "about": "The chat's program can't use the chat's model here.",
+      "values": [
+        {
+          "name": "model",
+          "type": "thing",
+          "of": "model",
+          "optional": true
+        }
+      ]
+    },
+    {
       "code": "import_not_enough_space",
       "group": "disk",
       "about": "There isn't enough free space on the disk to convert the chat. Nothing was created."

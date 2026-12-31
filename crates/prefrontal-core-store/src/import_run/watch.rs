@@ -24,6 +24,8 @@ pub struct ImportRowSnapshot {
     pub failure: Option<ImportFailure>,
     /// The runner bound to a stopped row, for attributing its refusal.
     pub failed_runner_module: Option<String>,
+    /// The selection of a stopped chat that has a binding but isn't adopted.
+    pub failed_unadopted_model: Option<Value>,
     pub name_override: Option<String>,
     pub tag_override: Option<String>,
     /// Only for a finished project row.
@@ -81,6 +83,12 @@ impl From<&ImportRow> for ImportRowSnapshot {
                 .as_ref()
                 .and(row.binding.as_ref())
                 .map(|binding| binding.runner_module.clone()),
+            failed_unadopted_model: row
+                .failure
+                .as_ref()
+                .and(row.binding.as_ref())
+                .filter(|binding| binding.adopted_at_ms.is_none())
+                .map(|binding| binding.model.clone()),
             name_override: row.name_override.clone(),
             tag_override: row.tag_override.clone(),
             brought: Brought::of(row),
@@ -239,6 +247,9 @@ pub(super) const APP_ROWS: &str = "SELECT r.import_id, r.row_id, r.project_id, r
            CASE WHEN r.step='prepare' OR (r.step='check' AND r.agent_id IS NULL) THEN 1
                 WHEN r.role IS NULL THEN 0 ELSE json_type(r.calls_json,'$.prepare') IS NOT NULL END AS uses_prepare,
            CASE WHEN r.failure_json IS NOT NULL THEN json_extract(r.binding_json,'$.runner_module') END AS failed_runner,
+           CASE WHEN r.failure_json IS NOT NULL AND json_extract(r.binding_json,'$.adopted_at_ms') IS NULL
+                 AND NOT EXISTS(SELECT 1 FROM runner_head_binding b WHERE b.agent_id=r.agent_id AND b.adopted_at_ms IS NOT NULL)
+                THEN r.binding_json -> '$.model' END AS failed_unadopted_model,
            CASE WHEN r.role IS NULL AND r.state='done' THEN r.calls_json -> '$.knowledge.reply.done' END AS brought
       FROM json_each(?1) ids CROSS JOIN import_run_row r ON r.import_id=ids.value
      ORDER BY r.import_id,r.ordinal";
@@ -265,6 +276,7 @@ fn read_row_snapshot(row: &Row<'_>) -> rusqlite::Result<ImportRowSnapshot> {
         waiting_on: row.get("waiting_on")?,
         failure: read_optional_json(row, "failure_json")?,
         failed_runner_module: row.get("failed_runner")?,
+        failed_unadopted_model: read_optional_json(row, "failed_unadopted_model")?,
         name_override: row.get("name_override")?,
         tag_override: row.get("tag_override")?,
         brought: read_optional_json::<Value>(row, "brought")?

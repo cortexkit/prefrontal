@@ -56,6 +56,7 @@ async fn resumes_and_retries_the_only_knowledge_row_after_reopening_the_store() 
         &row.row_id,
         None,
         None,
+        None,
         fixture.clock.now_ms(),
     )
     .unwrap()

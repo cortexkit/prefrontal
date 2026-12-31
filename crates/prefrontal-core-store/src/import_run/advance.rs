@@ -115,7 +115,7 @@ impl AlfonsoCoreStore {
         next: &ImportRow,
         now_ms: i64,
     ) -> Result<ImportAdvance, CoreStoreError> {
-        self.advance_import_row_with_retry(current, next, now_ms, false)
+        self.advance_import_row_with_retry(current, next, now_ms, false, false)
     }
 
     /// Apply a retry authorized by the caller's current import policy. The
@@ -124,6 +124,7 @@ impl AlfonsoCoreStore {
         &self,
         current: &ImportRow,
         next: &ImportRow,
+        replace_model: bool,
         now_ms: i64,
     ) -> Result<ImportAdvance, CoreStoreError> {
         if current.state != ImportRowState::Failed
@@ -135,7 +136,7 @@ impl AlfonsoCoreStore {
                 "invalid import retry transition".into(),
             ));
         }
-        self.advance_import_row_with_retry(current, next, now_ms, true)
+        self.advance_import_row_with_retry(current, next, now_ms, true, replace_model)
     }
 
     fn advance_import_row_with_retry(
@@ -144,6 +145,7 @@ impl AlfonsoCoreStore {
         next: &ImportRow,
         now_ms: i64,
         retry_approved: bool,
+        replace_model: bool,
     ) -> Result<ImportAdvance, CoreStoreError> {
         let recording = current.step == ImportStep::Adopt
             && !has_reply(current, "record")
@@ -228,6 +230,13 @@ impl AlfonsoCoreStore {
             let state: ImportRunState = tx.query_row("SELECT state FROM import_run WHERE import_id=?1",
                 [&current.import_id], |r| r.get(0))?;
             if retry {
+                // The live binding can be adopted independently of the import row.
+                if replace_model && scope::chat_adopted(&tx, current.agent_id.as_deref())? {
+                    return Ok(ImportAdvance::Refused(ImportRefusal {
+                        code: "model_not_allowed",
+                        detail: Value::Null,
+                    }));
+                }
                 if let Some(refusal) = start::in_progress(&tx, Some(&current.import_id))? {
                     return Ok(ImportAdvance::Refused(refusal));
                 }
@@ -307,10 +316,18 @@ impl AlfonsoCoreStore {
                 Vec::new()
             };
             let run = if observing && resumed { watch::load_snapshot(&tx, &next.import_id)? } else { None };
+            let snapshot = if observing {
+                let mut row = ImportRowSnapshot::from(next);
+                if row.failed_unadopted_model.is_some() && scope::chat_adopted(&tx, next.agent_id.as_deref())? {
+                    row.failed_unadopted_model = None;
+                }
+                (row != ImportRowSnapshot::from(current)).then_some(row)
+            } else {
+                None
+            };
             tx.commit_at(now_ms)?;
             if observing {
-                let row = ImportRowSnapshot::from(next);
-                if row != ImportRowSnapshot::from(current) {
+                if let Some(row) = snapshot {
                     self.import_feed.publish(&next.import_id, ImportChange::Row(row));
                 }
                 for report in reports {

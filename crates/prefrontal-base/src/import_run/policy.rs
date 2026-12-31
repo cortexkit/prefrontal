@@ -89,8 +89,24 @@ pub(super) fn disposition(call: Option<&str>, code: &str) -> Disposition {
     BumpAttempt
 }
 
+fn host_start(call: Option<&str>) -> bool {
+    call == Some(OwnerCall::HostStart.as_str())
+}
+
+fn model_not_usable(call: Option<&str>, code: &str, detail: &Value) -> bool {
+    host_start(call)
+        && (code == "transient"
+            || (code == "invalid_params" && crate::runner_head::refuses_the_model(Some(detail))))
+}
+
 fn retry_disposition(stopped: &ImportFailure) -> Disposition {
-    if stopped.retryable {
+    if model_not_usable(
+        stopped.failed_call.as_deref(),
+        &stopped.code,
+        &stopped.detail,
+    ) {
+        Disposition::BumpAttempt
+    } else if stopped.retryable {
         if stopped.retry_keeps_attempt {
             Disposition::KeepAttempt
         } else {
@@ -185,7 +201,13 @@ fn owner_sentence<'a>(code: &str, detail: &'a Value) -> Option<&'a str> {
 /// Project the retry policy for an app reading a stopped row from any version.
 pub fn failure_view(stopped: &ImportFailure) -> (&str, bool) {
     let retryable = retry_disposition(stopped) != Disposition::Final;
-    let message = if retryable {
+    let message = if model_not_usable(
+        stopped.failed_call.as_deref(),
+        &stopped.code,
+        &stopped.detail,
+    ) {
+        import::MODEL_NOT_USABLE_TEXT
+    } else if retryable {
         retry_message(
             stopped.failed_call.as_deref(),
             &stopped.code,
@@ -199,6 +221,31 @@ pub fn failure_view(stopped: &ImportFailure) -> (&str, bool) {
         &stopped.message
     };
     (message, retryable)
+}
+
+pub fn can_retry_with_model(row: &ImportRowSnapshot) -> bool {
+    row.state == ImportRowState::Failed
+        && row.step == ImportStep::Adopt
+        && row.failed_unadopted_model.is_some()
+        && row
+            .failure
+            .as_ref()
+            .is_some_and(|stop| host_start(stop.failed_call.as_deref()))
+}
+
+pub fn failed_model<'a>(
+    row: &'a ImportRowSnapshot,
+    stopped: &ImportFailure,
+) -> Option<(&'a str, &'a str)> {
+    if !model_not_usable(
+        stopped.failed_call.as_deref(),
+        &stopped.code,
+        &stopped.detail,
+    ) {
+        return None;
+    }
+    let model = row.failed_unadopted_model.as_ref()?;
+    Some((model["provider"].as_str()?, model["model"].as_str()?))
 }
 
 /// Explain the stored stop without interpreting any stored sentence.
@@ -218,6 +265,8 @@ pub fn failure_cause(row: &ImportRowSnapshot, stopped: &ImportFailure) -> Cause 
         import::import_copy_changed()
     } else if code == super::identity::SUPERVISOR_GONE {
         import::import_main_fonso_gone()
+    } else if model_not_usable(stopped.failed_call.as_deref(), code, &stopped.detail) {
+        import::import_model_not_usable(failed_model(row, stopped).map(|(_, model)| model))
     } else if let Some((_, cause)) = retryable
         .then(|| retry_message(stopped.failed_call.as_deref(), code, &stopped.detail))
         .flatten()
@@ -239,7 +288,8 @@ pub(super) fn failure(
     knowledge_only: bool,
 ) -> ImportFailure {
     let before_create = row.is_initial_preflight();
-    let disposition = if before_create {
+    let model_not_usable = model_not_usable(call_name, &code, &detail);
+    let disposition = if before_create || model_not_usable {
         Disposition::BumpAttempt
     } else if row.step == ImportStep::Install
         && row.requires_preparation()
@@ -265,6 +315,8 @@ pub(super) fn failure(
             .to_owned()
     } else if code == super::identity::SUPERVISOR_GONE {
         "This chat was going to join as a hire under the project's Fonso, but that Fonso was retired before the hire was created. Nothing was created for this chat. Import it again to place it under the project's current Fonso.".to_owned()
+    } else if model_not_usable {
+        import::MODEL_NOT_USABLE_TEXT.to_owned()
     } else if let Some((message, _)) =
         retry_message(call_name, &code, &detail).filter(|_| retryable)
     {
@@ -409,6 +461,7 @@ pub fn retry_row(
     row_id: &str,
     name: Option<&str>,
     tag: Option<&str>,
+    model: Option<&Value>,
     now_ms: i64,
 ) -> Result<Result<ImportRow, ImportRefusal>, CoreStoreError> {
     loop {
@@ -430,6 +483,9 @@ pub fn retry_row(
             return Ok(Err(refusal("row_not_found")));
         };
         let row = &row;
+        if model.is_some() && !can_retry_with_model(&row.into()) {
+            return Ok(Err(refusal("model_not_allowed")));
+        }
         let Some(stopped) = row
             .failure
             .as_ref()
@@ -438,7 +494,7 @@ pub fn retry_row(
             return Ok(Err(refusal("row_not_failed")));
         };
         let retry = retry_disposition(stopped);
-        if retry == Disposition::Final {
+        if retry == Disposition::Final && model.is_none() {
             return Ok(Err(refusal("row_not_retryable")));
         }
         let create_stop = (row.step == ImportStep::Create).then_some(stopped.code.as_str());
@@ -462,7 +518,14 @@ pub fn retry_row(
         if let Some(tag) = tag {
             next.tag_override = Some(tag.into());
         }
-        if row.is_initial_preflight() {
+        if let Some(model) = model {
+            next.binding
+                .as_mut()
+                .expect("model retry needs a binding")
+                .model = model.clone();
+            bump_attempt(&mut next)?;
+            forget_plan(&mut next);
+        } else if row.is_initial_preflight() {
             let expired_receipt = row.step == ImportStep::Prepare
                 && row
                     .calls
@@ -526,7 +589,7 @@ pub fn retry_row(
                 forget_plan(&mut next);
             }
         }
-        match store.retry_import_row(row, &next, now_ms)? {
+        match store.retry_import_row(row, &next, model.is_some(), now_ms)? {
             ImportAdvance::Applied => {
                 next.revision += 1;
                 return Ok(Ok(next));

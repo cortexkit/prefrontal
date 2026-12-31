@@ -1207,7 +1207,7 @@ fn a_chat_is_claimed_until_its_imported_agent_ends_and_its_old_row_is_not_retrie
     next.state = ImportRowState::Pending;
     next.failure = None;
     assert_eq!(
-        s.retry_import_row(&old, &next, 40).unwrap(),
+        s.retry_import_row(&old, &next, false, 40).unwrap(),
         ImportAdvance::Refused(ImportRefusal {
             code: "row_not_retryable",
             detail: json!(null),

@@ -1,5 +1,7 @@
 use prefrontal_base::cause_answer;
-use prefrontal_base::import_run::{failure_cause, failure_view, OwnerCall};
+use prefrontal_base::import_run::{
+    can_retry_with_model, failed_model, failure_cause, failure_view, OwnerCall,
+};
 use prefrontal_core::causes::{import, Causes};
 use prefrontal_core_store::import_run::{
     FrozenProject, ImportChange, ImportFailure, ImportRole, ImportRowSnapshot, ImportRowState,
@@ -125,6 +127,16 @@ pub(super) fn row_view(
         let (message, retryable) = failure_view(stopped);
         view["stopped"] = json!({"code": stopped.code, "message": message,
             "retryable": retryable, "detail": stopped.detail});
+        if can_retry_with_model(row) {
+            view["stopped"]["retryWith"] = json!(["model"]);
+            if let Some((provider, model)) = failed_model(row, stopped) {
+                let detail = &mut view["stopped"]["detail"];
+                if !detail.is_object() {
+                    *detail = json!({});
+                }
+                detail["model"] = json!({"provider": provider, "model": model});
+            }
+        }
         if let Some(local) = cause_answer::for_answer([failure_cause(row, stopped)]) {
             let origin = Causes::from_detail(&stopped.detail);
             let causes = match (origin.as_ref(), refusing_module(row, stopped)) {
