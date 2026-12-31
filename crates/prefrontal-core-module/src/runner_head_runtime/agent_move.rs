@@ -264,6 +264,45 @@ pub async fn send_moved_plan(
     }
 }
 
+/// Start the moved head's program with the pinned plan and adopt its chat under it.
+/// A chat that comes back from its archive can hold another plan than this one, for
+/// example when the kept plan had become stale. Repeating the adoption would then be
+/// refused every time, so the plan goes to the chat as its pending change.
+pub async fn start_moved_host(
+    port: &dyn crate::runner_head::RunnerHeadPort,
+    describe: &Value,
+    binding: &RunnerHeadBinding,
+    model: &crate::runner_head::ModelRef,
+) -> Result<MoveAdoption, MoveError> {
+    let started = crate::runner_head::start_and_adopt_classified(
+        port,
+        describe,
+        &binding.plan,
+        &binding.plan_identity,
+        model,
+        false,
+    )
+    .await;
+    match started {
+        Ok(_) => Ok(MoveAdoption::Taken),
+        Err(failure)
+            if failure.host_start_refused && crate::runner_head::plan_stale(&failure.error) =>
+        {
+            Ok(MoveAdoption::PlanStale(failure.error.message))
+        }
+        Err(failure) if incoming::session_missing(&failure.error) => {
+            Ok(MoveAdoption::SessionMissing(failure.error.message))
+        }
+        Err(failure)
+            if !failure.host_start_refused
+                && incoming::chat_has_another_plan(&failure.error, true) =>
+        {
+            send_moved_plan(port, binding).await
+        }
+        Err(failure) => Err(unavailable(failure.error.message)),
+    }
+}
+
 /// Whether the runner starts a program for its chats. Model Runner doesn't.
 fn starts_host(describe: &Value) -> bool {
     serde_json::from_value::<cortexkit_role_llm_runner::describe::RoleDescribe>(describe.clone())
@@ -466,27 +505,7 @@ impl MoveReceiver for ManagerRuntime {
         if !starts_host(&describe) {
             return send_moved_plan(&port, binding).await;
         }
-        match crate::runner_head::start_and_adopt_classified(
-            &port,
-            &describe,
-            &binding.plan,
-            &binding.plan_identity,
-            &model,
-            false,
-        )
-        .await
-        {
-            Ok(_) => Ok(MoveAdoption::Taken),
-            Err(failure)
-                if failure.host_start_refused && crate::runner_head::plan_stale(&failure.error) =>
-            {
-                Ok(MoveAdoption::PlanStale(failure.error.message))
-            }
-            Err(failure) if incoming::session_missing(&failure.error) => {
-                Ok(MoveAdoption::SessionMissing(failure.error.message))
-            }
-            Err(failure) => Err(unavailable(failure.error.message)),
-        }
+        start_moved_host(&port, &describe, binding, &model).await
     }
 
     fn scope_changed(&self) {

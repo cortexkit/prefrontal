@@ -151,6 +151,8 @@ pub(super) struct SelectionBackend {
     base: Backend,
     describe: Value,
     replies: Arc<Mutex<std::collections::VecDeque<Result<Value, ErrorBody>>>>,
+    /// Routing's answer about the chosen model.
+    offered: Option<bool>,
 }
 
 impl SelectionBackend {
@@ -159,6 +161,7 @@ impl SelectionBackend {
             base,
             describe: selection_describe(),
             replies: Default::default(),
+            offered: None,
         }
     }
 }
@@ -258,6 +261,13 @@ impl RunnerHeadStartBackend for SelectionBackend {
             );
         }
         Ok(plan)
+    }
+    async fn offers(
+        &self,
+        _: &prefrontal_core_store::runner_head::RunnerHeadBinding,
+        _: &ModelRef,
+    ) -> Option<bool> {
+        self.offered
     }
     async fn sync_binding(&self) -> Result<(), ErrorBody> {
         Ok(())
@@ -430,6 +440,7 @@ async fn head_selection_set_model_refuses_nonrunner_and_unadvertised_capabilitie
         base: unbound_backend,
         describe: selection_describe(),
         replies: Default::default(),
+        offered: None,
     };
     assert_eq!(
         unbound_runtime
@@ -440,6 +451,49 @@ async fn head_selection_set_model_refuses_nonrunner_and_unadvertised_capabilitie
         "runner_head_not_runner_head"
     );
     assert!(backend.base.calls.lock().unwrap().is_empty());
+}
+
+/// A runner can take a model that no sign-in here offers, and the next turn then
+/// fails. So the choice is refused before anything is sent.
+#[tokio::test]
+async fn a_model_that_the_list_does_not_offer_is_refused_at_the_choice() {
+    let (runtime, mut backend, same_model, _dir) = selection_fixture();
+    let mut params = same_model.clone();
+    params["model"]["model"] = json!("claude-sonnet-5-2");
+    let id = params["agent_id"].as_str().unwrap();
+    let before = backend.base.store.runner_head_binding(id).unwrap();
+    backend.offered = Some(false);
+    let refused = runtime
+        .runner_head_set_model_using(params.clone(), true, &backend)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.code, "invalid_params");
+    assert_eq!(
+        refused.detail.unwrap(),
+        json!({"field":"plan.model","reason":"unsupported_model"})
+    );
+    assert_eq!(backend.base.store.runner_head_binding(id).unwrap(), before);
+    let sent = |backend: &SelectionBackend| {
+        let calls = backend.base.calls.lock().unwrap();
+        calls.iter().any(|(method, _)| method == "session.refresh")
+    };
+    assert!(!sent(&backend));
+
+    // While routing can't answer, the runner decides.
+    backend.offered = None;
+    runtime
+        .runner_head_set_model_using(params.clone(), true, &backend)
+        .await
+        .unwrap_err();
+    assert!(sent(&backend));
+
+    // Another effort of the same model is the runner's to judge as well.
+    backend.offered = Some(false);
+    let changed = runtime
+        .runner_head_set_model_using(same_model, true, &backend)
+        .await
+        .unwrap();
+    assert_eq!(changed["changed"], true);
 }
 
 #[tokio::test]
@@ -784,6 +838,7 @@ mod vectors {
             },
             describe: selection_describe(),
             replies: Default::default(),
+            offered: None,
         };
         let params = json!({"agent_id":HEAD,"model":{"provider":"anthropic","model":"claude-opus-5-5","variant":"medium","service_tier":"fast"}});
         (runtime, backend, params, dir)

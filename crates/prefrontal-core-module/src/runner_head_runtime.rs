@@ -28,7 +28,7 @@ pub use agent_move::{check_move_providers, find_archived_chat};
 mod switch_harness;
 pub(crate) use agent_move::new_runner_session_id;
 #[cfg(any(test, feature = "test-support"))]
-pub use agent_move::send_moved_plan;
+pub use agent_move::{send_moved_plan, start_moved_host};
 mod agent_persona;
 #[cfg(test)]
 pub(crate) use agent_persona::tests as agent_persona_tests;
@@ -51,6 +51,7 @@ mod history_port;
 #[path = "import_run/mod.rs"]
 mod import_run;
 mod imported_chat;
+mod locate;
 mod model_change_costs;
 mod move_wait;
 pub(crate) mod option_delivery;
@@ -989,6 +990,15 @@ pub trait RunnerHeadStartBackend: Send + Sync {
             "This runner backend can't compose a read-only probe plan.",
         ))
     }
+    /// Whether the model list that the apps show for this chat's program has `model`,
+    /// with whatever effort. `None` when nobody can say now.
+    async fn offers(
+        &self,
+        _binding: &prefrontal_core_store::runner_head::RunnerHeadBinding,
+        _model: &crate::runner_head::ModelRef,
+    ) -> Option<bool> {
+        None
+    }
     async fn sync_binding(&self) -> Result<(), ErrorBody>;
     async fn register(&self, binding: &prefrontal_core_store::runner_head::RunnerHeadBinding);
 }
@@ -1073,6 +1083,13 @@ impl RunnerHeadStartBackend for ManagerRuntime {
         )
         .await
     }
+    async fn offers(
+        &self,
+        binding: &prefrontal_core_store::runner_head::RunnerHeadBinding,
+        model: &crate::runner_head::ModelRef,
+    ) -> Option<bool> {
+        model_change_costs::offered(self, binding, model).await
+    }
     async fn sync_binding(&self) -> Result<(), ErrorBody> {
         crate::scope_owner::wait_next_sync_pass(crate::scope_owner::SCOPE_SYNC_WAIT)
             .await
@@ -1089,45 +1106,6 @@ impl RunnerHeadStartBackend for ManagerRuntime {
 }
 
 impl ManagerRuntime {
-    pub fn runner_head_locate(&self, params: Value) -> Result<Value, ErrorBody> {
-        #[derive(serde::Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Request {
-            agent_id: String,
-        }
-        let request: Request = serde_json::from_value(params).map_err(|_| {
-            refuse(
-                "invalid_params",
-                "runner_head.locate takes exactly one parameter, agent_id: the agent whose head session to find.",
-            )
-        })?;
-        use prefrontal_core_store::runner_head::RunnerHeadLookup;
-        match self
-            .store
-            .locate_runner_head(&request.agent_id)
-            .map_err(|_| {
-                refuse(
-                    "runner_head_store",
-                    "Core couldn't read this head's location from its store. Try again shortly.",
-                )
-            })? {
-            RunnerHeadLookup::Located(location) => serde_json::to_value(location).map_err(|_| {
-                refuse(
-                    "runner_head_store",
-                    "Core couldn't encode this head's location. This is a defect in core, so retrying won't help.",
-                )
-            }),
-            RunnerHeadLookup::NoHead => Err(refuse(
-                "no_head",
-                "This agent has no live head: it doesn't exist, it has ended, or it isn't a head.",
-            )),
-            RunnerHeadLookup::NotOnRunner => Err(refuse(
-                "not_on_runner",
-                "This head has no runner session to send to yet: it's moving, or its new session hasn't started. Try again after it has moved or started.",
-            )),
-        }
-    }
-
     pub fn runner_head_status(&self, params: Value) -> Result<Value, ErrorBody> {
         crate::runner_head_refresh::status(&self.store, params, crate::clock::now_ms())
     }
@@ -1329,57 +1307,73 @@ impl ManagerRuntime {
             }
             return Ok(reply);
         }
+        let other_model =
+            previous.provider != request.model.provider || previous.model != request.model.model;
+        // A runner can accept a model that no sign-in here can use, and the Fonso's next
+        // turn then fails. Without an answer the runner decides, as for an effort.
+        if other_model && backend.offers(&binding, &request.model).await == Some(false) {
+            return Err(model_change_costs::not_offered());
+        }
         let newest_before = self
             .store
             .typed_runner_head(&request.agent_id)
             .ok()
             .flatten()
             .map(|head| head.generation);
-        let outcome = if previous.provider == request.model.provider
-            && previous.model == request.model.model
-        {
+        let outcome = if !other_model {
             // Reasoning effort and service tier cannot change the tool catalog.
             // Reuse the accepted items instead of repeating scoped authorization
             // preflights, and update only the runner and persona selections.
             let mut plan = binding.plan.clone();
             if !same_model {
                 plan["model"] = model;
-                for item in plan["system_text_items"].as_array_mut().into_iter().flatten() {
-                    if item["provider"].as_str().is_some_and(prefrontal_core::is_self) {
-                        if let Some(params) = item.get_mut("params").and_then(Value::as_object_mut) {
+                for item in plan["system_text_items"]
+                    .as_array_mut()
+                    .into_iter()
+                    .flatten()
+                {
+                    if item["provider"]
+                        .as_str()
+                        .is_some_and(prefrontal_core::is_self)
+                    {
+                        if let Some(params) = item.get_mut("params").and_then(Value::as_object_mut)
+                        {
                             params.insert("model".into(), request.model.plan_model().to_value());
                         }
                     }
                 }
             }
             refresh_chosen_model(
-                &self.store, &binding, target.port.as_ref(), ChosenModelPlan::Existing(&plan),
-                send_moment, crate::clock::now_ms(),
-            ).await
+                &self.store,
+                &binding,
+                target.port.as_ref(),
+                ChosenModelPlan::Existing(&plan),
+                send_moment,
+                crate::clock::now_ms(),
+            )
+            .await
         } else {
             let plan = backend
                 .compose(&adopt, &target, !binding.plan["compaction_item"].is_null())
                 .await?;
             refresh_chosen_model(
-                &self.store, &binding, target.port.as_ref(), ChosenModelPlan::Composed(&plan),
-                send_moment, crate::clock::now_ms(),
-            ).await
+                &self.store,
+                &binding,
+                target.port.as_ref(),
+                ChosenModelPlan::Composed(&plan),
+                send_moment,
+                crate::clock::now_ms(),
+            )
+            .await
         }
-            .map_err(|mut error| {
-                // Keep the runner's code and detail. Only a definite refusal lets the
-                // message promise that the model is unchanged: after a lost reply the
-                // runner may already use the new one.
-                let may_have_arrived = crate::runner_head_refresh::change_may_have_arrived(
-                    &self.store, &request.agent_id, newest_before,
-                );
-                error.message = match error.detail.as_ref().and_then(|detail| detail["reason"].as_str()) {
-                    _ if may_have_arrived => format!("It isn't known yet whether the change arrived ({}). The Fonso may already use the new model. Look at it again in a minute before you try once more.", error.code),
-                    Some("unsupported_model") => "The program that this Fonso runs in can't use this model, so the Fonso keeps its current one.".into(),
-                    Some("unsupported_tier") => "The program that this Fonso runs in can't use this model at this service tier, so the Fonso keeps its current model and tier.".into(),
-                    _ => format!("The change wasn't accepted ({}), so the Fonso keeps its current model. Try again.", error.code),
-                };
-                error
-            })?;
+        .map_err(|error| {
+            let may_have_arrived = crate::runner_head_refresh::change_may_have_arrived(
+                &self.store,
+                &request.agent_id,
+                newest_before,
+            );
+            model_change_costs::refused_change(error, may_have_arrived)
+        })?;
         let accepted = self
             .store
             .runner_head_binding(&request.agent_id)

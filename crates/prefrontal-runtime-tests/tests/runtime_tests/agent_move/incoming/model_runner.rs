@@ -316,3 +316,73 @@ async fn a_scope_frozen_by_another_owner_is_left_alone_and_activation_waits() {
         IncomingStep::Adopting
     );
 }
+
+/// A runner that starts a program, with a chat that came back from its archive and
+/// holds another plan than the one that is sent now.
+struct ReopenedChat {
+    calls: Mutex<Vec<(String, Value)>>,
+}
+
+#[async_trait::async_trait]
+impl RunnerHeadPort for ReopenedChat {
+    async fn call(&self, method: &str, params: Value) -> Result<Value, subc_protocol::ErrorBody> {
+        self.calls
+            .lock()
+            .unwrap()
+            .push((method.into(), params.clone()));
+        Ok(match method {
+            "harness.host_start" => json!({"applied_plan_digest":"new"}),
+            "session.adopt" => {
+                return Err(subc_protocol::ErrorBody::new(
+                    "plan_drift",
+                    "the chat has another plan",
+                )
+                .with_detail(json!({"frozen":"accepted-last","sent":"new"})))
+            }
+            "session.baseline" => json!({"state":"ready","baseline":{"accepted_generation":4}}),
+            "session.refresh" => json!({"accepted_generation":params["generation"]}),
+            other => panic!("{other} has no place in bringing a chat back"),
+        })
+    }
+}
+
+#[tokio::test]
+async fn a_reopened_chat_with_another_plan_gets_the_new_one_as_a_change() {
+    let chat = ReopenedChat {
+        calls: Mutex::default(),
+    };
+    let binding = RunnerHeadBinding {
+        agent_id: AGENT.into(),
+        runner_module: "thalamus-harness".into(),
+        harness: "opencode2".into(),
+        native_session: "ses_reopened".into(),
+        project_root: "/work".into(),
+        model: json!({"provider":"example","model":"example"}),
+        plan: json!({"plan":"new"}),
+        plan_identity: "new".into(),
+        host_started_at_ms: None,
+        adopted_at_ms: None,
+    };
+    let model = serde_json::from_value(binding.model.clone()).unwrap();
+    let taken = crate::runner_head_runtime::start_moved_host(
+        &chat,
+        &json!({"capabilities":["adopt"]}),
+        &binding,
+        &model,
+    )
+    .await
+    .unwrap();
+    assert_eq!(taken, MoveAdoption::Pending { generation: 5 });
+    let calls = chat.calls.lock().unwrap();
+    let methods: Vec<_> = calls.iter().map(|(method, _)| method.as_str()).collect();
+    assert_eq!(
+        methods,
+        [
+            "harness.host_start",
+            "session.adopt",
+            "session.baseline",
+            "session.refresh"
+        ]
+    );
+    assert_eq!(calls[3].1["plan"], binding.plan);
+}

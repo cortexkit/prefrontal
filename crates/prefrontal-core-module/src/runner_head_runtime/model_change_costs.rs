@@ -5,6 +5,7 @@ use super::{
 use crate::runner_head::{model_moment, AdoptRequest, ModelRef};
 use prefrontal_core_store::runner_head::RunnerHeadBinding;
 use serde_json::{json, Value};
+use std::time::Duration;
 use subc_protocol::ErrorBody;
 
 pub(super) fn invalid_params() -> ErrorBody {
@@ -29,6 +30,53 @@ pub(super) fn check_target(
         ));
     }
     Ok(())
+}
+
+const UNSUPPORTED_MODEL: &str =
+    "The program that this Fonso runs in can't use this model, so the Fonso keeps its current one.";
+
+pub(super) fn not_offered() -> ErrorBody {
+    refuse("invalid_params", UNSUPPORTED_MODEL)
+        .with_detail(json!({"field":"plan.model", "reason":"unsupported_model"}))
+}
+
+/// Whether routing lists `model` for this chat's program, with whatever effort.
+pub(super) async fn offered(
+    runtime: &ManagerRuntime,
+    binding: &RunnerHeadBinding,
+    model: &ModelRef,
+) -> Option<bool> {
+    let any_effort = ModelRef {
+        variant: None,
+        ..model.clone()
+    };
+    prefrontal_base::agent_hire::head_choices::offered_for_host(
+        runtime.connection_file(),
+        &runtime.catalog_consumer(),
+        &binding.runner_module,
+        &binding.harness,
+        &any_effort,
+        Duration::from_secs(3),
+    )
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Keep the runner's code and detail. Only a definite refusal lets the message promise
+/// that the model is unchanged: after a lost reply the runner may already use the new one.
+pub(super) fn refused_change(mut error: ErrorBody, may_have_arrived: bool) -> ErrorBody {
+    let reason = error
+        .detail
+        .as_ref()
+        .and_then(|detail| detail["reason"].as_str());
+    error.message = match reason {
+        _ if may_have_arrived => format!("It isn't known yet whether the change arrived ({}). The Fonso may already use the new model. Look at it again in a minute before you try once more.", error.code),
+        Some("unsupported_model") => UNSUPPORTED_MODEL.into(),
+        Some("unsupported_tier") => "The program that this Fonso runs in can't use this model at this service tier, so the Fonso keeps its current model and tier.".into(),
+        _ => format!("The change wasn't accepted ({}), so the Fonso keeps its current model. Try again.", error.code),
+    };
+    error
 }
 
 impl ManagerRuntime {
