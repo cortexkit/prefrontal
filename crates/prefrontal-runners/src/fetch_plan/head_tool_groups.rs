@@ -27,10 +27,10 @@ pub const HEAD_PROGRAM_TOOLS: &str = "prefrontal:head_program_tools/v1";
 pub const SAY: &str = "prefrontal:say/v1";
 /// Meetings are opt-in: only a persona that declares this group gets
 /// `meeting` and `meeting_wait`. Built-in personas and persona-base before
-/// 1.4.0 never select it, and the coarse runner-head tag doesn't cover it.
+/// 1.4.1 never select it, and the coarse runner-head tag doesn't cover it.
 pub const MEETINGS: &str = "prefrontal:meetings/v1";
 
-// Forks of persona-base before 1.4.0 append the tags in this order.
+// Forks of persona-base before 1.4.1 append the tags in this order.
 pub const GROUPS: &[(&str, &[&str])] = &[
     (WORK, &["work"]),
     (BOARD, &["board"]),
@@ -88,10 +88,11 @@ pub fn extends_builtin(extends: Option<&str>) -> bool {
     matches!(extends, Some("base" | "swe-head"))
 }
 
-/// The first persona-base that declares its prefrontal groups. Published
-/// persona-base 1.3.0 changed only its ask guidance and declares
-/// none, so chains on it keep every prefrontal tool like older ones.
-const FIRST_DECLARING_BASE: semver::Version = semver::Version::new(1, 4, 0);
+/// The first persona-base that may declare its prefrontal groups. Every
+/// published one up to 1.4.0 declares none, so chains on them keep every
+/// prefrontal tool. 1.4.0 was meant to declare them and was published without:
+/// read as declaring, its heads lost `ask`, `board`, `work` and all the others.
+const FIRST_DECLARING_BASE: semver::Version = semver::Version::new(1, 4, 1);
 
 pub fn protected_catalog_pin(pin: &CatalogRevisionPin) -> bool {
     pin.builtin.is_some()
@@ -220,7 +221,7 @@ impl Selection {
             .iter()
             .copied()
             .filter(move |&tool| {
-                // Embedded bases and persona-base before 1.4.0 keep their
+                // Embedded bases and persona-base before 1.4.1 keep their
                 // existing catalog; only the legacy selection path changes it.
                 // Meeting tools are withheld by leaving out the meetings
                 // parameter, not by this list, so plans that never had
@@ -452,9 +453,11 @@ mod tests {
         assert!(!old.meetings());
         assert_eq!(old.omitted_tools(true).count(), 0);
 
-        pin.chain[0].version = "1.3.0".into();
-        assert!(protected_catalog_pin(&pin));
-        pin.chain[0].version = "1.4.0".into();
+        for published in ["1.3.0", "1.3.5", "1.4.0"] {
+            pin.chain[0].version = published.into();
+            assert!(protected_catalog_pin(&pin), "{published}");
+        }
+        pin.chain[0].version = "1.4.1".into();
         let new =
             Selection::from_choices(&declarations, &[], protected_catalog_pin(&pin), true).unwrap();
         assert!(!new.selected.contains(BOARD));
@@ -463,7 +466,7 @@ mod tests {
 
     #[test]
     fn meetings_are_selected_only_by_a_persona_that_declares_them() {
-        // Built-in personas and persona-base before 1.4.0 are protected and
+        // Built-in personas and persona-base before 1.4.1 are protected and
         // keep every other group, but never get meetings.
         let protected = Selection::from_choices(&[], &[], true, false).unwrap();
         assert!(!protected.meetings());

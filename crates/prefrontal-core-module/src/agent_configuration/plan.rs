@@ -938,7 +938,7 @@ impl ManagerRuntime {
         let saved = &input.saved;
         let stored = choices(persona, saved);
         // Native groups have already shaped the core catalog. Only choices on
-        // embedded bases and persona-base before 1.4.0 still use this path.
+        // embedded bases and persona-base before 1.4.1 still use this path.
         let legacy_tag = |tag: &str| {
             !head_tool_groups::is_prefrontal_tag(tag)
                 || (input.protected_head_tools

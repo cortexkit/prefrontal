@@ -80,7 +80,7 @@ const BASE_131: &str = r#"{
 const BASE_140: &str = r#"{
   "schema": "ck-package/v1",
   "name": "@cortexkit/persona-base",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "kind": "persona",
   "summary": "The shared Alfonso persona: identity, replies, working habits, and coordination with the user and other agents.",
   "license": "MIT",
@@ -506,7 +506,7 @@ fn assert_upgrade_tool_changes(
     let label = format!("{scenario:?}/{style}");
     assert!(old.groups.protected, "{label}");
     assert!(!new.groups.protected, "{label}");
-    // Persona-base 1.4.0 doesn't declare meetings, and protected heads never
+    // Persona-base 1.4.1 doesn't declare meetings, and protected heads never
     // select them.
     let all_groups: BTreeSet<_> = GROUPS
         .iter()
@@ -625,7 +625,7 @@ async fn observe_release(base: &str, scenario: Scenario, style: &str) -> Observa
     let version = if scenario == Scenario::Cto {
         "1.0.2"
     } else if base == BASE_140 {
-        "1.4.0"
+        "1.4.1"
     } else {
         "1.3.1"
     };
@@ -638,7 +638,7 @@ async fn observe_release(base: &str, scenario: Scenario, style: &str) -> Observa
     let payload: SourceRevisionPayload =
         serde_json::from_str(&input.guard.persona.as_ref().unwrap().payload_json).unwrap();
     let pin = payload.catalog_pin.unwrap();
-    let base_version = if base == BASE_140 { "1.4.0" } else { "1.3.1" };
+    let base_version = if base == BASE_140 { "1.4.1" } else { "1.3.1" };
     assert!(pin
         .chain
         .iter()
@@ -757,7 +757,7 @@ async fn the_board_group_alone_decides_the_board_tool_and_section() {
         let head = Head::new("swe-head");
         let catalog = catalog_fixture(&head.runtime, head.root());
         publish_release(&catalog, &release_pins(head.root(), base, Scenario::Base)).await;
-        assert_installed(&catalog, Scenario::Base, "1.4.0");
+        assert_installed(&catalog, Scenario::Base, "1.4.1");
         select_persona(&head, &catalog, Scenario::Base).await;
         let observation = observe(&head).await;
         assert!(!observation.groups.protected);
@@ -800,13 +800,13 @@ async fn base_140_is_accepted_by_configuration_and_persona_preview() {
         &release_pins(new_head.root(), BASE_140, Scenario::Base),
     )
     .await;
-    assert_installed(&new_catalog, Scenario::Base, "1.4.0");
+    assert_installed(&new_catalog, Scenario::Base, "1.4.1");
     select_persona(&new_head, &new_catalog, Scenario::Base).await;
     let new_input = new_head.capture();
     let offer = crate::agent_configuration::persona::offer(
         &old_input.configured.lists,
         &new_input.configured.lists,
-        Some("1.4.0"),
+        Some("1.4.1"),
     );
 
     let request: ReadTarget = serde_json::from_value(json!({"personaId": BASE})).unwrap();
@@ -822,7 +822,7 @@ async fn base_140_is_accepted_by_configuration_and_persona_preview() {
     };
     assert_eq!(
         persona_page["persona"],
-        json!({"id": BASE, "version": "1.4.0", "title": BASE})
+        json!({"id": BASE, "version": "1.4.1", "title": BASE})
     );
     let agent_page = new_head
         .runtime
@@ -831,7 +831,7 @@ async fn base_140_is_accepted_by_configuration_and_persona_preview() {
         })
         .await
         .unwrap();
-    assert_eq!(agent_page["persona"]["version"], "1.4.0");
+    assert_eq!(agent_page["persona"]["version"], "1.4.1");
     for page in [&persona_page, &agent_page] {
         for (tag, _) in GROUPS {
             assert!(listed_capability(page, tag).is_none(), "{tag}: {page}");
@@ -869,7 +869,7 @@ async fn base_140_is_accepted_by_configuration_and_persona_preview() {
         .dispatch_persona_authoring(
             crate::persona_authoring::SAVE,
             json!({"request_key":"preview-base-140", "slug":"preview-base-140",
-                   "from":{"name":BASE,"version":"1.4.0"}}),
+                   "from":{"name":BASE,"version":"1.4.1"}}),
         )
         .unwrap();
     let preview = new_head

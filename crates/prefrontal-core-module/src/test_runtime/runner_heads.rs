@@ -54,7 +54,7 @@ pub fn set_pi_head_idle(rt: &Arc<ManagerRuntime>, head: &str, idle: bool) {
 /// head's frozen plan gives the core provider. Inbox texts that point the head at one
 /// of those tools, such as `work` or `room_wait`, check the adopted plan for it and
 /// fall back to tool-free wording when it's missing, as for a persona that leaves the
-/// tool out. Any built-in head, or a catalog head over persona-base before 1.4.0,
+/// tool out. Any built-in head, or a catalog head over persona-base before 1.4.1,
 /// has these tools.
 pub fn builtin_head_plan() -> Value {
     let frozen: Value = serde_json::from_str(include_str!(concat!(
