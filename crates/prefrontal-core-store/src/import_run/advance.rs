@@ -67,6 +67,7 @@ fn record_plan_tx(
         .name_runner_session_in_residence_tx(
             tx,
             &b.agent_id,
+            &b.runner_module,
             &b.harness,
             &b.native_session,
             &b.project_root,

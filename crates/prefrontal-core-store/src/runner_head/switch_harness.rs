@@ -874,24 +874,39 @@ impl AlfonsoCoreStore {
     }
 }
 
+/// The residence address of a head whose session a runner hosts. Pi's has a form of
+/// its own, which names the runner, too.
+pub(crate) fn runner_address(
+    runner_module: &str,
+    harness: &str,
+    session: &str,
+    project_root: &str,
+) -> Value {
+    if harness != "pi" {
+        return serde_json::json!({"session": session, "project_root": project_root});
+    }
+    serde_json::json!({
+        "v": 1,
+        "route": crate::agent_registry::PI_RUNNER_ROUTE,
+        "session": session,
+        "registration_id": format!("runner:{runner_module}:{session}"),
+        "project_root": project_root,
+        "connection_epoch": 1,
+        "generation": 1,
+    })
+}
+
 /// The residence address of a head once `binding` hosts it. Usually only the
-/// session changes. Pi's address has a form of its own, which names the runner
-/// that hosts the session, so nothing of it carries over to or from Pi.
+/// session changes. Nothing of Pi's address carries over to or from Pi.
 pub fn switched_address(mut current: Value, binding: &RunnerHeadBinding) -> Value {
     let session = &binding.native_session;
-    if binding.harness == "pi" {
-        return serde_json::json!({
-            "v": 1,
-            "route": crate::agent_registry::PI_RUNNER_ROUTE,
-            "session": session,
-            "registration_id": format!("runner:{}:{session}", binding.runner_module),
-            "project_root": binding.project_root,
-            "connection_epoch": 1,
-            "generation": 1,
-        });
-    }
-    if current.get("route").is_some() {
-        return serde_json::json!({"session": session, "project_root": binding.project_root});
+    if binding.harness == "pi" || current.get("route").is_some() {
+        return runner_address(
+            &binding.runner_module,
+            &binding.harness,
+            session,
+            &binding.project_root,
+        );
     }
     current["session"] = Value::String(session.clone());
     current
