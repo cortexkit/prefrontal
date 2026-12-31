@@ -57,7 +57,8 @@ async fn runner_head_scope_refusal_backs_off_until_its_own_scope_is_bound() {
     }
 }
 
-/// After an undone update the stream is the first to hear that the chat has left. The
+/// `ck upgrade --undo` can put back a store that still names the chat from before a
+/// change of program. The stream is the first to hear that this chat has left. The
 /// person's app writes to the runner itself, so no refused message of ours would tell.
 #[tokio::test(start_paused = true)]
 async fn a_stream_refused_because_the_chat_left_starts_the_search_for_the_newest_one() {
