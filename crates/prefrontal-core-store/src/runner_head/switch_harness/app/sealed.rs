@@ -253,8 +253,16 @@ impl AlfonsoCoreStore {
             {
                 return Ok(false);
             }
-            // A source never thaws a chat by itself. If one that already froze
-            // it reports sealing again, keep the hold and ask it again.
+            // Ending a paused turn can put a waiting summary into force, and then
+            // there is more to seal. The person sees the count again.
+            let seals_again = match &reply {
+                SealedFreezeReply::Sealing { done, total } if app.step == SwitchStep::Hold => {
+                    Some((*done, *total))
+                }
+                _ => None,
+            };
+            // The source may have frozen the chat before that, so the receipt still
+            // tells a cleanup to thaw it.
             let reply = match reply {
                 SealedFreezeReply::Sealing { .. } if app.step == SwitchStep::Hold => {
                     SealedFreezeReply::Busy(None)
@@ -270,6 +278,15 @@ impl AlfonsoCoreStore {
                 .transpose()
                 .map_err(json_error)?;
             if app.abort.is_none() {
+                if let Some((done, total)) = seals_again {
+                    tx.execute(
+                        "UPDATE runner_head_harness_switch SET step='seal',
+                           step_states_json=json_set(step_states_json,'$.seal','running','$.hold','pending')
+                         WHERE switch_id=?1",
+                        [id],
+                    )?;
+                    record_sealing(&tx, id, SwitchStep::Seal, done, total, now)?;
+                }
                 match &reply {
                     SealedFreezeReply::Sealing { done, total } => {
                         record_sealing(&tx, id, app.step, *done, *total, now)?;

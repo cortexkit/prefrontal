@@ -160,6 +160,20 @@ fn messages_wait_from_the_first_moment_of_a_switch() {
     assert_eq!(progress.step, SwitchStep::Hold);
     assert_eq!(progress.steps[&SwitchStep::Seal], SwitchStepState::Done);
     assert_eq!(progress.progress, None);
+
+    // The end of the paused turn left more to seal. The count shows again, and the
+    // messages still wait.
+    let (done, total) = (3, 40);
+    answer(&store, SealedFreezeReply::Sealing { done, total }, 15);
+    let progress = app(&store);
+    assert!(held(&store));
+    assert_eq!(progress.step, SwitchStep::Seal);
+    assert_eq!(progress.steps[&SwitchStep::Seal], SwitchStepState::Running);
+    assert_eq!(progress.steps[&SwitchStep::Hold], SwitchStepState::Pending);
+    let shown = progress.progress.unwrap();
+    assert_eq!((&shown["done"], &shown["total"]), (&json!(3), &json!(40)));
+    answer(&store, SealedFreezeReply::Busy(None), 15);
+    assert_eq!(app(&store).step, SwitchStep::Hold);
     let after = insert(&store, "after");
     assert!(ready(&store, &after, 16).is_none());
     assert_eq!(state(&store, &after), ItemState::Pending);
