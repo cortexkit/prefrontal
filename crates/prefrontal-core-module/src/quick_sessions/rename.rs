@@ -44,7 +44,10 @@ impl Service {
             RenameResult::Listed(row) => Ok(json!({"session":self.listed_value(&row, &computer)})),
             RenameResult::Deleting => self.save(
                 &key,
-                Err(ErrorBody::new("session_delete_waiting", "TODO_HEAD_TEXT")),
+                Err(ErrorBody::new(
+                    "session_delete_waiting",
+                    "This chat is being deleted, so it can't get a new name.",
+                )),
             ),
             RenameResult::Unknown => self.save(&key, Err(refusal("session_unknown"))),
         }
@@ -70,5 +73,9 @@ fn person_title(value: &Value) -> Result<Option<&str>, ErrorBody> {
 }
 
 fn invalid_title() -> ErrorBody {
-    ErrorBody::new("invalid_params", "TODO_HEAD_TEXT").with_detail(json!({"field":"title"}))
+    ErrorBody::new(
+        "invalid_params",
+        "The name must be one line of 1 to 120 characters.",
+    )
+    .with_detail(json!({"field":"title"}))
 }

@@ -12,7 +12,7 @@
           }
         ]
       },
-      "message": "TODO_HEAD_TEXT"
+      "message": "This chat is being deleted, so it can't get a new name."
     },
     "request": {
       "method": "session.rename",
@@ -279,7 +279,7 @@
       "detail": {
         "field": "title"
       },
-      "message": "TODO_HEAD_TEXT"
+      "message": "The name must be one line of 1 to 120 characters."
     },
     "request": {
       "method": "session.rename",

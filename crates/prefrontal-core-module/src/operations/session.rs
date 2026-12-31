@@ -67,7 +67,11 @@ pub(super) static SESSION_DELETE: Row = Row {
 
 pub(super) static SESSION_RENAME: Row = Row {
     through: Through::Nothing,
-    shown: Some(Shown::new("TODO_HEAD_TEXT", Group::QuickSessions, 9)),
+    shown: Some(Shown::new(
+        "Rename a quick session",
+        Group::QuickSessions,
+        9,
+    )),
     paired: Paired::AppAndPhone(119),
     terminal: Terminal::Served,
     ..mutate("session.rename")

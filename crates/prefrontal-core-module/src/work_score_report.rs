@@ -56,7 +56,7 @@ pub(crate) async fn build(
     serde_json::to_value(report).map_err(ManagerOpError::store)
 }
 
-/// Take over the scores from before this version into the report's own table, in small steps,
+/// Take over the scores that older versions left in the task rows into the report's own table, in small steps,
 /// so that they don't get in anybody's way. The newest come first, for they are looked at.
 pub fn spawn_fill(store: std::sync::Arc<AlfonsoCoreStore>) -> tokio::task::JoinHandle<()> {
     const STEP: u32 = 300;

@@ -261,8 +261,8 @@ impl AlfonsoCoreStore {
                 }
                 _ => None,
             };
-            // The source may have frozen the chat before that, so the receipt still
-            // tells a cleanup to thaw it.
+            // The source may have frozen the chat before it found more to pack, so the
+            // receipt still tells a cleanup to thaw it.
             let reply = match reply {
                 SealedFreezeReply::Sealing { .. } if app.step == SwitchStep::Hold => {
                     SealedFreezeReply::Busy(None)

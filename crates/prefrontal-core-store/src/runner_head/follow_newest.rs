@@ -25,9 +25,9 @@ pub enum Phase {
     Adopt,
 }
 
-/// Whether any Fonso may have an attempt, so that every delivery and every pass needn't read
-/// the observations for something that almost never happens. Zero says that a read found none;
-/// each change adds one, so a read from before it can't set the zero.
+/// Whether any Fonso may have an attempt. An attempt almost never exists, and without this
+/// every delivery and every pass would read the table that holds them. Zero says that a read
+/// found none; each change adds one, so a read from before it can't set the zero.
 #[derive(Debug)]
 pub(crate) struct Open(AtomicU64);
 
@@ -223,9 +223,8 @@ impl AlfonsoCoreStore {
         .map_err(store_error)
     }
 
-    /// A switch, a move or another binding decides about this Fonso now. Whoever that is
-    /// also lifts the hold on its messages. If the old chat refuses one after that, a new
-    /// attempt begins.
+    /// A switch, a move or another binding decides about this Fonso now, and lifts the hold on
+    /// its messages itself. If the old chat refuses one after that, a new attempt begins.
     pub fn forget_follow_newest(
         &self,
         agent: &str,
