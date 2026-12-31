@@ -426,7 +426,7 @@ impl CampaignService {
         {
             let outcome = self
                 .work
-                .request_pause_safe_stop(&root, &attempt.session_id, run)
+                .request_pause_safe_stop(&root, &attempt.session_id, run, false)
                 .await?;
             if outcome.is_miss() {
                 return Err(pause_error(

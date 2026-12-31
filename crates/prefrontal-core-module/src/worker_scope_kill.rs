@@ -1053,6 +1053,7 @@ mod tests {
         );
         *rt.work.pause_safe_stop_probe.lock().unwrap() =
             Some(Arc::new(worker_pause::SafeStopProbe {
+                person_stopped: Default::default(),
                 entered: Default::default(),
                 release: Default::default(),
                 block: false,

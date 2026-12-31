@@ -414,6 +414,7 @@ async fn retracted_pending_send_clears_admission_wait_and_refusal_without_a_stat
         consumer: &consumer,
         project_root: scratch.path(),
         session: "worker",
+        person_stopped: false,
     };
     let (outcome, _) = abort_session_on(&wire, scratch.path(), "worker", &state)
         .await

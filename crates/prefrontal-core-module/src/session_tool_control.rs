@@ -601,6 +601,7 @@ async fn stop_session(
                         "backgroundTaskId": worker,
                         "callerSessionID":session,
                         "reason":"The user stopped this agent's work.",
+                        "personStopped":true,
                     }));
                     match tokio::time::timeout_at(deadline, pause).await {
                         Ok(Ok(reply))

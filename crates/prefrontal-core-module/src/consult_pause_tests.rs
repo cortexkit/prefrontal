@@ -46,6 +46,7 @@ fn stop_probe(
     unknown: bool,
 ) -> Arc<super::super::worker_pause::SafeStopProbe> {
     let probe = Arc::new(super::super::worker_pause::SafeStopProbe {
+        person_stopped: Default::default(),
         entered: Default::default(),
         release: Default::default(),
         block: false,
@@ -538,6 +539,7 @@ async fn consult_pause_keeps_a_result_accepted_before_the_stop_returns() {
     let rt = runtime();
     let attempts = seats(&rt, "ct_pause_finished");
     let probe = Arc::new(super::super::worker_pause::SafeStopProbe {
+        person_stopped: Default::default(),
         entered: Default::default(),
         release: Default::default(),
         block: true,
@@ -701,6 +703,7 @@ async fn consult_cancel_while_a_pause_stop_is_pending_wins_without_a_false_pause
     let rt = runtime();
     seats(&rt, "ct_pause_cancel_race");
     let probe = Arc::new(super::super::worker_pause::SafeStopProbe {
+        person_stopped: Default::default(),
         entered: Default::default(),
         release: Default::default(),
         block: true,

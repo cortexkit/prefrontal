@@ -12,6 +12,8 @@ pub const OWNER_RESUME_TEXT: &str = "The owning head resumed this task. Continue
 
 #[cfg(any(test, feature = "test-support"))]
 pub struct SafeStopProbe {
+    /// Whether the last stop said that the person asked for it.
+    pub person_stopped: std::sync::atomic::AtomicBool,
     pub entered: tokio::sync::Notify,
     pub release: tokio::sync::Notify,
     pub block: bool,

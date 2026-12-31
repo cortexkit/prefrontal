@@ -273,6 +273,7 @@ impl WorkService {
         use crate::worker_pause::SafeStopProbe;
 
         *self.pause_safe_stop_probe.lock().unwrap() = Some(Arc::new(SafeStopProbe {
+            person_stopped: Default::default(),
             entered: Default::default(),
             release: Default::default(),
             block: false,
@@ -348,9 +349,10 @@ impl WorkService {
         &self,
         task: &ManagerTaskRecord,
         run: &str,
+        person_stopped: bool,
     ) -> Result<(), ManagerOpError> {
         #[cfg(any(test, feature = "test-support"))]
-        if let Some(outcome) = self.probe_pause_safe_stop().await {
+        if let Some(outcome) = self.probe_pause_safe_stop(person_stopped).await {
             return outcome.map(|_| ());
         }
         let session = task
@@ -361,7 +363,7 @@ impl WorkService {
             .map(|worktree| PathBuf::from(worktree.path))
             .or_else(|| task.parent_directory.as_ref().map(PathBuf::from))
             .unwrap_or_else(|| self.ctx.project_root.clone());
-        self.request_pause_safe_stop(&root, session, run)
+        self.request_pause_safe_stop(&root, session, run, person_stopped)
             .await
             .map(|_| ())
     }
@@ -371,15 +373,16 @@ impl WorkService {
         root: &Path,
         session: &str,
         run: &str,
+        person_stopped: bool,
     ) -> Result<LlmRunnerCancelOutcome, ManagerOpError> {
         #[cfg(any(test, feature = "test-support"))]
-        if let Some(outcome) = self.probe_pause_safe_stop().await {
+        if let Some(outcome) = self.probe_pause_safe_stop(person_stopped).await {
             return outcome;
         }
         let outcome = self
             .llm_runner_consumer_for_session(session)
             .await?
-            .request_safe_stop(root, session, run)
+            .request_safe_stop(root, session, run, person_stopped)
             .await
             .map_err(|error| ManagerOpError::executor(error.to_string()))?;
         if outcome.is_miss() {
@@ -393,8 +396,12 @@ impl WorkService {
     #[cfg(any(test, feature = "test-support"))]
     pub async fn probe_pause_safe_stop(
         &self,
+        person_stopped: bool,
     ) -> Option<Result<LlmRunnerCancelOutcome, ManagerOpError>> {
         let probe = self.pause_safe_stop_probe.lock().unwrap().clone()?;
+        probe
+            .person_stopped
+            .store(person_stopped, std::sync::atomic::Ordering::Release);
         probe.entered.notify_one();
         if probe.block {
             probe.release.notified().await;
@@ -476,6 +483,8 @@ impl WorkService {
             .clone()
             .expect("pause target has a parent");
         let reason = opt_str(&params, "reason").unwrap_or_else(|| "owner hold".into());
+        // The person paused this worker in the app, or stopped everything its Fonso does.
+        let person_stopped = operator || params["personStopped"] == true;
         let state = parse_llm_runner_run_state(&task);
         let mut run = state.status_run_id();
         // Set when the worker's last run has already ended but its task is still live: it
@@ -602,7 +611,7 @@ impl WorkService {
             && task.task_state.as_deref() == Some("running")
             && !self.owner_pause_stop_confirmed(&task)
         {
-            self.request_worker_safe_stop(&task, run.unwrap())
+            self.request_worker_safe_stop(&task, run.unwrap(), person_stopped)
                 .await
                 .err()
                 .map(|error| error.message)
@@ -1231,7 +1240,7 @@ impl WorkService {
             .as_deref()
             .filter(|_| task.task_state.as_deref() == Some("running"))
         {
-            if let Err(error) = self.request_worker_safe_stop(&task, run).await {
+            if let Err(error) = self.request_worker_safe_stop(&task, run, false).await {
                 return Err(ManagerOpError {
                     code: "pause_stop_unconfirmed",
                     message: format!(
@@ -2069,7 +2078,7 @@ impl WorkService {
                 if self.owner_pause_stop_confirmed(&task) {
                     continue;
                 }
-                if let Err(error) = self.request_worker_safe_stop(&task, run).await {
+                if let Err(error) = self.request_worker_safe_stop(&task, run, false).await {
                     eprintln!(
                         "[{PREFRONTAL_MODULE_ID}] paused worker {id} stop remains unconfirmed: {}",
                         error.message
