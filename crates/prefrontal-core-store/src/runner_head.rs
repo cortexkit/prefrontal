@@ -1054,6 +1054,16 @@ impl AlfonsoCoreStore {
                     "UPDATE runner_head_observation SET observation_json=?2 WHERE agent_id=?1",
                     params![binding.agent_id, json],
                 )?;
+                if let Some(run) = observation.latest_started_run.as_deref().filter(|run| {
+                    !run.is_empty()
+                        && stored
+                            .as_ref()
+                            .and_then(|old| old.latest_started_run.as_deref())
+                            != Some(*run)
+                }) {
+                    // A fresh run is enough to lift a decline; don't wait for it to finish.
+                    crate::inbox::release_spending_decline_on_start(&tx, &binding.agent_id, run)?;
+                }
                 let recorded = stored
                     .as_ref()
                     .filter(|_| same_binding)

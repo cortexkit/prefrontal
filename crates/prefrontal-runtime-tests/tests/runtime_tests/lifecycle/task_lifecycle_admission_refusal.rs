@@ -100,6 +100,58 @@ async fn broca_non_transient_admission_refusal_fails_without_resume() {
 }
 
 #[tokio::test]
+async fn spend_declined_coding_worker_ends_without_sending_the_brief_again() {
+    let (rt, _, sends) = provider_retry_fixture("transient", false);
+    let task_id = "bg_provider_retry";
+    crate::test_runtime::head_notices::register_parent_head(&rt, "ses_spend_declined_owner");
+    rt.store.with_board_write_for_test(|conn| conn.execute(
+        "UPDATE manager_task SET parent_session_id='ses_spend_declined_owner',parent_provider_id='prov' WHERE background_task_id=?1",
+        [task_id],
+    )).unwrap();
+    let task = rt.store.get_task(task_id).unwrap().unwrap();
+    let mut routing: Value = task
+        .routing_json
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .unwrap()
+        .unwrap_or(json!({}));
+    let now = now_ms();
+    routing["spendRestriction"] = json!({"scope":"project", "switch_attempts":0});
+    rt.store
+        .set_live_task_model_and_routing(
+            task_id,
+            task.model_json.as_deref().unwrap(),
+            &routing.to_string(),
+            task.row_version,
+            now,
+        )
+        .unwrap();
+    let mut sample: Value = serde_json::from_str(
+        cortexkit_role_llm_runner::vectors::file("other-key-at-limit.json").unwrap(),
+    )
+    .unwrap();
+    sample["run_result"]["error"]["detail"]["limit"]["reason"] = json!("declined");
+    let error = sample["run_result"]["error"].clone();
+    observe_admission_refusal(&rt, task_id, error.clone(), now).await;
+    observe_admission_refusal(&rt, task_id, error, now + 60_000).await;
+    let task = rt.store.get_task(task_id).unwrap().unwrap();
+    assert!(sends.lock().unwrap().is_empty());
+    assert!(rt
+        .store
+        .get_intent("spend-model-move-bg_provider_retry-run-provider-1")
+        .unwrap()
+        .is_none());
+    assert_eq!(task.task_state.as_deref(), Some("error"));
+    assert_eq!(
+        task.terminal_reason.as_deref(),
+        Some("spend_limit_declined")
+    );
+    let (_, notice) = run_scoped_finalization_ids(&task);
+    assert!(completion_notice(&rt, &notice).unwrap().is_some());
+}
+
+#[tokio::test]
 async fn broca_admission_refusal_holds_nudges_then_sends_fresh_same_session_prompt() {
     let (rt, _, sends) = provider_retry_fixture("transient", false);
     let now = now_ms();

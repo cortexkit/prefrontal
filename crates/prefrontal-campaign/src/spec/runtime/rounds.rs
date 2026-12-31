@@ -353,6 +353,7 @@ impl CampaignService {
             // the targeted evidence, with the refusal named.
             LlmAttemptState::Failed | LlmAttemptState::Dead
                 if current.attempt_n < 2
+                    && !crate::consult::runtime::spend_recovery::spending_declined(current)
                     && !prefrontal_base::worker_liveness::attempt_error_is_provider_refused(
                         current.error_json.as_deref(),
                     ) =>
@@ -766,7 +767,9 @@ impl CampaignService {
                 waiting = true;
                 continue;
             };
-            if crate::consult::runtime::consult_send_is_final_unknown(current) {
+            if crate::consult::runtime::consult_send_is_final_unknown(current)
+                || crate::consult::runtime::spend_recovery::spending_declined(current)
+            {
                 dropped.push((slot, current));
                 continue;
             }

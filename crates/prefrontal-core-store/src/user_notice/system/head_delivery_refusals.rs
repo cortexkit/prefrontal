@@ -1,5 +1,5 @@
 use super::*;
-use crate::inbox::{sign_in_refusal, FOLDER_NOT_APPROVED, REFUSAL_RETRY_MS};
+use crate::inbox::{sign_in_refusal, FOLDER_NOT_APPROVED, REFUSAL_RETRY_MS, SPEND_LIMIT_DECLINED};
 
 /// How long an agent's messages have to be refused before the person hears of
 /// it. A restarting runner refuses them for less, and most of the other causes
@@ -50,7 +50,8 @@ const DUE_HOLDS: &str = "SELECT r.agent_id,r.host_refused,r.creating_plan_identi
           AND (i.state='pending' OR r.host_refused=1 OR r.creating_plan_identity IS NOT NULL)
         ORDER BY l.created_at_ms DESC,i.insert_seq DESC LIMIT 1)
     WHERE r.first_refused_at_ms<=?1 AND r.module_hold IS NULL
-      AND (r.host_refused=1 OR r.creating_plan_identity IS NOT NULL OR r.account_epoch IS NOT NULL)
+      AND (r.host_refused=1 OR r.creating_plan_identity IS NOT NULL OR
+           (r.account_epoch IS NOT NULL AND json_extract(r.notice_account_codes,'$[0]') IS NOT ?3))
       AND NOT EXISTS(SELECT 1 FROM user_notice n WHERE n.sender_kind='system'
         AND n.sender_id='system' AND n.key=?2||r.agent_id AND n.resolved_at IS NULL)";
 
@@ -66,7 +67,7 @@ fn due_holds(conn: &Connection, now: i64) -> rusqlite::Result<Vec<DueHold>> {
     let prefix = SystemNoticePrefix::HeadDeliveryRefusals.key("");
     let refused_by = now.saturating_sub(REFUSAL_NOTICE_DELAY_MS);
     let mut query = conn.prepare_cached(DUE_HOLDS)?;
-    let rows = query.query_map(params![refused_by, prefix], |row| {
+    let rows = query.query_map(params![refused_by, prefix, SPEND_LIMIT_DECLINED], |row| {
         Ok(DueHold {
             agent: row.get(0)?,
             owner_hold: row.get(1)?,
@@ -343,6 +344,11 @@ pub(crate) fn account_refused(
         params![agent, now, epoch, model, retry_at, binding, serde_json::to_string(&codes).expect("error codes serialize")],
         |row| row.get(0),
     )?;
+    if codes.0 == SPEND_LIMIT_DECLINED {
+        // The person already answered the spending card. Keep its exact deadline
+        // without scheduling either an account recheck or a notice about it.
+        return Ok(());
+    }
     conn.execute(
         "UPDATE runner_head_delivery_refusals SET account_retry_at_ms=?2 WHERE agent_id=?1",
         params![agent, next_account_try(first, retry_at, now)],

@@ -2845,7 +2845,9 @@ impl WorkService {
         let paused = parse_llm_runner_run_state(&task).run_paused_failure;
         let spending_changed =
             host_code == crate::llm_runner_consumer::refusal_rule::SPENDING_PLACEMENT_CHANGED;
-        let reason = if spending_changed {
+        let spending_declined =
+            host_code == crate::llm_runner_consumer::spend_limit::SPEND_LIMIT_DECLINED;
+        let reason = if spending_changed || spending_declined {
             host_code
         } else if paused.is_some() {
             "run_paused"
@@ -2866,7 +2868,11 @@ impl WorkService {
                 &task,
                 TaskTransitionEvent::SessionError,
                 reason,
-                (!spending_changed).then_some(error),
+                if spending_declined {
+                    Some("TODO_HEAD_TEXT".into())
+                } else {
+                    (!spending_changed).then_some(error)
+                },
                 false,
                 false,
                 false,

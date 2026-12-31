@@ -38,7 +38,10 @@ use serde_json::{json, Value};
 use super::recovery::RecoveryReport;
 use super::scheduler::{module_boot_id, InboxAdapter, InboxError, InboxObserver, TargetActivity};
 use crate::llm_runner_consumer::{
-    catalog_policy::CatalogPolicy, refusal_rule, send_restart::SESSION_SEND_TIMEOUT,
+    catalog_policy::CatalogPolicy,
+    refusal_rule,
+    send_restart::SESSION_SEND_TIMEOUT,
+    spend_limit::{SpendLimitEvidence, SPEND_LIMIT_DECLINED},
     worker_catalog::stopped_turn_blocks,
 };
 use crate::llm_runner_consumer::{
@@ -696,6 +699,22 @@ impl BrocaWorkerAdapter {
         }
     }
 
+    fn block_spending_decline(
+        &self,
+        attempt: &InboxAttempt,
+        now_ms: i64,
+    ) -> Result<(), InboxError> {
+        // A refusal of the request itself cannot be repaired by inbox backoff.
+        self.clear_owned_send(attempt)?;
+        self.store.inbox_block_target_refusal(
+            &attempt.attempt_id,
+            SPEND_LIMIT_DECLINED,
+            "TODO_HEAD_TEXT",
+            now_ms,
+        )?;
+        Ok(())
+    }
+
     async fn send_attempt(&self, attempt_id: &str, now_ms: i64) -> Result<bool, InboxError> {
         let Some(attempt) = self.store.inbox_attempt(attempt_id)? else {
             return Ok(false);
@@ -755,6 +774,13 @@ impl BrocaWorkerAdapter {
         let check_now = reply.as_ref().err().is_some_and(refused_for_now);
         let verdict = match reply {
             Ok(reply) => {
+                if matches!(
+                    SpendLimitEvidence::from_receipt(&reply),
+                    SpendLimitEvidence::Declined { .. }
+                ) {
+                    self.block_spending_decline(&attempt, now_ms)?;
+                    return Ok(true);
+                }
                 if self.catalog_reply(&attempt, &reply, now_ms)? {
                     return Ok(true);
                 }
@@ -795,6 +821,13 @@ impl BrocaWorkerAdapter {
                     return Ok(true);
                 }
                 if let LlmRunnerConsumerError::Module { code, detail, .. } = &error {
+                    if matches!(
+                        SpendLimitEvidence::from_refusal(code, detail.as_ref()),
+                        SpendLimitEvidence::Declined { .. }
+                    ) {
+                        self.block_spending_decline(&attempt, now_ms)?;
+                        return Ok(true);
+                    }
                     // A frozen sender set cannot be widened by retrying the same plan.
                     let frozen_senders = code == "invalid_params"
                         && detail
@@ -925,6 +958,12 @@ impl BrocaWorkerAdapter {
             let follow = tokio::time::timeout(CALL_TIMEOUT, probe)
                 .await
                 .unwrap_or(Ok(LlmRunnerSendFollow::TimedOut));
+            if matches!(&follow, Ok(LlmRunnerSendFollow::Reply(reply)) if matches!(SpendLimitEvidence::from_receipt(reply), SpendLimitEvidence::Declined { .. }))
+            {
+                self.block_spending_decline(&attempt, now_ms)?;
+                self.state().followed.remove(attempt_id);
+                return Ok(true);
+            }
             let verdict = follow_verdict(&follow);
             if matches!(verdict, BrocaVerdict::FinalUnknown) {
                 self.apply(&attempt, verdict, now_ms)?;

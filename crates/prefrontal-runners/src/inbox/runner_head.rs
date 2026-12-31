@@ -208,6 +208,9 @@ struct DirectOutcome {
 
 enum DirectEvidence {
     Receipt(ReceiptOutcome, Option<(&'static str, String)>),
+    SpendingDeclined {
+        retry_at_ms: i64,
+    },
     Refusal {
         reply: Result<Value, ErrorBody>,
         plan: Option<CreatingPlan>,
@@ -223,6 +226,7 @@ impl HeldBytes for DirectOutcome {
                 DirectEvidence::Receipt(_, rpc) => {
                     rpc.as_ref().map_or(0, |(_, label)| label.held_bytes(meter))
                 }
+                DirectEvidence::SpendingDeclined { .. } => 0,
                 DirectEvidence::Refusal {
                     reply,
                     plan,
@@ -441,6 +445,30 @@ pub fn verdict(reply: &Result<Value, ErrorBody>) -> Verdict {
 fn delivery_pending(reply: &Value) -> bool {
     (reply["state"] == "pending" && reply["delivered"].is_null())
         || reply["delivered"]["as"] == "pending"
+}
+
+fn spending_decline_deadline(reply: Result<&Value, &ErrorBody>, now: i64) -> Option<i64> {
+    use crate::llm_runner_consumer::{spend_limit::SpendLimitEvidence, LlmRunnerSendReply};
+    let evidence = match reply {
+        Ok(reply) if reply["state"] == "not_delivered" && reply["delivered"].is_null() => {
+            SpendLimitEvidence::from_receipt(
+                &serde_json::from_value::<LlmRunnerSendReply>(reply.clone()).ok()?,
+            )
+        }
+        Err(body) => SpendLimitEvidence::from_refusal(&body.code, body.detail.as_ref()),
+        Ok(_) => return None,
+    };
+    let SpendLimitEvidence::Declined { resets_at_ms } = evidence else {
+        return None;
+    };
+    const DAY_MS: i64 = 24 * 60 * 60_000;
+    Some(
+        resets_at_ms
+            .filter(|at| *at != 0)
+            .map(|at| i64::try_from(at).unwrap_or(i64::MAX))
+            .filter(|at| *at > now)
+            .unwrap_or_else(|| now.saturating_add(DAY_MS)),
+    )
 }
 
 /// A runner can allocate a run before the queued send reaches the model.
@@ -1361,6 +1389,10 @@ impl RunnerHeadAdapter {
                     continue;
                 }
                 Ok(Some(status)) => {
+                    if let Some(retry_at_ms) = spending_decline_deadline(Ok(&status), now) {
+                        self.record_spending_decline(id, retry_at_ms, now)?;
+                        continue;
+                    }
                     if let Some(wait) =
                         crate::llm_runner_consumer::RunnerSendWait::from_pending(&status)
                     {
@@ -1724,6 +1756,10 @@ impl RunnerHeadAdapter {
             self.follow_failed_run(head, id, &status, now, "session.send_status")
                 .await?;
         } else if status["state"] == "not_delivered" {
+            if let Some(retry_at_ms) = spending_decline_deadline(Ok(&status), now) {
+                self.record_spending_decline(id, retry_at_ms, now)?;
+                return Ok(());
+            }
             if status["reason"] == cortexkit_role_llm_runner::send::REASON_HOST_REFUSED {
                 self.record_host_refusal(attempt, &status, now).await?;
                 return Ok(());
@@ -1901,6 +1937,11 @@ impl RunnerHeadAdapter {
         refusal: ErrorBody,
         now: i64,
     ) -> Result<(), prefrontal_core_store::CoreStoreError> {
+        if let Some(retry_at_ms) = spending_decline_deadline(Err(&refusal), now) {
+            return self
+                .record_spending_decline(id, retry_at_ms, now)
+                .map(|_| ());
+        }
         if spending_placement_send_refusal(&refusal.code, refusal.detail.as_ref()) {
             self.store.inbox_runner_head_spending_refusal(id, now)?;
             return Ok(());
@@ -1931,6 +1972,11 @@ impl RunnerHeadAdapter {
         refusal: &ErrorBody,
         now: i64,
     ) -> Result<(), prefrontal_core_store::CoreStoreError> {
+        if let Some(retry_at_ms) = spending_decline_deadline(Err(refusal), now) {
+            return self
+                .record_spending_decline(id, retry_at_ms, now)
+                .map(|_| ());
+        }
         if spending_placement_send_refusal(&refusal.code, refusal.detail.as_ref())
             || unusable_model_code(&refusal.code)
             || permanent_refusal(refusal)
@@ -2024,6 +2070,21 @@ impl RunnerHeadAdapter {
             details,
             reason,
             refusal_return_cause(reply, now),
+            now,
+        )
+    }
+
+    fn record_spending_decline(
+        &self,
+        id: &str,
+        retry_at_ms: i64,
+        now: i64,
+    ) -> Result<prefrontal_core_store::inbox::ReceiptReport, prefrontal_core_store::CoreStoreError>
+    {
+        self.store.inbox_runner_head_account_refusal(
+            id,
+            (prefrontal_core_store::inbox::SPEND_LIMIT_DECLINED, None),
+            retry_at_ms,
             now,
         )
     }
@@ -2837,6 +2898,15 @@ impl RunnerHeadAdapter {
                 return;
             }
         }
+        if let Some(retry_at_ms) = spending_decline_deadline(reply.as_ref(), now) {
+            self.record_or_retry_direct_outcome(
+                id,
+                &agent_id,
+                DirectEvidence::SpendingDeclined { retry_at_ms },
+                now,
+            );
+            return;
+        }
         let receipt = reply.as_ref().ok().and_then(delivery_receipt);
         let verdict = verdict(&reply);
         if receipt.is_none() {
@@ -2937,6 +3007,9 @@ impl RunnerHeadAdapter {
     ) -> Result<(), prefrontal_core_store::CoreStoreError> {
         let now = pending.returned_at;
         let recorded = match &pending.evidence {
+            DirectEvidence::SpendingDeclined { retry_at_ms } => {
+                self.record_spending_decline(id, *retry_at_ms, now)
+            }
             DirectEvidence::Receipt(outcome, rpc) => self.store.inbox_returned_send_receipt(
                 id,
                 outcome,

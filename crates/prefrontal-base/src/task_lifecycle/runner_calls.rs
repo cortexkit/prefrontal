@@ -1709,6 +1709,12 @@ impl WorkService {
                 .by_id(&self.ctx.store, &task.background_task_id)
                 .map_err(|error| ManagerOpError::store(error.to_string()))?
             {
+                if self.stop_declined_worker_send(ports, &fresh.task).await {
+                    return Ok(Some((
+                        CanonicalStatus::Active,
+                        LlmRunnerStatusSnapshot::default(),
+                    )));
+                }
                 run_state = std::borrow::Cow::Owned(fresh.state.clone());
             }
             if run_state.has_known_queued_delivery() {

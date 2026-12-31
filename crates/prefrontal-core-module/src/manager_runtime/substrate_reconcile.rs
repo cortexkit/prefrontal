@@ -42,6 +42,13 @@ impl ManagerRuntime {
                 .as_deref()
                 .and_then(|id| self.store.get_task(id).ok().flatten())
             {
+                if self
+                    .work
+                    .stop_declined_worker_send(self.work_context().ports, &task)
+                    .await
+                {
+                    return;
+                }
                 if first_send {
                     let state = parse_llm_runner_run_state(&task);
                     if let Some(delay) = state.first_send_runner_wait_for_effect(&intent.effect_id)
@@ -313,6 +320,15 @@ impl ManagerRuntime {
                         now + backoff.delay_ms(intent.reconcile_attempts),
                     );
                 }
+            }
+            if let Some(task) = intent
+                .task_id
+                .as_deref()
+                .and_then(|id| self.store.get_task(id).ok().flatten())
+            {
+                self.work
+                    .stop_declined_worker_send(self.work_context().ports, &task)
+                    .await;
             }
             self.continue_cancel_worktree_cleanup_after_abort(intent);
         })

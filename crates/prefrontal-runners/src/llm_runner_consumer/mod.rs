@@ -4152,6 +4152,25 @@ impl LlmRunnerConsumer {
         event_run: Option<&str>,
         mode: SendFollowMode,
     ) -> Result<LlmRunnerSendReply, LlmRunnerConsumerError> {
+        let known_refusal = self
+            .known_send_refusal(project_root, session, send_id)
+            .await?;
+        if let Some(refusal) = known_refusal.as_ref().filter(|refusal| {
+            matches!(
+                spend_limit::SpendLimitEvidence::from_refusal(
+                    refusal["code"].as_str().unwrap_or_default(),
+                    refusal.get("detail")
+                ),
+                spend_limit::SpendLimitEvidence::Declined { .. }
+            )
+        }) {
+            // A run event can be stale. It cannot replace a recorded decline,
+            // and a coarse not-delivered observation would lose its detail.
+            return serde_json::from_value(json!({
+                "state": "not_delivered", "reason": refusal["code"], "detail": refusal["detail"],
+            }))
+            .map_err(LlmRunnerConsumerError::Json);
+        }
         if let Some(run_id) = event_run {
             if let Some(store) = self.worker_store.as_ref() {
                 if store
@@ -4187,10 +4206,7 @@ impl LlmRunnerConsumer {
                 },
             ));
         }
-        if let Some(refusal) = self
-            .known_send_refusal(project_root, session, send_id)
-            .await?
-        {
+        if let Some(refusal) = known_refusal {
             let response = LlmRunnerSendResponse::NotDelivered {
                 reason: refusal["code"]
                     .as_str()
@@ -8539,11 +8555,12 @@ impl LlmRunnerEffectExecutor {
                 }
             };
             let effect_id = state.effect_for_admission(&send_id).to_owned();
-            if self
+            if let Some(outcome) = self
                 .settle_held_non_delivery(&task, session, &effect_id, &send, &mut state, &reply)
                 .map_err(|error| error.to_string())?
-                .is_some()
             {
+                self.persist_queued_spending_decline(&effect_id, Some(&outcome))
+                    .map_err(|error| error.to_string())?;
                 continue;
             }
             let LlmRunnerSendReply {
@@ -9897,6 +9914,18 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                 // success while the late admission went on to race the retry.
                 // The same write persists a session frame captured above.
                 let wire_send_id = request["send_id"].as_str().unwrap_or(effect_id).to_string();
+                if state.last_send_refusal.as_ref().is_some_and(|refusal| {
+                    refusal.send_id == wire_send_id
+                        && refusal.reason == spend_limit::SPEND_LIMIT_DECLINED
+                }) {
+                    return Ok((
+                        DispatchOutcome::Terminal {
+                            error_code: Some(spend_limit::SPEND_LIMIT_DECLINED.into()),
+                            error_json: None,
+                        },
+                        None,
+                    ));
+                }
                 let earlier_call_open = state.queued_send_ids.contains(&wire_send_id);
                 let continuation =
                     refused_continuation::effect_of(&wire_send_id) == Some(effect_id);
@@ -10382,7 +10411,7 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                     }
                     Err(CallError::Module(body)) => {
                         if let Some(send) = state.last_send.clone() {
-                            if self.remember_worker_spend_refusal(
+                            if let Some(outcome) = self.settle_worker_spend_evidence(
                                 &task,
                                 effect_id,
                                 &send,
@@ -10393,7 +10422,7 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                                     body.detail.as_ref(),
                                 ),
                             )? {
-                                return Ok((DispatchOutcome::OutcomeUnknown, None));
+                                return Ok((outcome, None));
                             }
                         }
                         if state

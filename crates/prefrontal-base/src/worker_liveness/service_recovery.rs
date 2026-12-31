@@ -1531,6 +1531,13 @@ impl WorkService {
             skip("session_live_or_newer_run");
             return false;
         };
+        if heap_future(|| self.stop_declined_worker_run(ports, &current, session_id, snapshot))
+            .await
+            .is_some()
+            || heap_future(|| self.stop_declined_worker_send(ports, &current)).await
+        {
+            return false;
+        }
         let fresh = &current;
         let refreshed;
         let fresh = if !parse_llm_runner_run_state(fresh).pending_steers.is_empty() {
@@ -2062,6 +2069,13 @@ impl WorkService {
         let Ok(Some(fresh)) = self.ctx.store.get_task(&task.background_task_id) else {
             return;
         };
+        if matches!(&early, Some(FirstSendProbeOutcome::Failed(reason))
+            if reason == crate::llm_runner_consumer::spend_limit::SPEND_LIMIT_DECLINED)
+        {
+            drop(guard);
+            self.stop_declined_worker_send(ports, &fresh).await;
+            return;
+        }
         let reason = match early {
             None if Self::broca_mason_plan_confirmation_expired(&fresh, now) => {
                 unconfirmed_first_send_reason(

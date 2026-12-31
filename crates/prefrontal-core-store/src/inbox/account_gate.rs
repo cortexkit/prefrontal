@@ -3,7 +3,7 @@ use std::sync::{
     Arc,
 };
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 
 use super::{account_continuation::AccountContinuations, InboxItem, InboxTarget};
@@ -223,12 +223,16 @@ pub(crate) fn load(c: &Connection, agent: &str) -> rusqlite::Result<Option<Accou
         .filter(|wait| !wait.outage)
         .filter(|_| !evidence.reservation_receipt_exists() || evidence.matched_reservation());
     let refusal = c
+        // The normal claim checks a spending decline's deadline and route.
+        // Account availability cannot override the person's answer.
         .prepare_cached(
-            "SELECT retry_at_ms,host_refused,account_retry_at_ms,account_epoch,
+            "SELECT retry_at_ms,host_refused,
+                CASE WHEN json_extract(notice_account_codes,'$[0]') IS NOT ?2
+                     THEN account_retry_at_ms END,account_epoch,
                 account_binding_json,account_model_json,account_prior_run
          FROM runner_head_delivery_refusals WHERE agent_id=?1",
         )?
-        .query_row([agent], |r| {
+        .query_row(params![agent, super::SPEND_LIMIT_DECLINED], |r| {
             Ok((
                 r.get::<_, Option<i64>>(0)?,
                 r.get::<_, bool>(1)?,

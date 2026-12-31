@@ -57,8 +57,8 @@ impl AlfonsoCoreStore {
             )?;
             tx.execute(
                 "UPDATE runner_head_delivery_refusals SET account_retry_at_ms=?1
-                 WHERE account_retry_at_ms>?1",
-                [at],
+                  WHERE account_retry_at_ms>?1 AND json_extract(notice_account_codes,'$[0]') IS NOT ?2",
+                rusqlite::params![at, super::SPEND_LIMIT_DECLINED],
             )?;
             pull_forward_refusals(&tx, at, &SIGN_IN_REFUSALS)?;
             tx.commit()

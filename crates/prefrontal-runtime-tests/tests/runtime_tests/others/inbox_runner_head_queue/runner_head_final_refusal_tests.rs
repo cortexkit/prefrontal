@@ -998,6 +998,76 @@ async fn retryable_refusals_stay_fast_except_for_provider_account_hints() {
     }
 }
 
+#[tokio::test]
+async fn spend_declined_head_holds_unread_notices_until_reset_or_new_run() {
+    let sample: Value = serde_json::from_str(
+        cortexkit_role_llm_runner::vectors::file("other-key-at-limit.json").unwrap(),
+    )
+    .unwrap();
+    for (queued, reset) in [(false, Some(720_010)), (true, None)] {
+        let (f, sender, clock) = setup_on_runner("broca", "broca");
+        f.store.enable_inbox_account_gate();
+        let item = f.sibling();
+        let mut receipt = sample["send_status"].clone();
+        receipt["detail"]["limit"]["reason"] = json!("declined");
+        match reset {
+            Some(at) => receipt["detail"]["limit"]["resets_at_ms"] = json!(at),
+            None => {
+                receipt["detail"]["limit"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("resets_at_ms");
+            }
+        }
+        if queued {
+            *sender.reply.lock().unwrap() =
+                Ok(json!({"state":"pending", "submission_id":"declined"}));
+            *sender.status.lock().unwrap() = Some(receipt);
+        } else {
+            *sender.reply.lock().unwrap() = Ok(receipt);
+        }
+        send_at(&f, &clock, "head", 10).await.unwrap();
+        let deadline = reset.unwrap_or(10 + 24 * 60 * 60_000);
+        assert_eq!(f.item(&item).state, ItemState::Pending);
+        assert_eq!(account_retry_at(&f, "head"), deadline);
+        f.store.inbox_supply_changed(100).unwrap();
+        assert_eq!(account_retry_at(&f, "head"), deadline);
+        assert!(f
+            .store
+            .inbox_account_wait(&InboxTarget::Head("head".into()))
+            .unwrap()
+            .is_none());
+        let before_release = if queued { 300_019 } else { deadline - 1 };
+        scan_refusals(&f, before_release);
+        assert_eq!(notice_count(&f), 0);
+        let peer = f.notice("arrived-during-decline");
+        assert!(send_at(&f, &clock, "head", before_release).await.is_none());
+        assert_eq!(sender.sent_to.lock().unwrap().len(), 1);
+
+        let send_again = if queued {
+            let binding = f.store.runner_head_binding("head").unwrap().unwrap();
+            assert!(f
+                .store
+                .record_runner_head_observation(
+                    &binding,
+                    &prefrontal_core_store::runner_head::RunnerHeadObservation {
+                        latest_started_run: Some("owner-started-run".into()),
+                        ..Default::default()
+                    }
+                )
+                .unwrap());
+            300_020
+        } else {
+            deadline
+        };
+        *sender.reply.lock().unwrap() =
+            Ok(json!({"state":"active", "delivered":{"as":"turn","ref":"next"}}));
+        send_at(&f, &clock, "head", send_again).await.unwrap();
+        assert_eq!(f.item(&peer).state, ItemState::Landed);
+        assert_eq!(sender.sent_to.lock().unwrap().len(), 2);
+    }
+}
+
 /// An account that is free again within five minutes sends the person nothing,
 /// neither about the wait nor about its end.
 #[tokio::test]

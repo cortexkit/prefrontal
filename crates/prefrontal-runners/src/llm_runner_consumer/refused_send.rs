@@ -514,10 +514,11 @@ impl super::LlmRunnerEffectExecutor {
                 .await
             {
                 let effect_id = state.effect_for_admission(&send_id).to_owned();
-                self.settle_held_non_delivery(
-                    &task, session, &effect_id, &send, &mut state, &reply,
-                )
-                .map_err(|error| error.to_string())?;
+                let outcome = self
+                    .settle_held_non_delivery(&task, session, &effect_id, &send, &mut state, &reply)
+                    .map_err(|error| error.to_string())?;
+                self.persist_queued_spending_decline(&effect_id, outcome.as_ref())
+                    .map_err(|error| error.to_string())?;
             }
         }
         Ok(())
@@ -534,7 +535,7 @@ impl super::LlmRunnerEffectExecutor {
         state: &mut LlmRunnerRunState,
         reply: &LlmRunnerSendReply,
     ) -> Result<Option<DispatchOutcome>, crate::effect_dispatch::DispatchError> {
-        if self.remember_worker_spend_refusal(
+        if let Some(outcome) = self.settle_worker_spend_evidence(
             task,
             effect_id,
             recorded,
@@ -542,7 +543,7 @@ impl super::LlmRunnerEffectExecutor {
             state,
             super::spend_limit::SpendLimitEvidence::from_receipt(reply),
         )? {
-            return Ok(Some(DispatchOutcome::OutcomeUnknown));
+            return Ok(Some(outcome));
         }
         if let Some(outcome) =
             self.settle_catalog_reply(task, session, effect_id, recorded, state, reply)?
@@ -685,7 +686,7 @@ impl super::LlmRunnerEffectExecutor {
         let can_hold = admission.can_hold();
         let error = admission.error;
         if let Some(send) = state.send_by_id(send_id).cloned() {
-            if self.remember_worker_spend_refusal(
+            if let Some(outcome) = self.settle_worker_spend_evidence(
                 task,
                 effect_id,
                 &send,
@@ -696,7 +697,7 @@ impl super::LlmRunnerEffectExecutor {
                     Some(&error),
                 ),
             )? {
-                return Ok(DispatchOutcome::OutcomeUnknown);
+                return Ok(outcome);
             }
         }
         let spending_changed = refusal_rule::spending_placement_run_error(&error);
@@ -760,7 +761,7 @@ impl super::LlmRunnerEffectExecutor {
         })
     }
 
-    pub(super) fn remember_worker_spend_refusal(
+    pub(super) fn settle_worker_spend_evidence(
         &self,
         task: &ManagerTaskRecord,
         effect_id: &str,
@@ -768,19 +769,45 @@ impl super::LlmRunnerEffectExecutor {
         run_id: Option<&str>,
         state: &mut LlmRunnerRunState,
         evidence: super::spend_limit::SpendLimitEvidence,
-    ) -> Result<bool, crate::effect_dispatch::DispatchError> {
+    ) -> Result<Option<DispatchOutcome>, crate::effect_dispatch::DispatchError> {
         use super::spend_limit::{
             worker_send_refuses_at_limit, SpendLimitEvidence, SpendRestriction, WorkerSpendRefusal,
+            SPEND_LIMIT_DECLINED,
         };
         let restriction = match evidence {
             SpendLimitEvidence::MaySwitch(detail) => {
                 Some(SpendRestriction::new(&detail.limit, now_ms().max(0) as u64))
             }
             SpendLimitEvidence::CannotSwitch(_) => None,
-            SpendLimitEvidence::NoLimit => return Ok(false),
+            SpendLimitEvidence::Declined { .. } => {
+                // Do not leave a decline in the queue that can prepare another send.
+                state.forget_queued_send(&send.send_id);
+                state.forget_queued_send(effect_id);
+                state.pending_answer_ids.retain(|id| id != effect_id);
+                state.pending_steers.remove(effect_id);
+                state.unknown_send_ids.remove(effect_id);
+                state.unknown_send_ids.remove(&send.send_id);
+                state.worker_spend_refusal = None;
+                if let Some(run) = run_id {
+                    state.record_failed_admission_run(&send.send_id, run.to_owned());
+                }
+                super::record_send_refusal(state, &send.send_id, SPEND_LIMIT_DECLINED.into());
+                self.update_run_state(&task.background_task_id, state.clone())?;
+                self.end_catalog_hold(
+                    &task.background_task_id,
+                    effect_id,
+                    Some(SPEND_LIMIT_DECLINED),
+                )?;
+                self.drop_kept_send(task, effect_id)?;
+                return Ok(Some(DispatchOutcome::Terminal {
+                    error_code: Some(SPEND_LIMIT_DECLINED.into()),
+                    error_json: Some(json!({"message": "TODO_HEAD_TEXT"}).to_string()),
+                }));
+            }
+            SpendLimitEvidence::NoLimit => return Ok(None),
         };
         if !worker_send_refuses_at_limit(send) {
-            return Ok(false);
+            return Ok(None);
         }
         state
             .queued_send_ids
@@ -799,7 +826,36 @@ impl super::LlmRunnerEffectExecutor {
             restriction,
         });
         self.update_run_state(&task.background_task_id, state.clone())?;
-        Ok(true)
+        Ok(Some(DispatchOutcome::OutcomeUnknown))
+    }
+
+    pub(super) fn persist_queued_spending_decline(
+        &self,
+        effect_id: &str,
+        outcome: Option<&DispatchOutcome>,
+    ) -> Result<(), crate::effect_dispatch::DispatchError> {
+        use prefrontal_core::effects::{types::IntentOutcome, EffectStore};
+        if let Some(DispatchOutcome::Terminal {
+            error_code,
+            error_json,
+        }) = outcome
+        {
+            if error_code.as_deref() == Some(super::spend_limit::SPEND_LIMIT_DECLINED) {
+                self.store
+                    .resolve_reconciled_intent(
+                        effect_id,
+                        &IntentOutcome::Terminal {
+                            error_code: error_code.clone(),
+                            error_json: error_json.clone(),
+                        },
+                        now_ms(),
+                    )
+                    .map_err(|error| {
+                        crate::effect_dispatch::DispatchError::Store(error.to_string())
+                    })?;
+            }
+        }
+        Ok(())
     }
 
     pub fn hold_ordered_admission(

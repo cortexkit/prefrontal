@@ -761,6 +761,26 @@ async fn final_unknown_send_worker_stops_at_the_answer_and_stays_settled_after_r
 }
 
 #[tokio::test]
+async fn spend_declined_worker_inbox_does_not_retry_the_message() {
+    let rig = Rig::running();
+    let item = rig.post("worker-spending-declined");
+    let sample: Value = serde_json::from_str(
+        cortexkit_role_llm_runner::vectors::file("other-key-at-limit.json").unwrap(),
+    )
+    .unwrap();
+    let mut refused = sample["send_status"].clone();
+    refused["detail"]["limit"]["reason"] = json!("declined");
+    rig.runner.answer(Ok(reply(refused)));
+    rig.pass().await;
+    rig.runner.answer(Ok(turn("would-be-retry")));
+    rig.pass_at(START + 3_600_000).await;
+    assert_eq!(rig.runner.sent().len(), 1);
+    assert_ne!(rig.state(&item), ItemState::Landed);
+    let code: String = rig.scalar("SELECT code FROM inbox_target_refusal WHERE permanent=1");
+    assert_eq!(code, "spend_limit_declined");
+}
+
+#[tokio::test]
 async fn worker_catalog_status_that_does_not_match_the_send_settles_nothing() {
     let rig = Rig::running();
     let item = rig.post("message");

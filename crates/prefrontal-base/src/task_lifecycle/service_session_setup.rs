@@ -1287,6 +1287,7 @@ impl WorkService {
         if check_session_refusal
             && named.as_ref().is_none_or(|(code, _)| {
                 code != crate::llm_runner_consumer::refusal_rule::SPENDING_PLACEMENT_CHANGED
+                    && code != crate::llm_runner_consumer::spend_limit::SPEND_LIMIT_DECLINED
                     && code != "plan_baseline_unconfirmed"
             })
             && self

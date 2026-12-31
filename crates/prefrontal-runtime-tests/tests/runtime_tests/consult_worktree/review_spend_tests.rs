@@ -13,7 +13,7 @@ use prefrontal_base::task_lifecycle::launch_admission::tests::SingleRootAuthorit
 use prefrontal_core::campaign::{CampaignRolePinRecord, CampaignStore};
 use prefrontal_core::consult::store::ConsultStore;
 use prefrontal_core::consult::{
-    ConsultSnapshot, LifecyclePhase, LlmAttemptRecord, LlmAttemptState,
+    ConsultPhase, ConsultSnapshot, LifecyclePhase, LlmAttemptRecord, LlmAttemptState,
 };
 use prefrontal_core_store::{SeatRecordInput, SeatRecordTool};
 use serde_json::{json, Value};
@@ -35,6 +35,7 @@ type RoutingReply<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Case {
+    Declined,
     Chair,
     Batch,
     Delivered,
@@ -444,6 +445,9 @@ impl Review {
         .unwrap();
         let mut detail = limit["refusal"]["detail"].clone();
         detail["limit"]["resets_at_ms"] = json!(start + 3_600_000);
+        if case == Case::Declined {
+            detail["limit"]["reason"] = json!("declined");
+        }
         let fixture = Arc::new(Fixture {
             case,
             reset: start + 60_000,
@@ -708,6 +712,55 @@ async fn review_spend_chair_refusal_completes_on_covered_model() {
         .cloned()
         .collect();
     assert_eq!(restricted.len(), 1);
+}
+
+#[tokio::test]
+async fn spend_declined_review_drops_the_seat_without_another_send() {
+    let review = Review::start("ct-spend-declined", Case::Declined, true, true).await;
+    for drive_phase in [false, false, true, false] {
+        if drive_phase {
+            review.phase().await;
+        }
+        // Preparing a seat uses wall time. Move the test clock to the saved
+        // action time so a slow fixture setup doesn't skip the sends entirely.
+        if let Some(at) = review
+            .snapshot()
+            .attempts
+            .iter()
+            .filter(|attempt| {
+                matches!(
+                    attempt.state,
+                    LlmAttemptState::Prepared | LlmAttemptState::Sent
+                )
+            })
+            .map(|attempt| attempt.next_action_at)
+            .max()
+        {
+            review.clock.fetch_max(at, SeqCst);
+        }
+        review.due().await;
+    }
+    let refused = review.sends("mock/member-0");
+    assert_eq!(refused.len(), 1, "{:?}", review.attempt_errors());
+    assert_eq!(review.sends(COVERED).len(), 0);
+    assert_eq!(review.sends("mock/member-1").len(), 1);
+    assert_eq!(review.sends("mock/member-2").len(), 1);
+    let snapshot = review.snapshot();
+    assert_eq!(
+        snapshot
+            .attempts
+            .iter()
+            .filter(|attempt| attempt.phase == ConsultPhase::Fanout)
+            .count(),
+        3
+    );
+    assert_eq!(snapshot.member_verdicts.len(), 2);
+    let attempt = review.attempt(&refused[0]);
+    assert_eq!(attempt.state, LlmAttemptState::Failed);
+    assert_eq!(
+        serde_json::from_str::<Value>(attempt.error_json.as_deref().unwrap()).unwrap()["code"],
+        "spend_limit_declined"
+    );
 }
 
 #[tokio::test]

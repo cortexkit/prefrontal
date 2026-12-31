@@ -751,6 +751,11 @@ impl CampaignService {
             LlmAttemptState::Canceled => Err(ManagerOpError::invalid(
                 "spec merge attempt was canceled by its parent's terminalization".to_string(),
             )),
+            LlmAttemptState::Failed | LlmAttemptState::Dead
+                if crate::consult::runtime::spend_recovery::spending_declined(attempt) =>
+            {
+                self.park_spec_merge_exhausted(ports.as_ref(), snapshot, attempt, "TODO_HEAD_TEXT")
+            }
             // Older harvests recorded the runner's resume refusal as a failed
             // provider request. Recover those rows without changing the model.
             LlmAttemptState::Failed

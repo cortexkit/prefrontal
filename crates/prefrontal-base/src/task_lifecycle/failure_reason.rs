@@ -9,6 +9,7 @@ use prefrontal_ground::cause_answer;
 use prefrontal_ground::routing_target::ROUTING_MODULE_ID;
 
 use crate::llm_runner_consumer::refusal_rule::SPENDING_PLACEMENT_CHANGED;
+use crate::llm_runner_consumer::spend_limit::SPEND_LIMIT_DECLINED;
 use crate::routing_cooldown::{
     no_route_cause, routing_refusal_summary, v1_select_refusal, ROUTING_LAUNCH_REFUSED,
 };
@@ -29,6 +30,7 @@ const FAILURE_SENTENCES: &[(&str, &str)] = &[
     ),
     (ROUTING_LAUNCH_REFUSED, NO_MODEL),
     ("account_selection_final", NO_MODEL),
+    (SPEND_LIMIT_DECLINED, "TODO_HEAD_TEXT"),
     (
         SPENDING_PLACEMENT_CHANGED,
         "Its spending approval no longer fits. Start it again to check the current cost.",

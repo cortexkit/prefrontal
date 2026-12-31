@@ -1,7 +1,7 @@
 use super::*;
 use prefrontal_base::llm_runner_consumer::spend_limit::{
     may_switch_for_spend_limit, OnSpendLimit, SpendLimitEvidence, SpendRestriction,
-    ON_SPEND_LIMIT_FIELD,
+    ON_SPEND_LIMIT_FIELD, SPEND_LIMIT_DECLINED,
 };
 use prefrontal_base::routing_cooldown::{DecisionSurface, RouteSelectInput, SelectedRoute};
 use prefrontal_base::routing_cooldown::{MEMBER_PANEL_RECORD, PANEL_RECORD};
@@ -136,8 +136,18 @@ pub(crate) fn spend_error(detail: Option<&Value>, delivered: bool) -> Option<Val
             "code": SPEND_LIMIT_REACHED,
             (SPEND_REFUSAL): {"detail": detail, "delivered": delivered},
         })),
-        _ => None,
+        SpendLimitEvidence::Declined { .. } => Some(json!({
+            "code": SPEND_LIMIT_DECLINED,
+            "detail": detail,
+            "delivered": delivered,
+        })),
+        SpendLimitEvidence::NoLimit => None,
     }
+}
+
+pub(crate) fn spending_declined(attempt: &LlmAttemptRecord) -> bool {
+    crate::consult::query_items::attempt_error_code(attempt).as_deref()
+        == Some(SPEND_LIMIT_DECLINED)
 }
 
 fn refusal(attempt: &LlmAttemptRecord) -> Option<Value> {
@@ -510,8 +520,8 @@ impl CampaignService {
         else {
             return false;
         };
-        let Some(error) =
-            spend_error(refusal.get("detail"), false).filter(|_| opted_in(ports, attempt))
+        let Some(error) = spend_error(refusal.get("detail"), false)
+            .filter(|error| error["code"] == SPEND_LIMIT_DECLINED || opted_in(ports, attempt))
         else {
             return false;
         };

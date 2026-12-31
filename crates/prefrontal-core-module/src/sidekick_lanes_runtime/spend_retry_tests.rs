@@ -21,6 +21,7 @@ fn detail() -> Value {
 enum Refusal {
     AtSend,
     AtReceipt,
+    Declined,
     Unconfirmed,
     AfterFirstTurn,
     SecondLimit,
@@ -132,6 +133,16 @@ impl RawCallTransport for Runner {
                         return Ok(serde_json::to_vec(&json!({"result": {
                             "state":"not_delivered", "reason":"spend_limit_reached", "detail":detail()
                         }})).unwrap());
+                    }
+                    if first_refusal && matches!(self.refusal, Refusal::Declined) {
+                        let sample =
+                            cortexkit_role_llm_runner::vectors::file("other-key-at-limit.json")
+                                .unwrap();
+                        let mut sample: Value = serde_json::from_str(sample).unwrap();
+                        sample["send_status"]["detail"]["limit"]["reason"] = json!("declined");
+                        return Ok(
+                            serde_json::to_vec(&json!({"result": sample["send_status"]})).unwrap(),
+                        );
                     }
                     let covered = params["model"]["model"] == COVERED;
                     if covered && matches!(self.refusal, Refusal::Timed) {
@@ -452,6 +463,24 @@ async fn spend_retry_scoped_first_refusal_and_terminal_receipt_choose_covered_mo
         assert_eq!(inputs[0].requirements, inputs[1].requirements);
         assert_eq!(inputs[0].exclude_route_keys, inputs[1].exclude_route_keys);
     }
+}
+
+#[tokio::test]
+async fn spend_declined_lookup_never_sends_the_fallback() {
+    let rig = Rig::new(Refusal::Declined, Pick::Covered, false, false);
+    let _pin = crate::sidekick::task_role_pin::CallPinGuard::new(rig.call.request_id.clone());
+    let error = crate::sidekick::lanes::run_session(
+        &rig.backend(),
+        &rig.task(1),
+        Some(1),
+        "look here".into(),
+        &mut Default::default(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(rig.wire(), vec![opted_in()]);
+    assert_eq!(rig.costs(), vec![None]);
+    assert_eq!(error.code, "spend_limit_declined");
 }
 
 #[tokio::test]

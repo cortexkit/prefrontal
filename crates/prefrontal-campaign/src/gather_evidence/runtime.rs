@@ -1950,7 +1950,9 @@ impl CampaignService {
                 {
                     return Ok(false);
                 }
-                let refusal = if snapshot.consult.kind == ConsultKind::Spec {
+                let refusal = if snapshot.consult.kind == ConsultKind::Spec
+                    && !crate::consult::runtime::spend_recovery::spending_declined(attempt)
+                {
                     spec_gather_retryable_refusal(attempt)
                 } else {
                     None

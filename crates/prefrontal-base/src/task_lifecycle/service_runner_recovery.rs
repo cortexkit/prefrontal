@@ -306,6 +306,13 @@ impl WorkService {
         snapshot: &LlmRunnerStatusSnapshot,
         now: i64,
     ) -> bool {
+        if heap_future(|| self.stop_declined_worker_run(ports, task, session_id, snapshot))
+            .await
+            .is_some()
+            || heap_future(|| self.stop_declined_worker_send(ports, task)).await
+        {
+            return true;
+        }
         if self.follow_vault_error_status(session_id, snapshot).await {
             return true;
         }

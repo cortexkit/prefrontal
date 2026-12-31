@@ -4,6 +4,8 @@ use crate::{AlfonsoCoreStore, CoreStoreError};
 use head_delivery_refusals::RefusalScope;
 use rusqlite::{params, Transaction, TransactionBehavior};
 
+pub const SPEND_LIMIT_DECLINED: &str = "spend_limit_declined";
+
 macro_rules! refusal_model_sql {
     () => {
         "CASE WHEN json_valid(b.plan_json) THEN
@@ -29,6 +31,28 @@ macro_rules! same_account_route_sql {
     };
 }
 pub(crate) use same_account_route_sql;
+
+pub(crate) fn release_spending_decline_on_start(
+    c: &Connection,
+    agent: &str,
+    run: &str,
+) -> rusqlite::Result<()> {
+    let changed = c.execute(
+        "UPDATE runner_head_delivery_refusals SET account_epoch=NULL,account_model_json=NULL,
+           account_retry_at_ms=NULL,account_prior_run=NULL,account_binding_json=NULL,notice_account_codes=NULL
+         WHERE agent_id=?1 AND account_epoch IS NOT NULL AND account_prior_run IS NOT ?2
+           AND json_extract(notice_account_codes,'$[0]')=?3",
+        params![agent, run, SPEND_LIMIT_DECLINED],
+    )?;
+    if changed != 0 {
+        c.execute(
+            "DELETE FROM runner_head_delivery_refusals WHERE agent_id=?1 AND host_refused=0
+             AND agent_refusals=0 AND retry_at_ms IS NULL AND creating_plan_identity IS NULL",
+            [agent],
+        )?;
+    }
+    Ok(())
+}
 
 /// A runner refusal belongs to the head, not to the delivery that encountered it.
 /// Both ordinary and post-hold claims must check it before allocating a send.
@@ -154,13 +178,23 @@ impl AlfonsoCoreStore {
             {
                 return Ok(ReceiptReport::default());
             }
-            let model = attempt
+            let mut model = attempt
                 .wire_request
                 .as_ref()
                 .and_then(|request| request.get("model"))
                 .map(encode)
                 .transpose()?;
             let binding = encode(&attempt.address)?;
+            if code == SPEND_LIMIT_DECLINED && model.is_none() {
+                // Some programs don't accept a model on the wire. Use the model
+                // of the binding the attempt was prepared against, if still current.
+                model = tx.query_row(
+                    concat!("SELECT ", refusal_model_sql!(), " FROM runner_head_binding b
+                        WHERE b.agent_id=?1 AND b.plan_identity=json_extract(?2,'$.plan_identity')"),
+                    params![agent, binding],
+                    |row| row.get::<_, Option<String>>(0),
+                ).optional()?.flatten();
+            }
             let same_route = tx.query_row(
                 concat!("SELECT EXISTS(SELECT 1 FROM agent a JOIN runner_head_binding b USING(agent_id)
                  WHERE a.agent_id=?1 AND a.residence_epoch=?2
@@ -173,7 +207,7 @@ impl AlfonsoCoreStore {
             let reason =
                 nested.map_or_else(|| code.to_owned(), |nested| format!("{code}: {nested}"));
             attempt::record_attempt_refusal(&tx, id, &reason, now)?;
-            let cause = if model.is_none() {
+            let cause = if model.is_none() && code != SPEND_LIMIT_DECLINED {
                 ReturnCause::RetryAt { retry_at_ms }
             } else {
                 ReturnCause::Unblocked

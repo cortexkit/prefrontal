@@ -1591,6 +1591,10 @@ async fn model_failed<B: LaneBackend + ?Sized>(
     session: &mut dyn super::LaneSession,
     error: super::StageError,
 ) -> Result<(), super::StageError> {
+    if error.code == crate::llm_runner_consumer::spend_limit::SPEND_LIMIT_DECLINED {
+        in_flight.settle(RouteSettlement::NotReached(error.clone()));
+        return Err(error);
+    }
     if let Some(replacement) = session.take_spend_retry_route() {
         plan.record_attempt_failure(&error);
         if replacement.decision_id == route.decision_id {

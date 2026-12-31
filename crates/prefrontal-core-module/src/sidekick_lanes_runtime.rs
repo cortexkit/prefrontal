@@ -3468,6 +3468,23 @@ impl BrocaSession {
             if status.error.is_some() {
                 run_error = status.error.clone();
             }
+            let spend_evidence = spend_retry::SpendLimitEvidence::from_run_end(
+                status.state.unwrap_or(LlmRunnerLineageRunState::Unknown),
+                status.error.as_ref(),
+            );
+            // A decline ends the turn even if a separate timeout or provider rule
+            // would otherwise restart it on another model.
+            if matches!(
+                spend_evidence,
+                spend_retry::SpendLimitEvidence::Declined { .. }
+            ) {
+                if let Some(result) =
+                    Box::pin(self.spend_limit_ended(index, spend_evidence.clone(), &mut abandon))
+                        .await
+                {
+                    return result;
+                }
+            }
             if let Some(run) = finished_run.as_deref().or(active_run.as_deref()) {
                 if let Some(choice) =
                     Box::pin(self.observe_spend_wait(index, run, &status, &mut check_now)).await?
@@ -3476,10 +3493,6 @@ impl BrocaSession {
                     return self.save_spend_replacement(index, choice);
                 }
             }
-            let spend_evidence = spend_retry::SpendLimitEvidence::from_run_end(
-                status.state.unwrap_or(LlmRunnerLineageRunState::Unknown),
-                status.error.as_ref(),
-            );
             let ended_at_limit = self.handles_spend_limit(index)
                 && !matches!(spend_evidence, spend_retry::SpendLimitEvidence::NoLimit);
             let spending_wait = run_error.as_ref().and_then(SpendingWait::from_run_error);

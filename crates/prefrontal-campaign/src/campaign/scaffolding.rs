@@ -2880,7 +2880,9 @@ impl CampaignService {
         predecessor: &LlmAttemptRecord,
     ) -> Result<Option<LlmAttemptRecord>, ManagerOpError> {
         use crate::consult::runtime::spend_recovery;
-        if crate::consult::runtime::consult_send_is_final_unknown(predecessor) {
+        if crate::consult::runtime::consult_send_is_final_unknown(predecessor)
+            || spend_recovery::spending_declined(predecessor)
+        {
             return Ok(None);
         }
         let available_models = serde_json::from_str(&snapshot.consult.available_models_json)

@@ -314,6 +314,25 @@ fn describe_reply(response: &LlmRunnerSendResponse) -> String {
 }
 
 impl LlmRunnerEffectExecutor {
+    fn settle_first_send_spending_decline(
+        &self,
+        task: &ManagerTaskRecord,
+        recorded: &RecordedSend,
+        state: &mut LlmRunnerRunState,
+        evidence: spend_limit::SpendLimitEvidence,
+    ) -> Result<bool, String> {
+        if !matches!(evidence, spend_limit::SpendLimitEvidence::Declined { .. }) {
+            return Ok(false);
+        }
+        let effect = state.effect_for_admission(&recorded.send_id).to_owned();
+        let outcome = self
+            .settle_worker_spend_evidence(task, &effect, recorded, None, state, evidence)
+            .map_err(|error| error.to_string())?;
+        self.persist_queued_spending_decline(&effect, outcome.as_ref())
+            .map_err(|error| error.to_string())?;
+        Ok(true)
+    }
+
     fn hold_first_send_non_delivery(
         &self,
         task: &ManagerTaskRecord,
@@ -457,6 +476,13 @@ impl LlmRunnerEffectExecutor {
     ) -> Result<FirstSendProbeOutcome, String> {
         let session = task.session_id.as_deref().unwrap_or_default();
         let send_id = recorded.send_id.as_str();
+        if state.last_send_refusal.as_ref().is_some_and(|refusal| {
+            refusal.send_id == send_id && refusal.reason == spend_limit::SPEND_LIMIT_DECLINED
+        }) {
+            return Ok(FirstSendProbeOutcome::Failed(
+                spend_limit::SPEND_LIMIT_DECLINED.into(),
+            ));
+        }
         if state.final_unknown_send_ids.contains(send_id) {
             return Ok(FirstSendProbeOutcome::Failed(SEND_OUTCOME_UNKNOWN.into()));
         }
@@ -529,6 +555,18 @@ impl LlmRunnerEffectExecutor {
         }
         match follow {
             LlmRunnerSendFollow::Reply(reply)
+                if self.settle_first_send_spending_decline(
+                    task,
+                    recorded,
+                    state,
+                    spend_limit::SpendLimitEvidence::from_receipt(&reply),
+                )? =>
+            {
+                Ok(FirstSendProbeOutcome::Failed(
+                    spend_limit::SPEND_LIMIT_DECLINED.into(),
+                ))
+            }
+            LlmRunnerSendFollow::Reply(reply)
                 if self.hold_first_send_non_delivery(task, recorded, state, &reply, now)? =>
             {
                 probe.last_answer = format!("answered {}", describe_reply(&reply.response));
@@ -551,6 +589,19 @@ impl LlmRunnerEffectExecutor {
                     else {
                         return Ok(FirstSendProbeOutcome::Waiting);
                     };
+                    if self.settle_first_send_spending_decline(
+                        task,
+                        recorded,
+                        state,
+                        spend_limit::SpendLimitEvidence::from_run_end(
+                            LlmRunnerLineageRunState::Error,
+                            Some(&error.error),
+                        ),
+                    )? {
+                        return Ok(FirstSendProbeOutcome::Failed(
+                            spend_limit::SPEND_LIMIT_DECLINED.into(),
+                        ));
+                    }
                     let initial = format!("initial-prompt-{}", task.background_task_id);
                     for effect in [format!("{initial}-replan"), initial]
                         .into_iter()
@@ -704,6 +755,19 @@ impl LlmRunnerEffectExecutor {
                 ));
                 if let CallError::Module(body) = &error {
                     let effect_id = state.effect_for_admission(&recorded.send_id).to_owned();
+                    if self.settle_first_send_spending_decline(
+                        task,
+                        recorded,
+                        state,
+                        spend_limit::SpendLimitEvidence::from_refusal(
+                            &body.code,
+                            body.detail.as_ref(),
+                        ),
+                    )? {
+                        return Ok(FirstSendProbeOutcome::Failed(
+                            spend_limit::SPEND_LIMIT_DECLINED.into(),
+                        ));
+                    }
                     if body.code == SEND_OUTCOME_UNKNOWN {
                         self.settle_final_unknown_effect(
                             task,
@@ -735,6 +799,16 @@ impl LlmRunnerEffectExecutor {
                 return Ok(FirstSendProbeOutcome::Waiting);
             }
         };
+        if self.settle_first_send_spending_decline(
+            task,
+            recorded,
+            state,
+            spend_limit::SpendLimitEvidence::from_receipt(&reply),
+        )? {
+            return Ok(FirstSendProbeOutcome::Failed(
+                spend_limit::SPEND_LIMIT_DECLINED.into(),
+            ));
+        }
         if self.hold_first_send_non_delivery(task, recorded, state, &reply, now)? {
             probe.resend_result = Some(format!("was answered {}", describe_reply(&reply.response)));
             return Ok(FirstSendProbeOutcome::Waiting);

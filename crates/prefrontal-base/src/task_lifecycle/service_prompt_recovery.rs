@@ -6,8 +6,8 @@ use crate::llm_runner_consumer::service_items::route_identity_for_task;
 use crate::llm_runner_consumer::service_items::routing_select_input;
 use crate::llm_runner_consumer::service_items::task_route_completion;
 use crate::llm_runner_consumer::spend_limit::{
-    worker_restriction, worker_send_refuses_at_limit, SpendLimitEvidence, SpendRestriction,
-    WORKER_RESTRICTION,
+    worker_restriction, worker_send_declined, worker_send_refuses_at_limit, SpendLimitEvidence,
+    SpendRestriction, SPEND_LIMIT_DECLINED, WORKER_RESTRICTION,
 };
 use crate::llm_runner_consumer::LlmRunnerLineageRunState;
 #[cfg(any(test, feature = "test-support"))]
@@ -93,7 +93,71 @@ const SPEND_LIMIT_MOVE: &str = "spend_limit_reached";
 
 impl WorkService {
     pub fn queue_worker_model_move(&self, task: &ManagerTaskRecord, now: i64) -> bool {
+        if worker_send_declined(&parse_llm_runner_run_state(task)) {
+            return false;
+        }
         self.queue_spend_refused_send(task, now) || self.queue_quota_model_move(task, now)
+    }
+
+    pub async fn stop_declined_worker_send(
+        &self,
+        ports: &dyn WorkPorts,
+        task: &ManagerTaskRecord,
+    ) -> bool {
+        if !matches!(task.task_state.as_deref(), Some("starting" | "running"))
+            || !worker_send_declined(&parse_llm_runner_run_state(task))
+        {
+            return false;
+        }
+        let Some(session) = task.session_id.as_deref() else {
+            return false;
+        };
+        self.terminalize_session(
+            ports,
+            session,
+            TaskTransitionEvent::SessionError,
+            SPEND_LIMIT_DECLINED,
+            Some("TODO_HEAD_TEXT".into()),
+        )
+        .await;
+        true
+    }
+
+    pub(crate) async fn stop_declined_worker_run(
+        &self,
+        ports: &dyn WorkPorts,
+        task: &ManagerTaskRecord,
+        session: &str,
+        snapshot: &crate::llm_runner_consumer::LlmRunnerStatusSnapshot,
+    ) -> Option<bool> {
+        let state = parse_llm_runner_run_state(task);
+        if snapshot
+            .run_id
+            .as_deref()
+            .is_none_or(|run| Some(run) != state.status_run_id())
+            || !matches!(
+                snapshot
+                    .state
+                    .map(|run_state| SpendLimitEvidence::from_run_end(
+                        run_state,
+                        snapshot.error.as_ref()
+                    )),
+                Some(SpendLimitEvidence::Declined { .. })
+            )
+        {
+            return None;
+        }
+        Some(
+            self.terminalize_session_failure(
+                ports,
+                session,
+                TaskTransitionEvent::SessionError,
+                SPEND_LIMIT_DECLINED,
+                Some("TODO_HEAD_TEXT".into()),
+                RunFailure::from_error(task, snapshot.error.as_ref()),
+            )
+            .await,
+        )
     }
 
     pub fn queue_spend_refused_send(&self, task: &ManagerTaskRecord, now: i64) -> bool {
@@ -134,13 +198,15 @@ impl WorkService {
         else {
             return false;
         };
-        if self.queue_spend_refused_send(task, now) {
-            return true;
-        }
         let Some(run_state) = snapshot.state else {
             return false;
         };
         let evidence = SpendLimitEvidence::from_run_end(run_state, snapshot.error.as_ref());
+        if !matches!(evidence, SpendLimitEvidence::Declined { .. })
+            && self.queue_spend_refused_send(task, now)
+        {
+            return true;
+        }
         let routing = crate::routing_cooldown::decode_routing_context(task.routing_json.as_deref());
         let restriction = worker_restriction(&routing)
             .filter(|restriction| restriction.cost_at(now.max(0) as u64).is_some());
@@ -156,7 +222,7 @@ impl WorkService {
             SpendLimitEvidence::MaySwitch(detail) => restriction
                 .or_else(|| Some(SpendRestriction::new(&detail.limit, now.max(0) as u64))),
             SpendLimitEvidence::CannotSwitch(_) => None,
-            SpendLimitEvidence::NoLimit => return false,
+            SpendLimitEvidence::Declined { .. } | SpendLimitEvidence::NoLimit => return false,
         };
         self.queue_spend_model_move(task, Some(run), None, restriction, now)
     }
@@ -1710,7 +1776,18 @@ impl WorkService {
             return BrocaSessionErrorOutcome::Handled { terminal: false };
         }
         // The checks below read the error as a provider's or an account's.
+        if heap_future(|| self.stop_declined_worker_send(ports, &task)).await {
+            self.clear_pending_session_error(session_id);
+            return BrocaSessionErrorOutcome::Handled { terminal: true };
+        }
         if let Some(snapshot) = snapshot.as_ref() {
+            if let Some(terminal) =
+                heap_future(|| self.stop_declined_worker_run(ports, &task, session_id, snapshot))
+                    .await
+            {
+                self.clear_pending_session_error(session_id);
+                return BrocaSessionErrorOutcome::Handled { terminal };
+            }
             if self.queue_spend_ended_run(&task, snapshot, now)
                 || self.spend_move_cancel_pending(&task, snapshot)
             {

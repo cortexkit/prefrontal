@@ -1575,6 +1575,11 @@ impl CampaignService {
                     canonical.push(Some(current));
                 }
                 LlmAttemptState::Failed | LlmAttemptState::Dead | LlmAttemptState::Canceled => {
+                    if super::spend_recovery::spending_declined(current) {
+                        dropped.push((slot, current));
+                        canonical.push(None);
+                        continue;
+                    }
                     if partial::owns_partial(current, &snapshot.member_verdicts) {
                         canonical.push(Some(current));
                         continue;

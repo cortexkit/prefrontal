@@ -428,7 +428,17 @@ impl BrocaSession {
         evidence: SpendLimitEvidence,
         abandon: &mut AbandonedSendGuard,
     ) -> Option<Result<String, StageError>> {
-        if !self.handles_spend_limit(index) || matches!(evidence, SpendLimitEvidence::NoLimit) {
+        if matches!(evidence, SpendLimitEvidence::NoLimit) {
+            return None;
+        }
+        if let SpendLimitEvidence::Declined { .. } = evidence {
+            abandon.disarm();
+            return Some(Err(spend_error(
+                crate::llm_runner_consumer::spend_limit::SPEND_LIMIT_DECLINED,
+                "TODO_HEAD_TEXT",
+            )));
+        }
+        if !self.handles_spend_limit(index) {
             return None;
         }
         // A refused send, terminal delivery status, or run end leaves no original run to stop.
@@ -437,7 +447,7 @@ impl BrocaSession {
             return None;
         }
         let detail = match evidence {
-            SpendLimitEvidence::NoLimit => return None,
+            SpendLimitEvidence::NoLimit | SpendLimitEvidence::Declined { .. } => return None,
             SpendLimitEvidence::MaySwitch(detail) => detail,
             SpendLimitEvidence::CannotSwitch(_) => {
                 return Some(self.start_spend_fallback(index).await);

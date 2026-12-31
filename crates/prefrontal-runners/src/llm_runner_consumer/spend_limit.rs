@@ -18,6 +18,9 @@ use subc_client_rs::CallError;
 
 pub use cortexkit_role_llm_runner::send::{OnSpendLimit, ON_SPEND_LIMIT_FIELD};
 
+const DECLINED_REASON: &str = "declined";
+pub use prefrontal_core_store::inbox::SPEND_LIMIT_DECLINED;
+
 /// A pin is a person's choice. An unpinned run can switch only when the router
 /// can select a restricted decision and the runner can follow that restriction.
 pub fn may_switch_for_spend_limit(
@@ -51,6 +54,9 @@ pub enum SpendLimitEvidence {
     NoLimit,
     MaySwitch(SpendLimitReached),
     CannotSwitch(Option<SpendLimitReached>),
+    Declined {
+        resets_at_ms: Option<u64>,
+    },
 }
 
 impl SpendLimitEvidence {
@@ -88,6 +94,13 @@ impl SpendLimitEvidence {
         let Some(mut detail) = detail.cloned() else {
             return Self::CannotSwitch(None);
         };
+        // A person denied this request, not just this route. Even an incomplete
+        // limit record must not cause another send and ask them the same question.
+        if detail["limit"]["reason"] == DECLINED_REASON {
+            return Self::Declined {
+                resets_at_ms: detail["limit"]["resets_at_ms"].as_u64(),
+            };
+        }
         // A missing reset doesn't deny evidence of the limit. The budget type
         // requires a timestamp; zero represents no usable reset in the journal.
         if let Some(limit) = detail.get_mut("limit").and_then(Value::as_object_mut) {
@@ -144,6 +157,16 @@ pub struct WorkerSpendRefusal {
 
 pub fn worker_send_refuses_at_limit(send: &RecordedSend) -> bool {
     send.request[ON_SPEND_LIMIT_FIELD] == "refuse"
+}
+
+pub fn worker_send_declined(state: &super::LlmRunnerRunState) -> bool {
+    state.last_send_refusal.as_ref().is_some_and(|refusal| {
+        refusal.reason == SPEND_LIMIT_DECLINED
+            && state
+                .last_send
+                .as_ref()
+                .is_some_and(|send| send.send_id == refusal.send_id)
+    })
 }
 
 impl SpendRestriction {
@@ -251,6 +274,9 @@ mod tests {
             "unknown_period",
             "missing_reset",
             "unreadable",
+            "declined_sign_in",
+            "declined_unknown_scope",
+            "declined_minimal",
         ] {
             match case {
                 "exhausted" => (),
@@ -262,6 +288,13 @@ mod tests {
                     detail["limit"]["reason"] = json!("totals_unsynced");
                 }
                 "unknown_reason" => detail["limit"]["reason"] = json!("future_reason"),
+                "declined_sign_in" => {
+                    detail = refusal["detail"].clone();
+                    detail["limit"]["scope"] = json!("sign_in");
+                    detail["limit"]["reason"] = json!("declined");
+                }
+                "declined_unknown_scope" => detail["limit"]["scope"] = json!("future_scope"),
+                "declined_minimal" => detail = json!({"limit": {"reason": "declined"}}),
                 "unknown_scope" => {
                     detail["limit"]["scope"] = json!("future_scope");
                     detail["limit"].as_object_mut().unwrap().remove("reason");
@@ -306,6 +339,19 @@ mod tests {
                     "{case}"
                 ),
                 "unreadable" => assert_eq!(evidence, SpendLimitEvidence::CannotSwitch(None)),
+                "declined_sign_in" | "declined_unknown_scope" => {
+                    assert_eq!(
+                        evidence,
+                        SpendLimitEvidence::Declined {
+                            resets_at_ms: detail["limit"]["resets_at_ms"].as_u64(),
+                        },
+                        "{case}"
+                    );
+                }
+                "declined_minimal" => assert_eq!(
+                    evidence,
+                    SpendLimitEvidence::Declined { resets_at_ms: None }
+                ),
                 _ => assert!(
                     matches!(evidence, SpendLimitEvidence::CannotSwitch(Some(_))),
                     "{case}"

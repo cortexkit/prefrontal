@@ -317,6 +317,32 @@ impl LlmRunnerConsumer {
             .transpose()
             .map_err(|e| CallError::NotSent(Box::new(msg(e.to_string()))))?
             .flatten();
+        // A stored decline is final even after a restart. Do not clear the
+        // evidence and repeat these bytes as an ambiguous send.
+        let prior_refusal = prior.as_ref().and_then(Option::as_ref);
+        let stored = stored_refusal
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+        if let Some(refusal) = prior_refusal
+            .into_iter()
+            .chain(stored.as_ref())
+            .find(|row| {
+                matches!(
+                    super::spend_limit::SpendLimitEvidence::from_refusal(
+                        row["code"].as_str().unwrap_or_default(),
+                        row.get("detail")
+                    ),
+                    super::spend_limit::SpendLimitEvidence::Declined { .. }
+                )
+            })
+        {
+            let mut body = subc_protocol::ErrorBody::new(
+                cortexkit_role_llm_runner::errors::SPEND_LIMIT_REACHED,
+                refusal["message"].as_str().unwrap_or("TODO_HEAD_TEXT"),
+            );
+            body.detail = refusal.get("detail").cloned();
+            return Err(CallError::Module(body));
+        }
         let may_have_accepted = match prior {
             Some(evidence) => evidence.is_none(),
             // A journal entry written for this call cannot prove an earlier send.
@@ -366,8 +392,16 @@ impl LlmRunnerConsumer {
                     .map_err(|error| CallError::NotSent(Box::new(error)))?;
             }
         }
-        if !may_have_accepted {
-            if let Err(CallError::Module(body)) = result {
+        if let Err(CallError::Module(body)) = result {
+            if !may_have_accepted
+                || matches!(
+                    super::spend_limit::SpendLimitEvidence::from_refusal(
+                        &body.code,
+                        body.detail.as_ref()
+                    ),
+                    super::spend_limit::SpendLimitEvidence::Declined { .. }
+                )
+            {
                 let refusal = json!({"code":body.code,"message":body.message,"detail":body.detail});
                 if let Some(store) = self.worker_store.as_ref() {
                     store.record_owned_send_refusal(session, send_id, &json!({"code":body.code,"class":body.detail.as_ref().and_then(|d|d.get("class"))}))

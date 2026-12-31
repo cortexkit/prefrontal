@@ -1053,9 +1053,11 @@ impl CampaignService {
                 return Handled;
             }
             if attempt.state == LlmAttemptState::Sent {
-                if matches!(&response,
+                if (matches!(&response,
                     Ok(prefrontal_base::llm_runner_consumer::LlmRunnerSendResponse::NotDelivered { reason })
                         if reason == cortexkit_role_llm_runner::send::REASON_SPEND_LIMIT_REACHED)
+                    || matches!(&response, Err(prefrontal_base::llm_runner_consumer::LlmRunnerConsumerError::Module { code, .. })
+                        if code == cortexkit_role_llm_runner::errors::SPEND_LIMIT_REACHED))
                     && self.settle_consult_spend_refusal(ports.as_ref(), attempt, now)
                 {
                     return Handled;
@@ -1468,12 +1470,14 @@ impl CampaignService {
         if !has_submitted_reply
             && attempt.state == LlmAttemptState::Sent
             && run_state.is_some_and(|state| {
-                matches!(
-                    SpendLimitEvidence::from_run_end(state, provider_error.as_ref()),
-                    SpendLimitEvidence::MaySwitch(_) | SpendLimitEvidence::CannotSwitch(_),
-                )
+                match SpendLimitEvidence::from_run_end(state, provider_error.as_ref()) {
+                    SpendLimitEvidence::Declined { .. } => true,
+                    SpendLimitEvidence::MaySwitch(_) | SpendLimitEvidence::CannotSwitch(_) => {
+                        crate::consult::runtime::spend_recovery::opted_in(ports.as_ref(), attempt)
+                    }
+                    SpendLimitEvidence::NoLimit => false,
+                }
             })
-            && crate::consult::runtime::spend_recovery::opted_in(ports.as_ref(), attempt)
         {
             if let Some(error) = crate::consult::runtime::spend_recovery::spend_error(
                 provider_error
