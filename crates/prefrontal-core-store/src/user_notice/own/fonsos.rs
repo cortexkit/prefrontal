@@ -17,7 +17,7 @@ impl OwnNotice for FonsoNewestChat {
             ),
             "not_yet" => (
                 format!("{name} can’t go on in its newest chat yet."),
-                format!("After CortexKit went back to an older state, {name} has to change over to its newest chat, and the program of that chat doesn’t take it yet. Its messages wait, and CortexKit keeps trying."),
+                format!("After CortexKit went back to an older state, {name} has to change over to its newest chat, and the program that runs that chat doesn’t accept the change yet. Its messages wait, and CortexKit keeps trying."),
             ),
             "not_found" => (
                 format!("{name}’s newest chat can’t be found."),
@@ -28,8 +28,8 @@ impl OwnNotice for FonsoNewestChat {
                 format!("CortexKit went back to an older state, so it first has to find out which chat of {name} is the newest. The program that knows it doesn’t answer yet. The messages for {name} wait, and CortexKit keeps asking."),
             ),
             _ => (
-                format!("{name} stays in its present chat."),
-                format!("You chose the newer chat, but it isn’t there any more. {name} goes on where it is."),
+                format!("{name} stays in its current chat."),
+                format!("You chose the newer chat, but it isn’t there any more. {name} goes on in its current chat."),
             ),
         };
         content(

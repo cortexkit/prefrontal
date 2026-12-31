@@ -6,7 +6,7 @@ use prefrontal_core::ask::types::{
 
 const ASK_PREFIX: &str = "newest_chat_choice";
 const NEWER: &str = "Go on in the newer chat";
-const STAY: &str = "Stay in the present chat";
+const STAY: &str = "Stay in the current chat";
 
 pub struct Chat<'a> {
     pub harness: &'a str,
@@ -75,8 +75,8 @@ impl AlfonsoCoreStore {
                         parent_session_id: None,
                         owner_instance_id: None,
                         question: format!("In which chat should {name} go on?"),
-                        context: Some(format!("CortexKit went back to an older state, and since then {name} has two chats. The newer one is from before that. In the present one, {name} has worked since. Each has messages that the other lacks.")),
-                        why_it_matters: Some(format!("{name} knows only what is in the chat you choose. The other one is kept. Until you answer, {name} works on in the present chat.")),
+                        context: Some(format!("CortexKit went back to an older state, and since then {name} has two chats. The newer one is from before that. In the current one, {name} has worked since. Each has messages that the other lacks.")),
+                        why_it_matters: Some(format!("{name} knows only what is in the chat you choose. The other one is kept. Until you answer, {name} works on in the current chat.")),
                         reversibility: None,
                         scope: None,
                         material_damage: None,

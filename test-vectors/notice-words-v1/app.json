@@ -244,7 +244,7 @@
     "case": "fonso-newest-chat-not-yet",
     "row": {
       "attachments": null,
-      "body": "After CortexKit went back to an older state, Mara has to change over to its newest chat, and the program of that chat doesn’t take it yet. Its messages wait, and CortexKit keeps trying.",
+      "body": "After CortexKit went back to an older state, Mara has to change over to its newest chat, and the program that runs that chat doesn’t accept the change yet. Its messages wait, and CortexKit keeps trying.",
       "createdAt": 1798365600005,
       "id": 6,
       "key": "fixture:fonso-newest-chat-not-yet",
@@ -379,7 +379,7 @@
     "case": "fonso-newest-chat-newer-gone",
     "row": {
       "attachments": null,
-      "body": "You chose the newer chat, but it isn’t there any more. Mara goes on where it is.",
+      "body": "You chose the newer chat, but it isn’t there any more. Mara goes on in its current chat.",
       "createdAt": 1798365600008,
       "id": 9,
       "key": "fixture:fonso-newest-chat-newer-gone",
@@ -394,7 +394,7 @@
       "senderName": "system",
       "severity": "attention",
       "state": "unread",
-      "title": "Mara stays in its present chat.",
+      "title": "Mara stays in its current chat.",
       "updatedAt": 1798365600008,
       "words": {
         "body": {

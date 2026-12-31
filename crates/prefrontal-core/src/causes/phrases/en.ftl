@@ -272,16 +272,16 @@ fonso_newest_chat = { $state ->
         [not_yet] { $fonso } can’t go on in its newest chat yet.
         [not_found] { $fonso }’s newest chat can’t be found.
         [not_known] { $fonso } can’t go on yet.
-       *[newer_gone] { $fonso } stays in its present chat.
+       *[newer_gone] { $fonso } stays in its current chat.
     }
 
 # The text below the title of `fonso_newest_chat`: what happened and what is done next.
 fonso_newest_chat_more = { $state ->
         [goes_on] After CortexKit went back to an older state, it knew only an older chat of { $fonso }. It has found the newest one, and { $fonso } works there now.
-        [not_yet] After CortexKit went back to an older state, { $fonso } has to change over to its newest chat, and the program of that chat doesn’t take it yet. Its messages wait, and CortexKit keeps trying.
+        [not_yet] After CortexKit went back to an older state, { $fonso } has to change over to its newest chat, and the program that runs that chat doesn’t accept the change yet. Its messages wait, and CortexKit keeps trying.
         [not_found] After CortexKit went back to an older state, it knows only an older chat of { $fonso }, which has ended. Its messages wait, and CortexKit looks again every hour. If { $fonso } worked on another of your computers, start that computer.
         [not_known] CortexKit went back to an older state, so it first has to find out which chat of { $fonso } is the newest. The program that knows it doesn’t answer yet. The messages for { $fonso } wait, and CortexKit keeps asking.
-       *[newer_gone] You chose the newer chat, but it isn’t there any more. { $fonso } goes on where it is.
+       *[newer_gone] You chose the newer chat, but it isn’t there any more. { $fonso } goes on in its current chat.
     }
 
 # A question to the person has been open for some time, and the Fonso can't go on without the answer.
