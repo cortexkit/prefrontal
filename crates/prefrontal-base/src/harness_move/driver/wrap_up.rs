@@ -46,25 +46,18 @@ impl Driver<'_> {
             Answer::Accepted(WrapUpStart::NothingToDo {
                 through_message_id: Some(through_message_id),
             }) => {
-                self.finish_wrapup(row, WrapUpEnd::Finished(through_message_id))?;
+                self.finish_wrapup(WrapUpEnd::Finished(through_message_id))?;
             }
             // Usual for a young chat: nothing is summarized, so nothing is closed
             // either. A sealed switch then moves every message.
             Answer::Accepted(WrapUpStart::NothingToDo {
                 through_message_id: None,
-            }) if is_sealed(row) => {
-                self.advance(SwitchStep::WrapUp, SwitchStep::Export)?;
-            }
-            // A copy can't go on: the call that writes the chat in the new harness's
-            // form has to name the last summarized message.
-            Answer::Accepted(WrapUpStart::NothingToDo {
-                through_message_id: None,
             }) => {
-                self.stop_wrap_up(SwitchStopCode::WrapUpFailed, "nothing_to_do", None)?;
+                self.advance(SwitchStep::WrapUp, SwitchStep::Export)?;
             }
             Answer::Accepted(WrapUpStart::Scheduled { .. }) => {
                 if let Some(end) = reply(row, SwitchCall::SummarizerRead)? {
-                    return self.finish_wrapup(row, end);
+                    return self.finish_wrapup(end);
                 }
                 self.wait_for_wrap_up(row, &chat).await?;
             }
@@ -103,7 +96,7 @@ impl Driver<'_> {
                 Owner::Answer(read) => {
                     read_backoff = Backoff::default();
                     if let Some(end) = self.record_read(read)? {
-                        return self.finish_wrapup(row, end);
+                        return self.finish_wrapup(end);
                     }
                     deadline = self
                         .row()?
@@ -339,12 +332,9 @@ impl Driver<'_> {
         Ok(end)
     }
 
-    fn finish_wrapup(&self, row: &HarnessSwitch, end: WrapUpEnd) -> Result<(), CoreStoreError> {
+    fn finish_wrapup(&self, end: WrapUpEnd) -> Result<(), CoreStoreError> {
         match end {
-            WrapUpEnd::Finished(_) if is_sealed(row) => {
-                self.advance(SwitchStep::WrapUp, SwitchStep::Export)
-            }
-            WrapUpEnd::Finished(_) => self.advance(SwitchStep::WrapUp, SwitchStep::Translate),
+            WrapUpEnd::Finished(_) => self.advance(SwitchStep::WrapUp, SwitchStep::Export),
             WrapUpEnd::Failed => self.begin_abort(SwitchStep::WrapUp, SwitchStopCode::WrapUpFailed),
             WrapUpEnd::SpendLimit { until_ms } => {
                 let mut detail = serde_json::json!({"reason": SPEND_LIMIT});

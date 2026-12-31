@@ -6,8 +6,9 @@ use std::{
     pin::Pin,
     sync::{
         atomic::{AtomicI64, Ordering},
-        Mutex, MutexGuard,
+        Arc, Mutex, MutexGuard,
     },
+    time::Duration,
 };
 
 use cortexkit_role_agent_inbox::{
@@ -15,17 +16,20 @@ use cortexkit_role_agent_inbox::{
     read::ItemState,
 };
 use cortexkit_role_llm_runner::errors;
-use prefrontal_core_store::inbox::{
-    InboxContext, InboxResidence, InboxTarget, RUNNER_HEAD_ADAPTER,
+use prefrontal_core_store::{
+    inbox::{InboxContext, InboxResidence, InboxTarget, RUNNER_HEAD_ADAPTER},
+    runner_head::switch_harness::{
+        app::{SwitchState, SwitchStep, SwitchStepState, SwitchStopCode},
+        HarnessSwitch, StartSwitch,
+    },
+    AlfonsoCoreStore,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use subc_protocol::ErrorBody;
 use tokio::sync::Notify;
 
-use super::{
-    sealed::world::{self, Rig, Stop, FIRST},
-    *,
-};
+use super::sealed::world::{self, model, Rig, Stop, FIRST};
+use crate::harness_move::ports::{MoveCheck, MoveCheckRefusal, SealedFreeze};
 use crate::inbox::{
     family_a::CoreTemplates,
     runner_head::{RunnerHeadAdapter, RunnerHeadSender, RETRACT_UNAVAILABLE},
@@ -36,6 +40,7 @@ use crate::llm_runner_consumer::catalog_policy::{
 };
 
 const TEXT: &str = "Sample message";
+const ID: &str = "switch";
 const MINUTE_MS: i64 = 60_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -105,7 +110,7 @@ impl Sends {
         (record.status, record.retract, record.busy) = (true, true, true);
     }
 
-    fn fates(&self) -> Vec<(String, Fate)> {
+    pub(super) fn fates(&self) -> Vec<(String, Fate)> {
         self.record()
             .sends
             .iter()
@@ -245,7 +250,7 @@ impl InboxObserver for Idle {
 }
 
 /// The inbox of one head, delivering through the adapter its driver shares.
-struct Inbox<'a> {
+pub(super) struct Inbox<'a> {
     store: &'a Arc<AlfonsoCoreStore>,
     adapter: &'a RunnerHeadAdapter,
     head: &'a str,
@@ -253,7 +258,7 @@ struct Inbox<'a> {
 }
 
 impl Inbox<'_> {
-    fn post(&self) -> String {
+    pub(super) fn post(&self) -> String {
         self.post_named("sample")
     }
 
@@ -277,7 +282,7 @@ impl Inbox<'_> {
     }
 
     /// Send what is due `minutes` from now and let the runner's replies arrive.
-    async fn pass(&self, minutes: i64) {
+    pub(super) async fn pass(&self, minutes: i64) {
         InboxScheduler::new(
             self.store.clone(),
             Arc::new(Idle),
@@ -327,18 +332,10 @@ impl Inbox<'_> {
         item
     }
 
-    fn state(&self, item: &str) -> ItemState {
+    pub(super) fn state(&self, item: &str) -> ItemState {
         self.store.inbox_get(item).unwrap().unwrap().state
     }
 }
-
-#[derive(Clone, Copy, Debug)]
-enum History {
-    Sealed,
-    Copy,
-}
-
-const BOTH: [History; 2] = [History::Sealed, History::Copy];
 
 struct NoTrust;
 
@@ -373,24 +370,19 @@ fn trusted_catalog() -> (Arc<CatalogPolicy>, Arc<AtomicI64>) {
     (Arc::new(policy), clock)
 }
 
-/// Both kinds of switch, with and without the catalog policy, which reads a
-/// runner's answers its own way first.
-fn every_rig() -> Vec<(History, Rig)> {
+/// Exercise both the plain route and the route checked by the catalog policy.
+fn every_rig() -> [Rig; 2] {
     let policy = || {
         Arc::new(CatalogPolicy::new(
             Arc::new(NoTrust),
             CatalogContinuationTexts::standard(),
         ))
     };
-    BOTH.into_iter()
-        .flat_map(|history| {
-            [None, Some(policy())].map(|catalog| (history, Rig::with_catalog("opencode2", catalog)))
-        })
-        .collect()
+    [None, Some(policy())].map(|catalog| Rig::with_catalog("opencode2", catalog))
 }
 
 impl Rig {
-    fn inbox(&self) -> Inbox<'_> {
+    pub(super) fn inbox(&self) -> Inbox<'_> {
         Inbox {
             store: &self.store,
             adapter: &self.adapter,
@@ -409,35 +401,22 @@ impl Rig {
         item
     }
 
-    fn begin(&self, history: History) {
-        self.begin_as(ID, history);
-    }
-
-    fn begin_as(&self, id: &str, history: History) {
+    fn begin(&self) {
         let binding = self.binding();
         let now = self.registry.now();
-        let started = match history {
-            History::Sealed => self.store.start_sealed_runner_head_switch(
-                id,
-                world::HEAD,
-                Some(&binding),
-                "claude-code",
-                &model(),
-                now,
-            ),
-            History::Copy => self.store.start_app_runner_head_switch(
-                id,
-                world::HEAD,
-                Some(&binding),
-                "claude-code",
-                &model(),
-                now,
-            ),
-        };
-        assert!(matches!(
-            started.unwrap(),
-            StartSwitch::Sealing | StartSwitch::Held
-        ));
+        assert_eq!(
+            self.store
+                .start_sealed_runner_head_switch(
+                    ID,
+                    world::HEAD,
+                    Some(&binding),
+                    "claude-code",
+                    &model(),
+                    now,
+                )
+                .unwrap(),
+            StartSwitch::Sealing
+        );
     }
 
     fn ended(&self) -> HarnessSwitch {
@@ -451,20 +430,20 @@ impl Rig {
 
     /// The first call of a switch after its hold step.
     fn left_hold(&self) -> bool {
-        self.calls("export") + self.calls("wrap_up") + self.calls("translate") > 0
+        self.calls("export") + self.calls("wrap_up") > 0
     }
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_message_received_in_the_last_turn_is_not_sent_again() {
-    for (history, rig) in every_rig() {
+    for rig in every_rig() {
         let item = rig.waiting_message().await;
         rig.sends.record().sends[0].fate = Fate::Received;
         rig.sends.record().busy = false;
-        rig.begin(history);
+        rig.begin();
         rig.drive(ID, |_| {}).await;
         // The old chat had it before it was frozen, so it moves with the chat.
-        assert_eq!(rig.ended().state, SwitchState::Done, "{history:?}");
+        assert_eq!(rig.ended().state, SwitchState::Done);
         rig.inbox().pass(60).await;
         assert_eq!(rig.inbox().state(&item), ItemState::Landed);
         assert_eq!(rig.sends.fates(), [(FIRST.into(), Fate::Received)]);
@@ -474,12 +453,12 @@ async fn a_message_received_in_the_last_turn_is_not_sent_again() {
 
 #[tokio::test(start_paused = true)]
 async fn a_waiting_message_goes_to_the_new_session_exactly_once() {
-    for (history, rig) in every_rig() {
+    for rig in every_rig() {
         let item = rig.waiting_message().await;
-        rig.begin(history);
+        rig.begin();
         rig.drive(ID, |_| {}).await;
         let row = rig.ended();
-        assert_eq!(row.state, SwitchState::Done, "{history:?}");
+        assert_eq!(row.state, SwitchState::Done);
         assert_eq!(rig.sends.fates(), [(FIRST.into(), Fate::Retracted)]);
         assert_eq!(rig.inbox().state(&item), ItemState::Pending);
 
@@ -489,8 +468,7 @@ async fn a_waiting_message_goes_to_the_new_session_exactly_once() {
         let new = row.destination.unwrap().native_session;
         assert_eq!(
             rig.sends.fates(),
-            [(FIRST.into(), Fate::Retracted), (new, Fate::Received)],
-            "{history:?}"
+            [(FIRST.into(), Fate::Retracted), (new, Fate::Received)]
         );
         assert_eq!(rig.inbox().state(&item), ItemState::Landed);
         assert_eq!(rig.alarms(), 0);
@@ -507,7 +485,7 @@ async fn a_message_posted_during_the_second_preparation_goes_only_to_the_new_ses
                 obstacles: vec![json!({"code": "first_request_too_large"})],
                 truncated: false,
             }));
-        rig.begin(History::Sealed);
+        rig.begin();
     };
     let baseline = Rig::new();
     configure(&baseline);
@@ -546,7 +524,7 @@ async fn after_an_abort_a_waiting_message_goes_to_the_old_session_exactly_once()
     let rig = Rig::new();
     let item = rig.waiting_message().await;
     rig.world.state().import_refusal = Some("sealed_part_unreadable");
-    rig.begin(History::Sealed);
+    rig.begin();
     rig.drive(ID, |_| {}).await;
     assert_eq!(rig.ended().state, SwitchState::Aborted);
     rig.sends.record().busy = false;
@@ -567,7 +545,7 @@ async fn an_unsealed_freeze_thaws_the_old_chat_and_delivers_waiting_messages_onc
     let rig = Rig::new();
     let item = rig.waiting_message().await;
     rig.world.state().size = 0;
-    rig.begin(History::Sealed);
+    rig.begin();
     rig.drive(ID, |_| {}).await;
 
     let row = rig.ended();
@@ -598,8 +576,8 @@ async fn an_unsealed_freeze_thaws_the_old_chat_and_delivers_waiting_messages_onc
 async fn every_open_send_is_settled_and_not_only_the_oldest() {
     use Fate::*;
     for fates in [[Waiting, Waiting], [Received, Waiting], [Waiting, Received]] {
-        for (history, rig) in every_rig() {
-            let case = format!("{fates:?} {history:?}");
+        for rig in every_rig() {
+            let case = format!("{fates:?}");
             let names = ["older", "newer"];
             rig.sends.hold_sends();
             let mut items = Vec::new();
@@ -613,7 +591,7 @@ async fn every_open_send_is_settled_and_not_only_the_oldest() {
                 send.fate = fate;
             }
 
-            rig.begin(history);
+            rig.begin();
             rig.drive(ID, |_| {}).await;
             for ((item, (_, now)), was) in items.iter().zip(rig.sends.fates()).zip(fates) {
                 let (fate, state) = match was {
@@ -650,7 +628,7 @@ async fn a_send_that_returns_gives_up_its_catalog_hold() {
             rig.sends.record().sends.clear();
         }
         rig.world.state().import_refusal = Some("sealed_part_unreadable");
-        rig.begin(History::Sealed);
+        rig.begin();
         rig.drive(ID, |_| {}).await;
         assert_eq!(rig.ended().state, SwitchState::Aborted);
         assert!(rig.left_hold());
@@ -668,63 +646,61 @@ async fn a_send_that_returns_gives_up_its_catalog_hold() {
 /// the old session still delivers it.
 #[tokio::test(start_paused = true)]
 async fn a_send_bound_to_a_catalog_hold_stays_where_it_is_without_a_policy() {
-    for history in BOTH {
-        let rig = Rig::new();
-        let (policy, clock) = trusted_catalog();
-        let earlier = Inbox {
-            store: &rig.store,
-            adapter: &RunnerHeadAdapter::new(rig.store.clone(), rig.sends.clone())
-                .with_head_catalog(Some(policy.clone())),
-            head: world::HEAD,
-            catalog: Some(policy),
-        };
-        let item = earlier.released_message(&rig.sends, &clock).await;
-        rig.begin(history);
-        rig.drive(ID, |_| {}).await;
-        let row = rig.ended();
-        assert_eq!(rig.sends.fates(), [(FIRST.into(), Fate::Waiting)]);
-        assert_eq!(rig.inbox().state(&item), ItemState::InFlight);
-        assert_eq!(row.state, SwitchState::Aborted, "{history:?}");
-        let stopped = row.app.unwrap().stopped.unwrap();
-        assert_eq!(stopped.code, SwitchStopCode::OwnerUnreachable);
-        assert!(!rig.left_hold(), "{history:?}");
-    }
+    let rig = Rig::new();
+    let (policy, clock) = trusted_catalog();
+    let earlier = Inbox {
+        store: &rig.store,
+        adapter: &RunnerHeadAdapter::new(rig.store.clone(), rig.sends.clone())
+            .with_head_catalog(Some(policy.clone())),
+        head: world::HEAD,
+        catalog: Some(policy),
+    };
+    let item = earlier.released_message(&rig.sends, &clock).await;
+    rig.begin();
+    rig.drive(ID, |_| {}).await;
+    let row = rig.ended();
+    assert_eq!(rig.sends.fates(), [(FIRST.into(), Fate::Waiting)]);
+    assert_eq!(rig.inbox().state(&item), ItemState::InFlight);
+    assert_eq!(row.state, SwitchState::Aborted);
+    let stopped = row.app.unwrap().stopped.unwrap();
+    assert_eq!(stopped.code, SwitchStopCode::OwnerUnreachable);
+    assert!(!rig.left_hold());
 }
 
 /// The new session answers the same way for every send of the old one, so this
 /// answer counts only while the binding is still the old one.
 #[tokio::test(start_paused = true)]
 async fn a_send_the_old_session_does_not_know_returns_to_the_inbox() {
-    for (history, rig) in every_rig() {
+    for rig in every_rig() {
         let item = rig.waiting_message().await;
         rig.sends.record().sends.clear();
-        rig.begin(history);
+        rig.begin();
         rig.drive(ID, |_| {}).await;
         let row = rig.ended();
-        assert_eq!(row.state, SwitchState::Done, "{history:?}");
+        assert_eq!(row.state, SwitchState::Done);
         assert_eq!(rig.inbox().state(&item), ItemState::Pending);
         rig.sends.record().busy = false;
         rig.inbox().pass(60).await;
         let new = row.destination.unwrap().native_session;
-        assert_eq!(rig.sends.fates(), [(new, Fate::Received)], "{history:?}");
+        assert_eq!(rig.sends.fates(), [(new, Fate::Received)]);
         assert_eq!(rig.alarms(), 0);
     }
 }
 
 #[tokio::test(start_paused = true)]
 async fn an_answer_that_proves_nothing_keeps_the_switch_waiting() {
-    for (history, rig) in every_rig() {
+    for rig in every_rig() {
         let item = rig.waiting_message().await;
         rig.sends.record().sends[0].fate = Fate::Started;
-        rig.begin(history);
+        rig.begin();
         let task = rig.registry.spawn_or_signal(ID).unwrap();
         tokio::time::sleep(Duration::from_secs(60)).await;
         assert_eq!(rig.ended().app.unwrap().step, SwitchStep::Hold);
-        assert!(!rig.left_hold(), "{history:?}");
+        assert!(!rig.left_hold());
         assert_eq!(rig.inbox().state(&item), ItemState::InFlight);
         rig.sends.record().sends[0].fate = Fate::Received;
         task.await.unwrap();
-        assert_eq!(rig.ended().state, SwitchState::Done, "{history:?}");
+        assert_eq!(rig.ended().state, SwitchState::Done);
         assert_eq!(rig.inbox().state(&item), ItemState::Landed);
     }
 }
@@ -736,7 +712,7 @@ async fn an_answer_that_proves_nothing_keeps_the_switch_waiting() {
 async fn queued_messages_come_back_before_a_turn_that_waits_for_quota_is_ended() {
     let begin = |rig: &Rig| {
         rig.world.state().account_pause = Some(SealedFreeze::Paused("account_limit".into()));
-        rig.begin(History::Sealed);
+        rig.begin();
     };
     let baseline = Rig::new();
     begin(&baseline);
@@ -775,12 +751,12 @@ async fn queued_messages_come_back_before_a_turn_that_waits_for_quota_is_ended()
 /// retract arrived.
 #[tokio::test(start_paused = true)]
 async fn a_message_the_runner_does_not_give_back_is_not_sent_again() {
-    for (history, rig) in every_rig() {
+    for rig in every_rig() {
         let item = rig.waiting_message().await;
         rig.sends.record().starts_before_retract = true;
-        rig.begin(history);
+        rig.begin();
         rig.drive(ID, |_| {}).await;
-        assert_eq!(rig.ended().state, SwitchState::Done, "{history:?}");
+        assert_eq!(rig.ended().state, SwitchState::Done);
         rig.sends.record().busy = false;
         rig.inbox().pass(60).await;
         assert_eq!(rig.sends.fates(), [(FIRST.into(), Fate::Received)]);
@@ -790,7 +766,7 @@ async fn a_message_the_runner_does_not_give_back_is_not_sent_again() {
 
 #[tokio::test(start_paused = true)]
 async fn a_failed_answer_is_asked_for_again_and_the_switch_waits() {
-    for (history, status) in BOTH.into_iter().zip([true, false]) {
+    for status in [true, false] {
         let rig = Rig::new();
         let item = rig.waiting_message().await;
         let failure = ErrorBody::new("open_failed", "nothing was written");
@@ -800,25 +776,25 @@ async fn a_failed_answer_is_asked_for_again_and_the_switch_waits() {
             rig.sends.record().retract_failure = Some(failure);
         }
         rig.sends.record().asked = 0;
-        rig.begin(history);
+        rig.begin();
         let task = rig.registry.spawn_or_signal(ID).unwrap();
         tokio::time::sleep(Duration::from_secs(60)).await;
         let row = rig.ended();
         let app = row.app.unwrap();
-        assert_eq!(app.step, SwitchStep::Hold, "{history:?}");
+        assert_eq!(app.step, SwitchStep::Hold);
         assert_eq!(app.steps[&SwitchStep::Hold], SwitchStepState::Waiting);
         let transport = &app.progress.unwrap()["owner_transport"];
         assert_eq!(transport["call"], "settle_sends");
         assert_eq!(transport["module"], "thalamus-harness");
         assert_eq!(transport["owner_code"], "open_failed");
-        assert!(rig.sends.record().asked > 2, "{history:?}");
-        assert!(!rig.left_hold(), "{history:?}");
+        assert!(rig.sends.record().asked > 2);
+        assert!(!rig.left_hold());
         assert_eq!(rig.inbox().state(&item), ItemState::InFlight);
 
         rig.sends.record().status_failure = None;
         rig.sends.record().retract_failure = None;
         task.await.unwrap();
-        assert_eq!(rig.ended().state, SwitchState::Done, "{history:?}");
+        assert_eq!(rig.ended().state, SwitchState::Done);
         assert_eq!(rig.sends.fates(), [(FIRST.into(), Fate::Retracted)]);
         assert_eq!(rig.inbox().state(&item), ItemState::Pending);
     }
@@ -826,41 +802,37 @@ async fn a_failed_answer_is_asked_for_again_and_the_switch_waits() {
 
 #[tokio::test(start_paused = true)]
 async fn a_runner_that_never_answers_stops_the_switch_after_ten_minutes() {
-    for history in BOTH {
-        let rig = Rig::new();
-        let item = rig.waiting_message().await;
-        rig.sends.record().status_failure = Some(ErrorBody::new("restarting", "not now"));
-        rig.begin(history);
-        let started = tokio::time::Instant::now();
-        rig.drive(ID, |_| {}).await;
-        let minutes = started.elapsed().as_secs() / 60;
-        assert_eq!(minutes, 10, "{history:?}");
-        let row = rig.ended();
-        assert_eq!(row.state, SwitchState::Aborted);
-        let stopped = row.app.unwrap().stopped.unwrap();
-        assert_eq!(stopped.code, SwitchStopCode::OwnerUnreachable);
-        assert_eq!(stopped.detail.unwrap()["call"], "settle_sends");
-        assert!(!rig.left_hold() && !rig.held(), "{history:?}");
-        // The send is as open as before, for the followers to settle.
-        assert_eq!(rig.sends.fates(), [(FIRST.into(), Fate::Waiting)]);
-        assert_eq!(rig.inbox().state(&item), ItemState::InFlight);
-    }
+    let rig = Rig::new();
+    let item = rig.waiting_message().await;
+    rig.sends.record().status_failure = Some(ErrorBody::new("restarting", "not now"));
+    rig.begin();
+    let started = tokio::time::Instant::now();
+    rig.drive(ID, |_| {}).await;
+    let minutes = started.elapsed().as_secs() / 60;
+    assert_eq!(minutes, 10);
+    let row = rig.ended();
+    assert_eq!(row.state, SwitchState::Aborted);
+    let stopped = row.app.unwrap().stopped.unwrap();
+    assert_eq!(stopped.code, SwitchStopCode::OwnerUnreachable);
+    assert_eq!(stopped.detail.unwrap()["call"], "settle_sends");
+    assert!(!rig.left_hold() && !rig.held());
+    // The send is as open as before, for the followers to settle.
+    assert_eq!(rig.sends.fates(), [(FIRST.into(), Fate::Waiting)]);
+    assert_eq!(rig.inbox().state(&item), ItemState::InFlight);
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_runner_without_these_calls_switches_as_before() {
-    for history in BOTH {
-        for status in [false, true] {
-            let rig = Rig::new();
-            let item = rig.waiting_message().await;
-            rig.sends.record().status = status;
-            rig.sends.record().retract = false;
-            rig.begin(history);
-            rig.drive(ID, |_| {}).await;
-            assert_eq!(rig.ended().state, SwitchState::Done, "{history:?} {status}");
-            assert_eq!(rig.sends.fates(), [(FIRST.into(), Fate::Waiting)]);
-            assert_eq!(rig.inbox().state(&item), ItemState::InFlight);
-        }
+    for status in [false, true] {
+        let rig = Rig::new();
+        let item = rig.waiting_message().await;
+        rig.sends.record().status = status;
+        rig.sends.record().retract = false;
+        rig.begin();
+        rig.drive(ID, |_| {}).await;
+        assert_eq!(rig.ended().state, SwitchState::Done, "{status}");
+        assert_eq!(rig.sends.fates(), [(FIRST.into(), Fate::Waiting)]);
+        assert_eq!(rig.inbox().state(&item), ItemState::InFlight);
     }
 }
 
@@ -875,7 +847,7 @@ async fn a_restart_after_the_retract_still_delivers_exactly_once() {
             // The source answers the freeze four times; the export is next.
             rig.world.state().stop = Some((6, Stop::BeforeTheOwnerActed));
         }
-        rig.begin(History::Sealed);
+        rig.begin();
         rig.drive(ID, |rig| {
             assert_eq!(rig.sends.fates(), [(FIRST.into(), Fate::Retracted)]);
             let state = rig.store.inbox_get(&item).unwrap().unwrap().state;
@@ -937,63 +909,4 @@ async fn a_switch_and_a_follower_never_work_on_a_send_at_once() {
     assert_eq!(settled.unwrap(), None);
     assert_eq!(rig.sends.fates(), [(FIRST.into(), Fate::Retracted)]);
     assert_eq!(rig.inbox().state(&item), ItemState::Pending);
-}
-
-/// A message that stays in the old chat's queue would start its next turn there, and
-/// some runners report themselves busy for as long as it waits.
-#[tokio::test(start_paused = true)]
-async fn a_message_that_waits_in_the_old_chat_is_taken_back_before_its_turn_ends() {
-    let mut f = Fixture::new();
-    f.sends.hold_sends();
-    let item = f.inbox().post();
-    f.inbox().pass(2).await;
-    let task = f.start("claude-code");
-    let busy = |code: &str| {
-        Ok(Freeze::Busy(Some(FreezeBlocker {
-            code: code.into(),
-            ..tool_call_blocker()
-        })))
-    };
-    f.freeze(busy("tool_call_in_flight")).await;
-    let next = f.call().await;
-    assert_eq!(f.sends.fates(), [(OLD.into(), Fate::Retracted)]);
-    assert_eq!(f.inbox().state(&item), ItemState::Pending);
-    let Call::Freeze(reply) = next else {
-        panic!("expected the next freeze")
-    };
-    assert!(reply.send(Ok(Freeze::Frozen)).is_ok());
-    f.anchor().await;
-    assert!(!f.app().attempted_calls.contains(&SwitchCall::SettleSends));
-    crash(task).await;
-}
-
-/// Until the call returns, the runner may not know the send yet, and its
-/// `unknown_send` would bring the message back while it is still on its way.
-#[tokio::test(start_paused = true)]
-async fn a_send_whose_call_has_not_returned_is_not_asked_about() {
-    let mut f = Fixture::new();
-    f.sends.hold_sends();
-    f.in_flight_send();
-    let task = f.start("claude-code");
-    f.freeze(Ok(Freeze::Busy(Some(FreezeBlocker {
-        code: "send_queued".into(),
-        ..tool_call_blocker()
-    }))))
-    .await;
-    let Call::Freeze(_) = f.call().await else {
-        panic!("expected the next freeze")
-    };
-    assert_eq!(f.sends.record().asked, 0);
-    crash(task).await;
-}
-
-impl Fixture {
-    fn inbox(&self) -> Inbox<'_> {
-        Inbox {
-            store: &self.store,
-            adapter: &self.adapter,
-            head: HEAD,
-            catalog: None,
-        }
-    }
 }

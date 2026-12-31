@@ -58,7 +58,7 @@ impl ChatSwitch {
     /// The parts a sealed switch left, or `None` when its list can't be read. A
     /// copy left none.
     fn parts(&self) -> Option<Vec<HistoryPart>> {
-        if self.history == SwitchHistory::Copy {
+        if self.history == SwitchHistory::LegacyCopy {
             return Some(Vec::new());
         }
         let sealed: SealedHistory = serde_json::from_str(self.sealed_json.as_deref()?).ok()?;
@@ -152,7 +152,7 @@ pub(super) fn check(switches: &[ChatSwitch]) -> Result<(), String> {
         }
         let harness = &switch.to.harness;
         if ResidenceHarness::parse(harness).is_none()
-            || (harness == "pi" && switch.history == SwitchHistory::Copy)
+            || (harness == "pi" && switch.history == SwitchHistory::LegacyCopy)
         {
             return Err(format!("harness switch {id} can't lead to {harness}"));
         }

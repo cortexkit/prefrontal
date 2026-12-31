@@ -1,7 +1,0 @@
-{
-  "code": "invalid_params",
-  "detail": {
-    "field": "offset"
-  },
-  "message": "invalid or unsupported parameter offset"
-}

@@ -91,14 +91,7 @@ fn begin(store: &prefrontal_core_store::AlfonsoCoreStore, id: &str, now: i64) {
     let source = store.runner_head_binding(AGENT).unwrap().unwrap();
     assert_eq!(
         store
-            .start_app_runner_head_switch(
-                id,
-                AGENT,
-                Some(&source),
-                "claude-code",
-                &source.model,
-                now
-            )
+            .seed_legacy_copy_switch(id, AGENT, Some(&source), "claude-code", &source.model, now)
             .unwrap(),
         StartSwitch::Held
     );
@@ -276,14 +269,7 @@ async fn fleet_watch_publishes_running_stuck_and_terminal_switch_patches() {
     view.check_drift_now_for_test().await;
     assert_eq!(
         store
-            .start_app_runner_head_switch(
-                "unused",
-                AGENT,
-                None,
-                "claude-code",
-                &destination.model,
-                9
-            )
+            .seed_legacy_copy_switch("unused", AGENT, None, "claude-code", &destination.model, 9)
             .unwrap(),
         StartSwitch::AlreadyHeld("app-done".into())
     );

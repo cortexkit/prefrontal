@@ -119,7 +119,6 @@ pub struct State {
     pub stop: Option<(usize, Stop)>,
     pub seals: bool,
     pub broca_reads: Option<Vec<String>>,
-    pub translates: bool,
     /// What a runner's describe says it reads, or that it doesn't answer.
     pub readable: CallResult<Option<Formats>>,
     /// What the old chat's `session.head` says it needs.
@@ -625,54 +624,6 @@ pub fn claim_move_wait_at(
 /// Calls needed by an old copy row.
 #[async_trait]
 impl Thalamus for World {
-    async fn freeze(&self, switch_id: &str, source: &RunnerHeadBinding) -> CallResult<Freeze> {
-        self.call("copy_freeze", |state| {
-            let chat = state.chat(&source.native_session);
-            assert_eq!(chat.frozen_by, None, "the sealed freeze must be lifted");
-            chat.frozen_by = Some(format!("copy of {switch_id}"));
-        })
-        .await;
-        Ok(Freeze::Frozen)
-    }
-
-    async fn translate(
-        &self,
-        switch_id: &str,
-        source: &RunnerHeadBinding,
-        request: &TranslateRequest,
-    ) -> CallResult<Answer<Translation, TranslateRefusal>> {
-        let session = request
-            .session_name
-            .clone()
-            .unwrap_or_else(|| format!("ses_minted_{switch_id}"));
-        let translated = self
-            .call("translate", |state| {
-                if !state.translates {
-                    return false;
-                }
-                let mut copy = state.chat(&source.native_session).clone();
-                assert!(copy.parts.is_empty(), "a copy would lose the sealed parts");
-                copy.staged = true;
-                copy.frozen_by = None;
-                state.chats.insert(session.clone(), copy);
-                true
-            })
-            .await;
-        if !translated {
-            return Ok(Answer::Refused(TranslateRefusal::InvalidParams));
-        }
-        Ok(Answer::Accepted(Translation::Thalamus {
-            session_ref_new: format!("ref:{session}"),
-            session_id_new: session,
-            list: MoveList {
-                id: "copy-list".into(),
-                messages: 1,
-                bytes: 1,
-                sha256: "copy".into(),
-            },
-        }))
-    }
-
     async fn abort(
         &self,
         switch_id: &str,
@@ -688,43 +639,12 @@ impl Thalamus for World {
         .await;
         Ok(Answer::Accepted(()))
     }
-
-    async fn install_view(
-        &self,
-        _: &str,
-        _: &RunnerHeadBinding,
-        _: &str,
-        _: &InstallViewRequest,
-    ) -> CallResult<Answer<(), Refused>> {
-        self.call("copy_view", |_| Ok(Answer::Accepted(()))).await
-    }
-
-    async fn release_source(
-        &self,
-        _: &str,
-        _: &RunnerHeadBinding,
-    ) -> CallResult<Answer<Release, Refused>> {
-        panic!("a sealed switch leaves its source and never releases it")
-    }
 }
 
 #[async_trait]
 impl ModelRunner for World {
-    async fn import(&self, _: &ImportRequest) -> CallResult<Answer<MoveList, ImportRefusal>> {
-        panic!("a sealed switch doesn't import a copy")
-    }
-
     async fn release(&self, _: &str, _: &Chat) -> CallResult<Answer<Release, Refused>> {
         panic!("a sealed switch aborts its destination and never releases it")
-    }
-
-    async fn install_view(
-        &self,
-        _: &str,
-        _: &Chat,
-        _: &InstallViewRequest,
-    ) -> CallResult<Answer<(), Refused>> {
-        panic!("a sealed switch installs its view with the sealed call")
     }
 }
 
@@ -877,8 +797,7 @@ impl Start for World {
                     .confirm_runner_head_switch_adopted(switch_id, now)
                     .unwrap());
             }
-            if row.history == SwitchHistory::Copy {
-                state.chats.retain(|_, chat| chat.frozen_by.is_none());
+            if row.history == SwitchHistory::LegacyCopy {
                 assert!(store.finish_runner_head_switch(switch_id, now).unwrap());
             }
             Ok(Commit::Committed)
@@ -1113,7 +1032,6 @@ impl Rig {
                 stop: None,
                 seals: true,
                 broca_reads: Some(vec!["thalamus-harness".into(), "broca".into()]),
-                translates: true,
                 readable: Ok(Some(formats(&["record/v1", "record/v2"]))),
                 needed: Ok(Some(formats(&["record/v1"]))),
                 head_reads: 0,
@@ -1142,6 +1060,47 @@ impl Rig {
             }),
             stopped: Arc::default(),
         });
+        Self::connect(scratch, store, world, catalog)
+    }
+
+    pub fn reopen(self) -> Self {
+        let Self {
+            _scratch: scratch,
+            store,
+            world,
+            registry,
+            sends,
+            adapter,
+            catalog,
+        } = self;
+        drop((registry, sends, adapter, store));
+        let World {
+            store,
+            state,
+            stopped,
+        } = Arc::into_inner(world).expect("old driver stopped");
+        drop(store);
+        let store = Arc::new(
+            open_migrated_for_tests(&dev_descriptor(
+                "sealed-switch",
+                scratch.join("store.db").to_string_lossy(),
+            ))
+            .unwrap(),
+        );
+        let world = Arc::new(World {
+            store: store.clone(),
+            state,
+            stopped,
+        });
+        Self::connect(scratch, store, world, catalog)
+    }
+
+    fn connect(
+        scratch: ScratchDir,
+        store: Arc<AlfonsoCoreStore>,
+        world: Arc<World>,
+        catalog: Option<Arc<CatalogPolicy>>,
+    ) -> Self {
         let sends = Sends::new(store.clone(), world.stopped.clone());
         let adapter =
             RunnerHeadAdapter::new(store.clone(), sends.clone()).with_head_catalog(catalog.clone());

@@ -218,15 +218,12 @@ impl StartReads for Reads {
         let modules = if self.owners_served {
             serde_json::from_value(json!([
                 {"module_id": "thalamus-harness", "roles": [], "control_ops": [
-                    "harness_move.freeze", "harness_move.translate", "harness_move.list_page",
-                    "harness_move.abort", "harness_move.install_view"
+                    "harness_move.freeze", "harness_move.abort"
                 ]},
                 {"module_id": "magic-context", "roles": [], "control_ops": [
                     "wrapup.start", "summarizer.read", "summarizer.watch", "move.check", "move.run"
                 ]},
-                {"module_id": "broca", "roles": [], "control_ops": [
-                    "harness_move.list_page", "session.import"
-                ]},
+                {"module_id": "broca", "roles": [], "control_ops": []},
                 {"module_id": "aft", "roles": [], "control_ops": ["agent_data.copy_session"]}
             ]))
             .unwrap()
@@ -387,7 +384,7 @@ fn begin(store: &AlfonsoCoreStore, target: &str) {
     let source = store.runner_head_binding(AGENT).unwrap().unwrap();
     assert_eq!(
         store
-            .start_app_runner_head_switch(ID, AGENT, Some(&source), target, &source.model, AT)
+            .seed_legacy_copy_switch(ID, AGENT, Some(&source), target, &source.model, AT)
             .unwrap(),
         StartSwitch::Held
     );

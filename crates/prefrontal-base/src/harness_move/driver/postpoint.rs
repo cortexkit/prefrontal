@@ -4,7 +4,7 @@ use super::{
 };
 use crate::harness_move::ports::{
     Answer, CallFailure, CallResult, CodeHistoryCopy, CodeHistoryRequest, InstallViewRequest,
-    MoveCheck, MoveRun, TranslateRefusal, Translation, AFT_MODULE,
+    MoveCheck, MoveRun, AFT_MODULE,
 };
 use serde_json::json;
 
@@ -245,30 +245,11 @@ impl Driver<'_> {
             tag_checkpoint,
         };
         let destination = destination_chat(row)?;
-        let native_session = if is_sealed(row) || row.target_harness == "broca" {
-            None
-        } else {
-            let Some(Answer::Accepted(Translation::Thalamus { session_id_new, .. })) =
-                reply::<Answer<Translation, TranslateRefusal>>(row, SwitchCall::Translate)?
-            else {
-                return Err(inconsistent("translated native session for first view"));
-            };
-            Some(session_id_new)
-        };
         let mut backoff = Backoff::default();
         loop {
-            let rpc = if is_sealed(row) {
+            let rpc =
                 self.destination_runner(row)
-                    .install_sealed_view(self.id, &destination, &request)
-            } else if let Some(session) = native_session.as_deref() {
-                self.shared
-                    .thalamus
-                    .install_view(self.id, &row.source, session, &request)
-            } else {
-                self.shared
-                    .broca
-                    .install_view(self.id, &destination, &request)
-            };
+                    .install_sealed_view(self.id, &destination, &request);
             match self.post_rpc(SwitchCall::InstallView, rpc).await? {
                 Owner::Answer(Answer::Accepted(())) => {
                     self.save(SwitchCall::InstallView, &true)?;
@@ -298,6 +279,11 @@ impl Driver<'_> {
         };
         if row.state != SwitchState::Running || progress(&row).point_of_no_return_at_ms.is_none() {
             return Ok(None);
+        }
+        if row.is_legacy_copy() {
+            // The move has already committed to the destination. Keep retrying
+            // adoption even if the old attempt used up its deadline.
+            return Ok(Some(Instant::now() + Duration::from_secs(3600)));
         }
         let deadline = progress(&row)
             .retry_deadline_ms
@@ -335,6 +321,12 @@ impl Driver<'_> {
     ) -> Result<Owner<T>, CoreStoreError> {
         if self.post_deadline()?.is_none() || !self.prepare_owner(call)? {
             return Ok(Owner::Stop);
+        }
+        if self.row()?.is_some_and(|row| row.is_legacy_copy()) {
+            return match tokio::time::timeout(Duration::from_secs(3600), future).await {
+                Ok(answer) => self.owner_answer(Path::Postpoint, call, answer),
+                Err(_) => Ok(Owner::Retry),
+            };
         }
         let mut wake = self.wake.clone();
         tokio::pin!(future);

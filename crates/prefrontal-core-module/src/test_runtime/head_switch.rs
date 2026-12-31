@@ -78,7 +78,7 @@ pub fn seat_and_switch_head(store: &AlfonsoCoreStore, fixture_session: &str) {
     let now = crate::clock::now_ms();
     assert_eq!(
         store
-            .start_app_runner_head_switch(
+            .seed_legacy_copy_switch(
                 id,
                 agent,
                 Some(&source),

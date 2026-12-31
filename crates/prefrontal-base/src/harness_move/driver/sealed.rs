@@ -97,7 +97,7 @@ impl Driver<'_> {
         }
     }
 
-    fn move_call(&self, row: &HarnessSwitch, call: SwitchCall) -> SealedMoveCall {
+    pub(super) fn move_call(&self, row: &HarnessSwitch, call: SwitchCall) -> SealedMoveCall {
         SealedMoveCall {
             move_id: self.id.into(),
             request_key: self.request_key(row, call),
@@ -498,53 +498,6 @@ impl Driver<'_> {
         }
         self.store()
             .skip_sealed_switch_summary(self.id, self.now())?;
-        Ok(())
-    }
-
-    /// The old fallback path is kept until support for settling copy rows is removed.
-    #[allow(dead_code)]
-    async fn continue_as_copy(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
-        if !self.store().sealed_switch_can_become_copy(self.id)? {
-            return self.stop_sealed(
-                SwitchStep::Hold,
-                SwitchStopCode::SealedHistoryUnavailable,
-                UNAVAILABLE,
-                json!({"reason": "source_cannot_seal"}),
-            );
-        }
-        let call = SwitchCall::AbortSource;
-        if reply::<bool>(row, call)? != Some(true) {
-            let (chat, request) = (Chat::from(&row.source), self.move_call(row, call));
-            let mut backoff = Backoff::default();
-            loop {
-                if !self.prepare(Path::Forward, call)? {
-                    return Ok(());
-                }
-                let result = self
-                    .await_rpc(self.source_runner(row).abort_sealed(&chat, &request))
-                    .await;
-                match self.owner_answer(Path::Forward, call, accepted(result))? {
-                    Owner::Answer(()) => {
-                        self.save(call, &true)?;
-                        break;
-                    }
-                    Owner::Retry => {
-                        if !self.owner_pause(call, backoff.next()).await? {
-                            return Ok(());
-                        }
-                    }
-                    Owner::Stop => return Ok(()),
-                }
-            }
-        }
-        if self
-            .store()
-            .restart_sealed_switch_as_copy(self.id, self.now())?
-        {
-            // The copy freezes and may abort anew. What was learned about the
-            // sealed calls of the same names says nothing about those.
-            self.forget_owner_calls();
-        }
         Ok(())
     }
 
@@ -1076,7 +1029,7 @@ impl Driver<'_> {
     /// Undo the import, once. The Fonso never lived in the new chat, so a runner
     /// that can't undo it must not keep the Fonso paused. The release of closed
     /// sessions then goes on trying in the background.
-    async fn undo_destination(
+    pub(super) async fn undo_destination(
         &self,
         call: SwitchCall,
         chat: &Chat,

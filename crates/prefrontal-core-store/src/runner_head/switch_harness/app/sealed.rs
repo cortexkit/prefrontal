@@ -7,9 +7,8 @@
 //! nothing of the chat is closed; the switch then moves every message.
 
 use super::{
-    app_switch_steps, initial_step_states, load_app, start_abort, write_call_reply, FreezeBlocker,
-    FreezeReceipt, HarnessSwitch, SwitchCall, SwitchHistory, SwitchPhase, SwitchState, SwitchStep,
-    SwitchStopCode, STALL_WINDOW_MS,
+    load_app, start_abort, write_call_reply, FreezeBlocker, FreezeReceipt, HarnessSwitch,
+    SwitchCall, SwitchHistory, SwitchState, SwitchStep, SwitchStopCode, STALL_WINDOW_MS,
 };
 use crate::runner_head::RunnerHeadBinding;
 use crate::{agent_move::json_error, board_generations, AlfonsoCoreStore, CoreStoreError};
@@ -112,16 +111,6 @@ pub fn sealed_switch_steps() -> impl Iterator<Item = SwitchStep> {
     .into_iter()
 }
 
-/// The pairs a copy switch started from the app can move.
-pub(in crate::runner_head::switch_harness) fn copy_can_move(
-    source: &RunnerHeadBinding,
-    target_harness: &str,
-) -> bool {
-    source.runner_module == "thalamus-harness"
-        && matches!(source.harness.as_str(), "opencode2" | "claude-code")
-        && source.harness != target_harness
-}
-
 /// Whether the chat's older messages exist only in sealed parts, so that a copy
 /// of the chat would lose them: a sealed switch of this chat was committed with
 /// at least one part, or its runner once refused to move it without its parts.
@@ -163,13 +152,6 @@ impl HarnessSwitch {
                 .and_then(|app| app.call_replies.get(&SwitchCall::Import))
                 .is_some_and(|import| import.is_object() && import["list"].is_null())
     }
-}
-
-fn can_become_copy(c: &Connection, switch: &HarnessSwitch) -> rusqlite::Result<bool> {
-    // No runner translates a whole chat into Pi.
-    Ok(copy_can_move(&switch.source, &switch.target_harness)
-        && switch.target_harness != "pi"
-        && !source_depends_on_parts(c, &switch.source)?)
 }
 
 /// Keep the driver's own numbers out of the progress shown to the person.
@@ -428,39 +410,6 @@ impl AlfonsoCoreStore {
         })
     }
 
-    /// Turn a sealed switch into a copy switch after its source answered that it
-    /// can't seal the chat. The source must have confirmed the thaw first. The
-    /// row then looks like a copy switch that just started, except that its
-    /// inbox hold goes on. This can happen only once, since the row is no longer
-    /// a sealed switch, and never for a chat that depends on its parts. The name
-    /// chosen for the new chat goes too, since some harnesses name a copy
-    /// themselves.
-    pub fn restart_sealed_switch_as_copy(
-        &self,
-        id: &str,
-        now: i64,
-    ) -> Result<bool, CoreStoreError> {
-        self.write_app_switch(now, |tx| {
-            let Some(switch) = load_app(tx, id)? else {
-                return Ok(false);
-            };
-            if !can_become_copy(tx, &switch)? {
-                return Ok(false);
-            }
-            let steps = initial_step_states(app_switch_steps(&switch.target_harness))?;
-            Ok(tx.execute(
-                "UPDATE runner_head_harness_switch SET history='copy', sealed_json=NULL, destination_name=NULL,
-                   step='hold', step_states_json=?2, attempted_calls_json='[]',
-                   call_replies_json='{}', progress_json=NULL, until_ms=NULL, retry_deadline_ms=NULL
-                 WHERE switch_id=?1 AND origin='app' AND history='sealed' AND phase='open'
-                   AND state='running' AND step='hold' AND abort_code IS NULL
-                   AND json_extract(call_replies_json,'$.freeze')='Unsealed'
-                   AND json_extract(call_replies_json,'$.abort_source')=1",
-                params![id, steps],
-            )? == 1)
-        })
-    }
-
     pub fn begin_sealed_switch_abort(
         &self,
         id: &str,
@@ -488,16 +437,6 @@ impl AlfonsoCoreStore {
         source: &RunnerHeadBinding,
     ) -> Result<bool, CoreStoreError> {
         self.with_read(|c| source_depends_on_parts(c, source))
-    }
-
-    /// Whether a sealed switch that can't be sealed may continue as a copy.
-    pub fn sealed_switch_can_become_copy(&self, id: &str) -> Result<bool, CoreStoreError> {
-        self.with_read(|c| {
-            let Some(switch) = load_app(c, id)? else {
-                return Ok(false);
-            };
-            Ok(switch.phase == SwitchPhase::Open && can_become_copy(c, &switch)?)
-        })
     }
 
     /// The sealed parts that hold the agent's older messages, oldest first. The

@@ -3,7 +3,7 @@ use cortexkit_role_llm_runner::errors::PLAN_STALE;
 use super::*;
 use crate::harness_move::{
     driver::notices::done_text,
-    ports::{Commit, FirstSend, Release},
+    ports::{Commit, FirstSend},
 };
 use prefrontal_core_store::runner_head::switch_harness::PlanPin;
 
@@ -48,7 +48,9 @@ impl Driver<'_> {
                     .await?
                 {
                     Owner::Stop => return Ok(()),
+                    Owner::Answer(Commit::MemoryLeftBehind) if row.is_legacy_copy() => {}
                     Owner::Answer(Commit::MemoryLeftBehind) => return self.stuck_without_list(),
+                    Owner::Answer(Commit::Committed) if row.is_legacy_copy() => return Ok(()),
                     Owner::Answer(Commit::Committed)
                         if is_sealed(row) && self.destination_adopted()? =>
                     {
@@ -57,7 +59,7 @@ impl Driver<'_> {
                     }
                     Owner::Answer(Commit::Committed) | Owner::Retry => {}
                 }
-                if !self.wait_to_start(&mut wait).await? {
+                if !self.wait_to_start(&mut wait, row.is_legacy_copy()).await? {
                     return Ok(());
                 }
             }
@@ -70,7 +72,7 @@ impl Driver<'_> {
             }
             match self.broca_cutover(&row, &mut composed_again).await? {
                 Cutover::Progress => wait = StartWait::default(),
-                Cutover::Retry if self.wait_to_start(&mut wait).await? => {}
+                Cutover::Retry if self.wait_to_start(&mut wait, row.is_legacy_copy()).await? => {}
                 Cutover::Retry | Cutover::Stop => break,
             }
         }
@@ -79,9 +81,17 @@ impl Driver<'_> {
 
     /// Pause before the start is tried again. `false` leaves the switch to the
     /// next look at its row.
-    async fn wait_to_start(&self, wait: &mut StartWait) -> Result<bool, CoreStoreError> {
+    async fn wait_to_start(
+        &self,
+        wait: &mut StartWait,
+        legacy_copy: bool,
+    ) -> Result<bool, CoreStoreError> {
         let since = *wait.since.get_or_insert_with(Instant::now);
-        if !wait.told && since.elapsed() >= TELL_PERSON_AFTER && !self.destination_adopted()? {
+        if !wait.told
+            && since.elapsed() >= TELL_PERSON_AFTER
+            && !legacy_copy
+            && !self.destination_adopted()?
+        {
             match self.tell_person_it_waits().await {
                 Ok(()) => wait.told = true,
                 Err(error) => {
@@ -156,6 +166,9 @@ impl Driver<'_> {
                     self.store()
                         .unpin_runner_head_switch_plan(self.id, self.now())?;
                     if std::mem::replace(composed_again, true) {
+                        if row.is_legacy_copy() {
+                            return Ok(Cutover::Retry);
+                        }
                         self.stop_on_refusal(
                             row,
                             SwitchCall::FirstSend,
@@ -218,26 +231,6 @@ impl Driver<'_> {
         if is_sealed(row) {
             self.advance(SwitchStep::Start, SwitchStep::Leave)?;
             return Ok(Cutover::Stop);
-        }
-        if reply::<Release>(row, SwitchCall::ReleaseSource)?.is_none() {
-            return match self
-                .post_rpc(
-                    SwitchCall::ReleaseSource,
-                    self.shared.thalamus.release_source(self.id, &row.source),
-                )
-                .await?
-            {
-                Owner::Answer(Answer::Accepted(release)) => {
-                    self.save(SwitchCall::ReleaseSource, &release)?;
-                    Ok(Cutover::Progress)
-                }
-                Owner::Answer(Answer::Refused(refusal)) => {
-                    self.record_retry_refusal(row, SwitchCall::ReleaseSource, &refusal)?;
-                    Ok(Cutover::Retry)
-                }
-                Owner::Retry => Ok(Cutover::Retry),
-                Owner::Stop => Ok(Cutover::Stop),
-            };
         }
         Ok(
             if self

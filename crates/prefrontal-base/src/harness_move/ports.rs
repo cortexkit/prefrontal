@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use async_trait::async_trait;
 use prefrontal_core_store::runner_head::{
-    switch_harness::app::{AppSwitchStall, FreezeBlocker, FreezeReceipt},
+    switch_harness::app::{AppSwitchStall, FreezeBlocker},
     RunnerHeadBinding,
 };
 use prefrontal_core_store::user_notice::UserNoticeContent;
@@ -135,95 +135,12 @@ pub trait Aft: Send + Sync {
     async fn copy_session(&self, request: &CodeHistoryRequest) -> CallResult<CodeHistoryCopy>;
 }
 
-#[derive(Debug, Eq, PartialEq)]
-pub enum Freeze {
-    Busy(Option<FreezeBlocker>),
-    Frozen,
-}
-
-impl Freeze {
-    pub(super) fn receipt(&self) -> FreezeReceipt {
-        match self {
-            Self::Busy(_) => FreezeReceipt::Busy,
-            Self::Frozen => FreezeReceipt::Frozen,
-        }
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct TranslateRequest {
-    pub to: String,
-    pub model: Value,
-    pub through_mid: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub session_name: Option<String>,
-}
-
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 pub struct MoveList {
     pub id: String,
     pub messages: u64,
     pub bytes: u64,
     pub sha256: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ExportFile {
-    pub source: ExportSource,
-    pub source_map: ExportSourceMap,
-    pub tag_floor: u64,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ExportSource {
-    pub harness: String,
-    pub session: String,
-    pub path: String,
-    pub sha256: String,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ExportSourceMap {
-    pub path: String,
-    pub sha256: String,
-}
-
-#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub enum Translation {
-    Thalamus {
-        session_id_new: String,
-        session_ref_new: String,
-        list: MoveList,
-    },
-    Broca(ExportFile),
-}
-
-#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub enum TranslateRefusal {
-    SessionMoving,
-    NewerMessage,
-    SessionBusy,
-    NewestHasTools,
-    NewestNotStandalone,
-    DestinationNotFresh,
-    NotSupported,
-    NotFrozen,
-    InvalidParams,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ImportRequest {
-    pub import_id: String,
-    pub destination: Chat,
-    pub file: ExportFile,
-    pub model: Value,
-    pub reader: &'static str,
-}
-
-#[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub enum ImportRefusal {
-    SendIdReuse,
-    SourceMapInvalid,
 }
 
 #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -399,34 +316,11 @@ pub struct InstallViewRequest {
 /// polling a forward RPC after cancellation so cleanup cannot overtake it.
 #[async_trait]
 pub trait Thalamus: SealedRunner {
-    async fn freeze(&self, switch_id: &str, source: &RunnerHeadBinding) -> CallResult<Freeze>;
-
-    async fn translate(
-        &self,
-        switch_id: &str,
-        source: &RunnerHeadBinding,
-        request: &TranslateRequest,
-    ) -> CallResult<Answer<Translation, TranslateRefusal>>;
-
     async fn abort(
         &self,
         switch_id: &str,
         source: &RunnerHeadBinding,
     ) -> CallResult<Answer<(), Refused>>;
-
-    async fn install_view(
-        &self,
-        switch_id: &str,
-        source: &RunnerHeadBinding,
-        session_id_new: &str,
-        request: &InstallViewRequest,
-    ) -> CallResult<Answer<(), Refused>>;
-
-    async fn release_source(
-        &self,
-        switch_id: &str,
-        source: &RunnerHeadBinding,
-    ) -> CallResult<Answer<Release, Refused>>;
 }
 
 #[async_trait]
@@ -456,20 +350,11 @@ pub trait MagicContext: Send + Sync {
 
 #[async_trait]
 pub trait ModelRunner: SealedRunner {
-    async fn import(&self, request: &ImportRequest) -> CallResult<Answer<MoveList, ImportRefusal>>;
-
     async fn release(
         &self,
         switch_id: &str,
         destination: &Chat,
     ) -> CallResult<Answer<Release, Refused>>;
-
-    async fn install_view(
-        &self,
-        switch_id: &str,
-        destination: &Chat,
-        request: &InstallViewRequest,
-    ) -> CallResult<Answer<(), Refused>>;
 }
 
 pub struct ComposedPlan {

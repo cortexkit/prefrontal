@@ -110,7 +110,7 @@ async fn settle_agent(
         let current = chat.current.as_ref() == Some(&destination);
         if decision.is_some()
             || superseded
-            || (row.history == SwitchHistory::Copy && !(current && was_latest))
+            || (row.history == SwitchHistory::LegacyCopy && !(current && was_latest))
         {
             continue;
         }
@@ -122,7 +122,7 @@ async fn settle_agent(
             return Ok(false);
         };
         let decision = match (head, source_head) {
-            (Head::Present, _) if row.history == SwitchHistory::Copy => Kept,
+            (Head::Present, _) if row.history == SwitchHistory::LegacyCopy => Kept,
             (Head::Present, _) => Leave,
             (Head::Unknown, Head::Present) if current => Abort,
             (Head::Unknown, Head::Unknown) if current => Missing,

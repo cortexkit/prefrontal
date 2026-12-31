@@ -42,7 +42,7 @@ async fn move_call(rig: &Rig, door: &ExportDoor<'_>, op: &str) -> Result<Value, 
 }
 
 async fn sleeping_source() -> (Rig, Arc<Mutex<Runner>>, u64) {
-    let rig = Rig::new("opencode2", false).await;
+    let rig = Rig::new("opencode2").await;
     rig.state.store.with_board_write_for_test(|conn| conn.execute(
         "INSERT INTO entorhinal_residence (agent_id,status,epoch,observed_at_ms) VALUES (?1,'held_here',1,1)",
         [AGENT],

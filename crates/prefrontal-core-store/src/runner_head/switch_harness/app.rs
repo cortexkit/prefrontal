@@ -2,7 +2,7 @@
 //! the store receiver and `Result` wrapper) are:
 //!
 //! ```text
-//! start_app_runner_head_switch(id, agent, source, harness, model, now) -> StartSwitch
+//! start_sealed_runner_head_switch(id, agent, source, harness, model, now) -> StartSwitch
 //! app_runner_head_switch(id) -> Option<HarnessSwitch>
 //! latest_app_runner_head_switch(agent) -> Option<HarnessSwitch>
 //! open_runner_head_switch_for_agent(agent) -> Option<HarnessSwitch>
@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod legacy_copy;
 mod retire;
 mod sealed;
 mod source_release;
@@ -45,7 +46,7 @@ pub use retire::RetiredSwitchCleanup;
 #[cfg(test)]
 pub(crate) use retire::RETIRED_APP_SWITCHES;
 pub(crate) use sealed::chat_depends_on_parts;
-pub(super) use sealed::{copy_can_move, source_depends_on_parts};
+pub(super) use sealed::source_depends_on_parts;
 pub use sealed::{
     sealed_switch_steps, NewestMessage, PartEnd, SealedFreezeReply, SealedHistory, SealedPart,
 };
@@ -76,9 +77,8 @@ macro_rules! switch_enum {
     };
 }
 
-// A copy switch moves the whole chat. A sealed switch leaves the closed messages
-// in the parts they were written to and moves only the messages in use.
-switch_enum!(SwitchHistory { Copy => "copy", Sealed => "sealed" });
+// Old copy rows remain readable. New switches leave finished messages in parts.
+switch_enum!(SwitchHistory { LegacyCopy => "copy", Sealed => "sealed" });
 switch_enum!(SwitchState {
     Running => "running", Done => "done", Aborted => "aborted", Stuck => "stuck",
 });
@@ -169,6 +169,8 @@ pub struct AppSwitchProgress {
     /// The switch ended for a reason that `SwitchStopped::stall` doesn't name,
     /// and the person and the Fonso have to be told about it.
     pub given_up_notice: bool,
+    pub legacy_copy_finishing: bool,
+    pub legacy_copy_incomplete: bool,
     pub stuck_episode: i64,
     pub stuck_notice_sent_through: i64,
 }
@@ -260,7 +262,13 @@ pub(super) fn owes_given_up_notice(
 ) -> rusqlite::Result<bool> {
     let stopped = switch.app.as_ref().and_then(|app| app.stopped.as_ref());
     if stopped.is_none_or(|stopped| {
-        stopped.code == SwitchStopCode::Cancelled || stopped.stall().is_some()
+        (stopped.code == SwitchStopCode::Cancelled
+            && stopped
+                .detail
+                .as_ref()
+                .and_then(|detail| detail["reason"].as_str())
+                != Some("legacy_copy_retired"))
+            || stopped.stall().is_some()
     }) {
         return Ok(false);
     }
@@ -353,7 +361,16 @@ pub(super) fn load_progress(row: &Row<'_>) -> rusqlite::Result<AppSwitchProgress
         .and_then(Value::as_object_mut)
         .and_then(|value| value.remove("_session_hold"))
         .is_some();
-    if (freeze_blocker.is_some() || !retry_refusals.is_empty() || given_up_notice || hold_evidence)
+    let legacy_copy = progress
+        .as_mut()
+        .and_then(Value::as_object_mut)
+        .and_then(|value| value.remove("_legacy_copy_incomplete"))
+        .and_then(|value| value.as_bool());
+    if (freeze_blocker.is_some()
+        || !retry_refusals.is_empty()
+        || given_up_notice
+        || hold_evidence
+        || legacy_copy.is_some())
         && progress
             .as_ref()
             .and_then(Value::as_object)
@@ -393,6 +410,8 @@ pub(super) fn load_progress(row: &Row<'_>) -> rusqlite::Result<AppSwitchProgress
         // On an aborted switch this acknowledges both stop notices.
         done_notice_sent: row.get("done_notice_sent")?,
         given_up_notice,
+        legacy_copy_finishing: legacy_copy.is_some(),
+        legacy_copy_incomplete: legacy_copy.unwrap_or(false),
         stuck_episode: row.get("stuck_episode")?,
         stuck_notice_sent_through: row.get("stuck_notice_sent_through")?,
     })
@@ -429,6 +448,7 @@ pub(super) fn resume_stuck(
         return Ok(false);
     };
     if switch.state != SwitchState::Stuck
+        || (switch.is_legacy_copy() && app.point_of_no_return_at_ms.is_some())
         || (app.point_of_no_return_at_ms.is_some()
             && retire::agent_is_retired(c, &switch.source.agent_id, identity_cut)?)
     {

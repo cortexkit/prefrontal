@@ -189,7 +189,7 @@ fn seed_work(store: &AlfonsoCoreStore) {
     head(store, "arriving", "arriving-chat", "broca", "broca");
     head(store, "flipping", "flip-source", "broca", "broca");
     let switch = store
-        .start_app_runner_head_switch(
+        .seed_legacy_copy_switch(
             "switch",
             "switching",
             Some(&source),

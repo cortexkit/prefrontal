@@ -78,6 +78,10 @@ pub(crate) fn load(c: &Connection, id: &str) -> rusqlite::Result<Option<HarnessS
 }
 
 impl HarnessSwitch {
+    pub fn is_legacy_copy(&self) -> bool {
+        self.history == SwitchHistory::LegacyCopy
+    }
+
     pub fn cancelled_by_restore(&self) -> bool {
         self.app
             .as_ref()
@@ -254,7 +258,9 @@ impl AlfonsoCoreStore {
         })
     }
 
-    pub fn start_app_runner_head_switch(
+    /// Seed a row as it was written by versions that could start a copy.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seed_legacy_copy_switch(
         &self,
         id: &str,
         agent: &str,
@@ -263,7 +269,15 @@ impl AlfonsoCoreStore {
         model: &Value,
         now: i64,
     ) -> Result<StartSwitch, CoreStoreError> {
-        self.start_app_switch(id, agent, source, harness, model, now, SwitchHistory::Copy)
+        self.start_app_switch(
+            id,
+            agent,
+            source,
+            harness,
+            model,
+            now,
+            SwitchHistory::LegacyCopy,
+        )
     }
 
     /// Start a switch that leaves the chat's closed messages in sealed parts. The
@@ -332,11 +346,7 @@ impl AlfonsoCoreStore {
             let Some(source) = source.filter(|source| source.agent_id == agent) else {
                 return Ok(StartSwitch::NoSource);
             };
-            let can_move = match history {
-                SwitchHistory::Copy => app::copy_can_move(source, harness),
-                SwitchHistory::Sealed => source.harness != harness,
-            };
-            if !can_move {
+            if source.harness == harness {
                 return Ok(StartSwitch::NoSource);
             }
             let Some(epoch) = source_epoch(&tx, source)? else {return Ok(StartSwitch::NoSource)};
@@ -669,7 +679,9 @@ impl AlfonsoCoreStore {
             binding.adopted_at_ms = Some(now);
             tx.execute(
                 "UPDATE runner_head_harness_switch SET destination_binding_json=?2,
-                  done_notice_sent=CASE WHEN ?3 THEN 1 ELSE done_notice_sent END
+                   done_notice_sent=CASE WHEN ?3
+                       AND coalesce(json_extract(progress_json,'$._legacy_copy_incomplete'),0)=0
+                       THEN 1 ELSE done_notice_sent END
                   WHERE switch_id=?1",
                 params![
                     id,

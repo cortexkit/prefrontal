@@ -33,7 +33,6 @@ pub(crate) struct Sealing {
     pub destination: Value,
     pub history: Choice,
     /// Whether the owners still serve the calls that only a copy needs.
-    pub copies: bool,
     /// A harness whose module fails to say what it declares, or never answers.
     pub silent: Option<(&'static str, Silence)>,
     /// A module that is still starting, so the catalog doesn't list it yet.
@@ -52,7 +51,6 @@ impl Sealing {
             source: all_pairs(),
             destination: all_pairs(),
             history: Ok(SwitchHistory::Sealed),
-            copies: true,
             silent: None,
             starting: None,
         }
@@ -71,16 +69,6 @@ impl StartReads for Sealing {
 
     async fn catalog(&self) -> Result<CatalogList, String> {
         let mut catalog = owner_catalog();
-        if !self.copies {
-            for (module, op) in [
-                (0, "harness_move.translate"),
-                (0, "harness_move.install_view"),
-                (2, "session.import"),
-            ] {
-                let ops = catalog["modules"][module]["control_ops"].as_array_mut();
-                ops.unwrap().retain(|name| name != op);
-            }
-        }
         if let Some(id) = self.starting {
             let modules = catalog["modules"].as_array_mut().unwrap();
             modules.retain(|module| module["module_id"] != id);
@@ -268,25 +256,6 @@ async fn a_declared_pair_needs_no_listed_host_start() {
         start(store, target, &reads).await.unwrap();
     }
 }
-
-#[test]
-fn a_copy_to_a_declared_pair_needs_no_listed_host_start() {
-    let mut describe = compatible_destination_describe(Harness::Antigravity);
-    describe["extensions"] = json!([]);
-    describe["harness_move"] = all_pairs()["harness_move"].clone();
-    assert!(thalamus_can_adopt(
-        &describe,
-        "opencode2",
-        Harness::Antigravity
-    ));
-    describe.as_object_mut().unwrap().remove("harness_move");
-    assert!(!thalamus_can_adopt(
-        &describe,
-        "opencode2",
-        Harness::Antigravity
-    ));
-}
-
 #[tokio::test]
 async fn the_limits_are_announced_only_before_the_first_sealed_move() {
     let handler = fixture("opencode2");
@@ -419,25 +388,6 @@ async fn the_status_counts_sealed_messages_only_while_it_seals() {
     let held = read();
     assert_eq!(held["step"], "hold");
     assert_eq!(held["steps"][0], json!({"name": "seal", "state": "done"}));
-}
-
-#[tokio::test]
-async fn a_pair_that_seals_needs_none_of_the_calls_of_a_copy() {
-    for (source, target) in [
-        ("opencode2", "claude-code"),
-        ("opencode2", "broca"),
-        ("claude-code", "broca"),
-        ("broca", "opencode2"),
-    ] {
-        let reads = Sealing {
-            copies: false,
-            ..Sealing::new()
-        };
-        let sealing = fixture(source);
-        let store = &sealing.state().unwrap().store;
-        assert_eq!(entry(&listed(store, &reads).await, target)["offered"], true);
-        start(store, target, &reads).await.unwrap();
-    }
 }
 
 #[tokio::test]
