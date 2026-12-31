@@ -394,6 +394,7 @@ async fn held_worker_ask_answered_during_pause_is_in_the_first_resume_input() {
         decode_run_status_reply_for_test(json!({"state":"active","run_id":"run-current"})),
     );
     let stop = Arc::new(SafeStopProbe {
+        person_stopped: Default::default(),
         entered: Default::default(), release: Default::default(), block: false, unknown: false,
     });
     *state.manager.work.pause_safe_stop_probe.lock().unwrap() = Some(Arc::clone(&stop));

@@ -2053,6 +2053,10 @@ impl WorkService {
                 .and_then(Value::as_str)
                 == Some("scope_owner_mismatch");
         if let Some(child) = session_id.as_deref().filter(|_| !session_is_gone) {
+            let mut payload = json!({ "target_session_id": child });
+            if operator_cancel {
+                payload["reason"] = json!(crate::llm_runner_consumer::PERSON_STOPPED);
+            }
             intents.push(
                 self.finalization_intent(
                     abort_id.clone(),
@@ -2060,7 +2064,7 @@ impl WorkService {
                     child,
                     &provider_id,
                     "in_process",
-                    json!({ "target_session_id": child }).to_string(),
+                    payload.to_string(),
                 )
                 .await?,
             );

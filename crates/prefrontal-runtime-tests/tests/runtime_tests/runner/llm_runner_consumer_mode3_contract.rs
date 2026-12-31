@@ -260,7 +260,7 @@ async fn real_runner_request_builders_decode_as_mode3_requests() {
     }
     for supported in [false, true] {
         let _: contract::run::RunCancelRequest =
-            serde_json::from_value(safe_stop_params("run", supported)).unwrap();
+            serde_json::from_value(safe_stop_params("run", supported, false)).unwrap();
     }
 }
 

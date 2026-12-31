@@ -135,6 +135,7 @@ pub(crate) mod tests {
     }
     pub(crate) fn stop(rt: &ManagerRuntime, block: bool, unknown: bool) -> Arc<SafeStopProbe> {
         let probe = Arc::new(SafeStopProbe {
+            person_stopped: Default::default(),
             entered: Default::default(),
             release: Default::default(),
             block,

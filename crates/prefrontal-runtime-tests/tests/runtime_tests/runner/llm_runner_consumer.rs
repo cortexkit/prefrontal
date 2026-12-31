@@ -3457,6 +3457,7 @@ async fn task_abort_wire_leaves_identity_to_the_sdk_for_retract_and_cancel() {
         consumer: &consumer,
         project_root,
         session,
+        person_stopped: false,
     };
     let state = LlmRunnerRunState {
         active_run_id: Some("run-task-abort".to_string()),
@@ -3542,6 +3543,7 @@ async fn task_abort_scope_owner_mismatch_is_terminal_without_canceling() {
         consumer: &consumer,
         project_root,
         session,
+        person_stopped: false,
     };
     let state = LlmRunnerRunState {
         active_run_id: Some("run-task-abort".to_string()),
@@ -6259,7 +6261,7 @@ async fn owner_pause_omits_boundary_cancel_without_advertised_support() {
         *transport.describe.lock().unwrap() = describe;
         let consumer = consumer_with_capturing_abort_transport(transport.clone());
         consumer
-            .request_safe_stop(Path::new("/work/repo"), "pause-session", "run-1")
+            .request_safe_stop(Path::new("/work/repo"), "pause-session", "run-1", false)
             .await
             .unwrap();
         let calls = transport.take_calls();
@@ -6284,7 +6286,7 @@ async fn owner_pause_requests_boundary_cancel_when_advertised() {
         *transport.describe.lock().unwrap() = describe;
         let consumer = consumer_with_capturing_abort_transport(transport.clone());
         consumer
-            .request_safe_stop(Path::new("/work/repo"), "pause-session", "run-1")
+            .request_safe_stop(Path::new("/work/repo"), "pause-session", "run-1", false)
             .await
             .unwrap();
         let calls = transport.take_calls();
@@ -6292,6 +6294,43 @@ async fn owner_pause_requests_boundary_cancel_when_advertised() {
             calls[1].params,
             json!({"run_id":"run-1","at":"step_boundary"})
         );
+    }
+}
+
+#[tokio::test]
+async fn a_cancel_says_when_the_person_stopped_the_run() {
+    for (describe, expected) in [
+        (
+            json!({"run_cancel":{"at":["now","step_boundary"]}}),
+            json!({"run_id":"run-1","at":"step_boundary","reason":"person_stopped"}),
+        ),
+        (
+            json!({}),
+            json!({"run_id":"run-1","reason":"person_stopped"}),
+        ),
+    ] {
+        let transport = std::sync::Arc::new(CapturingAbortTransport::default());
+        *transport.describe.lock().unwrap() = describe;
+        let consumer = consumer_with_capturing_abort_transport(transport.clone());
+        consumer
+            .request_safe_stop(Path::new("/work/repo"), "pause-session", "run-1", true)
+            .await
+            .unwrap();
+        assert_eq!(transport.take_calls()[1].params, expected);
+
+        for (person_stopped, expected) in [
+            (true, json!({"run_id":"run-2","reason":"person_stopped"})),
+            (false, json!({"run_id":"run-2"})),
+        ] {
+            let wire = ConsumerAbortWire {
+                consumer: &consumer,
+                project_root: Path::new("/work/repo"),
+                session: "pause-session",
+                person_stopped,
+            };
+            let _ = wire.call(OP_RUN_CANCEL, json!({"run_id":"run-2"})).await;
+            assert_eq!(transport.take_calls().last().unwrap().params, expected);
+        }
     }
 }
 
@@ -6374,7 +6413,7 @@ async fn broca_0_3_214_role_describe_with_structured_output_still_grants_boundar
         serde_json::from_slice(BROCA_ROLE_DESCRIBE_0_3_214).unwrap();
     let consumer = consumer_with_capturing_abort_transport(transport.clone());
     let outcome = consumer
-        .request_safe_stop(Path::new("/work/repo"), "pause-session", "run-1")
+        .request_safe_stop(Path::new("/work/repo"), "pause-session", "run-1", false)
         .await
         .unwrap();
     assert_eq!(outcome, LlmRunnerCancelOutcome::Stopped);
@@ -6474,7 +6513,7 @@ async fn owner_pause_matches_broca_0_3_206_step_boundary_cancel_golden() {
 
     let consumer = consumer_with_capturing_abort_transport(transport.clone());
     let outcome = consumer
-        .request_safe_stop(Path::new("/work/repo"), "pause-session", "run-1")
+        .request_safe_stop(Path::new("/work/repo"), "pause-session", "run-1", false)
         .await
         .unwrap();
 

@@ -68,6 +68,7 @@ fn fixture(state: &CoreState) -> Arc<SafeStopProbe> {
         .register_inbox_test_head(HEAD, "opencode", SESSION)
         .unwrap();
     let stop = Arc::new(SafeStopProbe {
+        person_stopped: Default::default(),
         entered: Default::default(),
         release: Default::default(),
         block: false,
@@ -197,6 +198,9 @@ async fn worker_control_vectors_match_serving_handler() {
     tokio::time::timeout(Duration::from_secs(1), stop.entered.notified())
         .await
         .unwrap();
+    assert!(stop
+        .person_stopped
+        .load(std::sync::atomic::Ordering::Acquire));
     assert_eq!(
         recorder.control(None, WORKER, "pause").await["state"],
         "paused"
@@ -243,6 +247,18 @@ async fn worker_control_vectors_match_serving_handler() {
             .await,
         json!({"worker":WORKER,"state":"cancelled"})
     );
+    let stopped = state
+        .store
+        .with_board_write_for_test(|conn| {
+            conn.query_row(
+                "SELECT json_extract(payload_json,'$.reason') FROM effect_intent
+                 WHERE task_id=?1 AND effect_type='abort_session'",
+                [WORKER],
+                |row| row.get::<_, Option<String>>(0),
+            )
+        })
+        .unwrap();
+    assert_eq!(stopped.as_deref(), Some("person_stopped"));
     assert_eq!(
         recorder.control(None, WORKER, "cancel").await["state"],
         "cancelled"

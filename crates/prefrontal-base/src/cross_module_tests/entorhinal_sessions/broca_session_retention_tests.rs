@@ -261,6 +261,7 @@ async fn expired_session_aborts_without_retrying_retract_or_cancel() {
             consumer: &consumer,
             project_root: root,
             session,
+            person_stopped: false,
         };
         let state = LlmRunnerRunState {
             queued_submission_ids,

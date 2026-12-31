@@ -264,6 +264,8 @@ pub struct ConsumerAbortWire<'a> {
     pub consumer: &'a LlmRunnerConsumer,
     pub project_root: &'a Path,
     pub session: &'a str,
+    /// A person ended this worker, so its runs' cancels say so.
+    pub person_stopped: bool,
 }
 
 impl AbortWire for ConsumerAbortWire<'_> {
@@ -298,7 +300,10 @@ impl AbortWire for ConsumerAbortWire<'_> {
         )
         .await
     }
-    async fn call(&self, method: &str, params: Value) -> Result<Vec<u8>, CallError> {
+    async fn call(&self, method: &str, mut params: Value) -> Result<Vec<u8>, CallError> {
+        if self.person_stopped && method == OP_RUN_CANCEL {
+            params["reason"] = json!(PERSON_STOPPED);
+        }
         let result = self
             .consumer
             .raw_call(self.project_root, self.session, method, params.clone())
@@ -700,4 +705,19 @@ fn status_terminal(error: &LlmRunnerConsumerError) -> Option<(DispatchOutcome, O
 
 fn status_refused(send_id: &str, error: &LlmRunnerConsumerError) -> String {
     format!("send {send_id} status read refused: {error}")
+}
+
+/// The `reason` of a `run.cancel` that a person asked for. The runner passes it to the
+/// tools, which then close the approval cards of the stopped run.
+pub const PERSON_STOPPED: &str = "person_stopped";
+
+pub fn safe_stop_params(run_id: &str, supports_boundary: bool, person_stopped: bool) -> Value {
+    let mut params = json!({"run_id": run_id});
+    if supports_boundary {
+        params["at"] = json!("step_boundary");
+    }
+    if person_stopped {
+        params["reason"] = json!(PERSON_STOPPED);
+    }
+    params
 }

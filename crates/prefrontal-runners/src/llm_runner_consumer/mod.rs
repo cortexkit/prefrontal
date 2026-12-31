@@ -3206,12 +3206,13 @@ impl LlmRunnerConsumer {
         project_root: &Path,
         session: &str,
         run_id: &str,
+        person_stopped: bool,
     ) -> Result<LlmRunnerCancelOutcome, LlmRunnerConsumerError> {
         let supports_boundary = self.step_boundary_cancel_advertised().await;
         self.cancel_with_params(
             project_root,
             session,
-            safe_stop_params(run_id, supports_boundary),
+            safe_stop_params(run_id, supports_boundary, person_stopped),
         )
         .await
     }
@@ -10605,6 +10606,7 @@ impl crate::effect_dispatch::EffectExecutor for LlmRunnerEffectExecutor {
                     consumer: &self.consumer,
                     project_root: &project_root,
                     session,
+                    person_stopped: payload["reason"] == PERSON_STOPPED,
                 };
                 let targets = abort_target_state(&state, &payload);
                 let budget = Duration::from_millis(
@@ -10705,7 +10707,10 @@ pub fn abort_target_state(state: &LlmRunnerRunState, payload: &Value) -> LlmRunn
 }
 
 mod abort;
-pub use abort::{abort_session_on, AbortWire, ConsumerAbortWire, SendStopTarget};
+pub use abort::{
+    abort_session_on, safe_stop_params, AbortWire, ConsumerAbortWire, SendStopTarget,
+    PERSON_STOPPED,
+};
 
 pub mod call_failure_log;
 mod control_unit;
@@ -11052,14 +11057,6 @@ pub fn describe_advertises_step_boundary_cancel(reply: &Value) -> bool {
                 .iter()
                 .any(|value| value.as_str() == Some("step_boundary"))
         })
-}
-
-pub fn safe_stop_params(run_id: &str, supports_boundary: bool) -> Value {
-    let mut params = json!({"run_id": run_id});
-    if supports_boundary {
-        params["at"] = json!("step_boundary");
-    }
-    params
 }
 
 pub mod service_items;
