@@ -51,6 +51,9 @@ pub fn start(
     if let Some(WentBack { from, to }) = started.clock.went_back() {
         eprintln!("[prefrontal] WARN: the store is an older copy: what happened between {from} and {to} (Unix ms) is missing in it");
         store
+            .stage_follow_newest_rollback(from, now)
+            .map_err(|error| error.to_string())?;
+        store
             .stage_bus_reader_rewinds()
             .map_err(|error| error.to_string())?;
         store

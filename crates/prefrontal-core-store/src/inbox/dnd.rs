@@ -436,7 +436,7 @@ fn layers_with_claims(
 }
 
 pub(crate) fn install_imported_move_hold(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     agent: &str,
     now: i64,
 ) -> rusqlite::Result<()> {
@@ -452,7 +452,7 @@ pub(crate) fn install_imported_move_hold(
 }
 
 pub(crate) fn establish_agent_move_hold(
-    tx: &Transaction<'_>,
+    tx: &Connection,
     agent: &str,
     now: i64,
 ) -> rusqlite::Result<()> {

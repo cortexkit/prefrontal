@@ -16,6 +16,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+mod rollback;
+
 const AGENT: &str = "head";
 const A: &str = "ses_previous_head";
 const B: &str = "ses_registered_head";
@@ -209,6 +211,8 @@ struct TestRunner {
     calls: Mutex<Vec<(String, String, Value)>>,
     status: Mutex<Option<Result<Value, ErrorBody>>>,
     head: Mutex<Option<ErrorBody>>,
+    a_heads: Mutex<VecDeque<Result<Value, ErrorBody>>>,
+    b_heads: Mutex<VecDeque<Result<Value, ErrorBody>>>,
 }
 
 #[async_trait::async_trait]
@@ -237,12 +241,22 @@ impl Runner for TestRunner {
                     .expect("unexpected status probe")
             }
             "session.head" => {
-                assert_eq!(session, B);
+                if session == A {
+                    return self
+                        .a_heads
+                        .lock()
+                        .unwrap()
+                        .pop_front()
+                        .expect("unexpected A head");
+                }
+                if let Some(reply) = self.b_heads.lock().unwrap().pop_front() {
+                    return reply;
+                }
                 if let Some(error) = self.head.lock().unwrap().take() {
                     return Err(error);
                 }
                 Ok(
-                    json!({"history_version":0,"incarnation":"recorded","updated_at":1,
+                    json!({"history_version":0,"incarnation":"recorded","updated_at":1,"last_ordinal":1,
                     "model":{"provider":"test","model":"b","variant":"high"},"service_tier":"standard"}),
                 )
             }

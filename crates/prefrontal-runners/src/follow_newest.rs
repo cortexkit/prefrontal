@@ -1,7 +1,8 @@
 //! Follow Entorhinal's registered chat without replaying a message the old chat ran.
 
-use crate::entorhinal_session_sync::newest_registered_local_head;
+use crate::entorhinal_session_sync::{newest_registered_local_head, RegisteredHead};
 use crate::entorhinal_sessions::SessionService;
+use cortexkit_role_llm_runner::read::HeadMeta;
 use prefrontal_core_store::{
     inbox::FollowNewestReceipt,
     runner_head::{
@@ -12,6 +13,8 @@ use prefrontal_core_store::{
 };
 use serde_json::Value;
 use subc_protocol::ErrorBody;
+
+mod rollback;
 
 #[cfg(test)]
 mod tests;
@@ -111,6 +114,13 @@ async fn advance(
     };
     match attempt.phase {
         Phase::Find => find(store, sessions, runner, binding, attempt, now).await,
+        Phase::CheckRollback => {
+            rollback::check(store, sessions, runner, binding, attempt, now).await
+        }
+        Phase::UseNewer => {
+            rollback::use_newer(store, sessions, runner, binding, attempt, now).await
+        }
+        Phase::AwaitChoice => Ok(()),
         Phase::Adopt => {
             runner.publish_scope().await?;
             if binding.plan_identity.is_empty() {
@@ -160,24 +170,50 @@ async fn find(
     attempt: &Attempt,
     now: i64,
 ) -> Result<(), ErrorBody> {
-    use cortexkit_role_llm_runner::ops::{SESSION_HEAD, SESSION_SEND_STATUS};
-    use serde_json::json;
-
     let agent = &binding.agent_id;
-    let machine = store.ensure_local_machine_binding().map_err(store_error)?;
-    let candidate = newest_registered_local_head(sessions, agent, &machine.machine_id)
-        .await
-        .map_err(store_error)?;
-    let Some(candidate) = candidate.filter(|row| {
-        row.session != binding.native_session
-            || row.harness != binding.harness
-            || row.runner != binding.runner_module
-    }) else {
+    let Some(candidate) = newest_other_head(store, sessions, &binding).await? else {
         return store
             .no_newest_chat_yet(agent, attempt, now)
             .map_err(store_error);
     };
+    settle_and_bind(
+        store, sessions, runner, binding, attempt, candidate, None, now,
+    )
+    .await
+}
 
+async fn newest_other_head(
+    store: &AlfonsoCoreStore,
+    sessions: &dyn SessionService,
+    binding: &RunnerHeadBinding,
+) -> Result<Option<RegisteredHead>, ErrorBody> {
+    let machine = store.ensure_local_machine_binding().map_err(store_error)?;
+    newest_registered_local_head(sessions, &binding.agent_id, &machine.machine_id)
+        .await
+        .map_err(store_error)
+        .map(|latest| {
+            latest.filter(|row| {
+                row.session != binding.native_session
+                    || row.harness != binding.harness
+                    || row.runner != binding.runner_module
+            })
+        })
+}
+
+async fn settle_and_bind(
+    store: &AlfonsoCoreStore,
+    sessions: &dyn SessionService,
+    runner: &dyn Runner,
+    binding: RunnerHeadBinding,
+    attempt: &Attempt,
+    candidate: RegisteredHead,
+    source: Option<&HeadMeta>,
+    now: i64,
+) -> Result<(), ErrorBody> {
+    use cortexkit_role_llm_runner::ops::{SESSION_HEAD, SESSION_SEND_STATUS};
+    use serde_json::json;
+
+    let agent = &binding.agent_id;
     let sends = store
         .inbox_follow_newest_sends(&binding)
         .map_err(store_error)?;
@@ -192,6 +228,9 @@ async fn find(
                 json!({"send_id":send.send_id}),
             )
             .await;
+        if attempt.phase == Phase::UseNewer && reply.as_ref().is_ok_and(rollback::send_unsettled) {
+            return Err(retry("follow_newest_old_send_pending"));
+        }
         receipts.push((send, read_receipt(reply)?));
     }
 
@@ -206,21 +245,30 @@ async fn find(
         .await
     {
         Ok(head) => head,
-        Err(error) if error.code == "session_left" => {
+        Err(error) if error.code == "session_left" && attempt.phase == Phase::Find => {
             return read_again_and_wait(store, sessions, agent, attempt, now).await;
+        }
+        Err(error) if attempt.phase != Phase::Find && rollback::unusable(&error) => {
+            return store
+                .complete_follow_newest_check(agent, attempt, now)
+                .map_err(store_error);
         }
         Err(error) => return Err(error),
     };
-    let meta: cortexkit_role_llm_runner::read::HeadMeta =
+    let meta: HeadMeta =
         serde_json::from_value(head.clone()).map_err(|_| retry("follow_newest_head_unreadable"))?;
-    let unwritten = serde_json::to_value(cortexkit_role_llm_runner::read::HeadMeta::empty(
-        meta.history_version,
-        &meta.incarnation,
-    ))
-    .expect("an unwritten head serializes");
-    if meta.incarnation.is_empty()
-        || head == unwritten
-        || (meta.head.is_none() && meta.updated_at.is_none() && meta.last_run_state.is_none())
+    if !meta.incarnation_valid() {
+        return Err(retry("follow_newest_head_unreadable"));
+    }
+    if attempt.phase != Phase::Find && !rollback::has_transcript(&meta) {
+        return store
+            .complete_follow_newest_check(agent, attempt, now)
+            .map_err(store_error);
+    }
+    if attempt.phase == Phase::Find
+        && meta.head.is_none()
+        && meta.updated_at.is_none()
+        && meta.last_run_state.is_none()
     {
         return Err(retry("follow_newest_head_unreadable"));
     }
@@ -261,6 +309,20 @@ async fn find(
         return store
             .forget_follow_newest(agent, attempt, now)
             .map_err(store_error);
+    }
+    if let Some(source) = source {
+        rollback::recheck_source(runner, &binding, source).await?;
+    } else if attempt.phase == Phase::UseNewer {
+        let latest = newest_other_head(store, sessions, &binding).await?;
+        let Some(latest) = latest.filter(|row| rollback::chosen(attempt, row)) else {
+            return store
+                .complete_follow_newest_check(agent, attempt, now)
+                .map_err(store_error);
+        };
+        if latest.project_root.as_deref() != Some(destination.project_root.as_str()) {
+            return Err(retry("follow_newest_folder_changed"));
+        }
+        rollback::check_source_idle(runner, &binding).await?;
     }
     if !store
         .bind_follow_newest(&binding, attempt, &destination, &receipts, now)
