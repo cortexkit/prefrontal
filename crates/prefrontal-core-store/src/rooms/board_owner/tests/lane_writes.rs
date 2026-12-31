@@ -656,7 +656,10 @@ fn an_item_is_named_by_its_id_alone_or_with_its_fonsos_name() {
         )
     };
     let mut waits = Vec::new();
-    for reference in [format!("item:{delivery}"), format!("item:peer/{delivery}")] {
+    for reference in [
+        format!("item:{delivery}"),
+        format!("item:AG_Peer/{delivery}"),
+    ] {
         let lane = applied(wait_on(reference));
         let item = items(&store, &waiting, lane_id(&lane)).remove(0);
         assert_eq!(
