@@ -412,6 +412,24 @@ pub(super) fn restores_removed_tools(row: Option<&JournalEntry>, old: &Value, ne
         })
 }
 
+/// Whether the runner's plan left out the tools that every head needs and the new one brings
+/// them back: persona-base 1.4.0 took them from its heads (see `head_tool_groups`). Such a
+/// head can't ask the person or delegate work, and nobody can shorten its wait, so the
+/// change isn't left for the next prompt rebuild. The plan must list some tool of ours,
+/// because an applied plan without a composition says nothing about its tools.
+pub(super) fn restores_own_tools(applied: &Value, new: &Value) -> bool {
+    const EVERY_HEAD: [&str; 3] = ["ask", "board", "work"];
+    let own = |plan| -> BTreeSet<String> {
+        crate::fetch_plan::plan::composed_tool_names(plan, CORE_PROVIDER)
+            .map(str::to_owned)
+            .collect()
+    };
+    let (applied, new) = (own(applied), own(new));
+    !applied.is_empty()
+        && EVERY_HEAD.iter().all(|tool| !applied.contains(*tool))
+        && EVERY_HEAD.iter().all(|tool| new.contains(*tool))
+}
+
 #[cfg(test)]
 mod core_identity_tests {
     use super::*;

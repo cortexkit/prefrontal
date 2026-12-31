@@ -721,7 +721,9 @@ fn successor_urgency_cause(
         && same_model_input(applied, &PreparedPlan::comparison_body(new).map_err(error)?)
     {
         Some("admission_only")
-    } else if providers::restores_removed_tools(pass.row.as_ref(), old, new) {
+    } else if providers::restores_removed_tools(pass.row.as_ref(), old, new)
+        || providers::restores_own_tools(applied, new)
+    {
         Some("restored_tools")
     } else if pass.waiting()?.immediate() {
         Some("inherited_immediate")

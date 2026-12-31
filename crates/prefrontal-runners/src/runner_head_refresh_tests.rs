@@ -3010,6 +3010,31 @@ fn cache_only_plan_change_applies_without_waiting_for_a_rebuild() {
     );
 }
 
+/// A head of persona-base 1.4.0 ran with `say` as its only tool of ours.
+#[test]
+fn a_head_that_lost_our_tools_gets_them_back_without_waiting_for_a_rebuild() {
+    let (store, binding) = setup();
+    let pass = Pass::load(&store, &binding).unwrap();
+    let with = |tools: &[&str]| {
+        let mut plan = plan("stable", &["a"]);
+        let tools: Vec<_> = tools.iter().map(|name| json!({"name": name})).collect();
+        plan["composition"]["providers"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"provider": crate::fetch_plan::plan::CORE_PROVIDER, "tools": tools}));
+        plan
+    };
+    let cause = |applied: &Value, new: &Value| {
+        successor_urgency_cause(&pass, applied, applied, new, None).unwrap()
+    };
+    let whole = with(&["ask", "board", "say", "work"]);
+    assert_eq!(cause(&with(&["say"]), &whole), Some("restored_tools"));
+    // One tool more is an ordinary change, and a plan that lists none of ours proves nothing.
+    assert_eq!(cause(&with(&["board", "say", "work"]), &whole), None);
+    assert_eq!(cause(&plan("stable", &["a"]), &whole), None);
+    assert_eq!(cause(&whole, &with(&["say"])), None);
+}
+
 #[tokio::test]
 async fn relaunch_system_text_change_is_required_without_changing_policy() {
     let (store, binding) = setup();
