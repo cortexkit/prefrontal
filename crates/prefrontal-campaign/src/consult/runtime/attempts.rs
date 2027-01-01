@@ -1637,6 +1637,13 @@ impl CampaignService {
         prefrontal_base::llm_runner_consumer::send_policy::remove_model_limits(&mut payload);
         if let Some(selected) = selected {
             let (provider, model) = split_route_key(selected.route_key)?;
+            // A later send in this attempt's session, such as a repair of its reply, copies
+            // these members, so they must name this route's decision and not the last one's.
+            payload["route_decision_id"] = json!(selected.decision_id);
+            payload
+                .as_object_mut()
+                .expect("frozen send is an object")
+                .remove("account_route");
             let spend_field =
                 prefrontal_base::llm_runner_consumer::spend_limit::ON_SPEND_LIMIT_FIELD;
             if selected.prompt_params[super::spend_recovery::REFUSE_SPEND] == true {

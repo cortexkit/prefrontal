@@ -163,6 +163,18 @@ fn forget_pictures(context: &mut Value) -> bool {
     picture_seat || staged.is_some()
 }
 
+/// What the attempt it repeats sent belongs to that one's session. With its send
+/// marker, this one would look as if it had been sent already: it would then go out
+/// without a session scope, and its cost would name no Fonso and no project.
+fn forget_sends(context: &mut Value) -> bool {
+    let Some(context) = context.as_object_mut() else {
+        return false;
+    };
+    ["brocaSend", "replyRepair", "routingObservedRun"]
+        .map(|member| context.remove(member).is_some())
+        .contains(&true)
+}
+
 pub fn mark_new(
     kind: ConsultKind,
     phase: ConsultPhase,
@@ -176,7 +188,8 @@ pub fn mark_new(
             let hooks = context[KEY][MODULE_HOOKS] == true;
             forget_module_hooks(&mut context);
             forget_session_scope(&mut context);
-            if forget_pictures(&mut context) || hooks || session_route {
+            let sends = forget_sends(&mut context);
+            if forget_pictures(&mut context) || sends || hooks || session_route {
                 context.to_string()
             } else {
                 raw

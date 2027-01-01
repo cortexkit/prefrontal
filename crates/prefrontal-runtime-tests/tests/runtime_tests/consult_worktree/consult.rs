@@ -5487,6 +5487,98 @@ fn panel_seat_key_pool_route_uses_runner_and_auth_pin() {
     );
 }
 
+/// A second attempt with its predecessor's send marker counted as sent, so it went out
+/// without a session scope and its cost named nobody.
+#[test]
+fn a_repeated_attempt_starts_without_its_predecessors_sends() {
+    let runtime = runtime();
+    let member = PanelMember {
+        route_key: "anthropic/claude-opus-5-5".into(),
+        prompt_params: json!({"variant":"high", "runner":test_pin_runner("anthropic/claude-opus-5-5")}),
+        family: None,
+        temperature: None,
+        max_output_tokens: Some(64_000),
+        context_window: None,
+        seat_variant: None,
+    };
+    let attempt = routed_panel_seat_fixture(&runtime, "ct-repeated-sends", &member, true);
+    let consult = runtime
+        .store
+        .get_consult(&attempt.consult_id)
+        .unwrap()
+        .unwrap();
+    let sent_and_failed = |id: &str| {
+        rusqlite::Connection::open(&runtime.core_ctx.sqlite_path)
+            .unwrap()
+            .execute(
+                "UPDATE llm_attempt SET registry_context_json=json_patch(
+                     COALESCE(registry_context_json,'{}'),
+                     '{\"sessionScope\":true,\"brocaSend\":{\"sendId\":\"send-before\"},
+                       \"replyRepair\":{\"attemptId\":\"before\"},
+                       \"routingObservedRun\":{\"runId\":\"run-before\"}}')
+                 WHERE attempt_id=?1",
+                [id],
+            )
+            .unwrap();
+        runtime
+            .store
+            .fail_llm_attempt_send(id, r#"{"code":"transient"}"#, now_ms())
+            .unwrap();
+        runtime.store.get_llm_attempt(id).unwrap().unwrap()
+    };
+    let starts_afresh = |next: &LlmAttemptRecord| {
+        let context: Value =
+            serde_json::from_str(next.registry_context_json.as_deref().unwrap()).unwrap();
+        for member in [
+            "brocaSend",
+            "replyRepair",
+            "routingObservedRun",
+            "sessionScope",
+        ] {
+            assert!(context.get(member).is_none(), "{member}: {context}");
+        }
+        assert!(
+            runtime
+                .store
+                .mark_attempt_for_session_scope(&next.attempt_id, false)
+                .unwrap()
+                .is_some(),
+            "its first send can still get a session scope"
+        );
+    };
+    let same_route = runtime
+        .campaign
+        .create_consult_successor(
+            runtime.campaign_ports(),
+            &consult,
+            &sent_and_failed(&attempt.attempt_id),
+        )
+        .unwrap()
+        .unwrap();
+    starts_afresh(&same_route);
+
+    let params = json!({"runner":test_pin_runner("anthropic/claude-sonnet-5-6")});
+    let next_model = runtime
+        .campaign
+        .create_consult_successor_on_route(
+            runtime.campaign_ports(),
+            &consult,
+            &sent_and_failed(&same_route.attempt_id),
+            Some(SelectedSuccessorRoute {
+                route_key: "anthropic/claude-sonnet-5-6",
+                prompt_params: &params,
+                capacity_key: Some("anthropic"),
+                decision_id: "second-decision",
+                decision_surface: crate::routing_cooldown::DecisionSurface::V1,
+            }),
+        )
+        .unwrap()
+        .unwrap();
+    starts_afresh(&next_model);
+    let payload: Value = serde_json::from_str(&next_model.send_payload_json).unwrap();
+    assert_eq!(payload["route_decision_id"], "second-decision");
+}
+
 #[tokio::test]
 async fn panel_runner_up_acquires_its_own_routing_runner() {
     let recorder = Arc::new(FakeRouteCooldownRecorder::default());
