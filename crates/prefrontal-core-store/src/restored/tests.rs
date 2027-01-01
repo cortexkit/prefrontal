@@ -29,6 +29,17 @@ fn mail_notice_restore_forgets_assignments_but_keeps_batch_outcomes() {
         reference: "ref".into(),
     };
     store
+        .with_board_write_for_test(|c| {
+            c.execute(
+                "INSERT INTO agent_identity_replica_agent(agent_id,name,name_version,
+                   name_normalization_version,tag,labels_json,role,project_id,
+                   created_at_ms,updated_at_ms,generation,row_json)
+                 VALUES ('head','Head',1,1,'head','[]','head','project-head',1,1,1,'{}')",
+                [],
+            )
+        })
+        .unwrap();
+    store
         .replace_mail_assignments(
             &[MailAssignment {
                 assignment_id: about.assignment_id.clone(),
