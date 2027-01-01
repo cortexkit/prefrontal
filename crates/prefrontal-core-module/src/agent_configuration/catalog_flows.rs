@@ -365,10 +365,6 @@ impl ManagerRuntime {
                 Claim::ReadTemplates => return Ok(true),
                 Claim::Nothing => break,
             };
-            if send.ensure && self.store.flow_instance_ensure_waits(agent)? {
-                skip.insert(send.package, send.generation);
-                continue;
-            }
             let mut answer = Self::send_catalog_flow(basal, &send).await;
             if let Some(Answer::Refused { code, .. }) = &answer {
                 if says_not_now(code) {

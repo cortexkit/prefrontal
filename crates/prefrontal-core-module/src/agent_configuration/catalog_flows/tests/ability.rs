@@ -275,3 +275,90 @@ async fn follower_retries_a_warming_ability_ensure_with_backoff() {
         Some("ensured")
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn follower_waits_to_claim_ensures_until_a_restored_fonso_wakes() {
+    use prefrontal_core_store::inbox::{DndLayerKey, MoveHoldOwner};
+
+    let _fixture = test_support::use_configuration_fixture(true);
+    let root = ScratchDir::new("ability-flow-restored-hold");
+    let runtime = open(&root);
+    let agent = seed(&runtime);
+    apply_read(&runtime);
+    let marker = json!({
+        "run": "fixture", "old_name": "fixture", "old_machine_id": "fixture",
+        "copied_at_ms": 1, "restored_at_ms": 2, "this_computer": false,
+        "done": [], "fonsos": [&agent],
+    });
+    runtime
+        .store
+        .with_board_write_for_test(|db| {
+            db.execute(
+                "INSERT INTO module_config (key,value_json,updated_at) VALUES ('restored',?1,2)",
+                [marker.to_string()],
+            )
+        })
+        .unwrap();
+    let hold = DndLayerKey::MoveHold(agent.clone());
+    runtime
+        .store
+        .inbox_dnd_set_for(&hold, None, 2, MoveHoldOwner::Person)
+        .unwrap()
+        .unwrap();
+    assert!(runtime.store.flow_instance_ensure_waits(&agent).unwrap());
+    give(&runtime, &agent);
+
+    let basal = Arc::new(Basal::default());
+    let client = BasalCoreClient::new(Arc::new(Dialer(basal.clone())));
+    let desired_changes = runtime
+        .store
+        .change_feed()
+        .subscribe(Some(&["agent_catalog_flow_desired"]));
+    let unavailable = TemplatesRead {
+        projection: runtime.store.catalog_projection_version().1,
+        choices: None,
+    };
+    // A single pass detects the write that would otherwise keep waking the follower.
+    runtime
+        .advance_catalog_flows(&agent, &mut Retries::new(), &client, Some(&unavailable))
+        .await
+        .unwrap();
+    assert!(
+        desired_changes.take().is_none(),
+        "a held ensure wrote to the store"
+    );
+
+    runtime
+        .store
+        .with_board_write_for_test(|db| {
+            db.execute(
+                "INSERT INTO agent_catalog_flow_desired (agent_id,package,desired,generation,answered)
+                 VALUES (?1,'@example/flow-retired','off',1,0)",
+                [&agent],
+            )
+        })
+        .unwrap();
+    basal.reply(Reply::Result(
+        json!({"flow_id": "retired", "generation": 1, "removed": true}),
+    ));
+    let (_selection, selections) = watch::channel(0);
+    let mut follower = Box::pin(runtime.follow_catalog_flow_changes(selections, &client));
+    assert!(poll!(&mut follower).is_pending());
+    assert_eq!(methods(&basal), ["flow.instance.remove"]);
+
+    basal.reply(Reply::Result(json!({"templates": []})));
+    basal.reply(ensured(1));
+    runtime
+        .store
+        .inbox_dnd_clear_for(&hold, 3, MoveHoldOwner::Person)
+        .unwrap();
+    assert!(poll!(&mut follower).is_pending());
+    assert_eq!(
+        methods(&basal),
+        [
+            "flow.instance.remove",
+            "flow.templates",
+            "flow.instance.ensure"
+        ]
+    );
+}

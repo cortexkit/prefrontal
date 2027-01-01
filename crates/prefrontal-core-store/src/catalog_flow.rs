@@ -488,12 +488,12 @@ fn selection_is_current(
         && catalog_plan::inputs(c, input.agent)? == *input.inputs)
 }
 
-fn can_send(row: &Desired, listed: bool, skip: &BTreeMap<String, i64>) -> bool {
+fn can_send(row: &Desired, ensure_allowed: bool, skip: &BTreeMap<String, i64>) -> bool {
     !row.answered
         && skip.get(&row.package) != Some(&row.generation)
         && match row.desired.as_str() {
             "off" => true,
-            "on" => listed,
+            "on" => ensure_allowed,
             _ => false,
         }
 }
@@ -511,6 +511,7 @@ fn claim_work(
     input: &FlowSelection<'_>,
     skip: &BTreeMap<String, i64>,
     templates: FlowTemplates<'_>,
+    ensure_held: bool,
 ) -> rusqlite::Result<ClaimWork> {
     let rows = desired(c, input.agent)?;
     let write = |write| {
@@ -530,6 +531,14 @@ fn claim_work(
         return Ok(write(rows.values().any(|row| can_send(row, false, skip))));
     };
     let wanted = wanted(c, input.agent, listed)?;
+    if ensure_held {
+        // Claiming a held ensure would update the attempt and wake the sender again.
+        return Ok(write(
+            rows.values().any(|row| can_send(row, false, skip))
+                || reconciliation(&wanted, &rows, false)
+                    .any(|(_, change)| matches!(change, Change::Transition("off"))),
+        ));
+    }
     if !legacy::rewrite_recorded(c, input.agent)?
         || reconciliation(&wanted, &rows, false).next().is_some()
     {
@@ -605,7 +614,8 @@ impl AlfonsoCoreStore {
         let work = self.with_read(|c| {
             let projection = *self.read_catalog_projection();
             if selection_is_current(c, input, projection)? {
-                claim_work(c, input, skip, templates)
+                let ensure_held = Self::flow_instance_ensure_waits_in(c, input.agent)?;
+                claim_work(c, input, skip, templates, ensure_held)
             } else {
                 Ok(ClaimWork::Nothing)
             }
@@ -625,6 +635,10 @@ impl AlfonsoCoreStore {
             if !selection_is_current(c, input, *projection)? {
                 return Ok(Claim::Nothing);
             }
+            let ensure_held = Self::flow_instance_ensure_waits_in(c, agent)?;
+            if ensure_held && claim_work(c, input, skip, templates, ensure_held)? != ClaimWork::Write {
+                return Ok(Claim::Nothing);
+            }
             let withdrawing = catalog_reconcile::is_withdrawing_swe_head_rollout(c, agent)?;
             let listed = input.listed.filter(|_| !withdrawing);
             let mut waiting = BTreeSet::new();
@@ -633,10 +647,13 @@ impl AlfonsoCoreStore {
                     bump_revision(c, agent, crate::now_ms())?;
                 }
                 reconcile(c, agent, listed, false)?;
-                waiting = template_check::settle(c, agent, listed, skip, templates)?;
+                if !ensure_held {
+                    waiting = template_check::settle(c, agent, listed, skip, templates)?;
+                }
             }
+            let ensure_allowed = !ensure_held && listed.is_some();
             let next = desired(c, agent)?.into_values()
-                .find(|row| can_send(row, listed.is_some(), skip) && !waiting.contains(&row.package));
+                .find(|row| can_send(row, ensure_allowed, skip) && !waiting.contains(&row.package));
             let send = if let Some(row) = next {
                 let attempt = row.attempt.checked_add(1).ok_or(rusqlite::Error::InvalidQuery)?;
                 let require_covered = row.desired == "on" && row.pending.is_none()
