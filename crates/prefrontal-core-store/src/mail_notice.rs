@@ -145,8 +145,14 @@ impl AlfonsoCoreStore {
                 return Ok(Err(SubmitRefusal::AssignmentsUnknown));
             }
             let Some(agent) = assignments::current_agent(&tx, about)? else {
+                if self.mail_assignment_pending(about) {
+                    return Ok(Err(SubmitRefusal::AssignmentsUnknown));
+                }
                 return Ok(Ok(SubmitReply::AssignmentNotCurrent));
             };
+            if !assignments::local_mail_head(&tx, &agent)? {
+                return Ok(Err(SubmitRefusal::AssignmentsUnknown));
+            }
             let earlier = tx.prepare_cached("SELECT batch_id FROM mail_notice_batch WHERE assignment_id=?1 AND state='waiting'")?
                 .query_row([&about.assignment_id], |r| r.get(0)).optional()?;
             if let Some(batch_id) = earlier {

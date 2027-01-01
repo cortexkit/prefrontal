@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::atomic::Ordering;
 
 use cortexkit_role_agent_inbox::read::ItemState;
@@ -22,6 +22,7 @@ pub struct MailAssignment {
 pub struct AssignmentRefresh {
     pub changed: bool,
     pub changed_providers: BTreeSet<String>,
+    pub pending_local: bool,
 }
 
 fn providers<'a>(
@@ -94,8 +95,13 @@ impl AlfonsoCoreStore {
         self.with_conn(|c| {
             let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
             let mut next = BTreeMap::new();
+            let mut pending = HashMap::new();
+            let mut seen = BTreeSet::new();
             let mut local = BTreeMap::new();
             for row in rows {
+                if !seen.insert(&row.assignment_id) {
+                    return Err(rusqlite::Error::InvalidQuery);
+                }
                 if local_heads_only {
                     let here = match local.entry(row.agent_id.as_str()) {
                         std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
@@ -103,13 +109,11 @@ impl AlfonsoCoreStore {
                             *entry.insert(local_mail_head(&tx, &row.agent_id)?),
                     };
                     if !here {
-                        tracing::warn!(agent_id = %row.agent_id, assignment_id = %row.assignment_id, "ignoring Mail assignment for a Fonso not held here");
+                        pending.insert(row.assignment_id.clone(), row.clone());
                         continue;
                     }
                 }
-                if next.insert(&row.assignment_id, row).is_some() {
-                    return Err(rusqlite::Error::InvalidQuery);
-                }
+                next.insert(&row.assignment_id, row);
             }
             let previous = tx.prepare_cached("SELECT assignment_id,agent_id,source,module_id,address,revision FROM mail_assignment ORDER BY assignment_id")?
                 .query_map([], |r| Ok(MailAssignment { assignment_id:r.get(0)?, agent_id:r.get(1)?, source:r.get(2)?, module_id:r.get(3)?, address:r.get(4)?, revision:r.get(5)? }))?
@@ -133,9 +137,25 @@ impl AlfonsoCoreStore {
                 retired |= !check_item(&tx, &item, true, now, Some(&tx))?;
             }
             tx.commit()?;
+            let pending_local = !pending.is_empty();
+            // Only confirmed local assignments go to SQL. The current snapshot
+            // still knows about unconfirmed ones until the next complete read.
+            *self.pending_mail_assignments.lock().unwrap_or_else(|e| e.into_inner()) = pending;
             let became_current = !self.mail_assignments_current.swap(true, Ordering::AcqRel);
-            Ok(AssignmentRefresh { changed: changed || retired || became_current, changed_providers })
+            Ok(AssignmentRefresh { changed: changed || retired || became_current, changed_providers, pending_local })
         })
+    }
+
+    pub(super) fn mail_assignment_pending(&self, about: &MailNoticeAbout) -> bool {
+        self.pending_mail_assignments
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&about.assignment_id)
+            .is_some_and(|row| {
+                row.source == about.source
+                    && row.address == about.address
+                    && row.revision == about.revision
+            })
     }
 
     /// Stop admitting Mail without treating the last good reading as a removal.
@@ -153,7 +173,7 @@ impl AlfonsoCoreStore {
     }
 }
 
-fn local_mail_head(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
+pub(super) fn local_mail_head(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
     let head_role = crate::inbox::HEAD_ROLE_SQL;
     let live: bool = c.query_row(
         &format!("SELECT EXISTS(SELECT 1 FROM agent WHERE agent_id=?1 AND {head_role} AND terminal_reason IS NULL)"),

@@ -2,6 +2,7 @@ use super::*;
 
 use crate::agent_configuration::test_support::{apple_mail_recording, gmail_recording};
 use crate::fetch_plan::mail;
+use crate::runner_head_refresh::AcceptedHead;
 use prefrontal_core_store::mail_notice::{MailAssignment, MailNoticeAbout};
 
 struct MailCatalog {
@@ -47,6 +48,14 @@ impl PreflightPort for MailCatalog {
             );
             Ok(if module == "cerebellum" {
                 assert!(request.get("preset").is_none());
+                if self.discovery["response"].is_null() {
+                    return Err(PreflightError::Transport {
+                        module: module.to_owned(),
+                        stage: "tool.catalog",
+                        code: "fixture_unavailable".into(),
+                        message: String::new(),
+                    });
+                }
                 self.discovery["response"].clone()
             } else {
                 assert_eq!(request["preset"], "head");
@@ -54,6 +63,126 @@ impl PreflightPort for MailCatalog {
             })
         })
     }
+}
+
+#[tokio::test]
+async fn mail_catalog_keeps_the_accepted_reader_when_a_second_reader_is_added() {
+    let head = Head::new("swe-head");
+    publish_catalog(&head.runtime, head.root(), &published_pins(head.root())).await;
+    let (fresh, _, _, _) = head
+        .compose_with(&head.capture(), false, Services::default())
+        .await;
+    let gmail = gmail_recording("head-empty-params");
+    let mut discovery = apple_mail_recording("discovery");
+    let mut extra = discovery["response"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| mail::is_mail_tool(tool))
+        .unwrap()
+        .clone();
+    let first = extra["name"].as_str().unwrap().to_owned();
+    extra["name"] = json!("second_mail_reader");
+    let assigned = ["cerebellum".to_owned()].into();
+    let modules = [json!({"module_id":"cerebellum","ready":true,
+        "capabilities":{"provides":["tool-provider/v1","call-modes/v1"]}})];
+    let preflighter = Preflighter::new(
+        Arc::new(ManifestCache::new()),
+        MailCatalog {
+            discovery: discovery.clone(),
+            gmail: gmail.clone(),
+        },
+        "test",
+    );
+    let mut initial = fresh.clone();
+    mail::add_to_plan(&mut initial, &preflighter, &modules, head.root(), &assigned)
+        .await
+        .unwrap();
+    let binding = head.adopt(&build_plan(&initial).unwrap(), false);
+
+    discovery["response"]["tools"]
+        .as_array_mut()
+        .unwrap()
+        .push(extra);
+    let preflighter = Preflighter::new(
+        Arc::new(ManifestCache::new()),
+        MailCatalog {
+            discovery: discovery.clone(),
+            gmail: gmail.clone(),
+        },
+        "test",
+    );
+    let mut unconfigured = fresh.clone();
+    mail::add_to_plan(
+        &mut unconfigured,
+        &preflighter,
+        &modules,
+        head.root(),
+        &assigned,
+    )
+    .await
+    .unwrap();
+    let selection = |spec: &PlanSpec| {
+        HeadSelection::from_plan(&build_plan(spec).unwrap().value)
+            .unwrap()
+            .unwrap_or_default()
+            .mail
+    };
+    assert!(selection(&unconfigured).is_empty());
+
+    let preflighter = preflighter.with_accepted_head(Some(
+        AcceptedHead::load(&head.runtime.store, &binding, 2).unwrap(),
+    ));
+    let mut refresh = fresh.clone();
+    mail::add_to_plan(&mut refresh, &preflighter, &modules, head.root(), &assigned)
+        .await
+        .unwrap();
+    assert_eq!(
+        selection(&refresh),
+        [("cerebellum".to_owned(), first.clone())].into(),
+        "the accepted reader disappeared from the ambiguous Mail catalog"
+    );
+    assert!(
+        mail::guide_manifest(&preflighter, head.root(), "cerebellum", &first)
+            .await
+            .is_some()
+    );
+
+    let compose = async |discovery: Value, modules: &[Value], now: i64| {
+        let accepted = AcceptedHead::load(&head.runtime.store, &binding, now).unwrap();
+        let preflighter = Preflighter::new(
+            Arc::new(ManifestCache::new()),
+            MailCatalog {
+                discovery,
+                gmail: gmail.clone(),
+            },
+            "test",
+        )
+        .with_accepted_head(Some(accepted));
+        let mut spec = fresh.clone();
+        mail::add_to_plan(&mut spec, &preflighter, modules, head.root(), &assigned)
+            .await
+            .unwrap();
+        spec
+    };
+    let grace = crate::fetch_plan::app_server::ABSENCE_GRACE_MS;
+    let mut offline = discovery.clone();
+    offline["response"] = Value::Null;
+    assert_eq!(
+        selection(&compose(offline, &modules, 2).await),
+        [("cerebellum".to_owned(), first.clone())].into()
+    );
+    discovery["response"]["tools"] = json!([]);
+    assert!(selection(&compose(discovery.clone(), &modules, 2).await).is_empty());
+
+    let absent = compose(discovery.clone(), &[], 2).await;
+    assert_eq!(
+        selection(&absent),
+        [("cerebellum".to_owned(), first)].into()
+    );
+    let _ = head.send(&binding, 2, &build_plan(&absent).unwrap()).await;
+    assert!(!selection(&compose(discovery.clone(), &[], 2 + grace - 1).await).is_empty());
+    assert!(selection(&compose(discovery, &[], 2 + grace).await).is_empty());
 }
 
 #[tokio::test]

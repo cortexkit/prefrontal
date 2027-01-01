@@ -13,6 +13,65 @@ fn params() -> Value {
         "address":"billing@example.com","count":3,"checked_at_ms":100,"reference":"ref-3"})
 }
 
+#[test]
+fn mail_notice_retries_when_the_assignment_arrives_before_the_head() {
+    let (handler, _root) = initialized_handler_at();
+    let store = &handler.state().unwrap().store;
+    let assignment = MailAssignment {
+        assignment_id: "assigned".into(),
+        agent_id: "head".into(),
+        revision: "12".into(),
+        source: "gmail".into(),
+        module_id: "plexus".into(),
+        address: "billing@example.com".into(),
+    };
+    store
+        .refresh_mail_assignments(std::slice::from_ref(&assignment), 100)
+        .unwrap();
+    assert!(store.mail_tool_modules("head").unwrap().is_empty());
+    let refusal = run(store, Op::MailNoticeSubmit, params(), 101)
+        .expect_err("the current assignment is waiting for its head, not withdrawn");
+    assert_eq!(refusal.detail.unwrap()["retryable"], true);
+    assert_eq!(
+        run(
+            store,
+            Op::MailNoticeRead,
+            json!({"batch_id":"batch-1"}),
+            101
+        )
+        .unwrap()["state"],
+        "unknown"
+    );
+    let mut stale = params();
+    stale["revision"] = json!("11");
+    assert_eq!(
+        run(store, Op::MailNoticeSubmit, stale, 101).unwrap()["state"],
+        "assignment_not_current"
+    );
+    store.refresh_mail_assignments(&[], 101).unwrap();
+    assert_eq!(
+        run(store, Op::MailNoticeSubmit, params(), 101).unwrap()["state"],
+        "assignment_not_current"
+    );
+    store
+        .refresh_mail_assignments(std::slice::from_ref(&assignment), 101)
+        .unwrap();
+
+    store
+        .register_inbox_test_head("head", "pi", "session")
+        .unwrap();
+    let update = store.refresh_mail_assignments(&[assignment], 102).unwrap();
+    assert_eq!(update.changed_providers, ["head".to_owned()].into());
+    assert_eq!(
+        store.mail_tool_modules("head").unwrap(),
+        ["plexus".to_owned()].into()
+    );
+    assert_eq!(
+        run(store, Op::MailNoticeSubmit, params(), 103).unwrap()["state"],
+        "accepted"
+    );
+}
+
 fn setup(store: &AlfonsoCoreStore) {
     store
         .register_inbox_test_head("head", "pi", "session")

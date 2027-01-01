@@ -442,7 +442,7 @@ impl Pass<'_> {
         }
         let providers = self
             .store
-            .typed_runner_head_provider_absence(&self.binding.agent_id)
+            .runner_head_module_absences(&self.binding.agent_id)
             .map_err(error)?;
         status["provider_absent_since_ms"] = json!(providers
             .iter()

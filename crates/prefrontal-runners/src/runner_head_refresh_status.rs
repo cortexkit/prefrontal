@@ -194,10 +194,7 @@ pub fn status(store: &AlfonsoCoreStore, params: Value, now: i64) -> Result<Value
         });
     let mut provider_issues = Vec::new();
     let mut provider_removals = Vec::new();
-    for (provider, row) in store
-        .typed_runner_head_provider_absence(&agent)
-        .map_err(error)?
-    {
+    for (provider, row) in store.runner_head_module_absences(&agent).map_err(error)? {
         if let Some(removal) = row.removal() {
             provider_removals
                 .push(json!({"provider":provider,"stage":removal.stage,"reason":removal.reason}));

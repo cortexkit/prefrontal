@@ -356,7 +356,7 @@ impl ManagerRuntime {
         let absence = match agent {
             Some(agent) => self
                 .store
-                .typed_runner_head_provider_absence(&agent.agent_id)
+                .runner_head_module_absences(&agent.agent_id)
                 .map_err(store_refusal)?,
             None => Default::default(),
         };

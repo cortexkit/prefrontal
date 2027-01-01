@@ -1,15 +1,28 @@
-use std::{borrow::Cow, collections::BTreeSet, path::Path};
+use std::{
+    borrow::Cow,
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 use serde_json::{json, Map, Value};
 
 use super::{
     head_selection::{HeadSelection, PARAM},
     plan::PlanSpec,
-    preflight::{Manifest, PreflightPort, Preflighter},
+    preflight::{catalog_claims_tool_provider, Manifest, PreflightPort, Preflighter},
+    provider::ProviderObservation,
 };
 use crate::runner_head_tools::{CEREBELLUM_HEAD_PROVIDER, PLEXUS_HEAD_PROVIDER};
 
 pub const CAPABILITY: &str = "mail.read/v1";
+// The daemon rejects module IDs containing a slash. Keep Mail probe results
+// separate so they cannot affect unrelated tools from the same module.
+pub(crate) const OBSERVATION_PREFIX: &str = "/mail/";
+const CATALOG_STAGE: &str = "mail/tool.catalog";
+
+pub(crate) fn observation_key(module: &str) -> String {
+    format!("{OBSERVATION_PREFIX}{module}")
+}
 
 pub fn guide_id(module: &str) -> String {
     let name = match module {
@@ -71,15 +84,64 @@ pub(crate) fn same_text_item(a: &Value, b: &Value) -> bool {
             == without_mail(b, a["params"].get(PARAM).is_some())
 }
 
-fn tool_name(manifest: &Manifest) -> Option<&str> {
-    let mut matching = manifest.catalog_tools.iter().filter(|tool| {
-        is_mail_tool(tool)
-            && tool["modes"]
-                .as_array()
-                .is_some_and(|modes| modes.iter().any(|mode| mode == "codemode"))
-    });
-    let name = matching.next()?["name"].as_str()?;
-    matching.next().is_none().then_some(name)
+fn tool_names(manifest: &Manifest) -> impl Iterator<Item = &str> {
+    manifest
+        .catalog_tools
+        .iter()
+        .filter(|tool| {
+            is_mail_tool(tool)
+                && tool["modes"]
+                    .as_array()
+                    .is_some_and(|modes| modes.iter().any(|mode| mode == "codemode"))
+        })
+        .filter_map(|tool| tool["name"].as_str())
+}
+
+async fn observe<P: PreflightPort>(
+    preflighter: &Preflighter<P>,
+    modules: &[Value],
+    root: &Path,
+    module: &str,
+) -> (ProviderObservation, BTreeSet<String>) {
+    let observation = match modules.iter().find(|entry| entry["module_id"] == module) {
+        None => ProviderObservation::Absent,
+        Some(entry)
+            if entry["ready"] == false
+                || entry.get("state").is_some_and(|state| state != "running") =>
+        {
+            ProviderObservation::Unavailable {
+                stage: CATALOG_STAGE,
+                error: "rule=daemon_module_unready".into(),
+            }
+        }
+        Some(entry)
+            if entry["ready"] == true
+                && !catalog_claims_tool_provider(modules, module)
+                && !entry["roles"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|role| role["role"] == "tool_provider") =>
+        {
+            ProviderObservation::Refused {
+                stage: CATALOG_STAGE,
+                error: "rule=daemon_tool_provider_claim_withdrawn".into(),
+            }
+        }
+        Some(_) => match preflighter
+            .persona_tool_manifest(module, root, preset(module), &Map::new(), false)
+            .await
+        {
+            Ok(manifest) => {
+                return (
+                    ProviderObservation::Available,
+                    tool_names(&manifest).map(str::to_owned).collect(),
+                );
+            }
+            Err(error) => ProviderObservation::failed(CATALOG_STAGE, &error),
+        },
+    };
+    (observation, BTreeSet::new())
 }
 
 pub async fn add_to_plan<P: PreflightPort>(
@@ -92,25 +154,44 @@ pub async fn add_to_plan<P: PreflightPort>(
     if assigned.is_empty() {
         return Ok(());
     }
-    let found = futures_util::future::join_all(
-        assigned
-            .iter()
-            .filter(|module| {
-                modules.iter().any(|entry| {
-                    entry["module_id"] == module.as_str()
-                        && entry["ready"] != false
-                        && entry.get("state").is_none_or(|state| state == "running")
-                })
-            })
-            .map(|module| async move {
-                let manifest = preflighter
-                    .persona_tool_manifest(module, root, preset(module), &Map::new(), false)
-                    .await
-                    .ok()?;
-                Some((module.clone(), tool_name(&manifest)?.to_owned()))
-            }),
-    )
+    let found = futures_util::future::join_all(assigned.iter().map(|module| async move {
+        let (observation, names) = observe(preflighter, modules, root, module).await;
+        (module, observation, names)
+    }))
     .await;
+    for (module, observation, _) in &found {
+        spec.provider_observations
+            .insert(observation_key(module), observation.clone());
+    }
+    let accepted = preflighter.accepted_head.as_ref();
+    let retained = accepted.map(|head| head.retained(&spec.provider_observations));
+    let previous = accepted.and_then(|head| head.selection());
+    let mut mail = BTreeMap::new();
+    for (module, observation, names) in found {
+        let earlier = previous.and_then(|selection| selection.mail.get(module));
+        let selected = match observation {
+            ProviderObservation::Available => match names.len() {
+                0 => None,
+                1 => names.first(),
+                _ => {
+                    tracing::warn!(module = %module, names = ?names, event = "mail_catalog_ambiguous");
+                    earlier.filter(|name| names.contains(*name))
+                }
+            },
+            _ => {
+                let key = observation_key(module);
+                if earlier.is_some() && retained.as_ref().is_some_and(|keys| keys.contains(&key)) {
+                    spec.retained_providers.insert(key);
+                    earlier
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some(tool) = selected {
+            mail.insert(module.clone(), tool.clone());
+        }
+    }
     let Some(system) = spec
         .system_text_items
         .iter_mut()
@@ -118,7 +199,6 @@ pub async fn add_to_plan<P: PreflightPort>(
     else {
         return Ok(());
     };
-    let mail: std::collections::BTreeMap<_, _> = found.into_iter().flatten().collect();
     if !mail.is_empty() {
         let mut selection = HeadSelection::parse(system.params.get(PARAM))?.unwrap_or_else(|| {
             let mut selection = HeadSelection::default();
@@ -140,7 +220,7 @@ pub async fn guide_manifest<P: PreflightPort>(
     let mut manifest = preflighter
         .guide_manifest(module, root, preset(module), &Map::new())
         .await?;
-    if tool_name(&manifest)? != tool {
+    if !tool_names(&manifest).any(|name| name == tool) {
         return None;
     }
     manifest.capability_guides.remove(CAPABILITY)

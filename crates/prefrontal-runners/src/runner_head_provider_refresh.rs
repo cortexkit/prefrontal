@@ -1,5 +1,6 @@
 use super::*;
 use crate::fetch_plan::head_selection::HeadSelection;
+use crate::fetch_plan::mail;
 use crate::fetch_plan::plan::CORE_PROVIDER;
 use crate::fetch_plan::provider::{retain_items, ProviderObservation, ProviderObservations};
 use crate::runner_head_tools::{
@@ -43,6 +44,12 @@ fn recorded_providers(plan: &Value) -> BTreeSet<String> {
         );
     }
     if let Some(selection) = HeadSelection::from_plan(plan).ok().flatten() {
+        providers.extend(
+            selection
+                .mail
+                .keys()
+                .map(|module| mail::observation_key(module)),
+        );
         providers.extend(selection.providers.into_keys());
         providers.extend(
             selection
@@ -79,7 +86,10 @@ pub(super) fn retain_composed(
     composed: &BTreeSet<String>,
     now: i64,
 ) -> Result<(Value, BTreeSet<String>), ErrorBody> {
-    let retained = decide(state, prior, observations, composed, now, true);
+    let mut retained = decide(state, prior, observations, composed, now, true);
+    // A Mail grant belongs to the core text item's selection, not to an item
+    // from the mail module. Composition already kept the grant where needed.
+    retained.retain(|provider| !provider.starts_with(mail::OBSERVATION_PREFIX));
     // The runner may still be applying an accepted plan. A provider outage
     // must not turn its pending changes into a rollback to older applied items.
     let plan = retain_items(prior.accepted, candidate, &retained, composed).map_err(error)?;
@@ -131,6 +141,12 @@ pub(super) fn decide(
         .iter()
         .any(|(name, _)| observations.contains_key(&plexus_head_search_observation(name)));
     for provider in providers {
+        let mail_module = provider.strip_prefix(mail::OBSERVATION_PREFIX);
+        if mail_module.is_some() && !observations.contains_key(&provider) {
+            // Without a current assignment there is no catalog to wait for.
+            state.remove(&provider);
+            continue;
+        }
         // The grace can end between composing the plan and this decision. The
         // plan already carries this provider's tools, so the next refresh
         // removes them.
@@ -236,7 +252,8 @@ pub(super) fn decide(
         };
         if row.diagnostics.as_ref() != Some(&diagnostic) {
             if report {
-                tracing::warn!(module = %provider, stage, action, reason = %reason, "runner_head_provider_refresh");
+                let module = mail_module.unwrap_or(&provider);
+                tracing::warn!(%module, stage, action, reason = %reason, "runner_head_provider_refresh");
             }
             row.diagnostics = Some(diagnostic);
         }

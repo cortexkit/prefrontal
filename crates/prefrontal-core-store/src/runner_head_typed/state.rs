@@ -471,6 +471,16 @@ impl AlfonsoCoreStore {
             .map_err(error)
     }
 
+    /// Omit observations about a specific catalog, which are not module IDs.
+    pub fn runner_head_module_absences(
+        &self,
+        agent: &str,
+    ) -> Result<BTreeMap<String, ProviderAbsence>, CoreStoreError> {
+        let mut rows = self.typed_runner_head_provider_absence(agent)?;
+        rows.retain(|key, _| !key.starts_with('/'));
+        Ok(rows)
+    }
+
     /// The agents whose session was started without a provider that hasn't
     /// answered since, by provider.
     pub fn runner_heads_started_without_providers(
@@ -481,11 +491,15 @@ impl AlfonsoCoreStore {
                 "SELECT provider, agent_id FROM runner_head_provider_absence
                  WHERE json_extract(diagnostics_json, '$.action') = ?1",
             )?;
-            let rows = query.query_map([LEFT_OUT], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            let rows = query.query_map([LEFT_OUT], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?;
             let mut heads: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
             for row in rows {
                 let (provider, agent) = row?;
-                heads.entry(provider).or_default().insert(agent);
+                if !provider.starts_with('/') {
+                    heads.entry(provider).or_default().insert(agent);
+                }
             }
             Ok(heads)
         })

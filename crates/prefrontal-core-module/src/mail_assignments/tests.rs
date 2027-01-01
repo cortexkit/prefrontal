@@ -112,6 +112,18 @@ async fn mail_active_replays_exact_cursor_and_rejects_mixed_or_refused_snapshots
 }
 
 #[tokio::test]
+async fn mail_local_head_registration_wakes_assignment_rechecks() {
+    let manager = crate::manager_runtime::tests::runtime();
+    let (feed, wake) = local_head_changes(&manager);
+    manager
+        .store
+        .register_inbox_test_head(AGENT, "pi", "session")
+        .unwrap();
+    timeout(FIRST_RETRY, wake.notified()).await.unwrap();
+    assert!(feed.take().is_some());
+}
+
+#[tokio::test]
 async fn mail_refresh_filters_nonresident_and_replans_only_on_provider_set_changes() {
     let manager = crate::manager_runtime::tests::runtime();
     let store = &manager.store;
@@ -121,6 +133,7 @@ async fn mail_refresh_filters_nonresident_and_replans_only_on_provider_set_chang
     let mut rows = replay([sample(ACTIVE)], COMPUTER).await.unwrap();
     let initial = store.refresh_mail_assignments(&rows, 100).unwrap();
     assert!(initial.changed);
+    assert!(initial.pending_local);
     assert_eq!(initial.changed_providers, [AGENT.to_owned()].into());
     let other = rows.pop().unwrap();
     assert!(store.mail_tool_modules(&other.agent_id).unwrap().is_empty());
@@ -135,6 +148,7 @@ async fn mail_refresh_filters_nonresident_and_replans_only_on_provider_set_chang
         .refresh_mail_assignments(&[first.clone(), extra], 101)
         .unwrap();
     assert!(doubled.changed);
+    assert!(!doubled.pending_local);
     assert!(doubled.changed_providers.is_empty());
     let halved = store
         .refresh_mail_assignments(std::slice::from_ref(&first), 102)

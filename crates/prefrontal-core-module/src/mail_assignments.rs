@@ -5,11 +5,12 @@
 use std::{future::Future, sync::Arc, time::Duration};
 
 use prefrontal_base::{bus::entorhinal_changes::Refresh, catalog_follower::CatalogConsumer};
-use prefrontal_core_store::mail_notice::MailAssignment;
+use prefrontal_core_store::{change_feed::ChangeSubscription, mail_notice::MailAssignment};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use subc_client_rs::{CallOptions, CatalogList};
 use subc_protocol::{BindIdentity, RouteTarget};
+use tokio::sync::Notify;
 use tokio::time::{sleep, timeout, Instant};
 
 use crate::manager_runtime::ManagerRuntime;
@@ -207,7 +208,9 @@ pub async fn follow(manager: Arc<ManagerRuntime>, marker: Arc<Refresh>) {
 
 async fn follow_catalog(manager: &ManagerRuntime, marker: &Refresh, consumer: &CatalogConsumer) {
     let mut catalog_changes = consumer.catalog_changes();
+    let (local_changes, local_wake) = local_head_changes(manager);
     let mut supported = false;
+    let mut pending_local = false;
     let mut observed_marker = marker.revision();
     let mut due = None;
     let mut retry = FIRST_RETRY;
@@ -224,6 +227,7 @@ async fn follow_catalog(manager: &ManagerRuntime, marker: &Refresh, consumer: &C
             .is_some_and(|catalog| supports_assignments(catalog));
         if available != supported {
             supported = available;
+            pending_local = false;
             retry = FIRST_RETRY;
             due = supported.then(Instant::now);
             mark_unknown(manager);
@@ -232,17 +236,23 @@ async fn follow_catalog(manager: &ManagerRuntime, marker: &Refresh, consumer: &C
             observed_marker = marker.revision();
             if supported {
                 mark_unknown(manager);
-                due.get_or_insert_with(Instant::now);
+                if pending_local {
+                    due = Some(Instant::now());
+                } else {
+                    due.get_or_insert_with(Instant::now);
+                }
             }
         }
         if due.is_some_and(|due| due <= Instant::now()) {
             let result = read_and_apply(manager, marker, consumer, observed_marker).await;
             match result {
-                Ok(()) => {
-                    due = None;
+                Ok(pending) => {
+                    pending_local = pending;
+                    due = pending.then(|| Instant::now() + MAX_RETRY);
                     retry = FIRST_RETRY;
                 }
                 Err(error) => {
+                    pending_local = false;
                     mark_unknown(manager);
                     tracing::debug!(?error, "Mail assignment view is not current");
                     due = Some(Instant::now() + retry);
@@ -257,10 +267,29 @@ async fn follow_catalog(manager: &ManagerRuntime, marker: &Refresh, consumer: &C
         tokio::select! {
             update = catalog_changes.changed() => if update.is_err() { break },
             _ = marker.wait() => {},
+            _ = local_wake.notified(), if pending_local => {
+                local_changes.take();
+                due = Some(Instant::now());
+            },
             _ = tokio::time::sleep_until(wake) => {},
         }
     }
     mark_unknown(manager);
+}
+
+fn local_head_changes(manager: &ManagerRuntime) -> (ChangeSubscription, Arc<Notify>) {
+    let feed = manager.store.change_feed().subscribe(Some(&[
+        "agent_identity_replica_agent",
+        "agent_residence",
+        "agent_runtime",
+        "entorhinal_residence",
+        "agent_move_incoming",
+        "agent_move_tombstone",
+    ]));
+    let wake = Arc::new(Notify::new());
+    let signal = wake.clone();
+    feed.set_waker(Arc::new(move || signal.notify_one()));
+    (feed, wake)
 }
 
 fn mark_unknown(manager: &ManagerRuntime) {
@@ -274,7 +303,7 @@ async fn read_and_apply(
     marker: &Refresh,
     consumer: &CatalogConsumer,
     marker_revision: u64,
-) -> Result<(), ReadError> {
+) -> Result<bool, ReadError> {
     let computer = manager
         .ensure_local_machine_binding()
         .map_err(|_| ReadError::Unavailable)?;
@@ -304,7 +333,7 @@ async fn read_and_apply(
             manager.request_runner_head_recompose(&agent);
         }
     }
-    Ok(())
+    Ok(update.pending_local)
 }
 
 #[cfg(test)]
