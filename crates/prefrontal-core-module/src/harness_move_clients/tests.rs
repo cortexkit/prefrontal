@@ -53,6 +53,18 @@ fn broca_switch_does_not_accept_a_pending_first_send_as_delivery() {
         broca::decode_start_send_status(Ok(landed.clone())),
         Ok(FirstSendReceipt::Landed(landed))
     );
+    // Waiting for a person doesn't keep the switch open.
+    let held = json!({"state":"held"});
+    let asleep = json!({"state":"pending","submission_id":"sub-first",
+        "send_awaits":{"party":"person","reason":"agent_asleep","since_ms":1}});
+    assert_eq!(
+        broca::decode_start_send(Ok(asleep)),
+        Ok(Answer::Accepted(FirstSendReceipt::Landed(held.clone())))
+    );
+    assert_eq!(
+        broca::decode_start_send_status(Ok(json!({"state":"paused","run_id":"run-first"}))),
+        Ok(FirstSendReceipt::Landed(held))
+    );
     for unclear in [
         json!({"state":"finished","delivered":{"as":"unknown"}}),
         json!({"state":"not_delivered"}),
