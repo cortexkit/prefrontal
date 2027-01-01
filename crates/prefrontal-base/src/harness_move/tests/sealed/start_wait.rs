@@ -4,12 +4,12 @@
 use std::time::Duration;
 
 use prefrontal_core_store::runner_head::switch_harness::{
-    app::{SwitchState, SwitchStep, SwitchStopCode},
+    app::{FirstSendReceipt, SwitchState, SwitchStep, SwitchStepState, SwitchStopCode},
     HarnessSwitch, StartSwitch,
 };
 use serde_json::json;
 
-use super::world::{model, Rig, HEAD};
+use super::world::{model, Rig, Stop, HEAD};
 use crate::harness_move::ports::CallFailure;
 
 const ID: &str = "switch";
@@ -178,5 +178,136 @@ async fn a_first_send_refused_for_a_stale_plan_gets_a_new_plan() {
         rig.drive(ID, |_| {}).await;
         assert_eq!(rig.started().state, SwitchState::Done);
         assert_eq!(rig.starts("compose"), 3);
+    }
+}
+
+const PENDING: &str = include_str!(
+    "../../../../../../test-vectors/runner-send-not-delivered-v1/01-send-reply-pending.json"
+);
+const REFUSED: &str = include_str!(
+    "../../../../../../test-vectors/runner-send-not-delivered-v1/03-send-resend-same-id-not-delivered.json"
+);
+const STATUS: &str = include_str!(
+    "../../../../../../test-vectors/runner-send-not-delivered-v1/02-send-status-not-delivered-handover-failed.json"
+);
+
+#[tokio::test(start_paused = true)]
+async fn broca_switch_restarts_after_the_first_send_reply_is_lost() {
+    let reference = Rig::new();
+    reference.switch(ID, "broca").await;
+    let first_send = reference
+        .world
+        .state()
+        .calls
+        .iter()
+        .position(|call| call == "first_send")
+        .unwrap()
+        + 1;
+
+    for (case, replay_pending, saved_pending, old_leave) in [
+        ("a replay after the decision", false, false, false),
+        ("a replay before the decision", true, false, false),
+        ("a saved legacy reply", false, true, false),
+        ("a legacy switch already at Leave", false, true, true),
+    ] {
+        let rig = Rig::new();
+        let pending: serde_json::Value = serde_json::from_str(PENDING).unwrap();
+        let replay = if replay_pending {
+            pending.clone()
+        } else {
+            serde_json::from_str(REFUSED).unwrap()
+        };
+        rig.world.state().stop = Some((first_send, Stop::BeforeTheReplyArrived));
+        rig.world.state().may_get_stuck = true;
+        rig.world
+            .state()
+            .first_send_replies
+            .insert("switch:first".into(), [pending, replay].into());
+        if replay_pending || saved_pending {
+            rig.world.state().first_send_status_replies.insert(
+                "switch:first".into(),
+                [serde_json::from_str(STATUS).unwrap()].into(),
+            );
+        }
+        rig.open(ID, "broca");
+        assert!(rig.drive_to_stop(ID).await);
+        if old_leave {
+            // Set up the adopted destination and Leave step before emulating the
+            // older version that treated the queued send as proof of delivery.
+            let now = rig.registry.now();
+            assert!(rig
+                .store
+                .record_app_runner_head_switch_first_send(
+                    ID,
+                    0,
+                    &FirstSendReceipt::Landed(json!({"state":"active"})),
+                    now,
+                )
+                .unwrap());
+            assert!(rig
+                .store
+                .confirm_runner_head_switch_adopted(ID, now)
+                .unwrap());
+            assert!(rig
+                .store
+                .set_app_runner_head_switch_step(
+                    ID,
+                    SwitchStep::Start,
+                    SwitchStep::Leave,
+                    SwitchStepState::Running,
+                    None,
+                    now,
+                )
+                .unwrap());
+        }
+        if saved_pending {
+            rig.connection()
+                .execute(
+                    "UPDATE runner_head_harness_switch SET first_send_reply_json=?2 WHERE switch_id=?1",
+                    [ID, PENDING],
+                )
+                .unwrap();
+        }
+        if replay_pending {
+            // Lose the first status reply after the runner has decided. The
+            // next driver must poll the already-recorded send, not replay it.
+            rig.world.state().stop = Some((first_send + 2, Stop::BeforeTheReplyArrived));
+            assert!(rig.drive_to_stop(ID).await);
+            let row = rig.started();
+            assert!(row.destination.unwrap().adopted_at_ms.is_none());
+            let app = row.app.unwrap();
+            assert!(app.first_send_pending());
+            assert_eq!(app.first_send_attempt, 0);
+        }
+        rig.drive(ID, |_| {}).await;
+        let row = rig.started();
+        assert_eq!(row.state, SwitchState::Done, "{case}");
+        let app = row.app.unwrap();
+        assert_eq!(app.first_send_attempt, 1, "{case}");
+        assert!(app.done_notice_sent);
+        assert_eq!(
+            rig.starts("first_send"),
+            if saved_pending { 2 } else { 3 },
+            "{case}"
+        );
+        assert_eq!(
+            rig.starts("first_send_status"),
+            if replay_pending {
+                2
+            } else {
+                usize::from(saved_pending)
+            },
+            "{case}"
+        );
+        let state = rig.world.state();
+        assert!(state.notices.contains_key("switch:first:1"), "{case}");
+        assert!(!state.notices.contains_key("switch:first"));
+        let (old, new) = (
+            state.request("switch:first"),
+            state.request("switch:first:1"),
+        );
+        assert_eq!(old[1]["prompt"], new[1]["prompt"]);
+        assert_eq!(old[0]["model"], new[0]["model"]);
+        assert_eq!(old[0]["plan"], new[0]["plan"]);
     }
 }

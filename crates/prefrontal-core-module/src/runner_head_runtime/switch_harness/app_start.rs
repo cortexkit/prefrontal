@@ -1,7 +1,8 @@
 use std::time::Duration;
 
 use prefrontal_base::harness_move::ports::{
-    Answer, CallFailure, CallResult, Commit, ComposedPlan, FirstSend, Refused, Start,
+    Answer, CallFailure, CallResult, Commit, ComposedPlan, FirstSend, FirstSendReceipt, Refused,
+    Start,
 };
 use prefrontal_base::llm_runner_consumer::is_first_party_anthropic;
 use prefrontal_core_store::runner_head_typed::PreparedFirstSend;
@@ -78,7 +79,7 @@ impl Start for ManagerRuntime {
         &self,
         pinned: &RunnerHeadBinding,
         request: &FirstSend,
-    ) -> CallResult<Answer<Value, Refused>> {
+    ) -> CallResult<Answer<FirstSendReceipt, Refused>> {
         let (port, _) = self
             .staged_runner_port(pinned, true)
             .await
@@ -86,6 +87,18 @@ impl Start for ManagerRuntime {
         self.hold_staged_chat(pinned, &port).await;
         self.admit_fonso_send(&pinned.agent_id).map_err(not_sent)?;
         send_first(&port, pinned, request).await
+    }
+
+    async fn first_send_status(
+        &self,
+        pinned: &RunnerHeadBinding,
+        send_id: &str,
+    ) -> CallResult<FirstSendReceipt> {
+        let (port, _) = self
+            .staged_runner_port(pinned, true)
+            .await
+            .map_err(not_sent)?;
+        read_first_send_status(&port, send_id).await
     }
 
     async fn register(&self, _: &str, destination: &RunnerHeadBinding) -> CallResult<()> {
@@ -186,10 +199,23 @@ async fn send_first(
     port: &dyn RunnerHeadPort,
     pinned: &RunnerHeadBinding,
     request: &FirstSend,
-) -> CallResult<Answer<Value, Refused>> {
+) -> CallResult<Answer<FirstSendReceipt, Refused>> {
     let params = first_send_params(pinned, request)?;
     let reply = port.call(runner_head::OP_SESSION_SEND, params).await;
     crate::harness_move_clients::model_runner::decode_start_send(reply)
+}
+
+async fn read_first_send_status(
+    port: &dyn RunnerHeadPort,
+    send_id: &str,
+) -> CallResult<FirstSendReceipt> {
+    let reply = port
+        .call(
+            cortexkit_role_llm_runner::ops::SESSION_SEND_STATUS,
+            json!({"send_id": send_id}),
+        )
+        .await;
+    crate::harness_move_clients::model_runner::decode_start_send_status(reply)
 }
 
 fn first_send_params(pinned: &RunnerHeadBinding, request: &FirstSend) -> CallResult<Value> {

@@ -15,7 +15,7 @@
 //! pin_app_runner_head_switch_destination_name(id, name, now) -> bool
 //! mark_app_runner_head_switch_call_attempted(id, call, now) -> bool
 //! record_app_runner_head_switch_call_reply(id, call, reply, now) -> bool
-//! record_app_runner_head_switch_accepted_first_send(id, reply, now) -> bool
+//! record_app_runner_head_switch_first_send(id, attempt, receipt, now) -> bool
 //! set_app_runner_head_switch_recheck(id, recheck, now) -> bool
 //! mark_app_runner_head_switch_stuck(id, code, message, now) -> bool
 //! mark_app_runner_head_switch_done_notice_sent(id, now) -> bool
@@ -150,6 +150,7 @@ pub struct AppSwitchProgress {
     pub attempted_calls: BTreeSet<SwitchCall>,
     pub call_replies: BTreeMap<SwitchCall, Value>,
     pub freeze_blocker: Option<FreezeBlocker>,
+    pub first_send_attempt: i64,
     pub first_send_reply: Option<Value>,
     pub until_ms: Option<i64>,
     pub progress: Option<Value>,
@@ -173,6 +174,29 @@ pub struct AppSwitchProgress {
     pub legacy_copy_incomplete: bool,
     pub stuck_episode: i64,
     pub stuck_notice_sent_through: i64,
+}
+
+#[derive(Debug, Eq, PartialEq)]
+pub enum FirstSendReceipt {
+    Pending,
+    Landed(Value),
+    NotDelivered(String),
+}
+
+pub fn first_send_is_pending(reply: &Value) -> bool {
+    reply["state"] == "pending" || reply["delivered"]["as"] == "pending"
+}
+
+impl AppSwitchProgress {
+    pub fn first_send_pending(&self) -> bool {
+        self.first_send_reply
+            .as_ref()
+            .is_some_and(first_send_is_pending)
+    }
+
+    pub fn first_send_landed(&self) -> bool {
+        self.first_send_reply.is_some() && !self.first_send_pending()
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -392,6 +416,7 @@ pub(super) fn load_progress(row: &Row<'_>) -> rusqlite::Result<AppSwitchProgress
         attempted_calls: read_json(row, "attempted_calls_json")?,
         call_replies: read_json(row, "call_replies_json")?,
         freeze_blocker,
+        first_send_attempt: row.get("first_send_attempt")?,
         first_send_reply: optional_json(row, "first_send_reply_json")?,
         until_ms: row.get("until_ms")?,
         progress,
@@ -1136,25 +1161,42 @@ impl AlfonsoCoreStore {
         self.write_app_switch(now, |tx| write_call_reply(tx, id, call, reply, blocker))
     }
 
-    /// The caller must classify the first-send reply as accepted, not merely as
-    /// a successful RPC. A refusal or uncertain reply leaves this proof absent.
-    pub fn record_app_runner_head_switch_accepted_first_send(
+    /// Keep a queued send's identity across restarts. Only a terminal receipt
+    /// proving non-delivery can clear that receipt and advance the send ID.
+    pub fn record_app_runner_head_switch_first_send(
         &self,
         id: &str,
-        reply: &Value,
+        attempt: i64,
+        receipt: &FirstSendReceipt,
         now: i64,
     ) -> Result<bool, CoreStoreError> {
-        if !reply.is_object() {
-            return Ok(false);
-        }
-        self.write_app_switch(now, |tx| Ok(tx.execute(
-            "UPDATE runner_head_harness_switch SET first_send_reply_json=?2
+        self.write_app_switch(now, |tx| {
+            let (reply, next_attempt) = match receipt {
+                FirstSendReceipt::Pending => (Some(r#"{"state":"pending"}"#.to_owned()), attempt),
+                FirstSendReceipt::Landed(reply)
+                    if reply.is_object() && !first_send_is_pending(reply) =>
+                {
+                    (Some(reply.to_string()), attempt)
+                }
+                FirstSendReceipt::Landed(_) => return Ok(false),
+                FirstSendReceipt::NotDelivered(_) => (
+                    None,
+                    attempt
+                        .checked_add(1)
+                        .ok_or(rusqlite::Error::InvalidQuery)?,
+                ),
+            };
+            Ok(tx.execute(
+            "UPDATE runner_head_harness_switch SET first_send_reply_json=?3, first_send_attempt=?4
              WHERE switch_id=?1 AND origin='app' AND target_harness='broca' AND state='running'
-              AND point_of_no_return_at_ms IS NOT NULL AND scope_staged=1 AND first_send_reply_json IS NULL
+              AND point_of_no_return_at_ms IS NOT NULL AND scope_staged=1 AND first_send_attempt=?2
+              AND (first_send_reply_json IS NULL OR first_send_reply_json->>'$.state'='pending'
+                   OR first_send_reply_json->>'$.delivered.as'='pending')
               AND json_extract(destination_binding_json,'$.plan_identity')<>''
               AND EXISTS (SELECT 1 FROM json_each(attempted_calls_json) WHERE value='first_send')",
-            params![id, reply.to_string()],
-        )? == 1))
+            params![id, attempt, reply, next_attempt],
+        )? == 1)
+        })
     }
 
     /// Set on `not_checked`, clear after `move.check` succeeds. Try again on

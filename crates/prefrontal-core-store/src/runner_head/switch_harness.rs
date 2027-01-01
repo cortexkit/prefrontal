@@ -628,7 +628,7 @@ impl AlfonsoCoreStore {
                     && switch
                         .app
                         .as_ref()
-                        .is_some_and(|app| app.first_send_reply.is_some())
+                        .is_some_and(app::AppSwitchProgress::first_send_landed)
             } else {
                 switch.host_start_reply.is_some()
             };
@@ -703,6 +703,10 @@ impl AlfonsoCoreStore {
             let epoch = switch.source_epoch.checked_add(1).ok_or(rusqlite::Error::InvalidQuery)?;
             if switch.phase != SwitchPhase::Open || switch.state != SwitchState::Running
                 || !destination_is_live(&tx, &binding, epoch)? {
+                return Ok(false);
+            }
+            if switch.origin == "app" && switch.target_harness == "broca"
+                && !switch.app.as_ref().is_some_and(app::AppSwitchProgress::first_send_landed) {
                 return Ok(false);
             }
             // Once committed, this row is the only record of where the chat's

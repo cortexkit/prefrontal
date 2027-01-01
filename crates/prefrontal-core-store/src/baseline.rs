@@ -125,6 +125,10 @@ pub const AFTER: &[(&str, &[Migration])] = &[
                 version: 29,
                 statements: include_str!("../migrations/933_runner_head_plan_persona.sql"),
             },
+            Migration {
+                version: 30,
+                statements: include_str!("../migrations/967_harness_switch_first_send_attempt.sql"),
+            },
         ],
     ),
     (

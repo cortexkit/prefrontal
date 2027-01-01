@@ -156,6 +156,8 @@ pub struct State {
     pub undo_failure: Option<CallFailure>,
     /// How the start of the new chat fails before it succeeds.
     pub start_failures: VecDeque<CallFailure>,
+    pub first_send_replies: BTreeMap<String, VecDeque<Value>>,
+    pub first_send_status_replies: BTreeMap<String, VecDeque<Value>>,
     /// How many first sends find that a module changed its part of the plan.
     pub stale_plans: usize,
     /// Whether a switch may stop after the point of no return.
@@ -165,6 +167,22 @@ pub struct State {
 impl State {
     pub fn request(&self, key: &str) -> &Value {
         &self.answers[key].0
+    }
+
+    fn first_send_receipt(replies: &mut VecDeque<Value>) -> FirstSendReceipt {
+        let reply = if replies.len() > 1 {
+            replies.pop_front()
+        } else {
+            replies.front().cloned()
+        }
+        .unwrap();
+        match reply["state"].as_str().unwrap() {
+            "pending" => FirstSendReceipt::Pending,
+            "not_delivered" => {
+                FirstSendReceipt::NotDelivered(reply["reason"].as_str().unwrap().into())
+            }
+            _ => FirstSendReceipt::Landed(reply),
+        }
     }
 
     /// Every request under one key must be the same.
@@ -821,7 +839,7 @@ impl Start for World {
         &self,
         pinned: &RunnerHeadBinding,
         request: &FirstSend,
-    ) -> CallResult<Answer<Value, Refused>> {
+    ) -> CallResult<Answer<FirstSendReceipt, Refused>> {
         self.call("first_send", |state| {
             if state.stale_plans > 0 {
                 // A refused first send writes nothing, its id included.
@@ -835,6 +853,9 @@ impl Start for World {
             if let Some(failure) = state.start_failures.pop_front() {
                 return Err(failure);
             }
+            if let Some(replies) = state.first_send_replies.get_mut(&request.send_id) {
+                return Ok(Answer::Accepted(State::first_send_receipt(replies)));
+            }
             state.once(&request.send_id, &(pinned, request), |state| {
                 state.start(pinned);
             });
@@ -842,7 +863,22 @@ impl Start for World {
             state
                 .notices
                 .insert(request.send_id.clone(), request.prompt.into());
-            Ok(Answer::Accepted(json!({"state": "active"})))
+            Ok(Answer::Accepted(FirstSendReceipt::Landed(
+                json!({"state": "active"}),
+            )))
+        })
+        .await
+    }
+
+    async fn first_send_status(
+        &self,
+        _: &RunnerHeadBinding,
+        send_id: &str,
+    ) -> CallResult<FirstSendReceipt> {
+        self.call("first_send_status", |state| {
+            Ok(State::first_send_receipt(
+                state.first_send_status_replies.get_mut(send_id).unwrap(),
+            ))
         })
         .await
     }
@@ -1056,6 +1092,8 @@ impl Rig {
                 release_failure: None,
                 undo_failure: None,
                 start_failures: VecDeque::new(),
+                first_send_replies: BTreeMap::new(),
+                first_send_status_replies: BTreeMap::new(),
                 stale_plans: 0,
             }),
             stopped: Arc::default(),
