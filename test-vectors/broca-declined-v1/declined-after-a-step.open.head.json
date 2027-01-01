@@ -1,0 +1,51 @@
+{
+  "first_ordinal": 1,
+  "history_version": 1,
+  "incarnation": "b147c047cfe61b509daa650e9e0c8d7e",
+  "last_ordinal": 3,
+  "last_run_error": {
+    "class": "permanent",
+    "provider_code": "spend_limit_reached",
+    "spend_limit": {
+      "limit": {
+        "limit_nanos": 20,
+        "period": "day",
+        "reason": "declined",
+        "resets_at_ms": 1900000300000,
+        "scope": "overall",
+        "spent_nanos": 21
+      }
+    }
+  },
+  "last_run_state": {
+    "awaits": {
+      "party": "nobody",
+      "since_ms": 1900000235000
+    },
+    "reason": "error",
+    "run_id": "example-run",
+    "state": "error"
+  },
+  "model": {
+    "model": "m",
+    "provider": "stub"
+  },
+  "updated_at": 1900000235000,
+  "usage": {
+    "by_model": [
+      {
+        "input_tokens": 100,
+        "model": "m",
+        "output_tokens": 20,
+        "provider": "stub",
+        "steps": 1,
+        "unreported_steps": 0
+      }
+    ],
+    "input_tokens": 100,
+    "output_tokens": 20,
+    "since": "example-run",
+    "steps": 1,
+    "unreported_steps": 0
+  }
+}

@@ -296,6 +296,40 @@ mod tests {
         .unwrap()
     }
 
+    /// Model Runner 0.4.306 tells a person's no from a full limit only in `limit.reason`.
+    #[test]
+    fn recorded_ends_tell_a_no_from_a_full_limit() {
+        let set = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../test-vectors/broca-declined-v1"
+        );
+        let mut read = 0;
+        for file in std::fs::read_dir(set).unwrap() {
+            let file = file.unwrap();
+            let name = file.file_name().into_string().unwrap();
+            if !name.contains(".run_") {
+                continue;
+            }
+            let run: Value = serde_json::from_slice(&std::fs::read(file.path()).unwrap()).unwrap();
+            assert_eq!(run["state"], "error", "{name}");
+            let end =
+                SpendLimitEvidence::from_run_end(LlmRunnerLineageRunState::Error, run.get("error"));
+            let as_expected = match name.split('-').next().unwrap() {
+                "declined" => matches!(
+                    end,
+                    SpendLimitEvidence::Declined {
+                        resets_at_ms: Some(_)
+                    }
+                ),
+                "ended" => matches!(end, SpendLimitEvidence::MaySwitch(_)),
+                _ => end == SpendLimitEvidence::NoLimit,
+            };
+            assert!(as_expected, "{name}: {end:?}");
+            read += 1;
+        }
+        assert_eq!(read, 21);
+    }
+
     #[test]
     fn spend_cost_evidence_reads_the_published_refusal_receipt_and_run_end() {
         let sample = example();

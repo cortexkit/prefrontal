@@ -1,0 +1,24 @@
+{
+  "awaits": {
+    "party": "nobody",
+    "since_ms": 1900000235000
+  },
+  "error": {
+    "class": "permanent",
+    "detail": {
+      "limit": {
+        "limit_nanos": 20,
+        "period": "day",
+        "reason": "limit_reached",
+        "resets_at_ms": 1900000300000,
+        "scope": "overall",
+        "spent_nanos": 21
+      }
+    },
+    "message": "The spending limit was reached; no model request was sent for this step.",
+    "nothing_ran": true,
+    "provider_code": "spend_limit_reached"
+  },
+  "run_id": "next",
+  "state": "error"
+}

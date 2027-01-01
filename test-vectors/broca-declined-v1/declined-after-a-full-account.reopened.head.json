@@ -1,0 +1,34 @@
+{
+  "first_ordinal": 1,
+  "history_version": 1,
+  "incarnation": "8ebfee95cabda09b832a379bd004b7c5",
+  "last_ordinal": 1,
+  "last_run_error": {
+    "class": "permanent",
+    "provider_code": "spend_limit_reached",
+    "spend_limit": {
+      "limit": {
+        "limit_nanos": 20,
+        "period": "day",
+        "reason": "declined",
+        "resets_at_ms": 1900000300000,
+        "scope": "overall",
+        "spent_nanos": 21
+      }
+    }
+  },
+  "last_run_state": {
+    "awaits": {
+      "party": "nobody",
+      "since_ms": 1900000295000
+    },
+    "reason": "error",
+    "run_id": "example-run",
+    "state": "error"
+  },
+  "model": {
+    "model": "m",
+    "provider": "stub"
+  },
+  "updated_at": 1900000295000
+}

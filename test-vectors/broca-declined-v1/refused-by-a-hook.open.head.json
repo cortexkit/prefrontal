@@ -1,0 +1,25 @@
+{
+  "first_ordinal": 1,
+  "history_version": 1,
+  "incarnation": "a50f796ba7ae916def41dc14ba39aa8a",
+  "last_ordinal": 1,
+  "last_run_error": {
+    "class": "permanent",
+    "nothing_ran": true,
+    "provider_code": "pre_user_unavailable"
+  },
+  "last_run_state": {
+    "awaits": {
+      "party": "nobody",
+      "since_ms": 1900000235000
+    },
+    "reason": "error",
+    "run_id": "example-run",
+    "state": "error"
+  },
+  "model": {
+    "model": "m",
+    "provider": "stub"
+  },
+  "updated_at": 1900000235000
+}

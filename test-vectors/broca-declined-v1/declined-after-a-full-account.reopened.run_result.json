@@ -1,0 +1,24 @@
+{
+  "auth_selection": "credential-first-sign-in",
+  "awaits": {
+    "party": "nobody",
+    "since_ms": 1900000295000
+  },
+  "error": {
+    "class": "permanent",
+    "detail": {
+      "limit": {
+        "limit_nanos": 20,
+        "period": "day",
+        "reason": "declined",
+        "resets_at_ms": 1900000300000,
+        "scope": "overall",
+        "spent_nanos": 21
+      }
+    },
+    "message": "The person declined spending for this request; no model request was sent for it.",
+    "provider_code": "spend_limit_reached"
+  },
+  "run_id": "example-run",
+  "state": "error"
+}

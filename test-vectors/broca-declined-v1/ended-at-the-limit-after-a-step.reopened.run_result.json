@@ -1,0 +1,40 @@
+{
+  "auth_selection": "credential-first-sign-in",
+  "awaits": {
+    "party": "nobody",
+    "since_ms": 1900000236000
+  },
+  "error": {
+    "class": "permanent",
+    "detail": {
+      "limit": {
+        "limit_nanos": 20,
+        "period": "day",
+        "reason": "limit_reached",
+        "resets_at_ms": 1900000300000,
+        "scope": "overall",
+        "spent_nanos": 21
+      }
+    },
+    "message": "The spending limit was reached; no model request was sent for this step.",
+    "provider_code": "spend_limit_reached"
+  },
+  "run_id": "example-run",
+  "state": "error",
+  "usage": {
+    "by_model": [
+      {
+        "input_tokens": 100,
+        "model": "m",
+        "output_tokens": 20,
+        "provider": "stub",
+        "steps": 1,
+        "unreported_steps": 0
+      }
+    ],
+    "input_tokens": 100,
+    "output_tokens": 20,
+    "steps": 1,
+    "unreported_steps": 0
+  }
+}

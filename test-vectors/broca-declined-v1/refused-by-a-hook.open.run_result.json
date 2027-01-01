@@ -1,0 +1,20 @@
+{
+  "auth_selection": "credential-first-sign-in",
+  "awaits": {
+    "party": "nobody",
+    "since_ms": 1900000235000
+  },
+  "error": {
+    "class": "permanent",
+    "message": "An input hook did not accept your message. Retrying won't help until the hook is available.",
+    "nothing_ran": true,
+    "provider_code": "pre_user_unavailable"
+  },
+  "run_id": "example-run",
+  "state": "error",
+  "usage": {
+    "by_model": [],
+    "steps": 0,
+    "unreported_steps": 0
+  }
+}
