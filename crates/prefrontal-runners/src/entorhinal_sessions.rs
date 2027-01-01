@@ -1118,7 +1118,8 @@ async fn register_and_record(
     {
         Ok(Write::Accepted(None)) if matches!(writer, Writer::Import) => return Ok(()),
         Ok(Write::Accepted(revision)) => Ok(revision),
-        // A staged check owns further registration. It must not hold up the import.
+        // Another open chat is registered for this Fonso. A check of its own now decides which
+        // of the two is the right one and registers it, so the import doesn't wait for that.
         Ok(Write::Checking(_)) if matches!(writer, Writer::Import) => return Ok(()),
         Ok(Write::Checking(error)) => return Err(error),
         Err(error) => Err(error),
