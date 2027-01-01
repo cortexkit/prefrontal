@@ -10,7 +10,8 @@ use crate::fetch_plan::plan::FetchPlan;
 use crate::fetch_plan::provider::ProviderObservation;
 
 /// The provider can answer this program and still fail for the runner. Without a pause, such a
-/// chat would get a new generation with every pass.
+/// chat would get a new generation with every pass. A refused refresh changed nothing, so the
+/// next pass may ask again.
 const ASK_AGAIN_MS: i64 = 60 * 60 * 1000;
 
 /// The providers whose tools the chat lacks, although its plan names them and they answer now.
@@ -29,8 +30,10 @@ pub(super) fn answering_again(
     }
     let asked_lately = |provider: &str| {
         pass.row.as_ref().is_some_and(|row| {
-            row.requested_at_ms
-                .is_some_and(|at| now.saturating_sub(at) < ASK_AGAIN_MS)
+            row.outcome == Some(Outcome::Accepted)
+                && row
+                    .requested_at_ms
+                    .is_some_and(|at| now.saturating_sub(at) < ASK_AGAIN_MS)
                 && row
                     .request
                     .as_ref()
