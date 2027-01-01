@@ -33,6 +33,17 @@ impl ManagerRuntime {
                 omitted.push(tool);
             }
         }
+        if ["ask", "board", "work"]
+            .iter()
+            .all(|tool| omitted.contains(tool))
+        {
+            // A person may choose a persona without them, but a persona package that forgot to
+            // name them looks the same from the outside: the head just never asks or delegates.
+            tracing::info!(
+                agent_id = agent,
+                "this Fonso's persona names none of the tools for questions, its board and delegated work, so it gets none of them"
+            );
+        }
         crate::runner_head_tools::use_runner_head_tools_with_selection(
             spec,
             &served,
