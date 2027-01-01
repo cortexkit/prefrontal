@@ -1,9 +1,16 @@
-use super::{unwanted_name, TreeFacts};
+use super::{tree_stamp, unwanted_name, TreeFacts};
 use crate::tracked_io;
 use std::collections::BTreeMap;
+use std::io;
 use std::path::{Path, PathBuf};
 
 type AbsoluteLink<'a> = Option<&'a mut dyn FnMut(&Path, &Path, bool) -> Result<(), String>>;
+type EntryStamp<'a> = Option<&'a mut dyn FnMut(&Path, tree_stamp::Digest) -> io::Result<()>>;
+
+pub(super) struct Walk<'a> {
+    links: AbsoluteLink<'a>,
+    stamp: EntryStamp<'a>,
+}
 
 #[cfg(target_os = "macos")]
 #[path = "directory_walk.rs"]
@@ -11,114 +18,148 @@ mod directory_walk;
 #[cfg(target_os = "macos")]
 use directory_walk::clean_tree_walk;
 
-/// Inspect directory names, never package contents or symlink targets. If a
-/// tree contains leftovers or an embedded checkout, choose install instead of
-/// cloning them and deleting them afterwards.
-pub(super) fn clean_tree(path: &Path) -> Result<bool, String> {
-    super::super::launch_memo::note_work("clean_tree_walk");
-    clean_tree_walk(path, &mut None, &mut None)
-}
-
-/// Count a clean tree's logical payload during the same directory traversal.
-/// A dirty or unreadable tree cannot seed a clone or be recorded as a verified install.
-pub(super) fn clean_tree_payload(path: &Path) -> Result<Option<u64>, String> {
-    tree_payload(path, None)
-}
-
-pub(super) fn relocatable_tree_payload(
-    path: &Path,
-    link: &mut dyn FnMut(&Path, &Path, bool) -> Result<(), String>,
+/// Count logical bytes and stamp metadata during the same no-follow walk.
+/// Dirty or unreadable trees cannot be handed to another checkout.
+pub(super) fn tree_payload<'a>(
+    root: &Path,
+    relative: &Path,
+    links: AbsoluteLink<'a>,
+    stamp: EntryStamp<'a>,
 ) -> Result<Option<u64>, String> {
-    tree_payload(path, Some(link))
-}
-
-fn tree_payload(path: &Path, mut links: AbsoluteLink<'_>) -> Result<Option<u64>, String> {
+    let path = root.join(relative);
     super::super::launch_memo::note_work("clean_tree_walk");
     #[cfg(any(test, feature = "test-support"))]
-    tracked_io::observe_hydration_walk(path);
-    #[cfg(unix)]
-    let mut payload = Some(0);
-    #[cfg(windows)]
-    let mut payload = tracked_io::payload_metadata(path)
-        .is_some_and(|meta| meta.is_dir())
-        .then_some(0);
-    if clean_tree_walk(path, &mut payload, &mut links)? {
-        Ok(Some(payload.unwrap_or(0)))
+    tracked_io::observe_hydration_walk(&path);
+    let mut payload = 0;
+    let mut walk = Walk { links, stamp };
+    if clean_tree_walk(root, &path, &mut payload, &mut walk)? {
+        Ok(Some(payload))
     } else {
         Ok(None)
     }
 }
 
+pub(super) fn stamp_tree(
+    root: &Path,
+    paths: &[PathBuf],
+    stamp: &mut tree_stamp::Stamp,
+) -> Result<BTreeMap<PathBuf, TreeFacts>, String> {
+    paths.iter().map(|path| {
+        let payload_bytes = tree_payload(root, path, None, Some(&mut |path, digest| stamp.entry(path, digest)))?
+            .ok_or("worktree_node_install_incomplete: excluded caches or embedded worktrees prevent source reuse")?;
+        Ok((path.clone(), TreeFacts { payload_bytes: Some(payload_bytes), clean_tree: true }))
+    }).collect()
+}
+
+pub(super) fn check_stamp(
+    expected: tree_stamp::Digest,
+    actual: tree_stamp::Digest,
+    root: &Path,
+    sidecar_directory: &Path,
+    paths: &[PathBuf],
+) -> Result<(), String> {
+    if expected == actual {
+        return Ok(());
+    }
+    let first = (|| {
+        let mut diff = tree_stamp::Difference::open(sidecar_directory)?;
+        for path in paths {
+            tree_payload(
+                root,
+                path,
+                None,
+                Some(&mut |path, digest| diff.entry(path, digest)),
+            )
+            .ok()??;
+        }
+        diff.finish(expected)
+    })();
+    Err(match first {
+        Some(path) => format!(
+            "TODO-TEXT(package tree metadata changed; first differing path: {})",
+            path.display()
+        ),
+        None => "TODO-TEXT(package tree metadata changed; first differing path unknown)".into(),
+    })
+}
+
 #[cfg(not(target_os = "macos"))]
 fn clean_tree_walk(
+    root: &Path,
     path: &Path,
-    payload: &mut Option<u64>,
-    links: &mut AbsoluteLink<'_>,
+    payload: &mut u64,
+    walk: &mut Walk<'_>,
 ) -> Result<bool, String> {
     if unwanted_name(path) || super::super::hydration_context::excluded_directory(path) {
         return Ok(false);
     }
-    for entry in std::fs::read_dir(path).map_err(|e| e.to_string())? {
-        let entry = entry.map_err(|e| e.to_string())?;
+    let mut entries = std::fs::read_dir(path)
+        .and_then(|entries| entries.collect::<io::Result<Vec<_>>>())
+        .map_err(|e| e.to_string())?;
+    entries.sort_by_cached_key(|entry| entry.file_name());
+    for entry in entries {
         if unwanted_name(Path::new(&entry.file_name())) {
             return Ok(false);
         }
-        let kind = entry.file_type().map_err(|e| e.to_string())?;
-        if let Some(link) = links.as_deref_mut() {
-            #[cfg(windows)]
-            let (is_link, is_directory) = {
-                use std::os::windows::fs::MetadataExt;
-                use windows_sys::Win32::Storage::FileSystem::{
-                    FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-                };
-                let attributes = entry
-                    .metadata()
-                    .map_err(|e| e.to_string())?
-                    .file_attributes();
-                (
-                    attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0,
-                    attributes & FILE_ATTRIBUTE_DIRECTORY != 0,
-                )
+        let path = entry.path();
+        let meta = entry.metadata().map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        let (is_link, is_directory_link) = {
+            use std::os::windows::fs::MetadataExt;
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
             };
-            #[cfg(unix)]
-            let (is_link, is_directory) = (kind.is_symlink(), false);
-            if is_link {
-                let path = entry.path();
-                let target = std::fs::read_link(&path).map_err(|e| e.to_string())?;
-                if matches!(
-                    target.components().next(),
-                    Some(std::path::Component::Prefix(_) | std::path::Component::RootDir)
-                ) {
-                    link(&path, &target, is_directory)?;
-                }
-                continue;
+            let attributes = meta.file_attributes();
+            (
+                attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0,
+                attributes & FILE_ATTRIBUTE_DIRECTORY != 0,
+            )
+        };
+        #[cfg(unix)]
+        let (is_link, is_directory_link) = (meta.is_symlink(), false);
+        let target = if is_link && (walk.stamp.is_some() || walk.links.is_some()) {
+            Some(std::fs::read_link(&path).map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
+        if let (Some(link), Some(target)) = (walk.links.as_deref_mut(), target.as_deref()) {
+            if matches!(
+                target.components().next(),
+                Some(std::path::Component::Prefix(_) | std::path::Component::RootDir)
+            ) {
+                link(&path, target, is_directory_link)?;
             }
         }
-        if kind.is_dir() {
-            let path = entry.path();
-            // Validate every directory as before, but don't count bytes inside
-            // Windows reparse points, even when reported as directories.
-            #[cfg(windows)]
-            let payload = if payload.is_some()
-                && !tracked_io::payload_metadata(&path).is_some_and(|meta| meta.is_dir())
-            {
-                &mut None
+        let kind = if is_link {
+            if is_directory_link {
+                b'j'
             } else {
-                &mut *payload
+                b'l'
+            }
+        } else if meta.is_dir() {
+            b'd'
+        } else if meta.is_file() {
+            b'f'
+        } else {
+            b'o'
+        };
+        if let Some(stamp) = walk.stamp.as_deref_mut() {
+            let time = meta.modified().map_err(|e| e.to_string())?;
+            let ns = match time.duration_since(std::time::UNIX_EPOCH) {
+                Ok(duration) => duration.as_nanos() as i128,
+                Err(error) => -(error.duration().as_nanos() as i128),
             };
-            if !clean_tree_walk(&path, payload, links)? {
-                return Ok(false);
-            }
-        } else if kind.is_file() {
-            if let Some(bytes) = payload {
-                #[cfg(unix)]
-                let metadata = entry.metadata().ok();
-                #[cfg(windows)]
-                let metadata = tracked_io::payload_metadata(&entry.path());
-                if let Some(meta) = metadata.filter(|meta| meta.is_file()) {
-                    *bytes = bytes.saturating_add(meta.len());
-                }
-            }
+            stamp(
+                path.strip_prefix(root).unwrap(),
+                tree_stamp::metadata_digest(kind, meta.len(), ns, target.as_deref()),
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        if kind == b'd' && !clean_tree_walk(root, &path, payload, walk)? {
+            return Ok(false);
+        }
+        if kind == b'f' {
+            *payload = payload.saturating_add(meta.len());
         }
     }
     Ok(true)
@@ -127,12 +168,21 @@ fn clean_tree_walk(
 pub(super) fn installed_facts(
     root: &Path,
     directories: &[PathBuf],
+    mut stamp: Option<&mut tree_stamp::Stamp>,
 ) -> (BTreeMap<PathBuf, TreeFacts>, Result<(), String>) {
     let mut facts = BTreeMap::new();
     let mut clean = Ok(());
     for path in directories {
         let directory = root.join(path);
-        let result = clean_tree_payload(&directory);
+        let result = match stamp.as_deref_mut() {
+            Some(stamp) => tree_payload(
+                root,
+                path,
+                None,
+                Some(&mut |path, digest| stamp.entry(path, digest)),
+            ),
+            None => tree_payload(root, path, None, None),
+        };
         let clean_tree = matches!(&result, Ok(Some(_)));
         let payload_bytes = match result {
             Ok(Some(bytes)) => bytes,

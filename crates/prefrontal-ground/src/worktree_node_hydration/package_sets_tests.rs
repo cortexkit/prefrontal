@@ -59,6 +59,89 @@ fn containers(shelf: &Path) -> [(PathBuf, PathBuf); 1] {
     [(parent.clone(), parent)]
 }
 
+const PACKAGE_FILE: &str = "node_modules/.bun/pkg@1.0.0/node_modules/pkg/index.js";
+
+fn edit_package(root: &Path) {
+    let package = root.join(PACKAGE_FILE);
+    let installed = fs::metadata(&package).unwrap().modified().unwrap();
+    assert_eq!(fs::read(&package).unwrap(), b"package");
+    fs::write(&package, b"changed").unwrap();
+    fs::OpenOptions::new()
+        .write(true)
+        .open(package)
+        .unwrap()
+        .set_modified(installed - std::time::Duration::from_secs(60))
+        .unwrap();
+}
+
+fn record_fixture_install(fixture: &Fixture, worker: &TaskWorktree) {
+    let _tool = test_tool(path(worker), &fixture.tool);
+    node::record_install(path(worker)).unwrap();
+}
+
+#[test]
+fn same_size_package_edit_is_not_offered_to_the_next_worker() {
+    let fixture = without_primary_modules(fixture());
+    let source = worker(&fixture, "bg_package_shelf_edited");
+    hydrate_worker(&fixture, &source);
+    edit_package(path(&source));
+    FREE.set(Some(MIN_FREE_BYTES));
+    let _tool = test_tool(path(&source), &fixture.tool);
+    let lease = lock_for_removal(path(&source)).unwrap().unwrap();
+    park(path(&source), &fixture.primary, &lease, |_| Ok(()));
+
+    let destination = worker(&fixture, "bg_package_shelf_after_edit");
+    hydrate_worker(&fixture, &destination);
+    assert_eq!(
+        fs::read(path(&destination).join("node_modules/pkg/index.js")).unwrap(),
+        b"package"
+    );
+    assert!(install_trace(&destination).is_some());
+}
+
+#[test]
+fn take_detects_a_deep_edit_and_names_the_path_only_with_a_valid_sidecar() {
+    let fixture = without_primary_modules(fixture());
+    let source = worker(&fixture, "bg_package_shelf_before_tamper");
+    let expected = hydrate_worker(&fixture, &source);
+    let shelf = put(&fixture, &source);
+    let set = only_set(&shelf);
+    let destination = worker(&fixture, "bg_package_shelf_after_tamper");
+    edit_package(&set.path);
+    let relative: PathBuf = PACKAGE_FILE.split('/').collect();
+    let refuse = || {
+        validate(
+            &set,
+            path(&destination),
+            &expected,
+            &mut tree_stamp::Stamp::default(),
+        )
+        .err()
+        .expect("altered package must not pass validation")
+    };
+    assert!(refuse().contains(relative.to_str().unwrap()));
+    fs::write(set.path.join(tree_stamp::SIDECAR), b"truncated").unwrap();
+    assert!(!refuse().contains(relative.to_str().unwrap()));
+    hydrate_worker(&fixture, &destination);
+    assert!(install_trace(&destination).is_some());
+    assert!(Shelf::lock(shelf, true).unwrap().sets().is_empty());
+}
+
+#[test]
+fn older_receipt_remains_ready_but_is_not_offered() {
+    let fixture = without_primary_modules(fixture());
+    let source = worker(&fixture, "bg_package_shelf_legacy");
+    let expected = hydrate_worker(&fixture, &source);
+    let root = path(&source);
+    node::record(root, expected.clone(), &BTreeMap::new()).unwrap();
+    assert!(installed_receipt(root, &expected).is_some());
+    assert!(!admin(root).unwrap().join(tree_stamp::SIDECAR).exists());
+    FREE.set(Some(MIN_FREE_BYTES));
+    let _tool = test_tool(root, &fixture.tool);
+    let lease = lock_for_removal(root).unwrap().unwrap();
+    assert!(Offer::inspect(root, &fixture.primary, &lease).is_none());
+}
+
 #[test]
 fn move_workspace_set_reuses_links_and_never_installs_or_deletes_the_tree() {
     let fixture = without_primary_modules(workspace_fixture());
@@ -84,7 +167,7 @@ fn move_workspace_set_reuses_links_and_never_installs_or_deletes_the_tree() {
         "@type \"%~dp0..\\pkg\\index.js\"\r\n",
     )
     .unwrap();
-    node::record(path(&source), expected.clone(), &BTreeMap::new()).unwrap();
+    record_fixture_install(&fixture, &source);
     let identity = file_identity(&modules).unwrap();
 
     let put_started = Instant::now();
@@ -419,7 +502,7 @@ fn absolute_directory_link(link: &Path, target: &Path) {
 fn absolute_package_and_workspace_links_follow_the_new_checkout() {
     let fixture = without_primary_modules(workspace_fixture());
     let first = worker(&fixture, "bg_package_links_from");
-    let expected = hydrate_worker(&fixture, &first);
+    hydrate_worker(&fixture, &first);
     let root = path(&first);
     let package = root.join("node_modules/.bun/pkg@1.0.0/node_modules/pkg");
     absolute_directory_link(&root.join("node_modules/absolute-pkg"), &package);
@@ -427,7 +510,7 @@ fn absolute_package_and_workspace_links_follow_the_new_checkout() {
         &root.join("node_modules/workspace-a"),
         &root.join("packages/a"),
     );
-    node::record(root, expected.clone(), &BTreeMap::new()).unwrap();
+    record_fixture_install(&fixture, &first);
     FREE.set(Some(MIN_FREE_BYTES));
     let shelf = shelf_path(&fixture.primary, root).unwrap();
     let _tool = test_tool(root, &fixture.tool);
@@ -461,11 +544,11 @@ fn absolute_package_and_workspace_links_follow_the_new_checkout() {
 fn absolute_link_outside_the_old_checkout_is_not_handed_on() {
     let fixture = without_primary_modules(fixture());
     let from = worker(&fixture, "bg_shelf_external_link_from");
-    let expected = hydrate_worker(&fixture, &from);
+    hydrate_worker(&fixture, &from);
     let similarly_named = PathBuf::from(format!("{}-other", from.path));
     fs::create_dir(&similarly_named).unwrap();
     absolute_directory_link(&path(&from).join("node_modules/external"), &similarly_named);
-    node::record(path(&from), expected, &BTreeMap::new()).unwrap();
+    record_fixture_install(&fixture, &from);
     let shelf = put(&fixture, &from);
     let to = worker(&fixture, "bg_shelf_external_link_to");
     hydrate_worker(&fixture, &to);

@@ -1,11 +1,10 @@
 //! Move complete, disposable package trees between sibling checkouts.
 use super::{
-    atomic_state, bun_store_snapshots, clean_tree::relocatable_tree_payload, clone_tree,
-    holds_root_modules, inputs_with_paths, installed_directory_identity,
-    installed_receipt_with_manifests, module_directories, read_state, record,
-    remove_module_directories, store_check, uses_plug_and_play, verify_bun_clone,
-    HydrationRemovalHook, InputRoot, InstallReceipt, RemovalLease, StoreCheck, TreeFacts,
-    TreeFingerprint,
+    admin, atomic_state, bun_store_snapshots, clean_tree, clone_tree, holds_root_modules,
+    inputs_with_paths, installed_directory_identity, installed_receipt_with_manifests,
+    module_directories, read_state, record_with_directories, remove_module_directories,
+    store_check, tree_stamp, uses_plug_and_play, verify_bun_clone, HydrationRemovalHook, InputRoot,
+    InstallReceipt, RemovalLease, StoreCheck, TreeFacts, TreeFingerprint,
 };
 use crate::clock::now_ms;
 use crate::private_state::{create_private_dir, open_private_file};
@@ -200,6 +199,7 @@ pub(in crate::worktree) struct Offer {
     shelf_path: PathBuf,
     installed_at: PathBuf,
     install: InstallReceipt,
+    sidecar: Option<File>,
     pub paths: Vec<PathBuf>,
 }
 
@@ -244,10 +244,17 @@ impl Offer {
         if paths != module_directories(root)? {
             return Err("the checkout's package roots changed".into());
         }
+        let expected = required_stamp(&install)?;
+        let admin = admin(root)?;
+        let mut stamp = tree_stamp::Stamp::default();
+        clean_tree::stamp_tree(root, &paths, &mut stamp)?;
+        clean_tree::check_stamp(expected, stamp.digest(), root, &admin, &paths)?;
         Ok(Self {
             shelf_path: path,
             installed_at: root.canonicalize().map_err(|e| e.to_string())?,
             install,
+            // The removal lease invalidates the checkout receipt before moving the roots.
+            sidecar: tree_stamp::open(&admin),
             paths,
         })
     }
@@ -267,6 +274,7 @@ impl Offer {
             shelf_path,
             installed_at,
             mut install,
+            sidecar,
             paths,
         } = self;
         let directory = shelf_path.parent().unwrap();
@@ -308,6 +316,9 @@ impl Offer {
             // Rename changes ctime on Unix. Attest the shelf's own tree identity.
             directory.directory_identity =
                 installed_directory_identity(&staged).ok_or("moved tree is unreadable")?;
+        }
+        if let Some(sidecar) = sidecar {
+            tree_stamp::copy(sidecar, &incoming).map_err(|e| e.to_string())?;
         }
         atomic_state(
             &incoming.join(RECEIPT),
@@ -400,14 +411,26 @@ struct Validated {
     rewrites: Vec<LinkRewrite>,
 }
 
-fn validate(set: &Set, root: &Path, expected: &TreeFingerprint) -> Result<Validated, String> {
+pub(super) fn required_stamp(install: &InstallReceipt) -> Result<tree_stamp::Digest, String> {
+    install
+        .tree_stamp
+        .ok_or_else(|| "TODO-TEXT(install receipt has no package tree metadata fingerprint)".into())
+}
+
+fn validate(
+    set: &Set,
+    root: &Path,
+    expected: &TreeFingerprint,
+    stamp: &mut tree_stamp::Stamp,
+) -> Result<Validated, String> {
+    let expected_stamp = required_stamp(&set.receipt.install)?;
     let directories = &set.receipt.install.directories;
     let packages = super::workspace_packages(root)?;
     let mut allowed = BTreeMap::<PathBuf, BTreeSet<_>>::new();
     allowed
         .entry(PathBuf::new())
         .or_default()
-        .insert(RECEIPT.into());
+        .extend([RECEIPT.into(), tree_stamp::SIDECAR.into()]);
     let mut seen = BTreeSet::new();
     for directory in directories {
         let path = &directory.path;
@@ -460,23 +483,27 @@ fn validate(set: &Set, root: &Path, expected: &TreeFingerprint) -> Result<Valida
     let destination = root.canonicalize().map_err(|e| e.to_string())?;
     let mut rewrites = Vec::new();
     let mut facts = BTreeMap::new();
-    for directory in directories {
-        let bytes = relocatable_tree_payload(
-            &set.path.join(&directory.path),
-            &mut |link, target, is_dir| {
+    let paths = seen.into_iter().cloned().collect::<Vec<_>>();
+    for path in &paths {
+        let bytes = clean_tree::tree_payload(
+            &set.path,
+            path,
+            Some(&mut |link, target, is_dir| {
                 rewrites.push(LinkRewrite::plan(set, &destination, link, target, is_dir)?);
                 Ok(())
-            },
+            }),
+            Some(&mut |path, digest| stamp.entry(path, digest)),
         )?
         .ok_or("set contains excluded caches, leftovers or embedded checkouts")?;
         facts.insert(
-            directory.path.clone(),
+            path.clone(),
             TreeFacts {
                 payload_bytes: Some(bytes),
                 clean_tree: true,
             },
         );
     }
+    clean_tree::check_stamp(expected_stamp, stamp.digest(), &set.path, &set.path, &paths)?;
     Ok(Validated { facts, rewrites })
 }
 
@@ -485,8 +512,9 @@ fn validate_or_retire(
     set: &Set,
     root: &Path,
     expected: &TreeFingerprint,
+    stamp: &mut tree_stamp::Stamp,
 ) -> Option<Validated> {
-    match validate(set, root, expected) {
+    match validate(set, root, expected, stamp) {
         Ok(validated) => Some(validated),
         Err(reason) => {
             log(&set.path, &format!("take refused ({reason})"));
@@ -566,7 +594,10 @@ pub(super) fn take(
         })
         .peekable();
     while let Some(mut set) = sets.next() {
-        let Some(Validated { facts, rewrites }) = validate_or_retire(&shelf, &set, root, expected)
+        let admin = admin(root)?;
+        let mut stamp = tree_stamp::Stamp::writing(&admin).map_err(|e| e.to_string())?;
+        let Some(Validated { facts, rewrites }) =
+            validate_or_retire(&shelf, &set, root, expected, &mut stamp)
         else {
             continue;
         };
@@ -579,7 +610,15 @@ pub(super) fn take(
         let cloned = if preparation.another_worker() {
             // A damaged set with a matching receipt is not a second source for the other worker.
             while let Some(other) = sets.peek() {
-                if validate_or_retire(&shelf, other, root, expected).is_some() {
+                if validate_or_retire(
+                    &shelf,
+                    other,
+                    root,
+                    expected,
+                    &mut tree_stamp::Stamp::default(),
+                )
+                .is_some()
+                {
                     break;
                 }
                 sets.next();
@@ -610,12 +649,23 @@ pub(super) fn take(
             log(&set.path, &format!("take refused (rename: {error})"));
             continue;
         }
+        let relocated = !rewrites.is_empty();
         for rewrite in rewrites {
             if let Err(error) = rewrite.apply(temp) {
                 log(
                     &set.path,
                     &format!("take refused (relocating absolute link: {error})"),
                 );
+                discard_stage(&shelf, root, temp)?;
+                return Ok(false);
+            }
+        }
+        // APFS clonefile resets directory mtimes; recreating absolute links also
+        // changes their metadata and the metadata of their parent directories.
+        if cloned || relocated {
+            stamp = tree_stamp::Stamp::writing(&admin).map_err(|e| e.to_string())?;
+            if let Err(reason) = clean_tree::stamp_tree(temp, &paths, &mut stamp) {
+                log(&set.path, &format!("take refused ({reason})"));
                 discard_stage(&shelf, root, temp)?;
                 return Ok(false);
             }
@@ -636,7 +686,7 @@ pub(super) fn take(
                 0,
             );
         }
-        record(root, expected.clone(), &facts)?;
+        record_with_directories(root, expected.clone(), None, &facts, Some(stamp))?;
         preparation.finish();
         let method = if cloned { "cloned" } else { "moved" };
         log(

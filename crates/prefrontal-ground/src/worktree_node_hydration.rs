@@ -342,6 +342,8 @@ struct InstallReceipt {
     // omitting workspace members. Require an inventory so those receipts are
     // rejected and dependencies are reinstalled from the unchanged lockfile.
     directories: Vec<InstalledDirectory>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tree_stamp: Option<tree_stamp::Digest>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -447,10 +449,11 @@ impl RemovalLease {
     /// Invalidate before the first unlink so an interrupted purge cannot seed clones.
     pub(super) fn invalidate_receipt(&self) -> Result<(), String> {
         match std::fs::remove_file(&self.receipt) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(format!("cannot invalidate node install receipt: {error}")),
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("cannot invalidate node install receipt: {error}")),
         }
+        tree_stamp::remove(self.receipt.parent().unwrap()).map_err(|error| error.to_string())
     }
 }
 
@@ -2011,21 +2014,10 @@ pub(super) fn ready(root: &Path) -> bool {
 pub(super) fn record_install(root: &Path) -> Result<(), String> {
     let _lease = tree_lease(root, true)?;
     let directories = module_directories(root)?;
-    let mut facts = BTreeMap::new();
-    for path in &directories {
-        if !clean_tree(&root.join(path))? {
-            return Err("worktree_node_install_incomplete: excluded caches or embedded worktrees prevent source reuse".into());
-        }
-        facts.insert(
-            path.clone(),
-            TreeFacts {
-                payload_bytes: None,
-                clean_tree: true,
-            },
-        );
-    }
+    let mut stamp = tree_stamp::Stamp::writing(&admin(root)?).map_err(|e| e.to_string())?;
+    let facts = clean_tree::stamp_tree(root, &directories, &mut stamp)?;
     let (fingerprint, _) = inputs(root, None)?;
-    record_with_directories(root, fingerprint, Some(directories), &facts)
+    record_with_directories(root, fingerprint, Some(directories), &facts, Some(stamp))
 }
 
 fn source_path_missing(path: &Path) -> bool {
@@ -2033,12 +2025,13 @@ fn source_path_missing(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
 }
 
+#[cfg(test)]
 fn record(
     root: &Path,
     fingerprint: TreeFingerprint,
     known: &BTreeMap<PathBuf, TreeFacts>,
 ) -> Result<(), String> {
-    record_with_directories(root, fingerprint, None, known)
+    record_with_directories(root, fingerprint, None, known, None)
 }
 
 /// Write `root`'s receipt and register it as a source. Reuse an inventory the
@@ -2049,6 +2042,7 @@ fn record_with_directories(
     fingerprint: TreeFingerprint,
     directories: Option<Vec<PathBuf>>,
     known: &BTreeMap<PathBuf, TreeFacts>,
+    stamp: Option<tree_stamp::Stamp>,
 ) -> Result<(), String> {
     check_workspace_destinations(root)?;
     if !std::fs::symlink_metadata(root.join("node_modules")).is_ok_and(|metadata| metadata.is_dir())
@@ -2099,13 +2093,23 @@ fn record_with_directories(
     let clonable =
         holds_root_modules(&directories) && !uses_plug_and_play(root, &fingerprint.manager);
     let admin = admin(root)?;
+    let tree_stamp = match stamp {
+        Some(stamp) => Some(stamp.finish().and_then(|stamp| stamp.publish(&admin))),
+        None => None,
+    }
+    .transpose()
+    .map_err(|e| e.to_string())?;
     atomic_state(
         &admin.join(RECEIPT),
         &InstallReceipt {
             fingerprint: fingerprint.clone(),
             directories,
+            tree_stamp,
         },
     )?;
+    if tree_stamp.is_none() {
+        tree_stamp::remove(&admin).map_err(|e| e.to_string())?;
+    }
     failed_install::forget_copy(&admin)?;
     if !clonable {
         return Ok(());
@@ -2148,7 +2152,10 @@ pub(super) fn skip_project_walk_name(path: &Path) -> bool {
 
 #[path = "worktree_node_hydration/clean_tree.rs"]
 mod clean_tree;
-use clean_tree::{clean_tree, clean_tree_payload};
+#[path = "worktree_node_hydration/clone_stamp.rs"]
+mod clone_stamp;
+#[path = "worktree_node_hydration/tree_stamp.rs"]
+mod tree_stamp;
 
 #[path = "worktree_node_hydration/failed_install.rs"]
 mod failed_install;
@@ -2286,7 +2293,7 @@ fn hydrate_recorded(
                 "kept unverified: copied from the main checkout after a failed install".into()
             }
             StoreCheck::Complete { .. } => {
-                match record_with_directories(root, expected.clone(), Some(directories), &BTreeMap::new()) {
+                match record_with_directories(root, expected.clone(), Some(directories), &BTreeMap::new(), None) {
                     Ok(()) => format!("re-recorded its receipt; {check}"),
                     Err(error) => format!("kept unverified: receipt not re-recorded: {error}"),
                 }
@@ -2356,7 +2363,7 @@ fn hydrate_recorded(
             candidate.display()
         );
     };
-    'candidate: for (candidate, state) in candidates {
+    for (candidate, state) in candidates {
         if candidate == root {
             continue;
         }
@@ -2435,62 +2442,43 @@ fn hydrate_recorded(
                 continue;
             }
         }
-        let mut cloned = true;
-        let mut facts = BTreeMap::new();
-        for directory in &receipt.directories {
-            super::refuse_tracked_hydration_directory(&candidate, &directory.path)?;
-            super::refuse_tracked_hydration_directory(root, &directory.path)?;
-            let source = candidate.join(&directory.path);
-            let staged = temp.join(&directory.path);
-            std::fs::create_dir_all(staged.parent().unwrap()).map_err(|e| e.to_string())?;
-            if !clone_tree(&source, &staged)? {
-                cloned = false;
-                break;
-            }
-            // A lease excludes core's own writers, not external package tools. Inspect the
-            // private staged tree once for both excluded entries and its logical byte count.
-            let Ok(Some(payload_bytes)) = clean_tree_payload(&staged) else {
-                choice = "cloned tree contains excluded caches, migration leftovers or embedded worktrees, or could not be read";
-                reject(&candidate, choice);
-                super::clear_partial_hydration_temp(temp)?;
-                continue 'candidate;
-            };
-            facts.insert(
-                directory.path.clone(),
-                TreeFacts {
-                    payload_bytes: Some(payload_bytes),
-                    clean_tree: true,
-                },
-            );
-        }
-        if cloned {
-            // Validate the staged tree before publication or receipt recording.
-            // This also catches a source changed by an external package tool.
-            let validation = verify_bun_clone(&stores, temp, &receipt.directories)
-                .and_then(|()| verify_bun_clone(&stores, &candidate, &receipt.directories));
-            if let Err(reason) = validation {
+        let staged = clone_stamp::stage(root, &candidate, temp, &receipt, state.is_some())?;
+        match staged {
+            clone_stamp::Staged::Refused(reason) => {
+                choice = "TODO-TEXT(a clone source failed package tree validation)";
                 reject(&candidate, &reason);
-                choice = "bun store changed or was incompletely cloned";
                 super::clear_partial_hydration_temp(temp)?;
                 continue;
             }
-            remove_module_directories(root, before_remove)?;
-            for directory in &receipt.directories {
-                super::refuse_tracked_hydration_directory(root, &directory.path)?;
-                let destination = root.join(&directory.path);
-                std::fs::create_dir_all(destination.parent().unwrap())
-                    .map_err(|e| e.to_string())?;
-                std::fs::rename(temp.join(&directory.path), destination)
-                    .map_err(|e| e.to_string())?;
-            }
-            crate::tracked_io::credit(
-                prefrontal_core::write_ledger::Domain::NodeModulesClone,
-                "",
-                facts.values().filter_map(|facts| facts.payload_bytes).sum(),
-                0,
-            );
-            record(root, expected.clone(), &facts)?;
-            eprintln!(
+            clone_stamp::Staged::Unavailable => {}
+            clone_stamp::Staged::Complete(facts, stamp) => {
+                // Validate the staged tree before publication or receipt recording.
+                // This also catches a source changed by an external package tool.
+                let validation = verify_bun_clone(&stores, temp, &receipt.directories)
+                    .and_then(|()| verify_bun_clone(&stores, &candidate, &receipt.directories));
+                if let Err(reason) = validation {
+                    reject(&candidate, &reason);
+                    choice = "bun store changed or was incompletely cloned";
+                    super::clear_partial_hydration_temp(temp)?;
+                    continue;
+                }
+                remove_module_directories(root, before_remove)?;
+                for directory in &receipt.directories {
+                    super::refuse_tracked_hydration_directory(root, &directory.path)?;
+                    let destination = root.join(&directory.path);
+                    std::fs::create_dir_all(destination.parent().unwrap())
+                        .map_err(|e| e.to_string())?;
+                    std::fs::rename(temp.join(&directory.path), destination)
+                        .map_err(|e| e.to_string())?;
+                }
+                crate::tracked_io::credit(
+                    prefrontal_core::write_ledger::Domain::NodeModulesClone,
+                    "",
+                    facts.values().filter_map(|facts| facts.payload_bytes).sum(),
+                    0,
+                );
+                record_with_directories(root, expected.clone(), None, &facts, Some(stamp))?;
+                eprintln!(
                 "[{PREFRONTAL_MODULE_ID}] node_modules hydration: {} {} {}: directory CoW clone into {} from {} ({provenance}; {})",
                 expected.manager,
                 expected.manager_version,
@@ -2499,7 +2487,8 @@ fn hydrate_recorded(
                 candidate.display(),
                 store_check(root, root, &expected)
             );
-            return Ok(expected);
+                return Ok(expected);
+            }
         }
         super::refuse_tracked_hydration_directory(root, temp.strip_prefix(root).unwrap())?;
         super::clear_partial_hydration_temp(temp)?;
@@ -2539,13 +2528,20 @@ fn hydrate_recorded(
     // Count each installed tree once and keep the number in the receipt, so
     // every later clone from this checkout credits it without a walk.
     let directories = module_directories(root)?;
-    let (facts, clean) = clean_tree::installed_facts(root, &directories);
+    let mut stamp = tree_stamp::Stamp::writing(&admin(root)?).map_err(|e| e.to_string())?;
+    let (facts, clean) = clean_tree::installed_facts(root, &directories, Some(&mut stamp));
     let package: serde_json::Value =
         serde_json::from_slice(&read_bounded(&root.join("package.json"))?)
             .map_err(|e| e.to_string())?;
     expected.layout = layout(root, &expected.manager, &package)?;
     clean?;
-    record_with_directories(root, expected.clone(), Some(directories), &facts)?;
+    record_with_directories(
+        root,
+        expected.clone(),
+        Some(directories),
+        &facts,
+        Some(stamp),
+    )?;
     Ok(expected)
 }
 
@@ -2757,6 +2753,7 @@ mod tests {
     include!("worktree_node_hydration/tests/without_node_modules_tests.rs");
     include!("worktree_node_hydration/tests/patched_packages_tests.rs");
     include!("worktree_node_hydration/tests/failed_install_tests.rs");
+    include!("worktree_node_hydration/tests/finished_source_tests.rs");
 
     struct CloneOverride;
 
@@ -4364,6 +4361,7 @@ ln -s .bun/client/node_modules/client node_modules/client
             &InstallReceipt {
                 fingerprint: expected.clone(),
                 directories,
+                tree_stamp: None,
             },
         )
         .unwrap();

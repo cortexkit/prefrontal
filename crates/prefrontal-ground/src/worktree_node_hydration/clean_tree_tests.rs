@@ -125,7 +125,8 @@ fn installed_facts_match_logical_payload_without_path_metadata_per_file() {
     }
     let directories = super::super::module_directories(root).unwrap();
     tracked_io::take_tree_payload_entries();
-    let (facts, clean) = installed_facts(root, &directories);
+    let (facts, clean) =
+        installed_facts(root, &directories, Some(&mut tree_stamp::Stamp::default()));
     assert_eq!(
         tracked_io::take_tree_payload_entries(),
         0,
@@ -139,7 +140,8 @@ fn installed_facts_match_logical_payload_without_path_metadata_per_file() {
     }
 
     fs::write(package.join(".git"), b"nested checkout").unwrap();
-    let (facts, clean) = installed_facts(root, &directories);
+    let (facts, clean) =
+        installed_facts(root, &directories, Some(&mut tree_stamp::Stamp::default()));
     assert!(clean.is_err(), "an embedded checkout cannot seed a clone");
     assert!(!facts[Path::new("node_modules")].clean_tree);
     assert_eq!(facts[Path::new("node_modules")].payload_bytes, Some(22));

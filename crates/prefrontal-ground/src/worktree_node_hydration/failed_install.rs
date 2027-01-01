@@ -147,6 +147,7 @@ fn copy(
     let admin = admin(root)?;
     atomic_state(&admin.join(COPY_MARK), &true)?;
     remove_state(&admin.join(RECEIPT))?;
+    super::tree_stamp::remove(&admin).map_err(|error| error.to_string())?;
     // When no install ran, save any task-declared artifacts under node_modules before removal.
     remove_module_directories(root, before_remove)?;
     let published = publish(root, temp, &directories);
