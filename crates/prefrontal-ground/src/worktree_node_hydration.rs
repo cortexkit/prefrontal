@@ -2445,7 +2445,7 @@ fn hydrate_recorded(
         let staged = clone_stamp::stage(root, &candidate, temp, &receipt, state.is_some())?;
         match staged {
             clone_stamp::Staged::Refused(reason) => {
-                choice = "TODO-TEXT(a clone source failed package tree validation)";
+                choice = "another checkout's packages changed after their install or couldn't be checked";
                 reject(&candidate, &reason);
                 super::clear_partial_hydration_temp(temp)?;
                 continue;

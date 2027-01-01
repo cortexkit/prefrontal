@@ -163,7 +163,7 @@ impl AlfonsoCoreStore {
             .into_iter()
             .filter(|(_, at, paused)| *at <= now && !paused)
             .take(limit)
-            .map(|(agent, _)| agent)
+            .map(|(agent, ..)| agent)
             .collect())
     }
 

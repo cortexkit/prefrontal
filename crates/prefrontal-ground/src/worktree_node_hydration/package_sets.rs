@@ -414,7 +414,7 @@ struct Validated {
 pub(super) fn required_stamp(install: &InstallReceipt) -> Result<tree_stamp::Digest, String> {
     install
         .tree_stamp
-        .ok_or_else(|| "TODO-TEXT(install receipt has no package tree metadata fingerprint)".into())
+        .ok_or_else(|| "its install left no record of the package files, so a later change to them would go unnoticed".into())
 }
 
 fn validate(

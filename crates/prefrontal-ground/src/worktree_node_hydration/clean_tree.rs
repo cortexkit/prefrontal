@@ -76,10 +76,10 @@ pub(super) fn check_stamp(
     })();
     Err(match first {
         Some(path) => format!(
-            "TODO-TEXT(package tree metadata changed; first differing path: {})",
+            "the packages changed after their install, first at {}",
             path.display()
         ),
-        None => "TODO-TEXT(package tree metadata changed; first differing path unknown)".into(),
+        None => "the packages changed after their install".into(),
     })
 }
 

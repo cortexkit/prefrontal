@@ -33,7 +33,7 @@ const FAILURE_SENTENCES: &[(&str, &str)] = &[
     ("account_selection_final", NO_MODEL),
     (
         SPEND_CONTINUATION_MODEL_UNAVAILABLE,
-        "TODO-TEXT(the worker could not resume on its original model and needs the owner to restart it)",
+        "It stopped at a spending limit, and its model can't be used any more. Its work so far is saved.",
     ),
     (
         SPEND_LIMIT_DECLINED,

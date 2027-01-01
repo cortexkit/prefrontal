@@ -445,9 +445,23 @@ impl WorkService {
         }
         let SpendPinRefusal { route, cause } = refusal;
         let reset_at = worker_restriction(&payload["launch"]["routing"])
-            .and_then(|restriction| restriction.resets_at_ms);
+            .and_then(|restriction| restriction.resets_at_ms)
+            .and_then(|at| i64::try_from(at).ok());
         let tried_free_model = payload["skipSelection"] != true;
-        let error = format!("TODO-TEXT(original model {route} unavailable: {cause}; whether no-cost selection was tried: {tried_free_model}; limit reset in epoch milliseconds: {reset_at:?}; explain how to resume with saved work)");
+        let others = if tried_free_model {
+            "no other model could go on at no extra cost"
+        } else {
+            "it may not change to another model"
+        };
+        let reset = reset_at
+            .map(|at| {
+                format!(
+                    " The spending limit resets at {}.",
+                    prefrontal_core::utc_time::iso8601(at)
+                )
+            })
+            .unwrap_or_default();
+        let error = format!("The worker stopped at a spending limit. Its model {route} can't be used any more ({cause}), and {others}. Nothing starts again by itself. Its changes are saved: run the same work item again to continue from them, with another model if you want to pay for one.{reset}");
         let Ok(Some(tail)) = self
             .finalize_terminal_durable_at_row_version(
                 ports,
