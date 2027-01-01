@@ -388,7 +388,8 @@ fn store_here(data: &Path) -> Result<Option<PathBuf>, ()> {
         return Ok(Some(store));
     }
     // A log that still holds data belongs to a database that has gone, for example when the
-    // power failed while the files were being removed. It is not an empty computer.
+    // power failed while the files were being removed. So this computer may hold Fonsos that
+    // can't be read, and the person has to be asked before they are replaced.
     for leaf in ["store.db-wal", "store.db-journal"] {
         if std::fs::metadata(data.join(leaf)).is_ok_and(|log| log.len() > 0) {
             return Err(());

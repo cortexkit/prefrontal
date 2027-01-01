@@ -787,8 +787,9 @@ impl PreflightError {
             Self::PlanParamRefused { detail, .. } => {
                 refusal_retry_class(Some(detail)) == Some(true)
             }
-            // It calls this permanent, because the same request won't work again. But a module
-            // with a damaged database still has its tools, and serves them after a repair.
+            // Modules call this refusal permanent, because repeating the request doesn't help.
+            // But a module with a damaged database still has its tools, and serves them again
+            // after a repair.
             Self::Refused { code, .. } if code == "store_damaged" => true,
             // What the refusal says about itself decides. The code list only
             // judges refusals that don't say whether they are temporary.

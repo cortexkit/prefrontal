@@ -9,8 +9,8 @@ use super::*;
 use crate::fetch_plan::plan::FetchPlan;
 use crate::fetch_plan::provider::ProviderObservation;
 
-/// A runner that can't fetch an item although its provider answers core would otherwise get
-/// a new generation with every pass.
+/// The provider can answer this program and still fail for the runner. Without a pause, such a
+/// chat would get a new generation with every pass.
 const ASK_AGAIN_MS: i64 = 60 * 60 * 1000;
 
 /// The providers whose tools the chat lacks, although its plan names them and they answer now.
