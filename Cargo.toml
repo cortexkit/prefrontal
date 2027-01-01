@@ -140,8 +140,8 @@ subc-daemon = "=0.77.1"
 subc-os = "=0.1.96"
 # The tool-provider/v1 wire contract and conformance runner from CortexKit's
 # shared commons repository. These releases include the user-commands wire.
-cortexkit-role-tool-provider = "=0.15.49"
-cortexkit-role-tool-provider-conformance = "=0.15.54"
+cortexkit-role-tool-provider = "=0.15.50"
+cortexkit-role-tool-provider-conformance = "=0.15.55"
 cortexkit-role-tool-display = "=0.1.19"
 cortexkit-doctor = "=0.7.8"
 cortexkit-doctor-conformance = "=0.7.8"
@@ -152,8 +152,8 @@ cortexkit-occipital-registry = "=0.1.11"
 # Keep the runner and kit paired: this kit requires this exact runner release.
 # The runner includes role.describe.routed_accounts (introduced in 0.8.7).
 cortexkit-role-budget = "=0.1.29"
-cortexkit-role-llm-runner = "=0.10.115"
-cortexkit-role-llm-runner-conformance = "=0.19.123"
+cortexkit-role-llm-runner = "=0.10.127"
+cortexkit-role-llm-runner-conformance = "=0.19.139"
 cortexkit-role-compaction = "=0.5.7"
 cortexkit-role-step-transform-provider = "=0.6.3"
 cortexkit-role-agent-inbox = "=0.1.0"
