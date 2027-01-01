@@ -119,6 +119,13 @@ pub(crate) fn decode_start_send_status(
 fn decode_first_send_receipt(reply: Value, following: bool) -> CallResult<FirstSendReceipt> {
     use crate::inbox::runner_head::{awaiting_delivery_receipt, verdict, Verdict};
 
+    // A message that waits for a person can wait for days. The chat exists by then, and the
+    // person may have to wake the Fonso or change its model, which an open switch forbids.
+    let asleep = crate::llm_runner_consumer::RunnerSendWait::from_pending(&reply)
+        .is_some_and(|wait| wait.is_sleep());
+    if asleep || (following && reply["state"] == "paused") {
+        return Ok(FirstSendReceipt::Landed(json!({"state": "held"})));
+    }
     if first_send_is_pending(&reply) || (following && awaiting_delivery_receipt(&reply)) {
         return Ok(FirstSendReceipt::Pending);
     }
