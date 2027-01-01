@@ -43,17 +43,25 @@ pub(super) fn insert_lifecycle_wake_intents(
             };
             agent_id
         };
-        let text = format!(
-            "Room '{}' ({}) has a {} event at seq {}. Call rooms.read to catch up.",
-            room.title,
-            room_id,
-            event.kind.as_str(),
-            event.seq,
-        );
-        crate::inbox::adopt_d::insert_lifecycle_conn(
-            conn, room_id, &agent_id, event.seq, text, now,
-        )?;
+        insert_member_notice(conn, &room, &agent_id, event.seq, event.kind.as_str(), now)?;
     }
+    Ok(())
+}
+
+pub(super) fn insert_member_notice(
+    conn: &Connection,
+    room: &RoomRecord,
+    agent_id: &str,
+    seq: i64,
+    kind: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let room_id = &room.room_id;
+    let text = format!(
+        "Room '{}' ({}) has a {} event at seq {}. Call rooms.read to catch up.",
+        room.title, room_id, kind, seq,
+    );
+    crate::inbox::adopt_d::insert_lifecycle_conn(conn, room_id, agent_id, seq, text, now)?;
     Ok(())
 }
 

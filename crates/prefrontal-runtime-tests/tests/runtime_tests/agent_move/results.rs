@@ -1,4 +1,4 @@
-use super::carried_content::{export, inbox};
+use super::carried_content::{destination, export, inbox};
 use super::incoming::{receive, two_stores, Receiver};
 use super::release::{release_request, BOX_A, BOX_B};
 use super::*;
@@ -427,6 +427,67 @@ fn accept_forward(a: &Rig, b: &Rig, frame: &Frame) {
 
 fn forward(a: &Rig, b: &Rig, item: &str, text: &str) {
     accept_forward(a, b, &begin_forward(a, item, text));
+}
+
+#[tokio::test]
+async fn a_wake_after_the_snapshot_is_redirected_without_a_second_forward() {
+    const BOX_C: &str = "cccccccccccccccccccccccccccccccc";
+    let (a, b) = two_stores();
+    let c = destination();
+    let (_, out) = export(&a, CUT).await;
+    activate_and_release(&a, &b, &out).await;
+    let text = "Finished during the move";
+    let item = a.post_for(AGENT, text, json!({})).unwrap();
+    let frame = begin_forward(&a, &item, text);
+
+    let (_, next) = export(&b, OTHER_CUT).await;
+    let account_b = format!("box_{BOX_B}");
+    let arrival = b.store.fed_receive(&account_b, BOX_A, &frame, NOW).unwrap();
+
+    let on_c = Receiver::new(&c);
+    for op in ["agent_data.import", "agent_data.activate"] {
+        receive(&c, &next, &on_c, op, OTHER_CUT).await.unwrap();
+    }
+    b.call(
+        &next,
+        "agent_data.release",
+        &release_request(OTHER_CUT, BOX_C),
+    )
+    .await
+    .unwrap();
+    for rig in [&a, &b] {
+        rig.sql(&format!("UPDATE entorhinal_residence SET status='held_elsewhere',holder_box='{BOX_C}',epoch=43 WHERE agent_id='head'"));
+    }
+    c.sql("UPDATE entorhinal_residence SET status='held_here',holder_box=NULL,epoch=43 WHERE agent_id='head'");
+    c.store.set_entorhinal_residence_current(true);
+
+    // The sender learns the new residence without getting an acceptance from B.
+    let account_c = format!("box_{BOX_C}");
+    for (rig, origin) in [(&a, BOX_A), (&b, BOX_B)] {
+        prefrontal_base::bus::handoff::pass(rig.store.clone(), &format!("box_{origin}"), 0, NOW)
+            .unwrap();
+        let conn = rig.conn();
+        let mut stmt = conn
+            .prepare("SELECT frame_json FROM fed_handoff WHERE state='sent' AND dest_box=?1")
+            .unwrap();
+        for wire in stmt.query_map([BOX_C], |r| r.get::<_, String>(0)).unwrap() {
+            let frame: Frame = serde_json::from_str(&wire.unwrap()).unwrap();
+            assert_eq!(
+                c.store
+                    .fed_receive(&account_c, origin, &frame, NOW)
+                    .unwrap(),
+                Receive::Ack
+            );
+        }
+    }
+    let pending = c.store.inbox_pending_items(&head()).unwrap();
+    let wakes: Vec<_> = pending
+        .iter()
+        .filter(|item| item.family == INBOX_FAMILY)
+        .collect();
+    assert_eq!(wakes.len(), 1);
+    assert_eq!(wakes[0].notice.idempotency_key, frame.delivery_id);
+    assert_eq!(arrival, Receive::Delay);
 }
 
 fn head_scope(a: &Rig) -> String {

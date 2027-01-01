@@ -294,7 +294,7 @@ fn accepted_before_handoff_only_acknowledges_sent_items() {
     items(&a);
     seed(
         &a,
-        "INSERT INTO fed_handoff_received VALUES ('seen'),('waiting')",
+        "INSERT INTO fed_handoff_received(delivery_id) VALUES ('seen'),('waiting')",
     );
     let b = rig.exchange(a);
     b.with_conn(|conn| {

@@ -6,8 +6,8 @@
 //! when the message was finished long before the move. Otherwise it would wake the
 //! Fonso a second time for one request.
 //!
-//! A computer stores the ids it accepted without the Fonso or the time. The inbox
-//! items made from them have both, and are kept far longer than a sender repeats.
+//! The receiving ledger keeps an ID and last use, but not the Fonso's identity.
+//! The inbox items tie each ID to the Fonso and say when its wake was last open.
 
 use std::collections::BTreeMap;
 
@@ -30,10 +30,11 @@ pub(super) fn export(
     agent: &str,
     now: i64,
 ) -> rusqlite::Result<BTreeMap<String, i64>> {
-    c.prepare_cached(
-        // The key of the item names the hand-off, for peer messages after a prefix.
-        // The header of the package that brought the agent here is kept.
-        "SELECT id,max(at) FROM (
+    let accepted: BTreeMap<String, i64> = c
+        .prepare_cached(
+            // The key of the item names the hand-off, for peer messages after a prefix.
+            // The header of the package that brought the agent here is kept.
+            "SELECT id,max(at) FROM (
             SELECT h.delivery_id AS id,coalesce(i.terminal_at_ms,?2) AS at
             FROM inbox_item i CROSS JOIN fed_handoff_received h
             WHERE i.target_kind='head' AND i.target_id=?1
@@ -45,21 +46,22 @@ pub(super) fn export(
                 json_each(c.header_json,'$.accepted_handoffs') brought
             WHERE m.agent_id=?1
          ) WHERE at>=?3 GROUP BY id",
-    )?
-    .query_map(params![agent, now, now.saturating_sub(KEEP_MS)], |r| {
-        Ok((r.get(0)?, r.get(1)?))
-    })?
-    .collect()
+        )?
+        .query_map(params![agent, now, now.saturating_sub(KEEP_MS)], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    for id in accepted.keys() {
+        fed_handoff::remember_received(c, id, now)?;
+    }
+    Ok(accepted)
 }
 
 /// Make a repeated hand-off find its id here. If this computer sent it, it knows
 /// now that it was accepted, and must not put the message in its own inbox again.
 pub(super) fn arrive(tx: &Transaction<'_>, header: &MoveHeader, now: i64) -> rusqlite::Result<()> {
-    let mut insert = tx.prepare_cached(
-        "INSERT INTO fed_handoff_received(delivery_id) VALUES(?1) ON CONFLICT DO NOTHING",
-    )?;
     for id in header.accepted_handoffs.keys() {
-        insert.execute([id])?;
+        fed_handoff::remember_received(tx, id, now)?;
         fed_handoff::settle_carried_copy(tx, id, now)?;
     }
     Ok(())

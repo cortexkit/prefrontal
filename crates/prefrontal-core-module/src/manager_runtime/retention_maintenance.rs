@@ -154,6 +154,16 @@ impl ManagerRuntime {
         }
         for (table, days, result) in [
             (
+                "fed_handoff",
+                30,
+                self.store.prune_settled_fed_handoffs(now, RETENTION_CHUNK),
+            ),
+            (
+                "fed_handoff_received",
+                90,
+                self.store.prune_received_fed_handoffs(now, RETENTION_CHUNK),
+            ),
+            (
                 "agent_sidekick_work",
                 30,
                 self.store.prune_agent_sidekick_work(now, RETENTION_CHUNK),
@@ -331,5 +341,99 @@ mod tests {
             .map(Result::unwrap)
             .collect();
         assert_eq!(leases, vec!["agent_live".to_string()]);
+    }
+
+    #[test]
+    fn retention_maintenance_prunes_old_handoffs_in_bounded_batches() {
+        use prefrontal_core_store::fed_handoff::{Family, Frame, PortableItem, Receive};
+
+        const DAY: i64 = 86_400_000;
+        const CHUNK: i64 = RETENTION_CHUNK as i64;
+        let rt = super::super::tests::runtime();
+        let conn = rusqlite::Connection::open(&rt.core_ctx.sqlite_path).unwrap();
+        let start = now_ms();
+        conn.execute(
+            "WITH RECURSIVE seq(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM seq WHERE n<?1)
+             INSERT INTO fed_handoff(delivery_id,item_id,agent_id,gen,family,dest_box,state,sent_at_ms,attempt)
+             SELECT 'settled-'||n,'item','head',1,'wake','box','accepted',1,1 FROM seq",
+            [CHUNK],
+        ).unwrap();
+        conn.execute_batch(
+            "INSERT INTO fed_handoff(delivery_id,item_id,agent_id,gen,family,dest_box,state,sent_at_ms,attempt,frame_json)
+             VALUES('in-flight','item','head',1,'wake','box','sent',1,1,'{}');
+             INSERT INTO fed_handoff_received(delivery_id) VALUES('unused'),('replayed');
+             INSERT INTO entorhinal_residence(agent_id,status,epoch,observed_at_ms)
+             VALUES('head','held_here',1,1);",
+        ).unwrap();
+        let count = |sql: &str| conn.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+        let settled = || count("SELECT count(*) FROM fed_handoff WHERE state='accepted'");
+        let received = || count("SELECT count(*) FROM fed_handoff_received");
+
+        rt.run_retention_maintenance(start + 29 * DAY);
+        assert_eq!(settled(), CHUNK + 1);
+        assert_eq!(received(), 2);
+        rt.run_retention_maintenance(start + 31 * DAY);
+        assert_eq!(settled(), 1);
+        rt.run_retention_maintenance(start + 32 * DAY);
+        assert_eq!(settled(), 0);
+
+        let mut frame = Frame {
+            v: 1,
+            delivery_id: "replayed".into(),
+            agent_id: "head".into(),
+            gen: 1,
+            family: Family::Wake,
+            sender: None,
+            item: PortableItem {
+                kind: "ordinary".into(),
+                attention: cortexkit_role_agent_inbox::post::Attention::Wake,
+                title: None,
+                text: "An already accepted wake".into(),
+                created_at_ms: 1,
+            },
+            peer_messages: None,
+            supervisor_ask: None,
+            chat_message: None,
+        };
+        rt.store.set_entorhinal_residence_current(true);
+        let accept = |frame: &Frame, at| {
+            assert_eq!(
+                rt.store
+                    .fed_receive(
+                        "box_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                        "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                        frame,
+                        at,
+                    )
+                    .unwrap(),
+                Receive::Ack
+            );
+            conn.execute(
+                "UPDATE bus_outbox SET published_at=?2,stream_seq=outbox_seq
+                 WHERE object_kind='custody' AND object_key=?1",
+                rusqlite::params![frame.delivery_id, at],
+            )
+            .unwrap();
+        };
+        accept(&frame, start + 89 * DAY);
+        assert_eq!(
+            count("SELECT count(*) FROM inbox_item WHERE family='handoff'"),
+            0
+        );
+        frame.delivery_id = "still-open".into();
+        accept(&frame, start + 89 * DAY);
+        rt.run_retention_maintenance(start + 91 * DAY);
+        assert_eq!(received(), 2);
+        assert_eq!(
+            count("SELECT count(*) FROM fed_handoff_received WHERE delivery_id='replayed'"),
+            1
+        );
+        rt.run_retention_maintenance(start + 180 * DAY);
+        assert_eq!(received(), 1);
+        assert_eq!(
+            count("SELECT count(*) FROM fed_handoff_received WHERE delivery_id='still-open'"),
+            1
+        );
+        assert_eq!(count("SELECT count(*) FROM fed_handoff"), 1);
     }
 }
