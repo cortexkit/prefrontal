@@ -2654,6 +2654,7 @@ impl BrocaSession {
                 reply: None,
                 admission: admission.clone(),
                 runner_wait_receipt: None,
+                spending_status_missing_since_ms: None,
                 provider_retry_route: None,
                 silent_run_route: None,
                 spend: None,
@@ -2839,6 +2840,17 @@ impl BrocaSession {
             // deadline is not proof the message was never delivered.
             .filter(|wait| !wait.is_spending_wait())
             .and_then(|wait| wait.monotonic_deadline());
+        use prefrontal_core::spending_wait::SPENDING_SEND_STATUS_LOSS_MS;
+        let mut missing_spending_deadline = runner_wait
+            .as_ref()
+            .filter(|wait| wait.is_spending_wait())
+            .and_then(|_| resumed.as_ref()?.spending_status_missing_since_ms)
+            .map(|since| {
+                let remaining = since
+                    .saturating_add(SPENDING_SEND_STATUS_LOSS_MS)
+                    .saturating_sub(now_ms());
+                tokio::time::Instant::now() + Duration::from_millis(remaining.max(0) as u64)
+            });
         if runner_wait.is_some() {
             super::sidekick_task_progress::record_send_wait(
                 manager,
@@ -2851,7 +2863,7 @@ impl BrocaSession {
         match sent {
             Ok(response) => {
                 abandon.admitted(&response);
-                self.record_runner_wait(index, &response)?;
+                self.record_runner_wait(index, &response, resumed.is_none())?;
                 match response {
                     LlmRunnerSendResponse::NotDelivered { reason } => {
                         if let Some(result) =
@@ -2992,6 +3004,16 @@ impl BrocaSession {
                 return Err(cancelled_error());
             }
             if let Some(wait) = &runner_wait {
+                if wait.is_spending_wait()
+                    && (missing_spending_deadline
+                        .is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
+                        || consumer
+                            .runner_outage()
+                            .is_some_and(|outage| outage.is_gone()))
+                {
+                    abandon.disarm();
+                    return Err(self.outcome_unknown(index)?);
+                }
                 if restart_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline)
                 {
                     abandon.abandon("runner_unavailable");
@@ -3037,7 +3059,7 @@ impl BrocaSession {
                     wake = async {
                         let normal = restart_deadline.or_else(|| silence.deadline());
                         let spend = self.spend_retry_deadline(index);
-                        let deadline = normal.into_iter().chain(spend).min();
+                        let deadline = normal.into_iter().chain(spend).chain(missing_spending_deadline).min();
                         match deadline {
                             Some(deadline) => run_events.wait(deadline).await,
                             None => run_events.wait_for_event().await,
@@ -3129,11 +3151,12 @@ impl BrocaSession {
                 let follow = async {
                     if runner_wait.is_some() {
                         consumer
-                            .follow_runner_owned_send_with_receipt(
+                            .follow_runner_owned_send_status(
                                 &root,
                                 &session_id,
                                 &send_id,
                                 recorded.and_then(|send| send.scope.as_ref()),
+                                runner_wait.as_ref(),
                             )
                             .await
                     } else {
@@ -3154,8 +3177,12 @@ impl BrocaSession {
                         )
                     })
                 };
+                let status_deadline = [restart_deadline, missing_spending_deadline]
+                    .into_iter()
+                    .flatten()
+                    .fold(poll_deadline, |a, b| a.min(b));
                 let (response, reply) = tokio::select! {
-                    result = observe_turn_reply(tokio::time::timeout_at(restart_deadline.map_or(poll_deadline, |deadline| deadline.min(poll_deadline)), crate::bus::broca_run_events::read_as("sidekick_turn", follow))) => result,
+                    result = observe_turn_reply(tokio::time::timeout_at(status_deadline, crate::bus::broca_run_events::read_as("sidekick_turn", follow))) => result,
                     () = until_cancelled(&mut cancellation) => continue,
                 };
                 if matches!(&response, Ok(Err(error)) if error.is_final_send_unknown()) {
@@ -3163,10 +3190,11 @@ impl BrocaSession {
                     return Err(self.outcome_unknown(index)?);
                 }
                 if let Ok(Ok((_, reply))) = &response {
+                    missing_spending_deadline = None;
                     if !matches!(reply, LlmRunnerSendResponse::Unknown) {
                         abandon.admitted(reply);
                     }
-                    self.record_runner_wait(index, reply)?;
+                    self.record_runner_wait(index, reply, true)?;
                     let next_wait = reply.runner_wait();
                     if runner_wait.as_ref() != next_wait {
                         let next_ms = next_wait.map(|wait| wait.deadline_ms);
@@ -3181,6 +3209,22 @@ impl BrocaSession {
                             &shared.request_id,
                             &session_id,
                             runner_wait.as_ref(),
+                        );
+                    }
+                } else if runner_wait
+                    .as_ref()
+                    .is_some_and(|wait| wait.is_spending_wait())
+                {
+                    if matches!(&response, Ok(Err(error)) if consumer.recovery_for(error) == Some(RunnerRecovery::Gone))
+                    {
+                        abandon.disarm();
+                        return Err(self.outcome_unknown(index)?);
+                    }
+                    if missing_spending_deadline.is_none() {
+                        self.note_missing_spending_status(index)?;
+                        missing_spending_deadline = Some(
+                            tokio::time::Instant::now()
+                                + Duration::from_millis(SPENDING_SEND_STATUS_LOSS_MS as u64),
                         );
                     }
                 }

@@ -2,6 +2,8 @@
 
 use serde_json::Value;
 
+pub const SPENDING_SEND_STATUS_LOSS_MS: i64 = 30 * 60_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpendingWait {
     CheckUnavailable,

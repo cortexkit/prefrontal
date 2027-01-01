@@ -276,6 +276,7 @@ struct Replies {
     restart: Option<Arc<restart::State>>,
     follow: Value,
     follow_after: Option<(tokio::time::Instant, Value)>,
+    follow_error: Option<Value>,
     unrelated_run_event: bool,
     send_wait_deadline: Option<Arc<AtomicI64>>,
     thalamus_wait_on_send: Option<bool>,
@@ -308,6 +309,7 @@ impl Default for Replies {
             // receipt unreadable and used to strand the turn before run.status.
             follow: json!({"state":"pending", "submission_id": {"future":true}}),
             follow_after: None,
+            follow_error: None,
             unrelated_run_event: false,
             send_wait_deadline: None,
             thalamus_wait_on_send: None,
@@ -1565,7 +1567,7 @@ async fn probe_with_decision(
                     }
                     Ok(json!({"state":"pending", "submission_id":"queued-probe", "extra":42}))
                 }
-                "session.send_status" => Ok(replies.follow),
+                "session.send_status" => replies.follow_error.map_or(Ok(replies.follow), Err),
                 "session.head" => Ok(
                     json!({"history_version":1,"incarnation":"sidekick-record","first_ordinal":1}),
                 ),
@@ -2389,6 +2391,52 @@ async fn queued_turn_recovers_completed_run_after_an_unreadable_send_status_repl
     );
     assert!(calls.iter().any(|call| call == "session.send_status"));
     assert_eq!(calls.iter().filter(|call| *call == "run.status").count(), 2);
+}
+
+async fn assert_spending_status_loss(gone: bool) {
+    let since = now_ms();
+    let runner_wait = json!({"state":"pending", "send_awaits": {
+        "party":"runner", "reason":"spend_check", "since_ms":since, "deadline_ms":since + 500
+    }});
+    let fresh_for = Duration::from_secs(31 * 60);
+    let started = tokio::time::Instant::now();
+    let mut probe = probe(Replies {
+        send_reply: Some(runner_wait.clone()),
+        follow: runner_wait,
+        follow_error: gone.then(|| json!({"code":"unknown_module", "message":"runner removed"})),
+        follow_after: Some((started + fresh_for, json!({"state":"unknown"}))),
+        ..Replies::default()
+    })
+    .await;
+    let bounds = if gone {
+        Duration::from_secs(60)
+    } else {
+        fresh_for + Duration::from_secs(31 * 60)
+    };
+    let error = tokio::time::timeout(bounds, probe.session.send("plan".into()))
+        .await
+        .expect("spending check did not stop after status was lost")
+        .unwrap_err();
+    assert_eq!(error.code, "outcome_unknown");
+    if !gone {
+        assert!(started.elapsed() >= fresh_for + Duration::from_secs(30 * 60));
+    }
+    let calls = probe.calls.lock().unwrap();
+    assert!(calls.iter().any(|call| call == "session.send_status"));
+    assert_eq!(
+        calls.iter().filter(|call| *call == "session.send").count(),
+        1
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn sidekick_spending_status_gone_ends_without_another_send() {
+    assert_spending_status_loss(true).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn sidekick_spending_status_missing_ends_without_another_send() {
+    assert_spending_status_loss(false).await;
 }
 
 #[tokio::test(start_paused = true)]

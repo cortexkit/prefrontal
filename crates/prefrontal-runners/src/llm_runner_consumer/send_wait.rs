@@ -182,17 +182,35 @@ impl LlmRunnerConsumer {
         send_id: &str,
         scope: Option<&RecordedScope>,
     ) -> Result<LlmRunnerSendReply, LlmRunnerConsumerError> {
-        let reply = match self
+        self.follow_runner_owned_send_status(root, session, send_id, scope, None)
+            .await
+    }
+
+    pub async fn follow_runner_owned_send_status(
+        &self,
+        root: &Path,
+        session: &str,
+        send_id: &str,
+        scope: Option<&RecordedScope>,
+        saved_wait: Option<&RunnerSendWait>,
+    ) -> Result<LlmRunnerSendReply, LlmRunnerConsumerError> {
+        let mut reply = match self
             .read_send_status_once(root, session, scope, send_id)
             .await?
         {
-            Some(LlmRunnerSendFollow::Reply(reply))
-                if reply.response.updates_runner_owned_send() =>
-            {
-                reply
-            }
+            Some(LlmRunnerSendFollow::Reply(reply)) => reply,
             _ => return Err(msg("no status reply for the runner's stored send")),
         };
+        // A bare pending response confirms the send still exists, but does not
+        // prove the spending check ended. Keep following the same send by status.
+        if let LlmRunnerSendResponse::Pending { send_awaits, .. } = &mut reply.response {
+            if send_awaits.is_none() {
+                *send_awaits = saved_wait.filter(|wait| wait.is_spending_wait()).cloned();
+            }
+        }
+        if !reply.response.updates_runner_owned_send() {
+            return Err(msg("no status reply for the runner's stored send"));
+        }
         self.note_opened_send(root, session, &reply.response);
         if !matches!(
             reply.response,

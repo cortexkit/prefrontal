@@ -482,6 +482,7 @@ impl CampaignService {
             }
         };
         let mut partition_sections = Vec::new();
+        let mut unknown_sends = Vec::new();
         let mut child_narratives = Vec::new();
         let mut degraded = Vec::new();
         let partition_capped = plan
@@ -502,6 +503,7 @@ impl CampaignService {
                 .get_consult_snapshot(&child.consult.consult_id)
                 .map_err(|error| ManagerOpError::store(error))?
                 .ok_or_else(|| ManagerOpError::corrupt("partition child disappeared"))?;
+            unknown_sends.extend(reporting::unknown_spending_sends(&child_snapshot));
             let child_result = child_snapshot
                 .synthesis_result
                 .as_ref()
@@ -607,7 +609,7 @@ impl CampaignService {
         if !degraded.is_empty() {
             notes.push("degraded_partitions");
         }
-        Ok(json!({
+        let mut result = json!({
             "label": "partition_parent",
             "partitionCount": plan.partitions.len(),
             "partitionCapped": partition_capped,
@@ -622,7 +624,11 @@ impl CampaignService {
             // Child syntheses only; never raw member verdicts: keep the parent
             // report inside the aggregator budget.
             "childSyntheses": child_narratives,
-        }))
+        });
+        if !unknown_sends.is_empty() {
+            result["unknownSpendingSends"] = json!(unknown_sends);
+        }
+        Ok(result)
     }
 
     pub fn partition_parent_review_shortfall(

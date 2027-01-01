@@ -1657,6 +1657,10 @@ pub fn consult_attempt_row(attempt: &LlmAttemptRecord, project_root: &str) -> Va
     if let Some(error) = attempt.error_json.as_deref() {
         row["errorJson"] = render_failure_value(&camelize_json_keys(parsed_json(error)));
     }
+    if let Some(sent) = attempts::unknown_spending_send_time(attempt) {
+        row["sendOutcome"] = json!("unknown");
+        row["startedAtMs"] = json!(sent);
+    }
     if let Some(mut repair) = attempt_reply_repair_marker(attempt) {
         if let Some(repair) = repair.as_object_mut() {
             repair.remove("request");

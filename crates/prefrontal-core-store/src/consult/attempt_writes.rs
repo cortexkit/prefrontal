@@ -8,6 +8,11 @@ use rusqlite::Transaction;
 use rusqlite::{params, OptionalExtension};
 use serde_json::{json, Value};
 
+#[cfg(feature = "test-support")]
+thread_local! {
+    static PENDING_SEND_REQUEST_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) fn unknown_attempt_code(attempt: &LlmAttemptRecord) -> &'static str {
     if attempt.phase == ConsultPhase::Fanout && is_panel_member_subject(&attempt.subject_key) {
         "member_outcome_unknown"
@@ -478,6 +483,8 @@ impl AlfonsoCoreStore {
         send_id: &str,
     ) -> ConsultStoreResult<Option<String>> {
         self.with_read(|conn| {
+            #[cfg(feature = "test-support")]
+            PENDING_SEND_REQUEST_READS.with(|count| count.set(count.get() + 1));
             conn.query_row(
                 "SELECT request_json FROM llm_attempt_send_journal WHERE session_id=?1 AND send_id=?2",
                 params![session, send_id],
@@ -486,6 +493,11 @@ impl AlfonsoCoreStore {
             .optional()
         })
         .map_err(err)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn pending_send_request_reads_for_test() -> usize {
+        PENDING_SEND_REQUEST_READS.with(std::cell::Cell::get)
     }
 
     pub fn record_attempt_broca_receipt(
@@ -506,6 +518,8 @@ impl AlfonsoCoreStore {
 
     /// Save the receipt and admission-reporting holder atomically with the journal.
     /// A later receipt retains the same holder and drops the request once admission resolves.
+    /// Keep the spending detail that distinguishes a person's refusal to pay
+    /// from a limit hit without a decision; both have the same receipt reason.
     pub fn record_attempt_broca_receipt_with_admission_holder(
         &self,
         attempt_id: &str,
@@ -517,37 +531,53 @@ impl AlfonsoCoreStore {
         self.with_conn(|conn| {
             let tx = conn.unchecked_transaction()?;
             let changed = tx.execute(
-                "UPDATE llm_attempt SET payload_aging_complete=CASE WHEN ?5 THEN 0 ELSE payload_aging_complete END,
-                 registry_context_json=json_set(COALESCE(registry_context_json,'{}'),
-                  '$.brocaSend',json_patch(json_object('sendId',?2,'receipt',json(?3)),
-                  json_object('admissionHolder',json(COALESCE(?4,CASE WHEN json_extract(registry_context_json,'$.brocaSend.sendId')=?2
-                  THEN json_extract(registry_context_json,'$.brocaSend.admissionHolder') END)))))
-                  WHERE attempt_id=?1 AND send_id=?2",
+                "WITH next(broca_send) AS MATERIALIZED (
+                   SELECT json_patch(json_object('sendId',?2,'receipt',json(?3)),
+                     json_object('admissionHolder',json(COALESCE(?4,CASE WHEN json_extract(registry_context_json,'$.brocaSend.sendId')=?2
+                       THEN json_extract(registry_context_json,'$.brocaSend.admissionHolder') END)),
+                       'refusal',json(CASE WHEN json_extract(registry_context_json,'$.brocaSend.sendId')=?2
+                         AND json_extract(?3,'$.state')='not_delivered'
+                         AND json_extract(?3,'$.reason')='spend_limit_reached'
+                         AND json_extract(registry_context_json,'$.brocaSend.refusal.code')='spend_limit_reached'
+                         THEN json_extract(registry_context_json,'$.brocaSend.refusal') END)))
+                   FROM llm_attempt WHERE attempt_id=?1 AND send_id=?2)
+                 UPDATE llm_attempt SET payload_aging_complete=CASE WHEN ?5 THEN 0 ELSE payload_aging_complete END,
+                   registry_context_json=json_set(COALESCE(registry_context_json,'{}'),
+                     '$.brocaSend',json((SELECT broca_send FROM next)))
+                 WHERE attempt_id=?1 AND send_id=?2
+                   AND ((?5 AND payload_aging_complete<>0)
+                     OR json_extract(registry_context_json,'$.brocaSend') IS NOT (SELECT broca_send FROM next))",
                 params![attempt_id, send_id, receipt_json, admission_holder_json, pending_request_json.is_some()],
             )? == 1;
+            if !changed && !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM llm_attempt WHERE attempt_id=?1 AND send_id=?2)",
+                params![attempt_id, send_id], |row| row.get::<_, bool>(0),
+            )? {
+                return Ok(false);
+            }
+            if let Some(request) = pending_request_json {
+                tx.execute(
+                    "INSERT INTO llm_attempt_send_journal(session_id,send_id,request_json)
+                     SELECT session_id,send_id,?3 FROM llm_attempt WHERE attempt_id=?1 AND send_id=?2
+                     ON CONFLICT(session_id,send_id) DO UPDATE SET request_json=excluded.request_json
+                     WHERE request_json IS NOT excluded.request_json",
+                    params![attempt_id, send_id, request],
+                )?;
+            } else {
+                tx.execute("DELETE FROM llm_attempt_send_journal WHERE send_id=?1", [send_id])?;
+            }
             if changed {
-                if let Some(request) = pending_request_json {
-                    tx.execute(
-                        "INSERT INTO llm_attempt_send_journal(session_id,send_id,request_json)
-                         SELECT session_id,send_id,?3 FROM llm_attempt WHERE attempt_id=?1 AND send_id=?2
-                         ON CONFLICT(session_id,send_id) DO UPDATE SET request_json=excluded.request_json
-                         WHERE request_json IS NOT excluded.request_json",
-                        params![attempt_id, send_id, request],
-                    )?;
-                } else {
-                    tx.execute("DELETE FROM llm_attempt_send_journal WHERE send_id=?1", [send_id])?;
-                }
                 let receipt: serde_json::Value = serde_json::from_str(receipt_json)
                     .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
-                let now = crate::now_ms();
-                if let (Some(run), Some(fact)) = (
-                    receipt["run_id"].as_str(), crate::attribution::attempt_fact(&tx, attempt_id, now)?,
-                ) {
-                    crate::attribution::record_run(&tx, fact, run, now)?;
+                if let Some(run) = receipt["run_id"].as_str() {
+                    let now = crate::now_ms();
+                    if let Some(fact) = crate::attribution::attempt_fact(&tx, attempt_id, now)? {
+                        crate::attribution::record_run(&tx, fact, run, now)?;
+                    }
                 }
             }
             tx.commit()?;
-            Ok(changed)
+            Ok(true)
         }).map_err(err)
     }
 }

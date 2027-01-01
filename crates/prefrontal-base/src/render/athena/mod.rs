@@ -480,7 +480,11 @@ fn format_attempt(attempt: &Map<String, Value>, now_ms: f64) -> String {
         "{} | {} | {} | {}{}",
         route_key(attempt),
         phase_label,
-        map_string(attempt, "state").unwrap_or("unknown"),
+        if map_string(attempt, "sendOutcome") == Some("unknown") {
+            "TODO-TEXT(the review seat ended without confirmation whether its request was sent)"
+        } else {
+            map_string(attempt, "state").unwrap_or("unknown")
+        },
         age_from(attempt.get("startedAtMs"), now_ms),
         map_string(attempt, "routingWait")
             .map(|wait| format!(" | {wait}"))

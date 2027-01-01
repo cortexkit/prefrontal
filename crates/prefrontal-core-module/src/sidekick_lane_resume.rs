@@ -16,6 +16,8 @@ pub(super) struct Turn {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runner_wait_receipt: Option<LlmRunnerSendResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spending_status_missing_since_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provider_retry_route: Option<RouteChoice>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub silent_run_route: Option<RouteChoice>,
