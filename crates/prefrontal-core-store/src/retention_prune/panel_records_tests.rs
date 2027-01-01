@@ -180,7 +180,8 @@ fn panel_retention_leaves_unfinished_reopened_refired_and_undelivered_rows_whole
         store.compact_ended_panel_shortfalls(NOW, CUTOFF).unwrap(),
         PanelRetention {
             compacted: 0,
-            guarded: 5
+            // Not "source" and "partial": they stay whole for good.
+            guarded: 3
         }
     );
     for (before, after) in before.into_iter().zip(read()) {
