@@ -330,27 +330,29 @@ fn compare(
     }
 }
 
-fn compare_launch_base(key: &Key, first: &ProbedDeliveryFacts) -> bool {
-    is_unmerged(&first.facts)
+/// `first` is the answer for the checked-out branch, `None` if Git couldn't give one.
+fn compare_launch_base(key: &Key, first: Option<&ProbedDeliveryFacts>) -> bool {
+    first.is_none_or(|first| is_unmerged(&first.facts))
         && !key.launch_base_ref.is_empty()
         && key.launch_base_ref != key.integration_ref
 }
 
 /// The facts of a branch hold for good once they are known, because the key names all
-/// commits that they were worked out from.
-static KNOWN: OnceLock<Mutex<HashMap<Key, ProbedDeliveryFacts>>> = OnceLock::new();
+/// commits that they were worked out from. `None` if Git gave no answer even with the time
+/// of the background check, so that a listing doesn't promise one for the next time.
+static KNOWN: OnceLock<Mutex<HashMap<Key, Option<ProbedDeliveryFacts>>>> = OnceLock::new();
 
-fn known() -> &'static Mutex<HashMap<Key, ProbedDeliveryFacts>> {
+fn known() -> &'static Mutex<HashMap<Key, Option<ProbedDeliveryFacts>>> {
     prefrontal_core::held_memory::once("git.worktree_deliveries", &KNOWN)
 }
 
-fn keep(key: Key, facts: &ProbedDeliveryFacts) {
+fn keep(key: Key, facts: Option<&ProbedDeliveryFacts>) {
     let mut known = known().lock().unwrap();
     // Bound process-lifetime memory even when many projects move their tips.
     if known.len() >= 4096 {
         known.clear();
     }
-    known.insert(key, facts.clone());
+    known.insert(key, facts.cloned());
 }
 
 #[derive(Clone)]
@@ -392,18 +394,21 @@ fn finish_later(worktree: &TaskWorktree, key: Key, first: Option<ProbedDeliveryF
                 first,
             }) = next
             {
-                let deadline = Instant::now() + BUDGET;
-                if let Some(first) =
-                    first.or_else(|| compare(&worktree, &key, false, deadline).ok().flatten())
-                {
-                    // The checked-out branch already gave an answer. Keep it even
-                    // if the launch branch still couldn't be checked with more time.
-                    let second = compare_launch_base(&key, &first)
-                        .then(|| compare(&worktree, &key, true, deadline).ok().flatten())
-                        .flatten();
-                    let facts = second.unwrap_or(first);
-                    keep(key, &facts);
-                }
+                // Each comparison has its own time: a checked-out branch that is far away
+                // can use up all of it, and the launch branch is the nearer one.
+                let first = first.or_else(|| {
+                    compare(&worktree, &key, false, Instant::now() + BUDGET)
+                        .ok()
+                        .flatten()
+                });
+                let second = compare_launch_base(&key, first.as_ref())
+                    .then(|| {
+                        compare(&worktree, &key, true, Instant::now() + BUDGET)
+                            .ok()
+                            .flatten()
+                    })
+                    .flatten();
+                keep(key, second.or(first).as_ref());
                 let mut unfinished = UNFINISHED.lock().unwrap();
                 unfinished.pop_front();
                 next = unfinished.front().cloned();
@@ -491,7 +496,7 @@ impl DeliveryProbe {
             return pending.first.clone().map(Some).ok_or(());
         }
         if let Some(facts) = known().lock().unwrap().get(&key).cloned() {
-            return Ok(Some(facts));
+            return Ok(facts);
         }
         let first = match compare(worktree, &key, false, deadline) {
             Ok(Some(first)) => first,
@@ -503,7 +508,7 @@ impl DeliveryProbe {
         };
         // Both comparisons spend the same deadline, but a failure in the optional
         // one must not erase the checked-out branch's answer.
-        let facts = if compare_launch_base(&key, &first) {
+        let facts = if compare_launch_base(&key, Some(&first)) {
             match compare(worktree, &key, true, deadline) {
                 Ok(Some(second)) => second,
                 Err(GitFailure::TimedOut) => {
@@ -515,7 +520,7 @@ impl DeliveryProbe {
         } else {
             first
         };
-        keep(key, &facts);
+        keep(key, Some(&facts));
         Ok(Some(facts))
     }
 }

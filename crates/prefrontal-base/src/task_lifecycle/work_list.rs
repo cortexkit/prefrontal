@@ -1178,6 +1178,74 @@ mod launch_base_tests {
         assert_eq!(row("wi_kept")["readyToSettle"], true);
     }
 
+    /// The public branch is checked out while workers start on a private one far away from
+    /// it: more than Git may print for a comparison lies between the two.
+    #[test]
+    fn a_far_checked_out_branch_does_not_hide_what_arrived_in_the_launch_branch() {
+        let scratch = ScratchDir::new("work-list-far-branch");
+        let root = scratch.path();
+        let repo = root.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        git_with("git", &repo, &["init", "-q", "-b", "master"]);
+        git_with("git", &repo, &["config", "user.name", "Test"]);
+        git_with("git", &repo, &["config", "user.email", "test@example.test"]);
+        commit_file("git", &repo, "shared.txt", "base\n", "base");
+        let large = |line: &str| format!("{line}\n").repeat(60_000);
+
+        git_with("git", &repo, &["checkout", "-qb", "private"]);
+        commit_file("git", &repo, "shared.txt", "private\n", "private");
+        commit_file("git", &repo, "far.txt", &large("far away"), "far");
+        let base = git_with("git", &repo, &["rev-parse", "HEAD"]);
+        git_with("git", &repo, &["checkout", "-qb", "w_small"]);
+        commit_file("git", &repo, "small.txt", "small\n", "small");
+        git_with("git", &repo, &["checkout", "-qb", "w_large"]);
+        commit_file("git", &repo, "large.txt", &large("delivered"), "large");
+        git_with("git", &repo, &["checkout", "-q", "private"]);
+        git_with("git", &repo, &["merge", "-q", "--ff-only", "w_large"]);
+        git_with("git", &repo, &["checkout", "-q", "master"]);
+        commit_file("git", &repo, "shared.txt", "public\n", "conflict");
+
+        let store = store_for(root);
+        let directory = root.to_string_lossy();
+        let spec = |item, branch, base_name| ItemSpec {
+            item,
+            branch,
+            base_sha: &base,
+            base_name,
+        };
+        fill_store(
+            &store,
+            &directory,
+            &repo,
+            &[
+                spec("wi_small", "w_small", Some("private")),
+                spec("wi_large", "w_large", Some("private")),
+                spec("wi_small_alone", "w_small", None),
+                spec("wi_large_alone", "w_large", None),
+            ],
+        );
+        let (entries, body) = read_list_until(&store, &directory, |entries| {
+            entries.iter().all(|entry| {
+                !entry["deliveryDetail"]
+                    .to_string()
+                    .contains("in the background")
+            })
+        });
+        let delivery = |id| {
+            let row = entries.iter().find(|row| row["id"] == id).unwrap();
+            row["delivery"].as_str().unwrap().to_owned()
+        };
+        assert_eq!(delivery("wi_small"), "merged");
+        assert_eq!(delivery("wi_large"), "merged");
+        assert_eq!(delivery("wi_small_alone"), "unmerged");
+        // The delivery itself is too large to compare. The list says so and doesn't
+        // promise an answer for the next time.
+        assert_eq!(delivery("wi_large_alone"), "unknown");
+        assert!(body
+            .lines()
+            .any(|line| line.contains("wi_large_alone") && line.contains("couldn't be read")));
+    }
+
     #[test]
     fn list_compares_against_local_launch_base_when_unmerged_on_checked_out() {
         let scratch = ScratchDir::new("work-list-base-branch");

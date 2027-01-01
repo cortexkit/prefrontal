@@ -31,6 +31,9 @@ mod branch_slug;
 pub mod cache_diagnostics;
 mod campaign_branch;
 mod campaign_settlement;
+mod commit_integration;
+pub use commit_integration::is_worktree_commit_integrated;
+use commit_integration::{is_commit_integrated_in_repo, is_worktree_commit_integrated_at_ref};
 pub mod checkout_processes;
 mod delivery_diff;
 mod delivery_tree;
@@ -9078,7 +9081,14 @@ pub fn worktree_delivery_facts_at_tips(
         .ok()?;
     let has_task_commits = task_commits > 0;
     let merged = has_task_commits
-        && is_worktree_commit_integrated_at_ref(worktree, commit_sha, integration_tip);
+        && is_worktree_commit_integrated_at_ref(
+            worktree,
+            commit_sha,
+            integration_tip,
+            // Without the recorded base, a worker that started on a branch far from this one
+            // would have that whole branch compared as its own work.
+            Some(&worktree.base_sha),
+        );
     Some(WorktreeDeliveryFacts {
         branch: worktree.branch.clone(),
         integration_ref: integration_ref
@@ -9089,45 +9099,6 @@ pub fn worktree_delivery_facts_at_tips(
         has_task_commits,
         merged,
     })
-}
-
-pub fn is_worktree_commit_integrated(worktree: &TaskWorktree, commit_sha: &str) -> bool {
-    is_worktree_commit_integrated_at_ref(worktree, commit_sha, "HEAD")
-}
-
-fn is_worktree_commit_integrated_at_ref(
-    worktree: &TaskWorktree,
-    commit_sha: &str,
-    integration_ref: &str,
-) -> bool {
-    if is_commit_integrated_in_repo_at_ref(&worktree.repo_root, commit_sha, integration_ref) {
-        return true;
-    }
-    // The inactivity janitor WIP-commits whatever the worker left dirty (often run
-    // artifacts) before reclaiming a directory. That commit sits on top of the real
-    // work and is never merged, which made every dirty-then-reclaimed task
-    // permanently unacceptable. Walk first-parent past consecutive janitor
-    // auto-commits and accept when the underlying work is integrated; the deleted
-    // branch tip is still reported loudly with its recovery command, so the
-    // auto-committed bytes stay recoverable.
-    let mut cursor = commit_sha.to_string();
-    for _ in 0..RECLAIM_AUTOCOMMIT_WALK_LIMIT {
-        let Ok(subject) = git(&worktree.repo_root, &["log", "-1", "--format=%s", &cursor]) else {
-            return false;
-        };
-        if !is_preservation_commit_subject(subject.trim()) {
-            return false;
-        }
-        let Ok(parent) = git(&worktree.repo_root, &["rev-parse", &format!("{cursor}^")]) else {
-            return false;
-        };
-        let parent = parent.trim().to_string();
-        if is_commit_integrated_in_repo_at_ref(&worktree.repo_root, &parent, integration_ref) {
-            return true;
-        }
-        cursor = parent;
-    }
-    false
 }
 
 /// Commit subject the reclaim janitor uses for WIP saves; the finalize integration
@@ -9210,68 +9181,6 @@ fn worker_commit_coauthors_with_git(
         }
     }
     trailers
-}
-
-/// True when `commit_sha` is integrated into the repository's checked-out HEAD: it is an
-/// ancestor (a merge), merging it changes nothing in HEAD's tree (a squash merge), or every
-/// commit it adds has a patch-identical commit on HEAD while HEAD has since changed the same
-/// lines (a cherry-pick after the parent moved on). A patch that merges cleanly but would still
-/// change HEAD is missing from HEAD, for example a cherry-pick that was later reverted, and is
-/// not integrated whatever its patch history says.
-fn is_commit_integrated_in_repo(repo_root: &str, commit_sha: &str) -> bool {
-    is_commit_integrated_in_repo_at_ref(repo_root, commit_sha, "HEAD")
-}
-
-fn is_commit_integrated_in_repo_at_ref(
-    repo_root: &str,
-    commit_sha: &str,
-    integration_ref: &str,
-) -> bool {
-    if commit_sha.is_empty() {
-        return false;
-    }
-    static CACHE: OnceLock<Mutex<CommitKeyedCache<ContainmentVerdict>>> = OnceLock::new();
-    cached_containment(
-        &CACHE,
-        repo_root,
-        commit_sha,
-        integration_ref,
-        None,
-        |tip, target, _| commit_integration_evidence(repo_root, tip, target),
-    )
-    .is_ok_and(|evidence| evidence.is_some())
-}
-
-fn commit_integration_evidence(
-    repo_root: &str,
-    commit_sha: &str,
-    integration_ref: &str,
-) -> ContainmentVerdict {
-    if is_ancestor(repo_root, commit_sha, integration_ref)? {
-        return Ok(Some(Vec::new()));
-    }
-
-    let merge = git_probe_merge(repo_root, integration_ref, commit_sha).map_err(|error| {
-        if error.code == virtual_merge::MERGE_FAILED {
-            Refusal::new("integration_check_failed", error.message)
-        } else {
-            error
-        }
-    })?;
-    if merge.clean {
-        // A clean merge: integrated exactly when it leaves HEAD's tree unchanged.
-        let parent_tree = git(
-            repo_root,
-            &["rev-parse", &format!("{integration_ref}^{{tree}}")],
-        )
-        .map_err(|error| Refusal::new("integration_check_failed", error))?;
-        Ok((merge.tree.as_deref() == Some(parent_tree.trim())).then(Vec::new))
-    } else {
-        // Conflicts: HEAD changed the task's lines after it. When `git cherry` finds a
-        // patch-identical commit on HEAD for every task commit, the delivery landed by
-        // cherry-pick and later work built on it.
-        patch_integration_evidence(repo_root, commit_sha, integration_ref, None)
-    }
 }
 
 pub fn read_worktree_head_sha(worktree_path: &str) -> Option<String> {
