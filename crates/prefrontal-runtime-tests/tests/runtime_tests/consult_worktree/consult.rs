@@ -4639,6 +4639,18 @@ async fn four_partition_gather_selects_one_capacity_probe_and_four_real_panels()
         .unwrap());
     let children = runtime.store.list_partition_children(id).unwrap();
     assert_eq!(children.len(), 4);
+    // This test drives the children by hand. Their parent has already woken a background
+    // drive for each, which would select a second panel beside the one counted below.
+    let _drives: Vec<_> = children
+        .iter()
+        .map(|child| {
+            runtime
+                .campaign
+                .consult
+                .claim_drive(&child.consult.consult_id)
+                .expect("no drive of a child has started yet")
+        })
+        .collect();
     assert_eq!(
         routing.panel_select_calls.lock().unwrap().len(),
         1,
