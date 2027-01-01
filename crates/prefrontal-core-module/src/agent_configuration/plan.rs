@@ -33,12 +33,15 @@ use prefrontal_base::{
 };
 use prefrontal_core_store::{
     agent_configuration::{
-        AgentConfiguration, AgentConfigurationItem, ConfigurationActor, ConfigurationDelivery,
-        ConfigurationItemKind, PersonaOptionValues,
+        AgentConfiguration, AgentConfigurationItem, ConfigurationDelivery, ConfigurationItemKind,
+        PersonaOptionValues,
     },
     catalog_plan::{Guard, Signature},
     CoreStoreError, PersonaRevisionWrite,
 };
+
+#[cfg(test)]
+use prefrontal_core_store::agent_configuration::ConfigurationActor;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 use subc_protocol::ErrorBody;
@@ -88,31 +91,15 @@ fn runner_head(spec: &PlanSpec) -> bool {
     })
 }
 
-/// Whether a saved row says anything about the head's tools. A choice for one
-/// skill or plugin guide on the Skills page doesn't.
-fn chooses_tools(item: &AgentConfigurationItem) -> bool {
-    match item.kind {
-        ConfigurationItemKind::Plugin => false,
-        ConfigurationItemKind::Skill => !is_row_id_key(&item.item_id),
-        _ => true,
-    }
-}
-
 fn person_saved_configuration(
     persona_id: &str,
     persona_ref: Option<&str>,
     row: Option<&AgentConfiguration>,
     options: &PersonaOptionValues,
 ) -> bool {
-    // A system-written persona choice is not a save. Items and options
-    // remain evidence of a save even if the system later updated the row.
     row.is_some_and(|row| {
-        // Saving one skill also writes the row. It still records a persona the
-        // person chose when that isn't the persona the head had without a row.
-        let chose_persona = row.updated_by == ConfigurationActor::Person
-            && (row.items.is_empty() || row.persona_id != head_persona_package(persona_ref));
         super::has_persona_id(row, persona_id)
-            && (chose_persona || row.items.iter().any(chooses_tools) || !options.is_empty())
+            && row.person_chose_tools(persona_ref, !options.is_empty())
     })
 }
 

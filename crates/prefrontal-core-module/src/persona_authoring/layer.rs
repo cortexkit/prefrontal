@@ -2,7 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use prefrontal_base::catalog_blob::BlobCache;
 use prefrontal_base::catalog_install::InstalledPackages;
-use prefrontal_base::fetch_plan::head_tool_groups::{extends_builtin, GROUPS, SAY};
+use prefrontal_base::fetch_plan::head_tool_groups::{
+    extends_builtin, ASK, ATHENA, BOARD, HEAD_PROGRAM_TOOLS, HIRE, INBOX, KNOWHOW, NOTIFY, PEERS,
+    REVIEW, ROOMS, SAY, SIDEKICK, WORK,
+};
 use prefrontal_base::persona::private::{self, AuthoredLayer};
 pub(super) use prefrontal_core_store::local_persona::message_tools;
 use prefrontal_core_store::local_persona::{
@@ -384,16 +387,33 @@ pub(super) fn catalog_layer(
 }
 
 fn append_legacy_tags(body: &mut Value) -> Result<(), ErrorBody> {
+    // A copy must not grant groups introduced after the legacy base was published.
+    const LEGACY_BASE_GROUPS: &[&str] = &[
+        WORK,
+        BOARD,
+        ASK,
+        ROOMS,
+        PEERS,
+        ATHENA,
+        HIRE,
+        INBOX,
+        KNOWHOW,
+        REVIEW,
+        SIDEKICK,
+        NOTIFY,
+        HEAD_PROGRAM_TOOLS,
+        SAY,
+    ];
     let has_option =
         options(body).any(|option| values(option).any(|value| value.get("message_tool").is_some()));
     let entries = body["capabilities"]
         .as_array_mut()
         .ok_or_else(|| invalid("body.capabilities"))?;
     entries.extend(
-        GROUPS
+        LEGACY_BASE_GROUPS
             .iter()
-            .filter(|(tag, _)| has_option || *tag != SAY)
-            .map(|(tag, _)| json!({"capability":tag, "need":"mandatory"})),
+            .filter(|&&tag| has_option || tag != SAY)
+            .map(|tag| json!({"capability":tag, "need":"mandatory"})),
     );
     Ok(())
 }

@@ -162,6 +162,14 @@ pub struct MoveHeader {
     /// when none has any, and by older sources.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub ask_extras: std::collections::BTreeMap<String, AskExtras>,
+    /// Older readers reject unknown row columns but can skip this header member.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools_chosen: Option<bool>,
+}
+
+fn is_left_out_of_rows(table: &str, column: &str) -> bool {
+    (table, column) == ("agent_configuration", "tools_chosen")
+        || ask_extras::is_left_out(table, column)
 }
 
 /// A runner keeps a chat under the scope that opened it, follows only later
@@ -591,6 +599,7 @@ fn begin(
         accepted_handoffs: Default::default(),
         peer_messages: Vec::new(),
         ask_extras: Default::default(),
+        tools_chosen: None,
     };
     if header.carries_configuration() {
         let current = ChatName {
@@ -621,6 +630,13 @@ fn begin(
             .filter(|(table, _)| *table == "ask_requests")
             .map(|(_, key)| key.as_str());
         header.ask_extras = ask_extras::export(tx, asks)?;
+        if header.counts.contains_key("agent_configuration") {
+            header.tools_chosen = tx.query_row(
+                "SELECT tools_chosen FROM agent_configuration WHERE agent_id=?1",
+                [agent],
+                |row| row.get(0),
+            )?;
+        }
     }
     if header.counts.contains_key("inbox_item")
         && tx.query_row(

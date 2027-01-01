@@ -270,6 +270,7 @@ fn reconcile_persona_and_skills(
         return Ok(());
     };
     let mut detached = false;
+    let mut replaced_persona = false;
     let mut plan_changed = false;
     if !local && catalog_name(&persona) {
         let default_incarnation = selections.locked.get(SWE_HEAD_CATALOG_PERSONA).filter(|_| {
@@ -308,12 +309,13 @@ fn reconcile_persona_and_skills(
             && (persona != SWE_HEAD_CATALOG_PERSONA || incarnation.as_ref() != default_incarnation)
         {
             clear(c, agent, &persona, incarnation.as_deref())?;
-            c.execute("UPDATE agent_configuration SET persona_id=?2,persona_incarnation=?3 WHERE agent_id=?1",
+            c.execute("UPDATE agent_configuration SET persona_id=?2,persona_incarnation=?3,tools_chosen=NULL WHERE agent_id=?1",
                 params![agent, SWE_HEAD_CATALOG_PERSONA, default_incarnation])?;
             rewrite_legacy_flows(c, agent, &[])?;
             reset_persona_choices(c, agent, &|_| false)?;
             crate::catalog_flow::reconcile(c, agent, &[], false)?;
             detached = true;
+            replaced_persona = true;
             plan_changed = true;
         } else if incarnation.as_ref() != current {
             if incarnation.is_some() {
@@ -362,7 +364,12 @@ fn reconcile_persona_and_skills(
         }
     }
     if detached {
-        c.execute("UPDATE agent_configuration SET revision=revision+1,updated_at_ms=?2,updated_by='system' WHERE agent_id=?1", params![agent, now])?;
+        // Releasing an old installation number doesn't replace the person's choice.
+        c.execute(
+            "UPDATE agent_configuration SET revision=revision+1,updated_at_ms=?2,
+                   updated_by=CASE WHEN ?3 THEN 'system' ELSE updated_by END WHERE agent_id=?1",
+            params![agent, now, replaced_persona],
+        )?;
     }
     if plan_changed {
         c.execute(

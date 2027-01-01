@@ -10,7 +10,9 @@ use crate::{AlfonsoCoreStore, CoreStoreError};
 
 pub(crate) mod replay;
 use replay::ReplayWrite;
+mod tool_choice;
 pub use replay::{ConfigurationFingerprint, ConfigurationReplayOutcome, ConfigurationSkillReplay};
+pub use tool_choice::{head_persona_package, BASE_HEAD_PERSONA, SKILL_ROW_ID_PREFIX};
 
 #[cfg(test)]
 mod tests;
@@ -108,6 +110,8 @@ pub struct AgentConfiguration {
     pub revision: i64,
     pub updated_at_ms: i64,
     pub updated_by: ConfigurationActor,
+    /// NULL on older rows, where the choice is inferred from the configuration.
+    pub tools_chosen: Option<bool>,
     pub items: Vec<AgentConfigurationItem>,
 }
 
@@ -311,9 +315,16 @@ impl AlfonsoCoreStore {
             let options_column = if tracks_options { "options_json" } else { "NULL" };
             let autonomy_column = if self.tracks_autonomy(conn)? { "autonomy_level" } else { "NULL" };
             let autonomy_only_column = if autonomy_column == "NULL" { "0" } else { "autonomy_only" };
+            let tracks_tool_choice = !self.is_read_only()
+                || conn.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM pragma_table_info('agent_configuration') WHERE name = 'tools_chosen')",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )?;
+            let tool_choice_column = if tracks_tool_choice { "tools_chosen" } else { "NULL" };
             let Some((mut configuration, options)) = conn
                 .prepare_cached(&format!(
-                    "SELECT persona_id, {persona_incarnation}, revision, updated_at_ms, updated_by, {options_column}, {autonomy_column}, {autonomy_only_column}
+                    "SELECT persona_id, {persona_incarnation}, revision, updated_at_ms, updated_by, {options_column}, {autonomy_column}, {autonomy_only_column}, {tool_choice_column}
                      FROM agent_configuration WHERE agent_id = ?1"
                 ))?
                 .query_row(
@@ -328,6 +339,7 @@ impl AlfonsoCoreStore {
                                 revision: row.get(2)?,
                                 updated_at_ms: row.get(3)?,
                                 updated_by: enum_column(row, 4)?,
+                                tools_chosen: row.get(8)?,
                                 items: Vec::new(),
                             },
                             json_column::<Option<PersonaOptionValues>>(row, 5)?.unwrap_or_default(),
@@ -620,21 +632,35 @@ fn apply_rechecked(
             params![change.agent_id, revision, change.updated_at_ms],
         )?;
     } else {
+        let skills_only = !change.changes.is_empty()
+            && option_changes.is_empty()
+            && change.changes.iter().all(|change| {
+                matches!(
+                    change.kind(),
+                    ConfigurationItemKind::Skill | ConfigurationItemKind::Plugin
+                )
+            });
+        let tools_chosen = if skills_only {
+            Some(tool_choice::before_skill_edit(tx, change.agent_id)?)
+        } else {
+            (change.updated_by == ConfigurationActor::Person).then_some(true)
+        };
         tx.execute(
         "INSERT INTO agent_configuration
-                    (agent_id, persona_id, persona_incarnation, revision, updated_at_ms, updated_by)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                    (agent_id, persona_id, persona_incarnation, revision, updated_at_ms, updated_by, tools_chosen)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                  ON CONFLICT (agent_id) DO UPDATE SET
                     persona_id = excluded.persona_id, persona_incarnation = excluded.persona_incarnation,
                     revision = excluded.revision, updated_at_ms = excluded.updated_at_ms,
-                    updated_by = excluded.updated_by, autonomy_only = 0",
+                    updated_by = excluded.updated_by, autonomy_only = 0, tools_chosen = excluded.tools_chosen",
         params![
             change.agent_id,
             change.persona_id,
             change.persona_incarnation,
             revision,
             change.updated_at_ms,
-            change.updated_by.as_str()
+            change.updated_by.as_str(),
+            tools_chosen,
         ],
         )?;
     }

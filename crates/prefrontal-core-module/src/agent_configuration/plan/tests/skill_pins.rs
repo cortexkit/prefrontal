@@ -208,7 +208,7 @@ fn two_persona_names_for_one_skill_make_one_pin_in_either_order() {
     }
 }
 
-fn sandbox_home(path: &Path) -> impl Drop {
+pub(super) fn sandbox_home(path: &Path) -> impl Drop {
     struct Restore(Option<std::ffi::OsString>);
     impl Drop for Restore {
         fn drop(&mut self) {
@@ -468,6 +468,7 @@ fn a_skill_choice_keeps_a_chosen_persona_and_starts_no_configuration() {
         revision: 1,
         updated_at_ms: 0,
         updated_by: ConfigurationActor::Person,
+        tools_chosen: None,
         items,
     };
     let default = head_persona_package(None);

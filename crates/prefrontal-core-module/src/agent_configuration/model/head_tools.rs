@@ -1,6 +1,8 @@
 use std::collections::BTreeMap;
 
-use prefrontal_base::fetch_plan::head_tool_groups::{self, COARSE_GROUPS, GROUPS, NOTIFY, SAY};
+use prefrontal_base::fetch_plan::head_tool_groups::{
+    self, COARSE_GROUPS, GROUPS, MEETINGS, NOTIFY, SAY,
+};
 use prefrontal_base::persona::manifest::{CapabilityDelivery, PersonaCapability, PersonaNeed};
 use prefrontal_core::MODULE_ID;
 use prefrontal_core_store::agent_configuration::{
@@ -22,7 +24,16 @@ pub(in crate::agent_configuration) fn declares_head_tool_row(
 }
 
 pub(super) fn native_group(lists: &PersonaLists, tag: &str) -> bool {
-    !lists.protected_head_tools && head_tool_groups::is_group(tag)
+    if lists.protected_head_tools {
+        // Unlike the legacy groups, meetings are opt-in even on a protected head.
+        tag == MEETINGS
+            && lists
+                .capabilities
+                .iter()
+                .any(|row| row.capability == tag && row.need != PersonaNeed::Mandatory)
+    } else {
+        head_tool_groups::is_group(tag)
+    }
 }
 
 pub(in crate::agent_configuration) fn page_capabilities(
@@ -48,7 +59,7 @@ pub(in crate::agent_configuration) fn page_capabilities(
             rows.push(row.clone());
             continue;
         }
-        if lists.protected_head_tools {
+        if lists.protected_head_tools && !native_group(lists, tag) {
             if head_tool_groups::has_legacy_selection(tag) {
                 rows.push(row.clone());
             }
@@ -84,12 +95,12 @@ pub(in crate::agent_configuration) fn page_capabilities(
 
 impl Inventory {
     pub(in crate::agent_configuration) fn add_native_head_groups(&mut self, lists: &PersonaLists) {
-        if lists.protected_head_tools {
-            return;
-        }
         // The accepted catalog may omit unchecked tools, or still serve an old
         // persona. Show the owned group's full membership from the registry.
         for &(tag, tools) in GROUPS {
+            if !native_group(lists, tag) {
+                continue;
+            }
             self.capability_aliases.remove(tag);
             self.preferred.insert(tag.into(), MODULE_ID.into());
             self.capabilities.insert(
@@ -144,10 +155,11 @@ fn has_row(rows: &[AgentConfigurationItem], tag: &str) -> bool {
 }
 
 pub(super) fn project_choices(lists: &PersonaLists, stored: &mut Vec<AgentConfigurationItem>) {
-    if lists.protected_head_tools {
-        return;
-    }
-    if let Some(coarse) = stored.iter().find(|row| is_coarse_row(row)).cloned() {
+    if let Some(coarse) = stored
+        .iter()
+        .find(|row| !lists.protected_head_tools && is_coarse_row(row))
+        .cloned()
+    {
         for &tag in COARSE_GROUPS {
             if !has_row(stored, tag) {
                 stored.push(group_choice(&coarse, tag));

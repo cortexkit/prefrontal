@@ -6,11 +6,28 @@ use crate::module_config::SUBSTRATE_SCOPE_ORIGIN_PARAM;
 /// The row of `module_config` that holds the last user view that was applied.
 const LAST_USER_SETTINGS: &str = "last_user_settings";
 
+#[cfg(test)]
+mod tests;
+
+fn has_user_document(view: &subc_protocol::config::ConfigView) -> bool {
+    view.layers.iter().any(|snapshot| {
+        snapshot.layer == subc_protocol::config::ConfigLayer::User && snapshot.bytes.is_some()
+    })
+}
+
 impl ManagerRuntime {
     /// Apply effects before publishing the view. Readers never see a refused value.
     pub fn apply_managed_settings(
         &self,
         view: subc_protocol::config::ConfigView,
+    ) -> Result<(), Vec<String>> {
+        self.apply_settings(view, true)
+    }
+
+    fn apply_settings(
+        &self,
+        view: subc_protocol::config::ConfigView,
+        delivered: bool,
     ) -> Result<(), Vec<String>> {
         use crate::core_config::{review::user_remote_consent, schema::validate_effective};
         validate_effective(&view.effective).map_err(|issue| vec![issue.message])?;
@@ -31,15 +48,20 @@ impl ManagerRuntime {
                     .map_err(|reason| vec![reason])?;
             }
         } else {
-            let result = self
-                .apply_global_view(&view, &CoreConfigBlock::ALL)
-                .and_then(|_| {
-                    crate::build_budget::apply_settings(&view.effective).map_err(|_| {
-                        "Prefrontal couldn't apply the build budget from these settings.".into()
-                    })
-                });
+            // A saved view without a document does not establish that the current
+            // file is missing. In particular it may predate resetting its effects.
+            let blocks = if delivered || has_user_document(&view) {
+                &CoreConfigBlock::ALL[..]
+            } else {
+                &[CoreConfigBlock::Workers]
+            };
+            let result = self.apply_global_view(&view, blocks).and_then(|_| {
+                crate::build_budget::apply_settings(&view.effective).map_err(|_| {
+                    "Prefrontal couldn't apply the build budget from these settings.".into()
+                })
+            });
             if let Err(reason) = result {
-                self.reapply_global_view(&CoreConfigBlock::ALL);
+                self.reapply_global_view();
                 return Err(vec![reason]);
             }
         }
@@ -91,7 +113,7 @@ impl ManagerRuntime {
                 None
             }
         };
-        let applied = last.is_some_and(|view| match self.apply_managed_settings(view) {
+        let applied = last.is_some_and(|view| match self.apply_settings(view, false) {
             Ok(()) => true,
             Err(reasons) => {
                 tracing::warn!(reasons = %reasons.join("; "), "Could not apply the last user settings that worked");
@@ -136,8 +158,14 @@ impl ManagerRuntime {
         Ok(())
     }
 
-    fn reapply_global_view(&self, blocks: &[CoreConfigBlock]) {
-        if let Some(view) = self.core_ctx.core_config.user_view() {
+    fn reapply_global_view(&self) {
+        let settings = &self.core_ctx.core_config;
+        if let Some(view) = settings.user_view() {
+            let blocks = if has_user_document(&view) || settings.refused_user().is_none() {
+                &CoreConfigBlock::ALL[..]
+            } else {
+                &[CoreConfigBlock::Workers]
+            };
             if let Err(reason) = self.apply_global_view(&view, blocks) {
                 tracing::warn!(%reason, "Could not reapply managed user settings");
             }
@@ -150,15 +178,6 @@ impl ManagerRuntime {
         blocks: &[CoreConfigBlock],
     ) -> Result<(), String> {
         let layer = &view.effective;
-        let has_user_document = view.layers.iter().any(|snapshot| {
-            snapshot.layer == subc_protocol::config::ConfigLayer::User && snapshot.bytes.is_some()
-        });
-        if !has_user_document {
-            if blocks.contains(&CoreConfigBlock::Workers) {
-                self.apply_worker_settings(&Value::Null);
-            }
-            return Ok(());
-        }
         let block = |key: &str| layer.get(key).cloned().unwrap_or_else(|| json!({}));
         for kind in blocks {
             let (name, result) = match kind {

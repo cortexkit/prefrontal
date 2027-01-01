@@ -20,23 +20,10 @@ use crate::core_config::paths::PersonFolders;
 
 pub const DEFAULT_HEAD_PERSONA: &str =
     prefrontal_core_store::catalog_reconcile::SWE_HEAD_CATALOG_PERSONA;
-pub const BASE_HEAD_PERSONA: &str = "@cortexkit/persona-base";
+pub use prefrontal_core_store::agent_configuration::{head_persona_package, BASE_HEAD_PERSONA};
 
 pub fn legacy_swe_head_package(persona: &str) -> Option<&'static str> {
     matches!(persona, "swe-head" | "alfonso" | "alfonso-say").then_some(DEFAULT_HEAD_PERSONA)
-}
-
-/// Old registry references named a built-in instead of a package. The retired
-/// Alfonso variants already selected SWE head before it moved to the catalog.
-pub fn head_persona_package(persona_ref: Option<&str>) -> &str {
-    match persona_ref {
-        Some(persona) => legacy_swe_head_package(persona).unwrap_or_else(|| match persona {
-            "base" => BASE_HEAD_PERSONA,
-            package if package.starts_with('@') && package.contains('/') => package,
-            _ => DEFAULT_HEAD_PERSONA,
-        }),
-        _ => DEFAULT_HEAD_PERSONA,
-    }
 }
 
 /// Old local packages keep their original bytes and digest. Normalize only the

@@ -8033,7 +8033,7 @@ pub(crate) mod tests {
         );
     }
 
-    fn runtime_with_core_config(scratch: &Path) -> Arc<ManagerRuntime> {
+    pub(super) fn runtime_with_core_config(scratch: &Path) -> Arc<ManagerRuntime> {
         let dir = scratch.join("runtime");
         std::fs::create_dir_all(&dir).unwrap();
         let desc = dev_descriptor(
@@ -8050,7 +8050,7 @@ pub(crate) mod tests {
         ))
     }
 
-    fn applied_config(rt: &ManagerRuntime, user: Option<Value>) {
+    pub(super) fn applied_config(rt: &ManagerRuntime, user: Option<Value>) {
         rt.apply_managed_settings(crate::core_config::applied::fixtures::view(user, None))
             .unwrap();
     }
