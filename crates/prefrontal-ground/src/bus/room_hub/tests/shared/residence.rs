@@ -479,12 +479,16 @@ async fn unclaimed_is_silent_and_only_same_generation_resumes_deferred_wakes() {
     assert_eq!(heard(&b_db), 2);
     assert_eq!(b.drain_room_post_fanout(10).unwrap(), 2);
 
+    let mut waiting = 2;
     for (post, next_generation) in [(2, 8), (3, 12)] {
         posts(&fleet, &a, post..post + 1).await;
         fleet.receive_new(&b).await;
-        assert_unclaimed_is_silent(&b, &b_db, &fleet, 2);
+        assert_unclaimed_is_silent(&b, &b_db, &fleet, waiting);
         observe(&b, held(REPLICA, next_generation), &fleet);
-        assert_eq!(heard(&b_db), 2, "any newer generation is an acquisition");
+        // Any newer generation is an acquisition. It adds nothing, and takes back the
+        // posts that still waited together with their receipts.
+        waiting = 0;
+        assert_eq!(heard(&b_db), waiting);
         cursors_at_head(&b_db);
     }
 }
