@@ -2725,9 +2725,8 @@ mod error_kind_tests {
             assert!(CoreStoreError::retryable_busy_message(&error.to_string()).is_none());
             assert!(!request::can_retry());
         }));
-        store
-            .with_conn(|conn| conn.execute_batch("ROLLBACK"))
-            .unwrap();
+        // The store library ended it, so that later writes don't land in it.
+        assert!(store.with_conn(|conn| Ok(conn.is_autocommit())).unwrap());
     }
 
     #[test]
