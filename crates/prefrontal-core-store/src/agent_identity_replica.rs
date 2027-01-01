@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use crate::agent_registry::{
     AgentResidence, AgentRole, GithubIdentity, ResidenceHarness, ResidenceState,
 };
+use crate::wake_policy::{end_wake_schedules_for_agent_conn, EndedWakeSchedules};
 use crate::{AlfonsoCoreStore, CoreStoreError};
 mod live_again;
 mod read;
@@ -987,9 +988,9 @@ fn terminal_effects(
     conn: &rusqlite::Transaction<'_>,
     a: &IdentityAgent,
     now: i64,
-) -> rusqlite::Result<()> {
+) -> rusqlite::Result<Option<EndedWakeSchedules>> {
     if a.status == "live" || has_terminal_receipt(conn, &a.agent_id)? {
-        return Ok(());
+        return Ok(None);
     }
     let at = a
         .terminal_at_ms
@@ -1006,6 +1007,8 @@ fn terminal_effects(
         0
     };
     conn.execute("UPDATE wake_fire SET superseded_at=?2 WHERE agent_id=?1 AND delivered_at IS NULL AND acked_at IS NULL AND superseded_at IS NULL", params![a.agent_id,at])?;
+    let ended =
+        end_wake_schedules_for_agent_conn(conn, &a.agent_id, a.merged_into.as_deref(), now)?;
     crate::inbox::retire_agent_tx(conn, &a.agent_id, at, now)?;
     crate::agent_configuration::delete(conn, &a.agent_id)?;
     crate::agent_move::forget_missing_tools(conn, &a.agent_id)?;
@@ -1016,18 +1019,23 @@ fn terminal_effects(
     if let Some(survivor) = a.merged_into.as_deref() {
         crate::change_seq::queue_agent_change(conn, survivor, "merged")?;
     }
-    terminal_residence::end(conn, &a.agent_id, now)
+    terminal_residence::end(conn, &a.agent_id, now)?;
+    Ok(ended)
 }
-fn reconcile(conn: &rusqlite::Transaction<'_>, now: i64) -> rusqlite::Result<()> {
+fn reconcile(
+    conn: &rusqlite::Transaction<'_>,
+    now: i64,
+) -> rusqlite::Result<Vec<EndedWakeSchedules>> {
     live_again::repair(conn, now)?;
     let agents = conn
         .prepare("SELECT row_json FROM agent_identity_replica_agent")?
         .query_map([], |r| r.get::<_, String>(0))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut ended = Vec::new();
     for bytes in agents {
         let a: IdentityAgent =
             serde_json::from_str(&bytes).map_err(|_| invalid("corrupt replica row"))?;
-        terminal_effects(conn, &a, now)?;
+        ended.extend(terminal_effects(conn, &a, now)?);
         if a.status == "live" {
             conn.execute("UPDATE agent_identity_quarantine SET recovered_at_ms=?2 WHERE agent_id=?1 AND recovered_at_ms IS NULL",params![a.agent_id,now])?;
         }
@@ -1045,7 +1053,7 @@ fn reconcile(conn: &rusqlite::Transaction<'_>, now: i64) -> rusqlite::Result<()>
             remove_scopes(conn, &id, now)?;
         }
     }
-    Ok(())
+    Ok(ended)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -1230,6 +1238,7 @@ fn apply_page_plan(
         return Ok(false);
     }
     let mut moves = team_notice::Moves::default();
+    let mut ended = Vec::new();
     for planned in &plan.entries {
         let entry = &page.entries[planned.index];
         if let Some(exists) = planned.agent_exists {
@@ -1264,7 +1273,7 @@ fn apply_page_plan(
             put_claim(&tx, &entry.claims[index])?;
         }
         if planned.terminal {
-            terminal_effects(&tx, &entry.row, now)?;
+            ended.extend(terminal_effects(&tx, &entry.row, now)?);
         }
     }
     moves.file(&tx, now)?;
@@ -1272,6 +1281,7 @@ fn apply_page_plan(
     // The returned head may include an unseen tail. Only cursor is applied.
     checkpoint(&tx, &page.incarnation, page.cursor, page.generation, now)?;
     tx.commit_at(now)?;
+    ended.into_iter().for_each(EndedWakeSchedules::log);
     Ok(true)
 }
 
@@ -1350,15 +1360,18 @@ impl AlfonsoCoreStore {
                 [],
                 |r| r.get(0),
             )?;
-            if active {
-                reconcile(&tx, now)?;
+            let ended = if active {
+                reconcile(&tx, now)?
             } else {
                 tx.execute(
                     "UPDATE agent_identity_cutover SET state='replica_ready' WHERE singleton=1",
                     [],
                 )?;
-            }
-            tx.commit_at(now)
+                Vec::new()
+            };
+            tx.commit_at(now)?;
+            ended.into_iter().for_each(EndedWakeSchedules::log);
+            Ok(())
         })
     }
 
@@ -1448,7 +1461,7 @@ impl AlfonsoCoreStore {
             if !matches!(state.as_str(), "replica_ready" | "active") {
                 return Err(invalid("registry_not_activated"));
             }
-            reconcile(&tx, now)?;
+            let ended = reconcile(&tx, now)?;
             for (project, residence) in claims {
                 let id: Option<String> = tx.query_row(
                     "SELECT agent_id FROM agent_identity_replica_agent WHERE project_id=?1 AND role='head' AND terminal_reason IS NULL",
@@ -1465,7 +1478,9 @@ impl AlfonsoCoreStore {
                 "UPDATE agent_identity_cutover SET state='active' WHERE singleton=1",
                 [],
             )?;
-            tx.commit_at(now)
+            tx.commit_at(now)?;
+            ended.into_iter().for_each(EndedWakeSchedules::log);
+            Ok(())
         })
     }
     pub fn apply_agent_identity_page(
@@ -2466,7 +2481,7 @@ mod tests {
                     put_claim(&tx, claim)?;
                 }
                 if active {
-                    terminal_effects(&tx, &e.row, now)?;
+                    let _ = terminal_effects(&tx, &e.row, now)?;
                 }
             }
             checkpoint(&tx, &page.incarnation, page.cursor, page.generation, now)?;
@@ -3276,8 +3291,12 @@ mod tests {
     }
 
     #[test]
-    fn inbox_terminal_page_retires_items_and_preserves_live_targets() {
+    fn terminal_page_ends_schedules_and_inbox_items_only_for_terminal_targets() {
         use crate::inbox::{InboxContext, InboxTarget};
+        use crate::wake_policy::{
+            CreateWakeScheduleInput, WakePayloadKind, WakeScheduleCreator, WakeScopeKind,
+            WakeWhenKind,
+        };
         use cortexkit_role_agent_inbox::post::{Attention, Content, Notice};
         use cortexkit_role_agent_inbox::read::ItemState;
 
@@ -3305,6 +3324,30 @@ mod tests {
                     .unwrap();
                 items.push(id);
             }
+            let schedule = |scope_kind, scope_key: &str, author: &str| {
+                s.create_wake_schedule(&CreateWakeScheduleInput {
+                    tz: None,
+                    scope_kind,
+                    scope_key: scope_key.into(),
+                    when_kind: WakeWhenKind::Interval,
+                    when_expr: "60000".into(),
+                    condition_ref: None,
+                    payload_kind: WakePayloadKind::WakePrompt,
+                    payload_json: r#"{"prompt":"check in"}"#.into(),
+                    mint_work_allowed: false,
+                    created_by_kind: WakeScheduleCreator::Agent,
+                    one_shot: true,
+                    created_by: format!("agent:{author}"),
+                    now: 41,
+                })
+                .unwrap()
+                .schedule_id
+            };
+            let targeted = schedule(WakeScopeKind::Agent, &live.agent_id, &survivor.agent_id);
+            let authored = schedule(WakeScopeKind::Global, "", &live.agent_id);
+            let kept = schedule(WakeScopeKind::Agent, &survivor.agent_id, &live.agent_id);
+            s.arm_wake_schedule(&targeted, 60_041, 41).unwrap();
+            let timer = |id: &str| s.get_wake_schedule(id).unwrap().unwrap();
             assert_eq!(s.diagnostics_stranded_inbox(70, 70).unwrap().len(), 2);
             let mut terminal = live;
             terminal.status = status.into();
@@ -3340,9 +3383,21 @@ mod tests {
                 s.inbox_get(&items[0]).unwrap().unwrap().state,
                 ItemState::Pending
             );
+            assert_eq!(timer(&targeted).next_fire_at, Some(60_041));
+            assert_eq!(timer(&authored).failed_at, None);
             s.with_conn(|c| c.execute_batch("DROP TRIGGER refuse_inbox_retirement"))
                 .unwrap();
             s.apply_agent_identity_page(&page, epoch, 81).unwrap();
+            for id in [&targeted, &authored] {
+                let row = timer(id);
+                assert!(
+                    row.failed_at.is_some(),
+                    "terminal schedule was not ended: {status}: {id}"
+                );
+                assert_eq!(row.next_fire_at, None);
+                assert_eq!(row.last_fired_at, None);
+            }
+            assert_eq!(timer(&kept).failed_at, None);
             let ended = s.inbox_get(&items[0]).unwrap().unwrap();
             assert_eq!(ended.state, ItemState::Retired);
             assert_eq!(ended.retired_reason.as_deref(), Some("target_terminal"));

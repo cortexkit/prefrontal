@@ -352,6 +352,19 @@ pub struct WakeScheduleRow {
     pub updated_at: i64,
 }
 
+impl WakeScheduleRow {
+    /// A legacy session author isn't a durable identity for a non-agent scope.
+    pub fn target_agent_id(&self) -> Option<&str> {
+        if self.scope_kind == WakeScopeKind::Agent {
+            Some(&self.scope_key)
+        } else {
+            self.created_by
+                .strip_prefix("agent:")
+                .filter(|id| !id.is_empty())
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpsertWakePolicyInput {
     pub scope_kind: WakeScopeKind,
@@ -1386,6 +1399,64 @@ impl AlfonsoCoreStore {
         .map_err(storage_error)
     }
 
+    /// End an observed schedule only if its durable target is still terminal
+    /// on the writer. An absent identity may return, so it is not proof.
+    pub fn fail_wake_schedule_for_gone_target(
+        &self,
+        row: &WakeScheduleRow,
+        now: i64,
+    ) -> Result<bool, WakePolicyStoreError> {
+        let Some(agent_id) = row.target_agent_id() else {
+            return Ok(false);
+        };
+        let ended = self
+            .with_conn(|conn| {
+                let tx = rusqlite::Transaction::new_unchecked(
+                    conn,
+                    rusqlite::TransactionBehavior::Immediate,
+                )?;
+                let target: Option<Option<String>> = tx
+                    .query_row(
+                        "SELECT merged_into_agent_id FROM agent
+                   WHERE agent_id=?1 AND terminal_reason IN ('retired','deleted','merged')",
+                        [agent_id],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let Some(survivor) = target else {
+                    return Ok(None);
+                };
+                let count = tx.execute(
+                    "UPDATE wake_schedule SET failed_at=?2,next_fire_at=NULL,updated_at=?2
+                  WHERE schedule_id=?1 AND failed_at IS NULL
+                    AND next_fire_at IS ?3 AND last_fired_at IS ?4
+                    AND scope_kind=?5 AND scope_key=?6 AND created_by=?7",
+                    params![
+                        row.schedule_id,
+                        now,
+                        row.next_fire_at,
+                        row.last_fired_at,
+                        row.scope_kind.as_str(),
+                        row.scope_key,
+                        row.created_by
+                    ],
+                )?;
+                tx.commit()?;
+                Ok(EndedWakeSchedules::new(
+                    agent_id,
+                    survivor.as_deref(),
+                    count,
+                ))
+            })
+            .map_err(storage_error)?;
+        if let Some(ended) = ended {
+            ended.log();
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
     /// Stamp a schedule when one of its registrations fires. `last_fired_at`
     /// only ever advances (a redriven or out-of-order stamp never rewinds the
     /// durable record), and `next_fire_at` carries the next owed evaluation
@@ -1408,6 +1479,48 @@ impl AlfonsoCoreStore {
         .map(|changed| changed == 1)
         .map_err(storage_error)
     }
+}
+
+pub(crate) struct EndedWakeSchedules {
+    agent_id: String,
+    survivor: Option<String>,
+    count: usize,
+}
+
+impl EndedWakeSchedules {
+    fn new(agent_id: &str, survivor: Option<&str>, count: usize) -> Option<Self> {
+        (count != 0).then(|| Self {
+            agent_id: agent_id.to_owned(),
+            survivor: survivor.map(str::to_owned),
+            count,
+        })
+    }
+
+    pub(crate) fn log(self) {
+        let Self {
+            agent_id,
+            survivor,
+            count,
+        } = self;
+        eprintln!("TODO-TEXT(log {count} ended schedules for {agent_id}; identify merge survivor when present: {survivor:?})");
+    }
+}
+
+pub(crate) fn end_wake_schedules_for_agent_conn(
+    conn: &Connection,
+    agent_id: &str,
+    survivor: Option<&str>,
+    now: i64,
+) -> rusqlite::Result<Option<EndedWakeSchedules>> {
+    // A non-agent scope routes to its stamped author. On an agent-scoped
+    // schedule, the scope is the target even when another agent authored it.
+    let count = conn.execute(
+        "UPDATE wake_schedule SET failed_at=?2,next_fire_at=NULL,updated_at=?2
+          WHERE failed_at IS NULL AND (next_fire_at IS NOT NULL OR last_fired_at IS NULL)
+            AND ((scope_kind='agent' AND scope_key=?1) OR (scope_kind<>'agent' AND created_by=?3))",
+        params![agent_id, now, format!("agent:{agent_id}")],
+    )?;
+    Ok(EndedWakeSchedules::new(agent_id, survivor, count))
 }
 
 /// Connection-scoped schedule stamp shared by the public API and the atomic

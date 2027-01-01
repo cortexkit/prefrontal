@@ -56,6 +56,48 @@ fn an_open_from_the_previous_store_replays_with_the_id_of_the_quick_session() {
 }
 
 #[test]
+fn cross_computer_restore_keeps_both_titles_from_here_when_present() {
+    let root = ScratchDir::new("restored-quick-titles");
+    for (schema, expected_title) in [("current", Some("Title I chose")), ("older", None)] {
+        let here_path = root.join(format!("{schema}/here/store.db"));
+        let here = store(&here_path);
+        let backup = store(&root.join(format!("{schema}/backup/store.db")));
+        quick(&here, "qs_shared", "same-chat", None, "/srv/here");
+        quick(&backup, "qs_shared", "same-chat", None, "/srv/backup");
+        here.with_conn(|conn| {
+            conn.execute_batch(
+                "UPDATE quick_sessions SET opened=1,title='Automatic title',person_title='Title I chose';",
+            )?;
+            if expected_title.is_none() {
+                conn.execute_batch("ALTER TABLE quick_sessions DROP COLUMN person_title;")?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        backup
+            .put_to_rest_areas(
+                &restored(false, Some(&here_path)),
+                &[Area::QuickSessions],
+                &mut |_| {},
+            )
+            .unwrap();
+
+        let rows = backup.list_quick_sessions(None, None, 10).unwrap();
+        assert_eq!(rows.len(), 1, "{schema}");
+        assert_eq!(
+            rows[0].title.as_deref(),
+            Some("Automatic title"),
+            "{schema}"
+        );
+        assert_eq!(
+            rows[0].person_title.as_deref(),
+            expected_title,
+            "{schema}: carried person title"
+        );
+    }
+}
+
+#[test]
 fn restore_carries_quick_session_and_queues_only_named_fonsos_chats() {
     let root = ScratchDir::new("restored-quick-sessions");
     let local = ScratchDir::new("restored-quick-sessions-here");

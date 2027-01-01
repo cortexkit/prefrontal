@@ -55,6 +55,7 @@ fn carry_sessions(tx: &Transaction<'_>, run: &str) -> rusqlite::Result<usize> {
         model_service_tier,runner,harness,scope,created_at_ms,open_request_key,opened,scope_live,\
         first_send_json,context_provider,delete_request_key,delete_step";
     const OPTIONAL: &[&str] = &[
+        "person_title",
         "own_folder",
         "runner_ref",
         "last_activity_at_ms",

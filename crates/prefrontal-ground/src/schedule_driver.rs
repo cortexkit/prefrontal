@@ -17,8 +17,7 @@ use prefrontal_core_store::agent_registry::{
 use prefrontal_core_store::residence_session_when_live;
 use prefrontal_core_store::wake_delivery::{CreateWakeFireInput, WakeScheduleFireOutcome};
 use prefrontal_core_store::wake_policy::{
-    parse_named_zone, UrgencyAction, WakePayloadKind, WakeScheduleRow, WakeScopeKind,
-    WakeSourceKind, WakeWhenKind,
+    parse_named_zone, UrgencyAction, WakePayloadKind, WakeScheduleRow, WakeSourceKind, WakeWhenKind,
 };
 use prefrontal_core_store::AlfonsoCoreStore;
 use serde_json::{json, Map, Value};
@@ -577,16 +576,12 @@ fn residence_session(agent: AgentRow) -> Result<ScheduleRoute, String> {
     Ok(ScheduleRoute { agent, session_id })
 }
 
-fn resolve_route(store: &AlfonsoCoreStore, row: &WakeScheduleRow) -> Result<ScheduleRoute, String> {
-    let agent_id = if row.scope_kind == WakeScopeKind::Agent {
-        row.scope_key.clone()
-    } else if let Some(agent_id) = row
-        .created_by
-        .strip_prefix("agent:")
-        .filter(|agent| !agent.is_empty())
-    {
-        // The durable author form: the agent resolved at creation, reached
-        // through whatever residence it holds now.
+// `None` means the reader saw a terminal target, which the writer must confirm.
+fn resolve_route(
+    store: &AlfonsoCoreStore,
+    row: &WakeScheduleRow,
+) -> Result<Option<ScheduleRoute>, String> {
+    let agent_id = if let Some(agent_id) = row.target_agent_id() {
         agent_id.to_owned()
     } else {
         // Rows written before authors were stamped as agents carry the
@@ -614,8 +609,8 @@ fn resolve_route(store: &AlfonsoCoreStore, row: &WakeScheduleRow) -> Result<Sche
         .resolve_agent(&agent_id)
         .map_err(|error| error.to_string())?
     {
-        ResolveAgent::Live(agent) => residence_session(agent),
-        ResolveAgent::Gone(_) => Err("target agent is gone".to_owned()),
+        ResolveAgent::Live(agent) => residence_session(agent).map(Some),
+        ResolveAgent::Gone(_) => Ok(None),
         ResolveAgent::NotFound => Err("target agent does not exist".to_owned()),
     }
 }
@@ -766,7 +761,17 @@ where
             continue;
         }
         let route = match resolve_route(store, &row) {
-            Ok(route) => route,
+            Ok(Some(route)) => route,
+            Ok(None) => {
+                if !store
+                    .fail_wake_schedule_for_gone_target(&row, now_ms)
+                    .map_err(|error| error.to_string())?
+                {
+                    report.unroutable += 1;
+                    retries.defer(&mut report, row.schedule_id, due_at_ms, retry_at);
+                }
+                continue;
+            }
             Err(error) => {
                 report.unroutable += 1;
                 eprintln!(
@@ -873,7 +878,9 @@ mod tests {
     use chrono::TimeZone;
     use prefrontal_core_store::agent_registry::{AgentResidence, AgentRole, CreateAgentRow};
     use prefrontal_core_store::inbox::InboxItem;
-    use prefrontal_core_store::wake_policy::{CreateWakeScheduleInput, WakeScheduleCreator};
+    use prefrontal_core_store::wake_policy::{
+        CreateWakeScheduleInput, WakeScheduleCreator, WakeScopeKind,
+    };
     use prefrontal_core_store::{dev_descriptor, open_migrated_for_tests};
 
     use super::*;
@@ -1687,6 +1694,79 @@ mod tests {
         let items = schedule_items(&store, &moving.agent_id);
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].source["due_at_ms"], json!(due));
+    }
+
+    #[test]
+    fn due_schedules_for_gone_targets_end_once_but_missing_targets_keep_retrying() {
+        let store = fresh_store();
+        let deleted = create_agent(&store, "Deleted", "deleted-session", AgentRole::Assistant);
+        let merged = create_agent(&store, "Merged", "merged-session", AgentRole::Assistant);
+        let survivor = create_agent(&store, "Survivor", "survivor-session", AgentRole::Assistant);
+        let created = timestamp(24, 8, 0);
+        let due = timestamp(24, 9, 0);
+        store
+            .with_board_write_for_test(|conn| {
+                conn.execute(
+                    "UPDATE agent_identity_replica_agent
+                        SET terminal_reason=CASE WHEN agent_id=?1 THEN 'deleted' ELSE 'merged' END,
+                            merged_into_agent_id=CASE WHEN agent_id=?2 THEN ?3 END,
+                            terminal_at_ms=?4,updated_at_ms=?4
+                      WHERE agent_id IN (?1,?2)",
+                    rusqlite::params![
+                        deleted.agent_id,
+                        merged.agent_id,
+                        survivor.agent_id,
+                        created
+                    ],
+                )
+            })
+            .unwrap();
+        // Create the schedules after the agents are gone to model rows left by older stores.
+        let schedule = |kind, key: &str, author: &str| {
+            store
+                .create_wake_schedule(&schedule_input(
+                    kind,
+                    key,
+                    WakeWhenKind::Instant,
+                    "2026-08-24T09:00:00Z",
+                    true,
+                    author,
+                    created,
+                ))
+                .unwrap()
+                .schedule_id
+        };
+        let gone = [
+            schedule(WakeScopeKind::Agent, &deleted.agent_id, "user:someone"),
+            schedule(
+                WakeScopeKind::Global,
+                "",
+                &format!("agent:{}", merged.agent_id),
+            ),
+        ];
+        let missing = schedule(WakeScopeKind::Agent, "agent_99999999", "user:someone");
+        let wake = crate::wake_external_events::WakeExternalEvents::new();
+        let timer = |id: &str| store.get_wake_schedule(id).unwrap().unwrap();
+        for now in [due, due + BACKSTOP_MS] {
+            let pass = wake
+                .run_schedule_pass(&store, now, BACKSTOP_MS, |_| None)
+                .unwrap();
+            for id in &gone {
+                let row = timer(id);
+                assert_eq!(
+                    row.failed_at,
+                    Some(due),
+                    "{id}: due terminal schedule did not get a failure stamp"
+                );
+                assert_eq!(row.next_fire_at, None);
+                assert_eq!(row.last_fired_at, None);
+            }
+            assert_eq!(pass.fired, 0);
+            assert_eq!(pass.unroutable, 1);
+            assert_eq!(pass.next_fire_at, Some(now + BACKSTOP_MS));
+            assert_eq!(timer(&missing).next_fire_at, Some(due));
+            assert_eq!(timer(&missing).failed_at, None);
+        }
     }
 
     #[test]
