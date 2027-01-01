@@ -273,7 +273,7 @@ impl ManagerRuntime {
             RefreshAction::FixedMemberPending => {
                 return Err(refuse(
                     FIXED_MEMBER_PENDING,
-                    "TODO-TEXT(explain that a runner compatibility check is still within its grace period and no plan was sent)",
+                    "Nothing was sent: the new plan changes something that is fixed when a chat begins. That can be a short fault, so it is checked again at `retry_at_ms`.",
                 ).with_detail(json!({
                     "retryable": true,
                     "retry_at_ms": outcome.fixed_member_retry_at_ms(),
@@ -282,7 +282,7 @@ impl ManagerRuntime {
             RefreshAction::FixedMemberChanged => {
                 return Err(refuse(
                     "runner_head_fixed_member_changed",
-                    "TODO-TEXT(explain that this plan was not sent because the change needs a new session)",
+                    "Nothing was sent: the new plan changes something that is fixed when a chat begins, so only a new chat can take it. Moving the Fonso to another program gives it one.",
                 ));
             }
             _ => {}

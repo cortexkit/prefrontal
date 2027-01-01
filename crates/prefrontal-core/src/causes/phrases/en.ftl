@@ -224,6 +224,12 @@ fonso_messages_on_hold_more = The program that runs its chat refused them, and t
        *[other] All { $waiting } waiting messages are kept.
     } Everything goes out once the chat is set up anew, for example when { $fonso } changes to another program.
 
+# A Fonso's chat can't take new instructions and tools, because something changed that is fixed when a chat begins. It goes on working as before.
+fonso_chat_takes_no_changes = New instructions and tools don’t reach { $fonso } any more.
+
+# The text below the title of `fonso_chat_takes_no_changes`.
+fonso_chat_takes_no_changes_more = CortexKit changed something that is fixed when a chat begins. { $fonso } still works as before. To bring it up to date, move it to another program: that begins a new chat and keeps its history.
+
 # Nobody is signed in at the provider of the Fonso's model on this computer.
 fonso_needs_sign_in = { $fonso } needs a sign-in.
 

@@ -415,6 +415,16 @@ impl OwnNotice for FonsoNeedsSpendingCheck {
     }
 }
 
+pub struct FonsoChatTakesNoChanges(pub Thing);
+
+impl OwnNotice for FonsoChatTakesNoChanges {
+    fn content(&self) -> UserNoticeContent {
+        let name = self.0.name();
+        content("attention", Line::new(format!("New instructions and tools don’t reach {name} any more."), p::fonso_chat_takes_no_changes(&self.0)),
+            Some(Line::new(format!("CortexKit changed something that is fixed when a chat begins. {name} still works as before. To bring it up to date, move it to another program: that begins a new chat and keeps its history."), p::fonso_chat_takes_no_changes_more(&self.0))))
+    }
+}
+
 pub struct FonsoWithoutAccount(pub Thing);
 
 impl OwnNotice for FonsoWithoutAccount {
