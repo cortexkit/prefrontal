@@ -104,14 +104,24 @@ impl<'a> Pass<'a> {
     }
 
     pub fn save(&mut self, text: Option<&PreparedText>, now: i64) -> Result<(), ErrorBody> {
-        if self.expected.state != self.head {
+        self.save_with_notice(text, None, now)
+    }
+
+    fn save_with_notice(
+        &mut self,
+        text: Option<&PreparedText>,
+        owner_notice: Option<&str>,
+        now: i64,
+    ) -> Result<(), ErrorBody> {
+        if self.expected.state != self.head || owner_notice.is_some() {
             if !self
                 .store
-                .record_typed_runner_head_state(
+                .record_typed_runner_head_state_with_notice(
                     &self.binding,
                     &self.expected.state,
                     &self.head,
                     text,
+                    owner_notice,
                     now,
                 )
                 .map_err(error)?
@@ -356,11 +366,12 @@ impl Pass<'_> {
         text: Option<&PreparedText>,
         now: i64,
     ) -> Result<FinishedPass, ErrorBody> {
-        self.save(text, now)?;
+        self.save_with_notice(text, owner_notice.as_deref(), now)?;
         let reply = match mode {
             ReplyMode::Full | ReplyMode::Flush(_) => Some(RefreshOutcome {
                 status: self.status()?,
-                owner_notice,
+                owner_notice: owner_notice
+                    .filter(|_| self.head.details.fixed_member_notice_sent == Some(true)),
                 action,
             }),
             ReplyMode::None => None,
@@ -388,6 +399,9 @@ impl Pass<'_> {
     // Project only for the response; all decisions and writes use the typed rows.
     pub fn status(&self) -> Result<Value, ErrorBody> {
         let mut status = serde_json::to_value(&self.head.details).map_err(error)?;
+        let object = status.as_object_mut().expect("head details are an object");
+        object.remove("fixed_member_notice_sent");
+        object.remove("schema_preflight_retries");
         if self.head.details.applied_plan_unknown {
             status["applied_plan_assumed"] = json!(true);
         }

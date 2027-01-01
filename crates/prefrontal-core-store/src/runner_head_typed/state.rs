@@ -140,16 +140,27 @@ pub struct HeadDetails {
     pub fixed_member_since_ms: Option<i64>,
     pub fixed_member_changes: Option<BTreeMap<String, FixedMemberChange>>,
     pub fixed_member_outcome: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fixed_member_notice_sent: Option<bool>,
     pub rejected_plan_identity: Option<String>,
     pub system_text_fetch_failed: Option<bool>,
     pub system_text_fetch_error: Option<Value>,
     pub system_text_fetch_micros: Option<u64>,
-    /// Refreshes tried after a tool changed: the change, and the plan generation
-    /// that was applied then, written as text. Rows of older versions hold the
-    /// tool's pin instead, which never equals a generation.
+    /// Schema-change refresh reservations, keyed by change. Only a `reserved:`
+    /// entry proves a send was reserved; older entries predate tool-definition preflight.
     pub schema_change_attempts: Option<BTreeMap<String, Option<String>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub schema_preflight_retries: Option<BTreeMap<String, SchemaPreflightRetry>>,
     pub scope_park: Option<ScopePark>,
     pub applied_plan_unknown: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct SchemaPreflightRetry {
+    pub current: String,
+    pub applied_generation: i64,
+    pub retry_at_ms: i64,
+    pub attempts: u8,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -358,6 +369,28 @@ pub(super) fn update(
     Ok(next)
 }
 
+fn compatibility_notice_eligible(
+    conn: &Connection,
+    binding: &RunnerHeadBinding,
+) -> rusqlite::Result<bool> {
+    if binding.adopted_at_ms.is_none()
+        || crate::entorhinal_residence::not_held_here(conn, &binding.agent_id)?
+    {
+        return Ok(false);
+    }
+    conn.query_row(
+        concat!(
+            "SELECT EXISTS(SELECT 1 FROM agent a JOIN machine_binding m
+               ON m.machine_id=a.residence_machine_id AND m.binding_kind='local'
+             WHERE a.agent_id=?1 AND a.terminal_reason IS NULL AND a.residence_state='live'
+               AND a.role IN ", crate::agent_registry::head_roles_sql!(),
+            " AND a.residence_harness=?2 AND json_extract(a.residence_address_json,'$.session')=?3)"
+        ),
+        params![binding.agent_id, binding.harness, binding.native_session],
+        |row| row.get(0),
+    )
+}
+
 impl AlfonsoCoreStore {
     /// Look up the applied projections before calculating clocks for a baseline write.
     /// An equal baseline can prove the active unknown request applied in the same commit.
@@ -426,10 +459,30 @@ impl AlfonsoCoreStore {
         system_text: Option<&PreparedText>,
         now_ms: i64,
     ) -> Result<bool, CoreStoreError> {
+        self.record_typed_runner_head_state_with_notice(
+            binding,
+            expected,
+            next,
+            system_text,
+            None,
+            now_ms,
+        )
+    }
+
+    /// Persist the compatibility notice with the state that confirms the change.
+    pub fn record_typed_runner_head_state_with_notice(
+        &self,
+        binding: &RunnerHeadBinding,
+        expected: &HeadState,
+        next: &HeadState,
+        system_text: Option<&PreparedText>,
+        owner_notice: Option<&str>,
+        now_ms: i64,
+    ) -> Result<bool, CoreStoreError> {
         if expected.reservation != next.reservation {
             return Err(error("use the journal to change the active reservation"));
         }
-        if expected == next {
+        if expected == next && owner_notice.is_none() {
             return Ok(false);
         }
         self.with_conn(|conn| {
@@ -440,13 +493,42 @@ impl AlfonsoCoreStore {
             {
                 return Ok(false);
             }
+            let mut next = next.clone();
+            if let Some(notice) = owner_notice {
+                if next.details.fixed_member_notice_sent != Some(true)
+                    && compatibility_notice_eligible(&tx, binding)?
+                {
+                    use crate::user_notice::{system::SystemNoticePrefix, UserNoticeContent};
+                    let key = SystemNoticePrefix::HeadPlanCompatibility.key(&format!(
+                        "{agent}:{}:{}:{}",
+                        binding.runner_module, binding.harness, binding.native_session,
+                    ));
+                    crate::user_notice::send_system_notice_content_conn(
+                        &tx,
+                        Some(agent),
+                        &key,
+                        || UserNoticeContent {
+                            title: "TODO-TEXT(title for a Fonso whose chat needs to be replaced)"
+                                .into(),
+                            body: Some(notice.into()),
+                            words_json: None,
+                            severity: "attention".into(),
+                            key: None,
+                            attachments: None,
+                        },
+                        || now_ms,
+                    )?;
+                    next.details.fixed_member_notice_sent = Some(true);
+                }
+            }
             let mut candidates = Candidates::default();
+            let observe = expected.details.baseline != next.details.baseline;
             let state = update(
                 &tx,
                 agent,
                 expected,
-                next.clone(),
-                expected.details.baseline != next.details.baseline,
+                next,
+                observe,
                 system_text,
                 &mut candidates,
             )?;

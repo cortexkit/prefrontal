@@ -274,21 +274,20 @@ async fn settle_and_bind(
     {
         return Err(retry("follow_newest_head_unreadable"));
     }
-    let old_model = crate::runner_head::binding_model(&binding)?;
-    let mut model = if let Some(selected) = head.get("model").filter(|value| !value.is_null()) {
-        serde_json::from_value::<crate::runner_head::ModelRef>(selected.clone())
-            .map_err(|_| retry("follow_newest_model_unreadable"))?
+    let model = if let Some(selected) = head.get("model").filter(|value| !value.is_null()) {
+        // The new chat owns the entire selection, including omitted defaults.
+        let mut model = serde_json::from_value::<crate::runner_head::ModelRef>(selected.clone())
+            .map_err(|_| retry("follow_newest_model_unreadable"))?;
+        if let Some(tier) = head.get("service_tier").filter(|value| !value.is_null()) {
+            model.service_tier = Some(
+                serde_json::from_value(tier.clone())
+                    .map_err(|_| retry("follow_newest_model_unreadable"))?,
+            );
+        }
+        model
     } else {
-        old_model.clone()
+        crate::runner_head::binding_model(&binding)?
     };
-    model.variant = model.variant.or(old_model.variant);
-    if let Some(tier) = head.get("service_tier").filter(|value| !value.is_null()) {
-        model.service_tier = Some(
-            serde_json::from_value(tier.clone())
-                .map_err(|_| retry("follow_newest_model_unreadable"))?,
-        );
-    }
-    model.service_tier = model.service_tier.or(old_model.service_tier);
     if !model.is_valid() {
         return Err(retry("follow_newest_model_unreadable"));
     }

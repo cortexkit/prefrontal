@@ -1129,6 +1129,132 @@ pub fn accepted(generation: u64, policy: Policy) -> Result<Value, ErrorBody> {
 }
 
 #[tokio::test]
+async fn confirmed_compaction_mismatch_delivers_one_person_notice_across_restart() {
+    let scratch = prefrontal_core_store::ScratchDir::new("head-fixed-member-notice");
+    let db = scratch.path().join("core.sqlite");
+    let open = || {
+        prefrontal_core_store::open_migrated_for_tests(&prefrontal_core_store::dev_descriptor(
+            "head-fixed-member-notice",
+            db.to_string_lossy(),
+        ))
+        .unwrap()
+    };
+    let store = open();
+    let candidate = plan("old", &["read"]);
+    let mut previous = candidate.clone();
+    previous["compaction_item"] = json!({"provider":"magic-context"});
+    let binding = seed_refresh_head_with_plan(&store, previous, None);
+    let runner = runner(vec![]);
+    let pending = refresh(&store, &binding, &runner, &candidate, None, false, 1)
+        .await
+        .unwrap();
+    assert_eq!(pending.action, RefreshAction::FixedMemberPending);
+    assert!(store
+        .list_user_notices_for_sender("system", "system", 10)
+        .unwrap()
+        .is_empty());
+    let confirmed = refresh(&store, &binding, &runner, &candidate, None, false, 600_001)
+        .await
+        .unwrap();
+    assert_eq!(confirmed.action, RefreshAction::FixedMemberChanged);
+    assert!(confirmed.owner_notice.is_some());
+    drop(store);
+
+    let store = open();
+    let binding = store.runner_head_binding("head").unwrap().unwrap();
+    let notices = store
+        .list_user_notices_for_sender("system", "system", 10)
+        .unwrap();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].subject_agent_id.as_deref(), Some("head"));
+    refresh(&store, &binding, &runner, &candidate, None, false, 600_002)
+        .await
+        .unwrap();
+    let mut other = binding.plan.clone();
+    other["render_tags"] = json!(true);
+    for now in [600_003, 1_200_003] {
+        assert!(refresh(&store, &binding, &runner, &other, None, false, now)
+            .await
+            .unwrap()
+            .owner_notice
+            .is_none());
+    }
+    assert_eq!(
+        store
+            .list_user_notices_for_sender("system", "system", 10)
+            .unwrap()
+            .iter()
+            .map(|notice| notice.id)
+            .collect::<Vec<_>>(),
+        vec![notices[0].id]
+    );
+    assert!(runner.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn backfill_for_a_confirmed_mismatch_waits_for_the_head_to_be_here() {
+    use prefrontal_core_store::entorhinal_residence::EntorhinalResidence;
+    let (store, binding) = setup();
+    let mut candidate = binding.plan.clone();
+    candidate["compaction_item"] = json!({"provider":"other-context"});
+    let runner = runner(vec![]);
+    refresh(&store, &binding, &runner, &candidate, None, false, 1)
+        .await
+        .unwrap();
+    let head = head_for(&store, &binding).unwrap();
+    let mut old_state = head.state.clone();
+    old_state
+        .details
+        .fixed_member_changes
+        .as_mut()
+        .unwrap()
+        .get_mut("compaction_item.provider")
+        .unwrap()
+        .confirmed_at_ms = Some(600_001);
+    assert!(store
+        .record_typed_runner_head_state(&binding, &head.state, &old_state, None, 600_001)
+        .unwrap());
+
+    let mut claim = EntorhinalResidence {
+        agent_id: "head".into(),
+        status: "held_elsewhere".into(),
+        holder: Some("other-machine".into()),
+        holder_box: None,
+        holder_name: None,
+        epoch: 1,
+        observed_at_ms: 600_002,
+    };
+    assert!(store.record_entorhinal_residence(&claim).unwrap());
+    let away = refresh(&store, &binding, &runner, &candidate, None, false, 600_002)
+        .await
+        .unwrap();
+    assert_eq!(away.action, RefreshAction::FixedMemberChanged);
+    assert!(away.owner_notice.is_none());
+    assert!(store
+        .list_user_notices_for_sender("system", "system", 10)
+        .unwrap()
+        .is_empty());
+
+    claim.status = "held_here".into();
+    claim.holder = Some("test-machine".into());
+    claim.epoch = 2;
+    claim.observed_at_ms = 600_003;
+    assert!(store.record_entorhinal_residence(&claim).unwrap());
+    let here = refresh(&store, &binding, &runner, &candidate, None, false, 600_003)
+        .await
+        .unwrap();
+    assert_eq!(here.action, RefreshAction::FixedMemberChanged);
+    assert!(here.owner_notice.is_some());
+    assert_eq!(
+        store
+            .list_user_notices_for_sender("system", "system", 10)
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[tokio::test]
 async fn refresh_applies_model_and_tool_changes_next_run_but_defers_tools_alone() {
     for (model_changes, policy) in [
         (true, Policy::Immediately),

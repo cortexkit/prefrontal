@@ -9,6 +9,10 @@ use cortexkit_role_tool_provider::{
     call::VersionedSchemaPin,
     catalog::{is_schema_digest, schema_digest, ToolVersion},
 };
+use prefrontal_core_store::runner_head_typed::SchemaPreflightRetry;
+
+const FIRST_RETRY_MS: i64 = 5_000;
+const MAX_RETRY_MS: i64 = 5 * 60_000;
 
 fn serves_tool(plan: &Value, change: &ToolChanged) -> bool {
     let has_item = plan["tool_items"]
@@ -60,7 +64,7 @@ pub enum Prepared {
 }
 
 fn attempted(state: &HeadState, key: &str) -> bool {
-    let applied = state.observed_applied_generation().to_string();
+    let applied = reserved_under(state);
     state
         .details
         .schema_change_attempts
@@ -69,9 +73,13 @@ fn attempted(state: &HeadState, key: &str) -> bool {
         == Some(&applied)
 }
 
-/// Attempts made under an earlier applied plan no longer count, so drop them.
-fn record_attempt(state: &mut HeadState, key: &str) {
-    let applied = Some(state.observed_applied_generation().to_string());
+fn reserved_under(state: &HeadState) -> String {
+    format!("reserved:{}", state.observed_applied_generation())
+}
+
+/// Write alongside the reservation, under the generation observed during the pass.
+pub(super) fn record_attempt(state: &mut HeadState, key: &str) {
+    let applied = Some(reserved_under(state));
     let attempts = state
         .details
         .schema_change_attempts
@@ -80,26 +88,17 @@ fn record_attempt(state: &mut HeadState, key: &str) {
     attempts.insert(key.to_owned(), applied);
 }
 
-/// The refresh reads the runner's baseline before it sends, and can learn there
-/// that an earlier plan was applied in the meantime. The attempt was made under
-/// that plan. Without this, a repeated notice would send the change again.
-fn keep_attempt(store: &AlfonsoCoreStore, marked: &Marked) -> Result<(), ErrorBody> {
-    let Some(binding) = store
-        .runner_head_binding(&marked.binding.agent_id)
-        .map_err(error)?
-        .filter(|binding| same_incarnation(binding, &marked.binding))
-    else {
-        return Ok(());
+fn preflight_key(change: &ToolChanged) -> String {
+    let spelling = match VersionedSchemaPin::parse(&change.current) {
+        Ok(VersionedSchemaPin::Tp1(_)) => "tp1",
+        Ok(VersionedSchemaPin::Tp2(_)) => "tp2",
+        _ => "digest",
     };
-    let state = head_for(store, &binding)?.state;
-    if !attempted(&state, &marked.attempt_key) {
-        let mut next = state.clone();
-        record_attempt(&mut next, &marked.attempt_key);
-        store
-            .record_typed_runner_head_state(&binding, &state, &next, None, crate::clock::now_ms())
-            .map_err(error)?;
-    }
-    Ok(())
+    format!("{}/{}:{spelling}", change.provider, change.tool)
+}
+
+fn retry_delay(attempts: u8) -> i64 {
+    (FIRST_RETRY_MS << attempts.saturating_sub(1).min(6)).min(MAX_RETRY_MS)
 }
 
 /// Compare these rows again before publishing the plan composed outside the lock.
@@ -108,14 +107,24 @@ pub struct Marked {
     state: TypedHead,
     app_server: Option<crate::fetch_plan::app_server::State>,
     attempt_key: String,
+    preflight_key: String,
 }
 
-/// The caller holds the head's refresh lock. Record the attempt before catalog
-/// or runner I/O so that a failure or a replay cannot keep refreshing the head.
+/// The caller holds the head's refresh lock. The short retry delay is saved
+/// before I/O, so a process stopped during preflight also backs off.
 pub fn prepare(
     store: &AlfonsoCoreStore,
     observed: &RunnerHeadBinding,
     change: &ToolChanged,
+) -> Result<Prepared, ErrorBody> {
+    prepare_at(store, observed, change, crate::clock::now_ms())
+}
+
+pub(super) fn prepare_at(
+    store: &AlfonsoCoreStore,
+    observed: &RunnerHeadBinding,
+    change: &ToolChanged,
+    now: i64,
 ) -> Result<Prepared, ErrorBody> {
     if !is_schema_digest(&change.current)
         && !VersionedSchemaPin::parse(&change.current).is_ok_and(|pin| pin.tool() == change.tool)
@@ -157,12 +166,34 @@ pub fn prepare(
     }
 
     let mut next = state.state.clone();
-    record_attempt(&mut next, &attempt_key);
+    let applied_generation = next.observed_applied_generation();
+    let preflight_key = preflight_key(change);
+    let retries = next
+        .details
+        .schema_preflight_retries
+        .get_or_insert_with(Default::default);
+    let previous = retries.get(&preflight_key).filter(|retry| {
+        retry.applied_generation == applied_generation && retry.current == change.current
+    });
+    if previous.is_some_and(|retry| retry.retry_at_ms > now) {
+        return Ok(Prepared::Skip);
+    }
+    let attempts = previous.map_or(0, |retry| retry.attempts).saturating_add(1);
+    retries.retain(|_, retry| retry.applied_generation == applied_generation);
+    retries.insert(
+        preflight_key.clone(),
+        SchemaPreflightRetry {
+            current: change.current.clone(),
+            applied_generation,
+            attempts,
+            retry_at_ms: now.saturating_add(retry_delay(attempts)),
+        },
+    );
     let app_server = store
         .typed_runner_head_app_server(&binding)
         .map_err(error)?;
     if !store
-        .record_typed_runner_head_state(&binding, &state.state, &next, None, crate::clock::now_ms())
+        .record_typed_runner_head_state(&binding, &state.state, &next, None, now)
         .map_err(error)?
     {
         return Err(stale_binding());
@@ -172,7 +203,49 @@ pub fn prepare(
         binding,
         app_server,
         attempt_key,
+        preflight_key,
     }))
+}
+
+/// A lookup that returned without a usable definition starts its pause when it
+/// ends. Do not extend a newer retry or one cleared by a usable preflight.
+pub fn delay_failed_preflight(
+    store: &AlfonsoCoreStore,
+    marked: &Marked,
+    now: i64,
+) -> Result<(), ErrorBody> {
+    let Some(binding) = store
+        .runner_head_binding(&marked.binding.agent_id)
+        .map_err(error)?
+        .filter(|binding| same_incarnation(binding, &marked.binding))
+    else {
+        return Ok(());
+    };
+    let state = head_for(store, &binding)?.state;
+    let Some(expected) = marked
+        .state
+        .state
+        .details
+        .schema_preflight_retries
+        .as_ref()
+        .and_then(|retries| retries.get(&marked.preflight_key))
+    else {
+        return Ok(());
+    };
+    let mut next = state.clone();
+    if let Some(retry) = next
+        .details
+        .schema_preflight_retries
+        .as_mut()
+        .and_then(|retries| retries.get_mut(&marked.preflight_key))
+        .filter(|retry| &**retry == expected)
+    {
+        retry.retry_at_ms = now.saturating_add(retry_delay(retry.attempts));
+        store
+            .record_typed_runner_head_state(&binding, &state, &next, None, now)
+            .map_err(error)?;
+    }
+    Ok(())
 }
 
 /// Send only if the binding and plan state still match the marked inputs.
@@ -194,30 +267,6 @@ pub async fn apply_composed(
         || state.as_ref() != Some(&marked.state)
         || app_server != marked.app_server
     {
-        // No plan was sent. Drop the attempt so a later tool_changed notice can
-        // refresh against the new head state.
-        if let (Some(binding), Some(state)) = (
-            binding.filter(|binding| same_incarnation(binding, &marked.binding)),
-            state,
-        ) {
-            let mut next = state.state.clone();
-            if let Some(attempts) = next.details.schema_change_attempts.as_mut() {
-                if attempts.remove(&marked.attempt_key).is_some() {
-                    if attempts.is_empty() {
-                        next.details.schema_change_attempts = None;
-                    }
-                    store
-                        .record_typed_runner_head_state(
-                            &binding,
-                            &state.state,
-                            &next,
-                            None,
-                            crate::clock::now_ms(),
-                        )
-                        .map_err(error)?;
-                }
-            }
-        }
         return Ok(false);
     }
     if !declares_tool_versions(port)
@@ -229,7 +278,21 @@ pub async fn apply_composed(
     {
         return Ok(false);
     }
-    let result = refresh_inner(
+    let now = crate::clock::now_ms();
+    let mut next = marked.state.state.clone();
+    if let Some(retries) = &mut next.details.schema_preflight_retries {
+        retries.remove(&marked.preflight_key);
+        if retries.is_empty() {
+            next.details.schema_preflight_retries = None;
+        }
+    }
+    if !store
+        .record_typed_runner_head_state(&marked.binding, &marked.state.state, &next, None, now)
+        .map_err(error)?
+    {
+        return Err(stale_binding());
+    }
+    let outcome = refresh_inner(
         store,
         &marked.binding,
         port,
@@ -237,19 +300,23 @@ pub async fn apply_composed(
         Some(plan),
         Some(Policy::Immediately),
         false,
-        crate::clock::now_ms(),
+        now,
         false,
         false,
         false,
         None,
-        Some(&change.provider),
+        Some(Refetch::SchemaChange {
+            provider: &change.provider,
+            attempt_key: &marked.attempt_key,
+        }),
         false,
         PlanWait::FreePoints,
         ReplyMode::Full,
         None,
     )
-    .await;
-    keep_attempt(store, marked)?;
-    let outcome = result?.into_reply();
-    Ok(outcome.status["outcome"] == "accepted" && outcome.status["policy"] == "immediately")
+    .await?
+    .into_reply();
+    Ok(outcome.action == RefreshAction::Sent
+        && outcome.status["outcome"] == "accepted"
+        && outcome.status["policy"] == "immediately")
 }

@@ -32,7 +32,7 @@ pub use routes::{HeadProgramPlan, PlanRoutes, RouteProjection};
 pub use state::{
     Baseline, CatalogFingerprint, CatalogFingerprints, FixedMemberChange, HeadDetails, HeadState,
     NextViewPolicy, NextViewState, Pending, PendingFailure, ProviderAbsence, ProviderDiagnostic,
-    Reservation, ScopePark, TypedHead,
+    Reservation, SchemaPreflightRetry, ScopePark, TypedHead,
 };
 pub use tool_definitions::ToolDefinitions;
 

@@ -51,6 +51,140 @@ fn notice(provider: &str, tool: &str, expected: &str, current: &str) -> ToolChan
     change
 }
 
+#[tokio::test]
+async fn unusable_schema_preflight_does_not_spend_a_send_attempt_on_disk() {
+    let _lock = head_lock("head").await;
+    let (provider, tool) = ("provider", "read");
+    let old = definition(provider, tool, "path", 1);
+    let new = definition(provider, tool, "file", 1);
+    let change = notice(
+        provider,
+        tool,
+        &schema_digest(&old[tool]["input_schema"]).unwrap(),
+        &schema_digest(&new[tool]["input_schema"]).unwrap(),
+    );
+    let scratch = prefrontal_core_store::ScratchDir::new("schema-preflight-restart");
+    let db = scratch.path().join("core.sqlite");
+    let open = || {
+        prefrontal_core_store::open_migrated_for_tests(&prefrontal_core_store::dev_descriptor(
+            "schema-preflight-restart",
+            db.to_string_lossy(),
+        ))
+        .unwrap()
+    };
+    let mut stale = composed_with_catalog(&plan("old", &[tool]), "old-catalog");
+    stale.tool_definitions = old;
+    let store = open();
+    let binding =
+        seed_refresh_head_with_plan(&store, stale.value.clone(), Some(&stale.tool_definitions));
+    let schema_change::Prepared::Compose(marked) =
+        schema_change::prepare_at(&store, &binding, &change, 100).unwrap()
+    else {
+        panic!("the first notice must prepare a refresh");
+    };
+    let runner = runner(vec![]);
+    *runner.capabilities.lock().unwrap() = Some(vec![
+        cortexkit_role_llm_runner::capabilities::TOOL_VERSIONS.into(),
+    ]);
+    assert!(
+        !schema_change::apply_composed(&store, &marked, &change, &runner, &stale)
+            .await
+            .unwrap()
+    );
+    assert!(runner.calls.lock().unwrap().is_empty());
+    schema_change::delay_failed_preflight(&store, &marked, 250).unwrap();
+    drop(store);
+
+    let reopened = open();
+    assert!(head_for(&reopened, &binding)
+        .unwrap()
+        .state
+        .details
+        .schema_change_attempts
+        .is_none());
+    let prepare_at = |now| schema_change::prepare_at(&reopened, &binding, &change, now).unwrap();
+    assert_eq!(prepared_name(prepare_at(5_249)), "Skip");
+    assert_eq!(prepared_name(prepare_at(5_250)), "Compose");
+    // A restart while this retry is in flight must not reset its longer delay.
+    drop(reopened);
+    let reopened = open();
+    let prepare_at = |now| schema_change::prepare_at(&reopened, &binding, &change, now).unwrap();
+    assert_eq!(prepared_name(prepare_at(15_249)), "Skip");
+    let schema_change::Prepared::Compose(marked) = prepare_at(15_250) else {
+        panic!("the next notice must retry after the longer delay");
+    };
+    let mut current = stale;
+    current.tool_definitions = new;
+    runner
+        .replies
+        .lock()
+        .unwrap()
+        .push_back(accepted(1, Policy::Immediately));
+    assert!(
+        schema_change::apply_composed(&reopened, &marked, &change, &runner, &current)
+            .await
+            .unwrap()
+    );
+    let details = reopened
+        .typed_runner_head("head")
+        .unwrap()
+        .unwrap()
+        .state
+        .details;
+    assert!(details.schema_preflight_retries.is_none());
+    assert!(details.schema_change_attempts.is_some());
+}
+
+#[tokio::test]
+async fn watcher_refetches_definition_only_change_after_restart_once_while_pending() {
+    let _lock = head_lock("head").await;
+    let tool = "read";
+    let old = definition("provider", tool, "path", 1);
+    let new = definition("provider", tool, "file", 1);
+    let scratch = prefrontal_core_store::ScratchDir::new("watch-schema-restart");
+    let db = scratch.path().join("core.sqlite");
+    let open = || {
+        prefrontal_core_store::open_migrated_for_tests(&prefrontal_core_store::dev_descriptor(
+            "watch-schema-restart",
+            db.to_string_lossy(),
+        ))
+        .unwrap()
+    };
+    let candidate = {
+        let store = open();
+        let mut candidate = composed_with_catalog(&plan("old", &[tool]), "new-catalog");
+        seed_refresh_head_with_plan(&store, candidate.value.clone(), Some(&old));
+        candidate.tool_definitions = new;
+        candidate
+    };
+    let store = open();
+    let binding = store.runner_head_binding("head").unwrap().unwrap();
+    assert_eq!(binding.plan, candidate.value);
+    let runner = runner(vec![
+        accepted(1, Policy::OnPrefixRebuild),
+        baseline_reply(1, 0, Some(1)),
+    ]);
+    *runner.capabilities.lock().unwrap() = Some(vec![
+        cortexkit_role_llm_runner::capabilities::TOOL_VERSIONS.into(),
+    ]);
+    let first = refresh_composed(&store, &binding, &runner, &candidate, None, false, 2)
+        .await
+        .unwrap();
+    assert_eq!(first.action, RefreshAction::Sent);
+    let binding = store.runner_head_binding("head").unwrap().unwrap();
+    refresh_composed(&store, &binding, &runner, &candidate, None, false, 3)
+        .await
+        .unwrap();
+    let calls = runner.calls.lock().unwrap();
+    let refreshes: Vec<_> = calls
+        .iter()
+        .filter(|(method, _)| method == "session.refresh")
+        .collect();
+    assert_eq!(refreshes.len(), 1);
+    assert_eq!(refreshes[0].1["refetch"], json!(["provider"]));
+    assert_eq!(refreshes[0].1["policy"], "on_prefix_rebuild");
+}
+
 async fn assert_one_schema_refresh(
     change: &ToolChanged,
     old: ToolDefinitions,
@@ -370,9 +504,7 @@ async fn broca_reader_check_tool_frames() {
     }
 }
 
-/// A full-pin frame reaching a head that has not seen any change composes a
-/// refresh and records its attempt, whether the current pin is a legacy `tp1`
-/// pin or a `tp2` pin: both are valid provider spellings.
+/// A full schema pin prepares a refresh in either recorded wire format.
 #[tokio::test]
 async fn broca_reader_check_full_pin_frames_each_prepare_a_refresh() {
     let _lock = head_lock("head").await;
@@ -396,16 +528,6 @@ async fn broca_reader_check_full_pin_frames_each_prepare_a_refresh() {
             );
             println!("{file}: fresh head prepare={outcome}");
             assert_eq!(outcome, "Compose", "{file}");
-            let attempts = head_for(&store, &binding)
-                .unwrap()
-                .state
-                .details
-                .schema_change_attempts
-                .unwrap_or_default();
-            assert!(
-                attempts.contains_key(&format!("sample-reader/read@{}", change.current)),
-                "{file}: {attempts:?}"
-            );
         }
     }
 }

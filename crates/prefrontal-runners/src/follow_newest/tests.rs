@@ -34,6 +34,10 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_model(json!({"provider":"test","model":"a"}))
+    }
+
+    fn with_model(model: Value) -> Self {
         let scratch = ScratchDir::new("follow-newest-head");
         let db = scratch.join("store.db");
         let store =
@@ -47,7 +51,7 @@ impl Fixture {
             harness: "opencode2".into(),
             native_session: A.into(),
             project_root: ROOT.into(),
-            model: json!({"provider":"test","model":"a"}),
+            model,
             plan: json!({}),
             plan_identity: "a-plan".into(),
             host_started_at_ms: None,
@@ -195,6 +199,30 @@ impl Fixture {
         )
         .await;
     }
+}
+
+#[tokio::test]
+async fn newer_chat_with_a_model_does_not_inherit_the_previous_tier_or_variant() {
+    let f = Fixture::with_model(json!({
+        "provider":"openai", "model":"previous-model", "variant":"high", "service_tier":"fast"
+    }));
+    let response: Value = serde_json::from_str(include_str!(
+        "../../../../test-vectors/broca-head-selection-v2/after/session.head.json"
+    ))
+    .unwrap();
+    let runner = TestRunner::default();
+    runner
+        .b_heads
+        .lock()
+        .unwrap()
+        .push_back(Ok(response["result"].clone()));
+    f.trigger();
+    f.pass(&sessions(B), &runner, NOW).await;
+
+    let f = f.reopen();
+    let binding = f.binding();
+    assert_eq!(binding.native_session, B);
+    assert_eq!(binding.model, response["result"]["model"]);
 }
 
 fn target() -> InboxTarget {
