@@ -405,6 +405,7 @@ mod tests {
             ("quota_model_move", "task_went_on_elsewhere"),
             ("routing_launch_refused", "no_model_available"),
             ("account_selection_final", "no_model_available"),
+            ("spend_continuation_model_unavailable", "no_model_available"),
             ("spend_limit_declined", "task_cost_declined"),
             ("spending_placement_changed", "task_cost_changed"),
             ("no_route", "no_model_available"),
