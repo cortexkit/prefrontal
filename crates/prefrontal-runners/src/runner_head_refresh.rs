@@ -27,6 +27,8 @@ use prefrontal_core_store::{runner_head::RunnerHeadBinding, AlfonsoCoreStore};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+#[path = "runner_head_absent_tools.rs"]
+mod absent_tools;
 #[path = "runner_head_accepted.rs"]
 mod accepted;
 pub use accepted::{AcceptedHead, AcceptedProvider};
@@ -1971,7 +1973,15 @@ async fn refresh_attempt(
         && !pending_only
         && declares_tool_versions(port)
     {
-        changed_accepted_providers(&pass, composed_tools.as_ref())?
+        let mut providers = changed_accepted_providers(&pass, composed_tools.as_ref())?;
+        if let Some(composition) = composition {
+            for provider in absent_tools::answering_again(&pass, composition, new_plan, now) {
+                if !providers.contains(&provider) {
+                    providers.push(provider);
+                }
+            }
+        }
+        providers
     } else {
         Vec::new()
     };

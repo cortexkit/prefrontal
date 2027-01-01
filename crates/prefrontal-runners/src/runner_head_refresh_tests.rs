@@ -3664,6 +3664,67 @@ async fn refresh_accepts_a_changed_route_projection_without_a_wire_plan_change()
     );
 }
 
+/// The provider didn't answer while the runner read the tools of this plan, so the chat goes
+/// on without them. The plan is the same as before when the provider is back.
+#[tokio::test]
+async fn tools_missing_in_the_chat_are_asked_for_again_once_their_provider_answers() {
+    use crate::fetch_plan::provider::ProviderObservation;
+    let (store, _) = setup();
+    let mut same = plan("old", &["a", "b", "c"]);
+    same["composition"]["step_transform_items"] = json!([]);
+    let absent = json!([{"kind": "tool", "provider": "provider"}]);
+    let without_tools = |generation| {
+        let mut reply = baseline_reply(generation, generation, None).unwrap();
+        reply["baseline"]["absent_items"] = absent.clone();
+        Ok(reply)
+    };
+    let runner = runner(vec![
+        accepted(1, Policy::OnPrefixRebuild),
+        without_tools(1),
+        without_tools(1),
+        accepted(2, Policy::OnPrefixRebuild),
+        without_tools(2),
+        without_tools(2),
+        accepted(3, Policy::OnPrefixRebuild),
+    ]);
+    *runner.capabilities.lock().unwrap() = Some(vec![
+        "session_change".into(),
+        "live_events".into(),
+        "tool_versions".into(),
+    ]);
+    let pass = async |answers: bool, now: i64| {
+        let mut composed = composed_with_catalog(&same, "a");
+        if !answers {
+            composed.provider_observations.insert(
+                "provider".into(),
+                ProviderObservation::Unavailable {
+                    stage: "tool.catalog",
+                    error: "store_damaged".into(),
+                },
+            );
+        }
+        let binding = store.runner_head_binding("head").unwrap().unwrap();
+        refresh_composed(&store, &binding, &runner, &composed, None, false, now)
+            .await
+            .unwrap();
+        runner
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(method, _)| method == "session.refresh")
+            .map(|(_, params)| params["refetch"].clone())
+            .collect::<Vec<_>>()
+    };
+    let first = pass(true, 1).await;
+    assert_eq!(pass(false, 2).await, first, "the provider is still away");
+    let asked = pass(true, 3).await;
+    assert_eq!(asked.last(), Some(&json!(["provider"])));
+    assert_eq!(asked.len(), first.len() + 1);
+    assert_eq!(pass(true, 4).await, asked, "asked a moment ago");
+    assert_eq!(pass(true, 4 + 60 * 60 * 1000).await.len(), asked.len() + 1);
+}
+
 /// The runner applied plan Y, composed from catalog A. Core composes Z and then
 /// Y again. When that Y comes from catalog A too, nothing is pending. When it
 /// comes from catalog B, the runner would freeze a different tool text, so the

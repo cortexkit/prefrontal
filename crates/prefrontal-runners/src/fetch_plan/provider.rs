@@ -296,3 +296,22 @@ pub fn refresh_composition_digest(plan: &mut Value) -> Result<(), PlanError> {
     plan["composition_digest"] = json!(jcs_digest(&plan["composition"])?);
     Ok(())
 }
+
+#[cfg(test)]
+#[test]
+fn a_damaged_database_is_no_withdrawal_of_the_tools() {
+    let refused = |code: &str| {
+        let error = PreflightError::Refused {
+            module: "plexus".into(),
+            code: code.into(),
+            message: "refused".into(),
+            temporary: Some(false),
+        };
+        matches!(
+            ProviderObservation::failed("tool.catalog", &error),
+            ProviderObservation::Refused { .. }
+        )
+    };
+    assert!(!refused("store_damaged"));
+    assert!(refused("not_permitted"));
+}
