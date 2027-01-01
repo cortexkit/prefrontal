@@ -51,9 +51,9 @@ A project's setting wins over its workspace's, and that over yours. Objects merg
 | `session_retention.masons` | integer, 0 to 3650 | `30` | user, workspace, project | How many days a finished worker's chat, instructions and run record are kept. 0 deletes them soon after the work is settled. |
 | `session_retention.sidekicks` | integer, 0 to 3650 | `30` | user, workspace, project | How many days a sidekick's chats are kept. 0 keeps none. |
 | `workers.build_jobs` | integer, 0 to 1024 | none | user | Development only. The most Rust compilers that run at the same time across all worker checkouts. 0 or no value means no limit. See [Local Rust limits](#local-rust-limits). |
-| `workers.compaction` | boolean | `true` | user, workspace, project | New coding workers use Magic Context to shorten long conversations when the runner supports it. Existing conversations keep their original mode. |
+| `workers.compaction` | boolean | `true` | user, workspace, project | New workers use Magic Context to shorten long chats when the runner supports it. Existing chats keep their original mode. |
 | `workers.max_depth` | integer, at least 1 | `3` | user | How many levels of workers can start their own workers. At 1 only the Fonso can start workers. |
-| `workers.max_running` | integer, above 0 | none | user, workspace, project | The most coding workers that run at the same time in one project. Further launches wait. See [Worker limit](#worker-limit). |
+| `workers.max_running` | integer, above 0 | none | user, workspace, project | The most workers that run at the same time in one project. Further launches wait. See [Worker limit](#worker-limit). |
 | `workers.stall.no_progress_minutes` | integer, 1 to 10080 | `120` | user, workspace, project | A worker that shows no activity, commit or file change for this long causes a notice to the Fonso. The worker keeps running. |
 | `workers.stall.renotify_minutes` | integer, 1 to 10080 | `120` | user, workspace, project | The shortest time before the same stalled worker causes another notice. |
 | `workers.stall.tool_call_minutes` | integer, 1 to 10080 | `30` | user, workspace, project | When one tool call runs longer than this, the Fonso gets a notice. The worker keeps running. |
@@ -68,7 +68,7 @@ A project's setting wins over its workspace's, and that over yours. Objects merg
 
 ### Chat retention
 
-`session_retention` sets how many days a runner keeps the chat of finished delegated work: `masons` for coding workers, `athena` for Athena reviews and spec campaigns with their evidence gathering, `sidekicks` for sidekick research. `masons` sets how many days a finished worker's chat, instructions and run record are kept. 0 deletes them soon after the work is settled. For the other two, 0 deletes the chat when the work ends. A runner keeps a chat no longer than its own limit. A change applies to chats that start after it, on runners that support retention. A change counts at once for the instructions and run records of work that has already finished; a chat keeps the number it started with.
+`session_retention` sets how many days a runner keeps the chat of finished delegated work: `masons` for workers, `athena` for Athena reviews and spec campaigns with their evidence gathering, `sidekicks` for sidekick research. `masons` sets how many days a finished worker's chat, instructions and run record are kept. 0 deletes them soon after the work is settled. For the other two, 0 deletes the chat when the work ends. A runner keeps a chat no longer than its own limit. A change applies to chats that start after it, on runners that support retention. A change counts at once for the instructions and run records of work that has already finished; a chat keeps the number it started with.
 
 ### Session cache policy
 
@@ -114,7 +114,7 @@ With `remote_tools.enabled` in the user file, a Fonso can list your paired compu
 
 ### Worker limit
 
-`workers.max_running` counts coding workers only, not sidekicks or reviewers. All folders of one project share the count. A launch above the limit waits in a queue that survives restarts, in order, and starts when a place is free. `work show` says why it waits, for example `queued: project cap 3 reached (3 running)`. Lowering the limit doesn't stop running workers.
+`workers.max_running` counts only workers that change code, not sidekicks or reviewers. All folders of one project share the count. A launch above the limit waits in a queue that survives restarts, in order, and starts when a place is free. `work show` says why it waits, for example `queued: project cap 3 reached (3 running)`. Lowering the limit doesn't stop running workers.
 
 ### Local Rust limits
 
