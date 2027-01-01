@@ -42,6 +42,7 @@ system_notice_prefixes! {
     DecisionWait => ("decision_wait", "agents waiting for your answer"),
     HeadTurnFailures => ("head-turn-failures", "agents whose turns keep failing"),
     HeadDeliveryRefusals => ("head-delivery-refusals", "agents whose messages the runner keeps refusing"),
+    HeadPlanCompatibility => ("head-plan-compatibility", "TODO-TEXT(label for Fonsos that need a new chat for plan updates)"),
     QuotaWait => ("quota-wait", "work waiting for quota"),
     PaidChoice => ("paid-choice", "work waiting for a decision about a pay-per-use key"),
     SpendLimit => ("spend-limit", "spend limits reached"),

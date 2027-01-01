@@ -133,8 +133,22 @@ impl ManagerRuntime {
             marked
         };
 
+        let outcome = self.preflight_tool_change(&marked, change).await;
+        if !matches!(&outcome, Ok(true)) {
+            let _lock = head_lock(agent_id).await;
+            schema_change::delay_failed_preflight(&self.store, &marked, crate::clock::now_ms())?;
+        }
+        outcome
+    }
+
+    async fn preflight_tool_change(
+        &self,
+        marked: &schema_change::Marked,
+        change: &ToolChanged,
+    ) -> Result<bool, ErrorBody> {
         // Catalog preflights can take the launch deadline. Do not block deliveries on them.
         let binding = &marked.binding;
+        let agent_id = &binding.agent_id;
         self.check_binding_residence(binding)?;
         let request = AdoptRequest {
             agent_id: agent_id.clone(),
@@ -167,7 +181,7 @@ impl ManagerRuntime {
                 let _lock = head_lock(agent_id).await;
                 schema_change::apply_composed(
                     &self.store,
-                    &marked,
+                    marked,
                     change,
                     target.port.as_ref(),
                     &plan,

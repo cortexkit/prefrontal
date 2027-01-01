@@ -12,6 +12,7 @@ use crate::runner_head_refresh::{RefreshAction, RefreshOutcome};
 
 const MAX_FLUSH_AGENTS: usize = 50;
 const MAX_CONCURRENT_FLUSHES: usize = 4;
+const FIXED_MEMBER_PENDING: &str = "runner_head_fixed_member_pending";
 
 #[derive(Clone, Copy, Default, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -139,7 +140,10 @@ impl ManagerRuntime {
                                         detail["pending_generation"].clone()
                                     });
                             }
-                            if row["code"] == "next_view_unsupported" {
+                            if matches!(
+                                row["code"].as_str(),
+                                Some("next_view_unsupported" | FIXED_MEMBER_PENDING)
+                            ) {
                                 if let Some(detail) = error.detail {
                                     row["detail"] = detail;
                                 }
@@ -265,6 +269,24 @@ impl ManagerRuntime {
             }
             .inspect(|_| plan_refresh::schedule::refreshed_explicitly(agent_id))?
         };
+        match outcome.action {
+            RefreshAction::FixedMemberPending => {
+                return Err(refuse(
+                    FIXED_MEMBER_PENDING,
+                    "TODO-TEXT(explain that a runner compatibility check is still within its grace period and no plan was sent)",
+                ).with_detail(json!({
+                    "retryable": true,
+                    "retry_at_ms": outcome.fixed_member_retry_at_ms(),
+                })));
+            }
+            RefreshAction::FixedMemberChanged => {
+                return Err(refuse(
+                    "runner_head_fixed_member_changed",
+                    "TODO-TEXT(explain that this plan was not sent because the change needs a new session)",
+                ));
+            }
+            _ => {}
+        }
         let mut reply = build_reply(agent_id, &outcome, applied);
         if matches!(when, When::NextView) && reply["outcome"] != "unchanged" {
             let pending = &outcome.status["reply"]["pending"];

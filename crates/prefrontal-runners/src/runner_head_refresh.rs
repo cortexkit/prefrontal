@@ -950,7 +950,6 @@ fn record_fixed_members(
 ) -> Result<Option<(RefreshAction, Option<String>)>, ErrorBody> {
     let details = &mut head.details;
     let mut changes = BTreeMap::new();
-    let mut notices = Vec::new();
     for (member, old_value, new_value) in fixed_members(old, new)
         .filter(|(member, old_value, _)| !enrolment_exempts(enroll, member, old_value))
     {
@@ -973,7 +972,6 @@ fn record_fixed_members(
             && change.confirmed_at_ms.is_none()
         {
             change.confirmed_at_ms = Some(now);
-            notices.push(format!("Runner-hosted head {agent} cannot refresh: fixed member {member} changed; start a new runner session to change it."));
         }
         changes.insert(member.to_owned(), change);
     }
@@ -986,6 +984,14 @@ fn record_fixed_members(
         } else {
             (RefreshAction::FixedMemberPending, "fixed_member_pending")
         };
+        // A confirmed change saved before notices were sent is still eligible.
+        let notice = (action == RefreshAction::FixedMemberChanged
+            && details.fixed_member_notice_sent != Some(true))
+        .then(|| {
+            format!(
+                "TODO-TEXT(explain why Fonso {agent} needs a new session after {member} changed)"
+            )
+        });
         details.fixed_member = Some(member.clone());
         details.fixed_member_since_ms = Some(change.since_ms);
         details.fixed_member_changes = Some(changes);
@@ -993,10 +999,7 @@ fn record_fixed_members(
         details.rejected_plan_identity =
             Some(crate::fetch_plan::plan::plan_identity(new).map_err(error)?);
         details.checked_at_ms = Some(now);
-        return Ok(Some((
-            action,
-            (!notices.is_empty()).then(|| notices.join("\n")),
-        )));
+        return Ok(Some((action, notice)));
     }
     details.fixed_member = None;
     details.fixed_member_outcome = None;
@@ -1010,6 +1013,15 @@ pub struct RefreshOutcome {
     pub status: Value,
     pub owner_notice: Option<String>,
     pub action: RefreshAction,
+}
+
+impl RefreshOutcome {
+    pub fn fixed_member_retry_at_ms(&self) -> Option<i64> {
+        (self.action == RefreshAction::FixedMemberPending)
+            .then(|| self.status["fixed_member_since_ms"].as_i64())
+            .flatten()
+            .map(|since| since.saturating_add(FIXED_MEMBER_GRACE_MS))
+    }
 }
 
 /// What a refresh pass did. Public for the provider-refresh tests, which the
@@ -1454,7 +1466,7 @@ pub async fn refetch_provider(
         false,
         false,
         None,
-        Some(provider),
+        Some(Refetch::Provider(provider)),
         false,
         PlanWait::FreePoints,
         ReplyMode::Full,
@@ -1470,6 +1482,23 @@ pub fn declares_tool_versions(port: &dyn RunnerHeadPort) -> bool {
             .iter()
             .any(|group| group == cortexkit_role_llm_runner::capabilities::TOOL_VERSIONS)
     })
+}
+
+#[derive(Clone, Copy)]
+enum Refetch<'a> {
+    Provider(&'a str),
+    SchemaChange {
+        provider: &'a str,
+        attempt_key: &'a str,
+    },
+}
+
+impl<'a> Refetch<'a> {
+    fn provider(self) -> &'a str {
+        match self {
+            Self::Provider(provider) | Self::SchemaChange { provider, .. } => provider,
+        }
+    }
 }
 
 /// One refresh pass. A runner that refuses the send as `generation_stale`
@@ -1490,7 +1519,7 @@ async fn refresh_inner(
     enroll_compaction: bool,
     reuse_pending: bool,
     stale: Option<(&Value, &ErrorBody)>,
-    refetch: Option<&str>,
+    refetch: Option<Refetch<'_>>,
     option_only: bool,
     wait: PlanWait,
     reply_mode: ReplyMode,
@@ -1538,7 +1567,7 @@ async fn refresh_attempt(
     enroll_compaction: bool,
     reuse_pending: bool,
     stale: Option<(&Value, &ErrorBody)>,
-    refetch: Option<&str>,
+    refetch: Option<Refetch<'_>>,
     option_only: bool,
     wait: PlanWait,
     reply_mode: ReplyMode,
@@ -1933,7 +1962,22 @@ async fn refresh_attempt(
     } else {
         false
     };
-    let changed = persona_changed
+    let composed_tools = composition.and_then(|composition| {
+        crate::fetch_plan::tool_definitions::for_plan(new_plan, &composition.tool_definitions)
+    });
+    let automatic_refetch = if policy.is_none()
+        && refetch.is_none()
+        && moment.is_none()
+        && !pending_only
+        && declares_tool_versions(port)
+    {
+        changed_accepted_providers(&pass, composed_tools.as_ref())?
+    } else {
+        Vec::new()
+    };
+    let changed_definitions = !automatic_refetch.is_empty();
+    let changed = changed_definitions
+        || persona_changed
         || routes_changed
         || prepared.as_ref().is_some_and(|p| p.changed)
         || old_plan != *new_plan;
@@ -2012,8 +2056,8 @@ async fn refresh_attempt(
             .map_err(error)?;
     let returned = waiting.returned;
     let catalog = waiting.catalog;
-    let tool_snapshot = if let Some(composition) = composition {
-        crate::fetch_plan::tool_definitions::for_plan(new_plan, &composition.tool_definitions)
+    let tool_snapshot = if composition.is_some() {
+        composed_tools
     } else if refetch.is_none()
         && old_plan["tool_items"] == new_plan["tool_items"]
         && old_plan["composition"] == new_plan["composition"]
@@ -2096,6 +2140,7 @@ async fn refresh_attempt(
     let internal_only_fallback = (stale.is_none()
         && moment.is_none()
         && composition.is_some()
+        && !changed_definitions
         && !flush
         && policy != Policy::OnNextView
         && internal_only_refresh(
@@ -2110,11 +2155,17 @@ async fn refresh_attempt(
     if internal_only_fallback.is_some() {
         urgency_cause = Some(INTERNAL_ONLY_CAUSE);
         policy = Policy::Immediately;
-    } else if policy != Policy::Immediately
+    } else if !changed_definitions
+        && policy != Policy::Immediately
         && next_view::only_at_once(pass.head.details.baseline.as_ref())
     {
         urgency_cause = Some(NO_LATER_POINT_CAUSE);
         policy = Policy::Immediately;
+    }
+    if changed_definitions && policy == Policy::Immediately {
+        // A catalog probe must not interrupt a turn to fetch new definitions.
+        urgency_cause = None;
+        policy = waiting_fallback;
     }
     let details = &mut pass.head.details;
     let generation = pass
@@ -2138,7 +2189,8 @@ async fn refresh_attempt(
         details.required_generation = Some(generation);
     }
     details.returned_to_applied_generation = returned;
-    let catalog = catalog.or_else(|| catalogs_differ.then_some((generation, Some(now))));
+    let catalog = catalog
+        .or_else(|| (catalogs_differ || changed_definitions).then_some((generation, Some(now))));
     details.catalog_change_generation = catalog.map(|(g, _)| g);
     details.catalog_change_since_ms = catalog.and_then(|(_, since)| since);
     let deferred_at_ms = details.system_text_deferred_since_ms.take();
@@ -2170,7 +2222,9 @@ async fn refresh_attempt(
                 .flatten(),
             required,
             newly_required: required.map(|_| newly_required),
-            refetch: refetch.map(|provider| vec![provider.to_owned()]),
+            refetch: refetch
+                .map(|refetch| vec![refetch.provider().to_owned()])
+                .or_else(|| changed_definitions.then_some(automatic_refetch)),
             flush: Some(flush),
             internal_only_fallback,
             model_from: moment.map(|moment| moment.from.clone()),
@@ -2199,6 +2253,9 @@ async fn refresh_attempt(
     } else {
         plan.with_inherited_routes()
     };
+    if let Some(Refetch::SchemaChange { attempt_key, .. }) = refetch {
+        schema_change::record_attempt(&mut pass.head, attempt_key);
+    }
     let generation = store
         .reserve_rechecked_runner_head_refresh(
             &pass.binding,
@@ -2219,6 +2276,41 @@ async fn refresh_attempt(
         RefreshAttempt::Fresh
     };
     send_refresh(pass, port, generation, now, attempt, reply_mode).await
+}
+
+fn changed_accepted_providers(
+    pass: &Pass<'_>,
+    candidate: Option<&ToolDefinitions>,
+) -> Result<Vec<String>, ErrorBody> {
+    let Some(candidate) = candidate else {
+        return Ok(Vec::new());
+    };
+    // The accepted snapshot includes a pending plan. Comparing against the
+    // applied snapshot would keep replacing that plan until it applied.
+    let generation = pass
+        .head
+        .details
+        .baseline
+        .as_ref()
+        .and_then(|b| b.accepted_generation)
+        .unwrap_or(0);
+    let Some(accepted) = pass
+        .store
+        .runner_head_tool_snapshot(&pass.binding.agent_id, generation)
+        .map_err(error)?
+    else {
+        return Ok(Vec::new());
+    };
+    Ok(
+        prefrontal_core_store::runner_head_typed::changed_tool_definitions(&accepted, candidate)
+            .filter_map(|(_, old, new)| {
+                let provider = new["module"].as_str()?;
+                (old["module"] == provider).then_some(provider.to_owned())
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect(),
+    )
 }
 
 enum RefreshAttempt {

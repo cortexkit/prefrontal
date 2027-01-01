@@ -672,6 +672,45 @@ fn seed_waiting_next_view(store: &AlfonsoCoreStore, parked: bool) {
     }
 }
 
+#[tokio::test]
+async fn flush_reports_a_fixed_member_refusal_instead_of_the_previous_accepted_send() {
+    let (runtime, mut backend, _, _dir) = fixture();
+    backend.describe["capabilities"].as_array_mut().unwrap().retain(|group| group != "head_selection");
+    let store = &backend.base.store;
+    let mut previous = store.runner_head_binding(HEAD).unwrap().unwrap().plan;
+    previous["compaction_item"] = json!({"provider":"magic-context"});
+    let generation = accept_plan(store, &previous, None, Policy::Immediately, None, 3);
+    observe_application(store, generation);
+    let binding = store.runner_head_binding(HEAD).unwrap().unwrap();
+    let head = store.typed_runner_head_for(&binding).unwrap().unwrap();
+    let mut next = head.state.clone();
+    next.details.scope_park = Some(ScopePark { scope: None, latest_started_run: None });
+    assert!(store.record_typed_runner_head_state(&binding, &head.state, &next, None, 4).unwrap());
+    backend.replies.lock().unwrap().extend((0..2).map(|_| Ok(json!({"state":"ready","baseline":{
+        "accepted_generation":generation,"applied_generation":generation,"pending":null
+    }}))));
+
+    let reply = runtime.runner_head_flush_using(json!({"agent_ids":[HEAD]}), true, &backend).await.unwrap();
+    let pending = &reply["results"][0];
+    assert_eq!(pending["outcome"], "refused");
+    assert_eq!(pending["code"], "runner_head_fixed_member_pending");
+    assert_eq!(pending["detail"]["retryable"], true);
+    assert!(pending.get("generation").is_none());
+    let head = store.typed_runner_head_for(&binding).unwrap().unwrap();
+    let mut next = head.state.clone();
+    let change = next.details.fixed_member_changes.as_mut().unwrap().get_mut("compaction_item.provider").unwrap();
+    assert_eq!(pending["detail"]["retry_at_ms"], change.since_ms + 600_000);
+    change.since_ms -= 600_000;
+    assert!(store.record_typed_runner_head_state(&binding, &head.state, &next, None, 5).unwrap());
+
+    let confirmed = runtime.runner_head_flush_using(json!({"agent_id":HEAD}), true, &backend).await.unwrap_err();
+    assert_eq!(confirmed.code, "runner_head_fixed_member_changed");
+    assert!(confirmed.detail.as_ref().is_none_or(|detail| detail["retryable"] != true && detail.get("generation").is_none()));
+    let calls = backend.base.calls.lock().unwrap();
+    assert_eq!(calls.len(), 2);
+    assert!(calls.iter().all(|(method, _)| method == "session.baseline"));
+}
+
 async fn capture_next_view_unsupported(samples: &mut PlanSamples, batch: bool) {
     let (runtime, backend, _, dir) = fixture();
     let store = &backend.base.store;
