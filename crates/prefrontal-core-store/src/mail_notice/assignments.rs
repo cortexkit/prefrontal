@@ -138,8 +138,8 @@ impl AlfonsoCoreStore {
             }
             tx.commit()?;
             let pending_local = !pending.is_empty();
-            // Only confirmed local assignments go to SQL. The current snapshot
-            // still knows about unconfirmed ones until the next complete read.
+            // Only assignments of Fonsos that are confirmed to be here go to SQL. The
+            // others stay in the pending map until the next complete read.
             *self.pending_mail_assignments.lock().unwrap_or_else(|e| e.into_inner()) = pending;
             let became_current = !self.mail_assignments_current.swap(true, Ordering::AcqRel);
             Ok(AssignmentRefresh { changed: changed || retired || became_current, changed_providers, pending_local })

@@ -193,7 +193,7 @@ pub(crate) fn retire_pending_shared_posts(
        AND EXISTS (SELECT 1 FROM rooms r WHERE r.room_id=json_extract(i.source_json,'$.room_fold.room_id')
          AND r.hub_mode<>'local' AND (NOT ?2 OR r.hub_mode='hub')
          AND json_extract(i.source_json,'$.room_fold.generation')>r.hub_history_through_seq)";
-    // The hub can offer this post again under the same key on a return move.
+    // When the Fonso comes back, the hub can offer this post again under the same key.
     // Only the receipts of pending posts are removed: delivered posts stay told.
     tx.prepare_cached(&format!(
         "DELETE FROM inbox_receipt WHERE item_id IN (SELECT i.item_id FROM inbox_item i WHERE {PENDING})"

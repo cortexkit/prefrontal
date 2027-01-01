@@ -579,7 +579,8 @@ impl HeadReplyFields {
         Self::derive(able, say)
     }
 
-    /// Whether `plan` tells its head, or the apps, to use the reply tool that it doesn't offer.
+    /// Whether `plan` tells its head or the apps that answers come with a tool which `plan` itself
+    /// doesn't offer.
     /// Members that are only missing or worded differently don't count: they come with the next
     /// ordinary refresh, while this answer leads to a refresh at once, which also applies every
     /// change that still waits and so rewrites the head's whole prompt cache.

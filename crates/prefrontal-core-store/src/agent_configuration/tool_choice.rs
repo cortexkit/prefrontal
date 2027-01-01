@@ -32,7 +32,8 @@ impl AgentConfiguration {
 }
 
 impl ConfigurationItemKind {
-    /// Canonical `skill/v1/` rows and plugin guides never establish a choice of tools.
+    /// A row for one skill (its ID starts with `skill/v1/`) or for a plugin's guide says nothing
+    /// about tools.
     pub fn chooses_tools(self, id: &str) -> bool {
         match self {
             Self::Plugin => false,

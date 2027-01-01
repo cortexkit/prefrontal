@@ -2622,7 +2622,7 @@ impl WorkService {
     }
 
     /// Acceptance carries the frozen documents regardless of Git integration policy. A run
-    /// that ended early froze none: its checkout, reclaimed soon after, has the only copies.
+    /// that ended early froze none: the only copies are in its checkout, which is deleted soon after.
     /// Owner-attested manual completion has no captured delivery to carry.
     /// `live_worktree` and `internal_doc_left_out` apply the settling head's
     /// decisions on top of the capture (see `internal_docs::apply_settle_choices`).

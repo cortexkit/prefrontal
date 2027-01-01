@@ -143,7 +143,7 @@ pub(super) fn decide(
     for provider in providers {
         let mail_module = provider.strip_prefix(mail::OBSERVATION_PREFIX);
         if mail_module.is_some() && !observations.contains_key(&provider) {
-            // Without a current assignment there is no catalog to wait for.
+            // The Fonso has no mail address from this module any more, so no catalog is awaited.
             state.remove(&provider);
             continue;
         }

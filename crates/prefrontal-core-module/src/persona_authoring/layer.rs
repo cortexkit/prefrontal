@@ -387,7 +387,8 @@ pub(super) fn catalog_layer(
 }
 
 fn append_legacy_tags(body: &mut Value) -> Result<(), ErrorBody> {
-    // A copy must not grant groups introduced after the legacy base was published.
+    // The tools that a persona-base older than FIRST_DECLARING_BASE gives without naming
+    // them. A copy must not grant groups that were introduced later.
     const LEGACY_BASE_GROUPS: &[&str] = &[
         WORK,
         BOARD,
