@@ -580,6 +580,7 @@ pub(crate) struct RegisteredHead {
     pub runner: String,
     pub session: String,
     pub project_root: Option<String>,
+    pub registered_at_ms: i64,
 }
 
 pub(crate) async fn newest_registered_local_head(
@@ -639,6 +640,7 @@ pub(crate) async fn newest_registered_local_head(
         runner,
         session: row.session,
         project_root: row.project_root,
+        registered_at_ms: row.registered_at_ms,
     }))
 }
 
@@ -1014,6 +1016,17 @@ async fn sync_heads(
                 .entorhinal_head_candidates(&machine.machine_id, now, Some(&head.agent_id), 1)
                 .map_err(|error| error.to_string())?;
             if current.first() != Some(&head) {
+                continue;
+            }
+            if store
+                .follow_newest_attempt(&head.agent_id)
+                .map_err(|error| error.to_string())?
+                .is_some_and(|attempt| {
+                    attempt.harness == head.harness
+                        && attempt.runner == runner
+                        && attempt.session == head.native_session
+                })
+            {
                 continue;
             }
             let mut request = Registration::head(

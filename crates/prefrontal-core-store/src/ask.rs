@@ -179,7 +179,7 @@ pub struct AskRefusal {
 }
 
 impl AskRefusal {
-    fn new(code: &'static str, message: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
         Self {
             code,
             message: message.into(),
@@ -257,7 +257,7 @@ impl From<AskWriteError> for AskStoreError {
 /// user error so `with_ask_conn` can recover it with its type; a boundary that
 /// only stringifies the error still shows the refusal's own sentence, since
 /// rusqlite displays a boxed user error as that error.
-fn refuse(refusal: AskRefusal) -> rusqlite::Error {
+pub(crate) fn refuse(refusal: AskRefusal) -> rusqlite::Error {
     rusqlite::Error::UserFunctionError(Box::new(refusal))
 }
 
@@ -2784,6 +2784,9 @@ impl AlfonsoCoreStore {
             {
                 return Ok(UpdateUserAskResult::AlreadyResolved(existing));
             }
+            if crate::runner_head::follow_newest::open_choice_for_ask(&transaction, &input.request_id)?.is_some() {
+                return Err(refuse(AskRefusal::new("newest_chat_choice_owned", "TODO_HEAD_TEXT")));
+            }
             let extras = ask_extras_for_mutation_conn(&transaction, &input.request_id)?.unwrap_or_default();
             // Clarification thread entries point at evidence they carried, by artifact id
             // or by inline attachment index. Replacing the ask's evidence must not orphan
@@ -3306,6 +3309,7 @@ impl AlfonsoCoreStore {
             if changes == 0 {
                 return Ok(ResolveUserAskResult::AlreadyResolved);
             }
+            crate::runner_head::follow_newest::apply_follow_newest_answer(c, id, None, at)?;
             crate::policy_domain::forget_closed_policy_park_conn(c, id)?;
             if existing.recipient_kind == AskRecipientKind::Supervisor {
                 supervisor::remote::close_route(c, id, at)?;

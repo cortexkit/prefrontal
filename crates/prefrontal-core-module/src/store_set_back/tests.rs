@@ -21,6 +21,54 @@ const T0: i64 = 1_790_000_000_000;
 const HOUR: i64 = 3_600_000;
 const REWIND_STORE_OWNER: &str = "bus-rewind";
 
+#[test]
+fn only_older_store_start_stages_a_hold_before_any_recovery_pass() {
+    use prefrontal_core_store::runner_head::{follow_newest::Phase, RunnerHeadBinding};
+
+    let dir = ScratchDir::new("store-clock-newest-chat");
+    let path = dir.join("store.db");
+    let store = open_store(&dir);
+    store
+        .register_inbox_test_head("head", "opencode2", "ses_old")
+        .unwrap();
+    store
+        .record_runner_head_plan(
+            &RunnerHeadBinding {
+                agent_id: "head".into(),
+                runner_module: "thalamus-harness".into(),
+                harness: "opencode2".into(),
+                native_session: "ses_old".into(),
+                project_root: prefrontal_test_support::test_absolute_path!("/project").into(),
+                model: serde_json::json!({"provider":"test","model":"a"}),
+                plan: serde_json::json!({}),
+                plan_identity: "old-plan".into(),
+                host_started_at_ms: None,
+                adopted_at_ms: None,
+            },
+            T0,
+        )
+        .unwrap();
+
+    let current = start(&store, &dir, None, None, T0).unwrap();
+    assert!(store.follow_newest_attempt("head").unwrap().is_none());
+    current.clock.note(&store, T0).unwrap();
+    let older = copy_store_for_restart(&path, REWIND_STORE_OWNER);
+    store.save_module_config("later", "1", T0 + HOUR).unwrap();
+    current.clock.note(&store, T0 + HOUR).unwrap();
+    assert!(start(&store, &dir, None, None, T0 + HOUR)
+        .unwrap()
+        .clock
+        .went_back()
+        .is_none());
+    assert!(store.follow_newest_due(T0 + HOUR, 10).unwrap().is_empty());
+
+    let started = start(&older, &dir, None, None, T0 + HOUR).unwrap();
+    assert!(started.clock.went_back().is_some());
+    let attempt = older.follow_newest_attempt("head").unwrap().unwrap();
+    assert_eq!(attempt.phase, Phase::CheckRollback);
+    assert!(attempt.holds_delivery());
+}
+
 fn held_here(store: &AlfonsoCoreStore, name: &str) {
     store
         .seed_board_boot_agent_for_tests(name, name, AgentRole::Head)

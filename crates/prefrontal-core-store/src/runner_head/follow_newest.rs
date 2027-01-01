@@ -6,6 +6,12 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod choice;
+mod rollback;
+
+pub use choice::Chat;
+pub(crate) use choice::{apply_follow_newest_answer, open_choice_for_ask};
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attempt {
     pub harness: String,
@@ -16,12 +22,25 @@ pub struct Attempt {
     pub retry_at_ms: i64,
     pub retries: u32,
     pub started_at_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice: Option<Choice>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Choice {
+    pub ask: String,
+    pub newer_harness: String,
+    pub newer_runner: String,
+    pub newer_session: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Phase {
     Find,
+    CheckRollback,
+    AwaitChoice,
+    UseNewer,
     Adopt,
 }
 
@@ -48,6 +67,10 @@ impl Attempt {
         self.harness == binding.harness
             && self.runner == binding.runner_module
             && self.session == binding.native_session
+    }
+
+    pub fn holds_delivery(&self) -> bool {
+        self.phase != Phase::AwaitChoice
     }
 }
 
@@ -96,6 +119,11 @@ impl AlfonsoCoreStore {
         }
         self.with_read(|conn| load(conn, agent))
             .map_err(store_error)
+    }
+
+    pub fn follow_newest_holds_delivery(&self, agent: &str) -> Result<bool, CoreStoreError> {
+        self.follow_newest_attempt(agent)
+            .map(|attempt| attempt.is_some_and(|attempt| attempt.holds_delivery()))
     }
 
     pub fn follow_newest_due(&self, now: i64, limit: usize) -> Result<Vec<String>, CoreStoreError> {
@@ -161,7 +189,7 @@ impl AlfonsoCoreStore {
             save(&tx, agent, Some(&Attempt {
                 harness: harness.into(), runner: runner.into(), session: session.into(),
                 residence_epoch: epoch, phase: Phase::Find, retry_at_ms: now, retries: 0,
-                started_at_ms: now,
+                started_at_ms: now, choice: None,
             }))?;
             crate::inbox::establish_agent_move_hold(&tx, agent, now)?;
             tx.commit_at(now)?;
@@ -223,7 +251,12 @@ impl AlfonsoCoreStore {
             next.retry_at_ms = now.saturating_add(delay);
             save(&tx, agent, Some(&next))?;
             if now.saturating_sub(expected.started_at_ms) >= 15 * 60 * 1_000 {
-                notice(&tx, agent, expected, Told::StillOnItsWay, now)?;
+                let told = if matches!(expected.phase, Phase::CheckRollback | Phase::UseNewer) {
+                    Told::RollbackWaiting
+                } else {
+                    Told::StillOnItsWay
+                };
+                notice(&tx, agent, expected, told, now)?;
             }
             tx.commit_at(now)
         })
@@ -297,7 +330,10 @@ impl AlfonsoCoreStore {
                 TransactionBehavior::Immediate,
             )?;
             if source.agent_id != destination.agent_id
-                || expected.phase != Phase::Find
+                || !matches!(
+                    expected.phase,
+                    Phase::Find | Phase::CheckRollback | Phase::UseNewer
+                )
                 || !expected.matches_binding(source)
                 || expected.matches_binding(destination)
                 || !current(&tx, agent, expected)?
@@ -364,6 +400,7 @@ impl AlfonsoCoreStore {
                     retry_at_ms: now,
                     retries: 0,
                     started_at_ms: now,
+                    choice: None,
                 }),
             )?;
             tx.commit_at(now)?;
@@ -506,6 +543,8 @@ enum Told {
     GoesOn,
     StillOnItsWay,
     NobodyNamesOne,
+    RollbackWaiting,
+    NewerGone,
 }
 
 /// Each of them once for one stay of the Fonso.
@@ -532,6 +571,16 @@ fn notice(
             "no-newest-chat",
             format!("{name}'s newest chat can't be found"),
             format!("After CortexKit went back to an older state, it knows only an older chat of {name}, which has ended. Its messages wait, and CortexKit looks again every hour. If {name} worked on another of your computers, start that computer."),
+        ),
+        Told::RollbackWaiting => (
+            "newest-chat-rollback-wait",
+            "TODO_HEAD_TEXT".into(),
+            "TODO_HEAD_TEXT".into(),
+        ),
+        Told::NewerGone => (
+            "newest-chat-choice-gone",
+            "TODO_HEAD_TEXT".into(),
+            "TODO_HEAD_TEXT".into(),
         ),
     };
     crate::user_notice::send_system_notice_content_conn(

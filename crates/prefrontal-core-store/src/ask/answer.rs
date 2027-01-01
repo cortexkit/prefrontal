@@ -200,6 +200,12 @@ fn persist_answer_with_selections_conn(
     {
         return Ok(PersistAnswerResult::Conflict(updated));
     }
+    crate::runner_head::follow_newest::apply_follow_newest_answer(
+        connection,
+        id,
+        Some(answer),
+        answered_at,
+    )?;
     // A reminder about this ask that is still waiting in core (held for a busy session, or
     // not yet handed to its host) would otherwise reach the parent after its answer. Retire
     // it with the answer. A failure here must not lose the answer: SQLite rolls back only

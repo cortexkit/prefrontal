@@ -1336,7 +1336,7 @@ impl RunnerHeadAdapter {
             let Some(head) = Self::head(&attempt) else {
                 continue;
             };
-            if self.store.follow_newest_attempt(head)?.is_some() {
+            if self.store.follow_newest_holds_delivery(head)? {
                 continue;
             }
             let id = &attempt.attempt_id;
@@ -1616,7 +1616,7 @@ impl RunnerHeadAdapter {
         let Some(head) = Self::head(attempt) else {
             return Ok(());
         };
-        if self.store.follow_newest_attempt(head)?.is_some() {
+        if self.store.follow_newest_holds_delivery(head)? {
             return Ok(());
         }
         let id = &attempt.attempt_id;
@@ -1630,7 +1630,7 @@ impl RunnerHeadAdapter {
             return Ok(());
         }
         let status = bounded_receipt_rpc(self.sender.queued_status(head, &send_id)).await;
-        if self.store.follow_newest_attempt(head)?.is_some() {
+        if self.store.follow_newest_holds_delivery(head)? {
             return Ok(());
         }
         if self.catalog.is_none()
@@ -2203,7 +2203,7 @@ impl RunnerHeadAdapter {
             let Some(head) = Self::head(attempt) else {
                 continue;
             };
-            if self.store.follow_newest_attempt(head)?.is_some() {
+            if self.store.follow_newest_holds_delivery(head)? {
                 continue;
             }
             let Ok(_following) = self.queue_state.session_users(head).try_read_owned() else {
@@ -2221,7 +2221,7 @@ impl RunnerHeadAdapter {
             }
             let send_id = Self::queued_send_id(attempt);
             let status = bounded_receipt_rpc(self.sender.queued_status(head, &send_id)).await;
-            if self.store.follow_newest_attempt(head)?.is_some() {
+            if self.store.follow_newest_holds_delivery(head)? {
                 continue;
             }
             if status.as_ref().is_err_and(final_unknown_send) {
@@ -2751,9 +2751,9 @@ impl RunnerHeadAdapter {
             return;
         };
         let dispatch = self.queue_state.dispatch_lock(&agent_id).read_owned().await;
-        match self.store.follow_newest_attempt(&agent_id) {
-            Ok(None) => {}
-            Ok(Some(_)) => return,
+        match self.store.follow_newest_holds_delivery(&agent_id) {
+            Ok(false) => {}
+            Ok(true) => return,
             Err(error) => {
                 tracing::warn!(%error, agent_id, "Could not check the newest-chat hold before dispatch");
                 return;
