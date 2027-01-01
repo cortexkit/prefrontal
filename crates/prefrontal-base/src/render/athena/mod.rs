@@ -481,7 +481,7 @@ fn format_attempt(attempt: &Map<String, Value>, now_ms: f64) -> String {
         route_key(attempt),
         phase_label,
         if map_string(attempt, "sendOutcome") == Some("unknown") {
-            "TODO-TEXT(the review seat ended without confirmation whether its request was sent)"
+            "ended, and it isn't known whether its request went out"
         } else {
             map_string(attempt, "state").unwrap_or("unknown")
         },
