@@ -64,17 +64,7 @@ pub fn copy_can_move(source: &RunnerHeadBinding, harness: &str) -> bool {
         }
 }
 
-/// The name people see for a harness.
-pub fn harness_title(harness: &str) -> &str {
-    match harness {
-        "opencode2" => "OpenCode 2",
-        "claude-code" => "Claude Code",
-        "antigravity" => "Antigravity",
-        "pi" => "Pi",
-        "broca" => "Model Runner",
-        other => other,
-    }
-}
+pub use prefrontal_core::harness::harness_title;
 
 /// Open the row of a sealed switch. The caller signals the driver once this
 /// answers with a row.

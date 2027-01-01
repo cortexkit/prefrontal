@@ -5,8 +5,8 @@ use prefrontal_core::ask::types::{
 };
 
 const ASK_PREFIX: &str = "newest_chat_choice";
-const NEWER: &str = "TODO_HEAD_TEXT (newer)";
-const STAY: &str = "TODO_HEAD_TEXT (stay)";
+const NEWER: &str = "Go on in the newer chat";
+const STAY: &str = "Stay in the present chat";
 
 pub struct Chat<'a> {
     pub harness: &'a str,
@@ -17,18 +17,18 @@ pub struct Chat<'a> {
 
 impl Chat<'_> {
     fn description(&self) -> String {
+        let program = prefrontal_core::harness::harness_title(self.harness);
         let last = self
             .updated_at
             .and_then(|at| i64::try_from(at).ok())
             .and_then(chrono::DateTime::from_timestamp_millis);
         match last {
             Some(time) => format!(
-                "{} · {} · {}",
-                self.harness,
-                self.session,
-                time.to_rfc3339()
+                "In {program}, last used {}",
+                time.with_timezone(&chrono::Local)
+                    .format("%-d %B %Y, %H:%M")
             ),
-            None => format!("{} · {}", self.harness, self.session),
+            None => format!("In {program}"),
         }
     }
 }
@@ -52,6 +52,7 @@ impl AlfonsoCoreStore {
                     return Ok(false);
                 }
                 let ask = crate::mint_id(&tx, ASK_PREFIX)?;
+                let name = crate::user_notice::system::agent_name(&tx, agent)?;
                 let old = Chat {
                     harness: &expected.harness,
                     runner: &expected.runner,
@@ -73,9 +74,9 @@ impl AlfonsoCoreStore {
                         task_id: None,
                         parent_session_id: None,
                         owner_instance_id: None,
-                        question: "TODO_HEAD_TEXT".into(),
-                        context: None,
-                        why_it_matters: None,
+                        question: format!("In which chat should {name} go on?"),
+                        context: Some(format!("CortexKit went back to an older state, and since then {name} has two chats. The newer one is from before that. In the present one, {name} has worked since. Each has messages that the other lacks.")),
+                        why_it_matters: Some(format!("{name} knows only what is in the chat you choose. The other one is kept. Until you answer, {name} works on in the present chat.")),
                         reversibility: None,
                         scope: None,
                         material_damage: None,
@@ -159,7 +160,7 @@ fn is_choice_id(id: &str) -> bool {
 fn choice_changed() -> rusqlite::Error {
     refuse(AskRefusal::new(
         "newest_chat_choice_changed",
-        "TODO_HEAD_TEXT",
+        "The Fonso has changed its chat since this question was asked, so there's nothing to choose any more.",
     ))
 }
 
@@ -181,7 +182,12 @@ pub(crate) fn apply_follow_newest_answer(
     let newer = match answer.map(str::trim) {
         Some(NEWER) => true,
         Some(STAY) | None => false,
-        _ => return Err(refuse(AskRefusal::new("invalid_answer", "TODO_HEAD_TEXT"))),
+        _ => {
+            return Err(refuse(AskRefusal::new(
+                "invalid_answer",
+                "Choose one of the two chats.",
+            )))
+        }
     };
     if !current(conn, &agent, &attempt)? {
         if answer.is_some() {

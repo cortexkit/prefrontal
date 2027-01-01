@@ -224,12 +224,16 @@ async fn rollback_changed_a_delivers_there_and_asks_once_without_registering_ove
     assert_eq!(asked.silence_policy.unwrap().mode, SilencePolicyMode::Block);
     let options = asked.options.unwrap();
     assert_eq!(options.len(), 2);
-    assert!(options[0].description.as_ref().unwrap().contains(B_HARNESS));
+    assert!(options[0]
+        .description
+        .as_ref()
+        .unwrap()
+        .starts_with("In Claude Code, last used "));
     assert!(options[1]
         .description
         .as_ref()
         .unwrap()
-        .contains("opencode2"));
+        .starts_with("In OpenCode 2, last used "));
 }
 
 #[tokio::test]
@@ -246,7 +250,7 @@ async fn rollback_asks_when_a_has_no_transcript_time() {
     let ask = diverged(&f, a_head(None, "completed")).await;
     assert_eq!(
         ask.options.unwrap()[1].description.as_deref(),
-        Some("opencode2 · ses_previous_head")
+        Some("In OpenCode 2")
     );
 }
 

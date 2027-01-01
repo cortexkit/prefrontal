@@ -1,6 +1,7 @@
 //! Durable state for following the registered chat after a local store rollback.
 
 use super::{store_error, switch_harness, RunnerHeadBinding};
+use crate::user_notice::own::{FonsoNewestChat, OwnNotice, Thing};
 use crate::{AlfonsoCoreStore, CoreStoreError};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -556,44 +557,23 @@ fn notice(
     now: i64,
 ) -> rusqlite::Result<()> {
     let name = crate::user_notice::system::agent_name(conn, agent)?;
-    let (kind, title, body) = match told {
-        Told::GoesOn => (
-            "followed-newest-chat",
-            format!("{name} goes on in its newest chat"),
-            format!("After CortexKit went back to an older state, it knew only an older chat of {name}. It has found the newest one, and {name} works there now."),
-        ),
-        Told::StillOnItsWay => (
-            "newest-chat-wait",
-            format!("{name} can't go on in its newest chat yet"),
-            format!("After CortexKit went back to an older state, {name} has to change over to its newest chat, and the program of that chat doesn't take it yet. Its messages wait, and CortexKit keeps trying."),
-        ),
-        Told::NobodyNamesOne => (
-            "no-newest-chat",
-            format!("{name}'s newest chat can't be found"),
-            format!("After CortexKit went back to an older state, it knows only an older chat of {name}, which has ended. Its messages wait, and CortexKit looks again every hour. If {name} worked on another of your computers, start that computer."),
-        ),
-        Told::RollbackWaiting => (
-            "newest-chat-rollback-wait",
-            "TODO_HEAD_TEXT".into(),
-            "TODO_HEAD_TEXT".into(),
-        ),
-        Told::NewerGone => (
-            "newest-chat-choice-gone",
-            "TODO_HEAD_TEXT".into(),
-            "TODO_HEAD_TEXT".into(),
-        ),
+    let (kind, state) = match told {
+        Told::GoesOn => ("followed-newest-chat", "goes_on"),
+        Told::StillOnItsWay => ("newest-chat-wait", "not_yet"),
+        Told::NobodyNamesOne => ("no-newest-chat", "not_found"),
+        Told::RollbackWaiting => ("newest-chat-rollback-wait", "not_known"),
+        Told::NewerGone => ("newest-chat-choice-gone", "newer_gone"),
     };
     crate::user_notice::send_system_notice_content_conn(
         conn,
         Some(agent),
         &format!("{kind}:{agent}:{}", attempt.residence_epoch),
-        || crate::user_notice::UserNoticeContent {
-            title,
-            body: Some(body),
-            words_json: None,
-            severity: "attention".into(),
-            key: None,
-            attachments: None,
+        || {
+            FonsoNewestChat {
+                fonso: Thing::new(agent, &name),
+                state,
+            }
+            .content()
         },
         || now,
     )

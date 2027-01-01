@@ -1,5 +1,9 @@
 use super::*;
 
+/// What a Fonso's notice about its newest chat says.
+pub const NEWEST_CHAT_STATES: &[&str] =
+    &["goes_on", "not_yet", "not_found", "not_known", "newer_gone"];
+
 phrases! {
     allow() => "button",
         "Yes to the module.",
@@ -312,6 +316,20 @@ phrases! {
     fonso_admission_wait_notice_more(reason: &str) => "sentence",
         "The text below the title of `fonso_admission_wait_notice`: why they can't take messages, and what the person can do. It is about one or more Fonsos, so it names none.",
         [Spec::choice("reason", super::super::restore::ADMISSION_REASONS) => Some(Value::choice(reason))];
+
+    fonso_newest_chat(fonso: &Thing, state: &str) => "title",
+        "A Fonso's chat after CortexKit went back to an older state, by an undo of an update or a restore: it goes on in its newest chat, waits for it, or that chat can't be found.",
+        [
+            Spec::thing("fonso", "fonso") => Some(fonso.value()),
+            Spec::choice("state", NEWEST_CHAT_STATES) => Some(Value::choice(state))
+        ];
+
+    fonso_newest_chat_more(fonso: &Thing, state: &str) => "sentence",
+        "The text below the title of `fonso_newest_chat`: what happened and what is done next.",
+        [
+            Spec::thing("fonso", "fonso") => Some(fonso.value()),
+            Spec::choice("state", NEWEST_CHAT_STATES) => Some(Value::choice(state))
+        ];
 
     fonso_waits_for_answer(fonso: &Thing, waited: u64) => "title",
         "A question to the person has been open for some time, and the Fonso can't go on without the answer.",

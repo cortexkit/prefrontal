@@ -208,3 +208,15 @@ pub struct CapabilityReport {
     /// Daemon attachment arms report native delta service; plugin arms report unsupported.
     pub part_delta: ControlSupport,
 }
+
+/// The name people see for a harness.
+pub fn harness_title(harness: &str) -> &str {
+    match harness {
+        "opencode2" => "OpenCode 2",
+        "claude-code" => "Claude Code",
+        "antigravity" => "Antigravity",
+        "pi" => "Pi",
+        "broca" => "Model Runner",
+        other => other,
+    }
+}

@@ -3113,7 +3113,7 @@ fn room_list_leaves_out_quiet_rooms_unless_all_is_asked() {
     };
     let ids = |text: &str| {
         text.lines()
-            .filter_map(|line| line.split('\t').next())
+            .filter_map(|line| line.split(" · ").nth(1))
             .filter(|id| id.starts_with("rm_"))
             .map(str::to_owned)
             .collect::<std::collections::BTreeSet<_>>()
