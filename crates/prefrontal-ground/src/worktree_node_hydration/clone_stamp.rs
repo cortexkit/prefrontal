@@ -30,8 +30,8 @@ pub(super) fn stage(
         None
     };
 
-    // APFS clonefile resets directory mtimes. Check the original before cloning;
-    // on Linux and Windows only the test backend can clone a whole package tree.
+    // Check the original before cloning, so that a changed one costs no clone. On Linux
+    // and Windows only the test backend can clone a whole package tree.
     #[cfg(any(test, feature = "test-support"))]
     let copying_backend = super::TEST_CLONE.with(std::cell::Cell::get).is_some();
     #[cfg(not(any(test, feature = "test-support")))]

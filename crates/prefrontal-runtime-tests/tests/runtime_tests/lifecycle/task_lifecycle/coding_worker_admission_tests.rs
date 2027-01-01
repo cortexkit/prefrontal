@@ -551,7 +551,7 @@ async fn check_worker_spend_move_refused_pin(timed: bool) {
         let error = current.last_error.unwrap();
         assert!(error.contains("unknown_model"), "{error}");
         assert!(error.contains("xai/grok-4.7"), "{error}");
-        assert!(error.contains(&spend_reset.to_string()), "{error}");
+        assert!(error.contains(&prefrontal_core::utc_time::iso8601(spend_reset)), "{error}");
         rt.work.drive_quota_model_move(rt.owned_work_ports(), &intent, now + 30_000).await;
     }
     assert_eq!(rt.store.executions(&item).unwrap(), [id]);

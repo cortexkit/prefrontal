@@ -317,6 +317,7 @@ mod tests {
                 "spending_placement_changed",
                 "Its spending approval no longer fits. Start it again to check the current cost.",
             ),
+            ("spend_continuation_model_unavailable", "It stopped at a spending limit, and its model can't be used any more. Its work so far is saved."),
             ("no_route", "No model was available for it."),
             (
                 "routing_launch_changed",

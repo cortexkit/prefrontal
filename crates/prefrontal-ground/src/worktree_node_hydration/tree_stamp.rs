@@ -96,6 +96,10 @@ pub(super) fn copy(mut file: File, directory: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Only a file's size and time count. What a folder holds is in the records after it, and a
+/// link's target is in its own; their times would add nothing and aren't stable: Windows
+/// updates the time of a folder in its parent's listing some time after the change, and
+/// `clonefile` gives every cloned folder a new one.
 pub(super) fn metadata_digest(
     kind: u8,
     size: u64,
@@ -103,6 +107,10 @@ pub(super) fn metadata_digest(
     target: Option<&Path>,
 ) -> Digest {
     let mut hash = blake3::Hasher::new();
+    let (size, mtime_ns) = match kind {
+        b'd' | b'l' | b'j' => (0, 0),
+        _ => (size, mtime_ns),
+    };
     hash.update(&[kind]);
     hash.update(&size.to_le_bytes());
     hash.update(&mtime_ns.to_le_bytes());
