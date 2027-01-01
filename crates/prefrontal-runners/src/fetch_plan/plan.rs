@@ -488,8 +488,11 @@ pub const SAY_TURN_END_WORD: &str = "sent";
 /// group, otherwise none. A runner without the group refuses the whole plan
 /// when the member is present, so it never gets one.
 pub fn say_turn_end_word(spec: &PlanSpec) -> Option<String> {
-    (spec.runner_capabilities.declares_turn_end_word && offers_say(spec))
-        .then(|| SAY_TURN_END_WORD.to_owned())
+    turn_end_word(&spec.runner_capabilities, offers_say(spec))
+}
+
+fn turn_end_word(able: &RunnerCapabilities, say: bool) -> Option<String> {
+    (able.declares_turn_end_word && say).then(|| SAY_TURN_END_WORD.to_owned())
 }
 
 /// The `reply_method` a head plan carries on a runner that declares the group: `text` for a
@@ -502,13 +505,25 @@ pub fn say_turn_end_word(spec: &PlanSpec) -> Option<String> {
 pub fn head_reply_method(
     spec: &PlanSpec,
 ) -> Option<cortexkit_role_llm_runner::reply_method::ReplyMethod> {
+    reply_method(
+        &spec.runner_capabilities,
+        offers_say(spec),
+        spec.answer_check.is_some(),
+    )
+}
+
+fn reply_method(
+    able: &RunnerCapabilities,
+    say: bool,
+    has_check: bool,
+) -> Option<cortexkit_role_llm_runner::reply_method::ReplyMethod> {
     use cortexkit_role_llm_runner::reply_method::ReplyMethod;
-    if !spec.runner_capabilities.declares_reply_method {
+    if !able.declares_reply_method {
         None
-    } else if !offers_say(spec) {
+    } else if !say {
         Some(ReplyMethod::Text)
     } else {
-        spec.answer_check.is_some().then_some(ReplyMethod::Say)
+        has_check.then_some(ReplyMethod::Say)
     }
 }
 
@@ -517,21 +532,97 @@ const ANSWER_REMINDER: &str = "The user wrote to you in this turn and hasn't got
 
 /// The `answer_check` a head plan carries: core's `say`, on a runner that can remind the model
 /// and that stamps how each reply reached the person.
-pub fn head_answer_check(
-    spec: &PlanSpec,
+fn head_answer_check(
+    able: &RunnerCapabilities,
+    say: bool,
 ) -> Option<cortexkit_role_llm_runner::answer_check::AnswerCheck> {
-    let able = &spec.runner_capabilities;
-    (able.declares_answer_check
-        && able.declares_reply_method
-        && able.declares_call_yield
-        && offers_say(spec))
-    .then(|| {
-        cortexkit_role_llm_runner::answer_check::AnswerCheck::new(
-            crate::say::tool::NAME,
-            ANSWER_REMINDER,
+    (able.declares_answer_check && able.declares_reply_method && able.declares_call_yield && say)
+        .then(|| {
+            cortexkit_role_llm_runner::answer_check::AnswerCheck::new(
+                crate::say::tool::NAME,
+                ANSWER_REMINDER,
+            )
+            .expect("the reminder is within the contract's limits")
+        })
+}
+
+pub struct HeadReplyFields {
+    turn_end_word: Option<String>,
+    reply_method: Option<cortexkit_role_llm_runner::reply_method::ReplyMethod>,
+    answer_check: Option<cortexkit_role_llm_runner::answer_check::AnswerCheck>,
+}
+
+impl HeadReplyFields {
+    fn derive(able: &RunnerCapabilities, say: bool) -> Self {
+        let answer_check = head_answer_check(able, say);
+        Self {
+            turn_end_word: turn_end_word(able, say),
+            reply_method: reply_method(able, say, answer_check.is_some()),
+            answer_check,
+        }
+    }
+
+    pub fn from_composition(plan: &Value, able: &RunnerCapabilities) -> Self {
+        let say = plan["composition"]["providers"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|provider| {
+                provider["provider"]
+                    .as_str()
+                    .is_some_and(prefrontal_core::is_self)
+            })
+            .flat_map(|provider| provider["tools"].as_array().into_iter().flatten())
+            .any(|tool| tool["name"] == crate::say::tool::NAME);
+        Self::derive(able, say)
+    }
+
+    pub fn differs_from(&self, plan: &Value) -> bool {
+        self.members()
+            .into_iter()
+            .any(|(key, value)| plan.get(key) != value.as_ref())
+    }
+
+    pub fn write_to(&self, plan: &mut Map<String, Value>) {
+        for (key, value) in self.members() {
+            if let Some(value) = value {
+                plan.insert(key.into(), value);
+            } else {
+                plan.remove(key);
+            }
+        }
+    }
+
+    fn members(&self) -> [(&'static str, Option<Value>); 3] {
+        reply_members(
+            self.turn_end_word.as_deref(),
+            self.reply_method,
+            self.answer_check.as_ref(),
         )
-        .expect("the reminder is within the contract's limits")
-    })
+    }
+}
+
+pub fn configure_head_reply_fields(spec: &mut PlanSpec) {
+    let fields = HeadReplyFields::derive(&spec.runner_capabilities, offers_say(spec));
+    spec.turn_end_word = fields.turn_end_word;
+    spec.reply_method = fields.reply_method;
+    spec.answer_check = fields.answer_check;
+}
+
+fn reply_members(
+    word: Option<&str>,
+    method: Option<cortexkit_role_llm_runner::reply_method::ReplyMethod>,
+    check: Option<&cortexkit_role_llm_runner::answer_check::AnswerCheck>,
+) -> [(&'static str, Option<Value>); 3] {
+    use cortexkit_role_llm_runner::{
+        answer_check::PLAN_ANSWER_CHECK, reply_method::PLAN_REPLY_METHOD,
+        turn_end_word::PLAN_TURN_END_WORD,
+    };
+    [
+        (PLAN_TURN_END_WORD, word.map(|v| json!(v))),
+        (PLAN_REPLY_METHOD, method.map(|v| json!(v))),
+        (PLAN_ANSWER_CHECK, check.map(|v| json!(v))),
+    ]
 }
 
 fn offers_say(spec: &PlanSpec) -> bool {
@@ -923,14 +1014,14 @@ pub fn build_plan(spec: &PlanSpec) -> Result<FetchPlan, PlanError> {
     if closed || !spec.readers.is_empty() {
         value["readers"] = json!(spec.readers);
     }
-    if let Some(word) = &spec.turn_end_word {
-        value[cortexkit_role_llm_runner::turn_end_word::PLAN_TURN_END_WORD] = json!(word);
-    }
-    if let Some(method) = spec.reply_method {
-        value[cortexkit_role_llm_runner::reply_method::PLAN_REPLY_METHOD] = json!(method);
-    }
-    if let Some(check) = &spec.answer_check {
-        value[cortexkit_role_llm_runner::answer_check::PLAN_ANSWER_CHECK] = json!(check);
+    for (key, member) in reply_members(
+        spec.turn_end_word.as_deref(),
+        spec.reply_method,
+        spec.answer_check.as_ref(),
+    ) {
+        if let Some(member) = member {
+            value[key] = member;
+        }
     }
     if !spec.fork_callers.is_empty() {
         if !spec.runner_capabilities.declares_fork_answer {
@@ -1428,8 +1519,7 @@ mod turn_end_word_tests {
         spec.runner_capabilities.declares_reply_method = true;
         spec.runner_capabilities.declares_call_yield = true;
         let compose = |spec: &mut PlanSpec| {
-            spec.answer_check = head_answer_check(spec);
-            spec.reply_method = head_reply_method(spec);
+            configure_head_reply_fields(spec);
             build_plan(spec).unwrap()
         };
         // A model that answers with plain text although it has `say` would look silent.

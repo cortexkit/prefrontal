@@ -1,7 +1,7 @@
 use super::{
     option_store_error, refuse, HeadPersonaOptions, ManagerRuntime, RunnerHeadStartBackend,
 };
-use crate::fetch_plan::plan::{jcs_digest, PlanSpec};
+use crate::fetch_plan::plan::{jcs_digest, HeadReplyFields, PlanSpec, RunnerCapabilities};
 use crate::forwarding_provider::{
     self,
     system_text::{MESSAGE_TOOL_PARAM, OPTIONS_PARAM, OPTIONS_REVISION_PARAM},
@@ -371,13 +371,19 @@ impl ManagerRuntime {
         if !declares_group(describe, SESSION_CHANGE) {
             return Ok(binding);
         }
-        let Some(mut options) = desired(self, &binding)? else {
+        let capabilities = super::runner_capabilities(describe);
+        let mut options = desired(self, &binding)?;
+        let mut reply = HeadReplyFields::from_composition(&binding.plan, &capabilities);
+        let changed = options
+            .as_ref()
+            .is_some_and(|options| stamp_values(&binding.plan).as_ref() != Some(&options.values));
+        let repair_reply = reply.differs_from(&binding.plan);
+        if options.is_none() && !repair_reply {
             return Ok(binding);
-        };
-        let changed = stamp_values(&binding.plan).as_ref() != Some(&options.values);
-        if uncertain_plan(&self.store, &binding)?
-            .is_some_and(|plan| changed || option_stamps_differ(&plan, &binding.plan))
-        {
+        }
+        if uncertain_plan(&self.store, &binding)?.is_some_and(|plan| {
+            changed || repair_reply || option_stamps_differ(&plan, &binding.plan)
+        }) {
             // Reconcile before editing the plan: the lost reply may have
             // been for another refresh, whose accepted changes must survive.
             let result = runner_head_refresh::reconcile_status_only(
@@ -393,37 +399,46 @@ impl ManagerRuntime {
                 return Ok(binding);
             }
             self.recompose_if_refresh_given_up(&binding.agent_id);
-            let Some(current) = desired(self, &binding)? else {
-                return Ok(binding);
-            };
-            options = current;
+            options = desired(self, &binding)?;
+            reply = HeadReplyFields::from_composition(&binding.plan, &capabilities);
         }
-        if stamp_values(&binding.plan).as_ref() == Some(&options.values) {
+        let options =
+            options.filter(|options| stamp_values(&binding.plan).as_ref() != Some(&options.values));
+        // A saved choice can already match a plan whose reply fields are stale.
+        if options.is_none() && !reply.differs_from(&binding.plan) {
             return Ok(binding);
         }
         let mut plan = binding.plan.clone();
         let result = async {
-            let tool = options.message_tool.as_str();
-            let params = plan["system_text_items"]
-                .as_array_mut()
-                .and_then(|items| items.iter_mut().find(|item| is_self(item)))
-                .and_then(|item| item["params"].as_object_mut())
-                .ok_or_else(invalid_plan)?;
-            let tool_changed = options.has_reply_option
-                && params.get(MESSAGE_TOOL_PARAM).and_then(Value::as_str) != Some(tool);
-            params.insert(OPTIONS_PARAM.into(), json!(options.values));
-            if tool_changed {
-                params.insert(MESSAGE_TOOL_PARAM.into(), json!(tool));
-                let served = self
-                    .runner_core_tools(
-                        ServedTools::from_catalog_modules(&[]),
-                        Path::new(&binding.project_root),
-                    )
-                    .await?;
-                if desired(self, &binding)?.is_none_or(|current| current.values != options.values) {
-                    return Ok(());
+            if let Some(options) = options {
+                let tool = options.message_tool.as_str();
+                let params = plan["system_text_items"]
+                    .as_array_mut()
+                    .and_then(|items| items.iter_mut().find(|item| is_self(item)))
+                    .and_then(|item| item["params"].as_object_mut())
+                    .ok_or_else(invalid_plan)?;
+                let tool_changed = options.has_reply_option
+                    && params.get(MESSAGE_TOOL_PARAM).and_then(Value::as_str) != Some(tool);
+                params.insert(OPTIONS_PARAM.into(), json!(options.values));
+                if tool_changed {
+                    params.insert(MESSAGE_TOOL_PARAM.into(), json!(tool));
+                    let served = self
+                        .runner_core_tools(
+                            ServedTools::from_catalog_modules(&[]),
+                            Path::new(&binding.project_root),
+                        )
+                        .await?;
+                    if desired(self, &binding)?
+                        .is_none_or(|current| current.values != options.values)
+                    {
+                        return Ok(());
+                    }
+                    replace_message_tool(&mut plan, tool, &served, &capabilities)?;
+                } else {
+                    reply.write_to(plan.as_object_mut().ok_or_else(invalid_plan)?);
                 }
-                replace_message_tool(&mut plan, tool, &served)?;
+            } else {
+                reply.write_to(plan.as_object_mut().ok_or_else(invalid_plan)?);
             }
             runner_head_refresh::refresh_options(
                 &self.store,
@@ -510,6 +525,7 @@ fn replace_message_tool(
     plan: &mut Value,
     tool: &str,
     served: &ServedTools,
+    capabilities: &RunnerCapabilities,
 ) -> Result<(), ErrorBody> {
     let item = plan["tool_items"]
         .as_array_mut()
@@ -588,6 +604,8 @@ fn replace_message_tool(
     }
     plan["composition_digest"] =
         json!(jcs_digest(&plan["composition"]).map_err(|_| invalid_plan())?);
+    HeadReplyFields::from_composition(plan, capabilities)
+        .write_to(plan.as_object_mut().ok_or_else(invalid_plan)?);
     Ok(())
 }
 

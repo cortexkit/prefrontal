@@ -56,9 +56,7 @@ impl ManagerRuntime {
         }
         // Decided on the finished tool list: configuration and the persona's
         // options above may have removed `say`.
-        spec.turn_end_word = crate::fetch_plan::plan::say_turn_end_word(&spec);
-        spec.answer_check = crate::fetch_plan::plan::head_answer_check(&spec);
-        spec.reply_method = crate::fetch_plan::plan::head_reply_method(&spec);
+        crate::fetch_plan::plan::configure_head_reply_fields(&mut spec);
         let checked = if runner_module == crate::session_ref::BROCA_RUNNER {
             if confined {
                 check_broca_forwarding(&spec)

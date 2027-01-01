@@ -251,12 +251,17 @@ impl Fixture {
     }
 
     async fn compose(&self) -> plan::FetchPlan {
+        self.compose_with(RunnerCapabilities::default()).await
+    }
+
+    async fn compose_with(&self, runner_capabilities: RunnerCapabilities) -> plan::FetchPlan {
         let root = self.runtime.data_dir().unwrap();
         let (_, options) = self
             .runtime
             .capture_runner_head_persona(&self.agent, root, false)
             .unwrap();
         let mut spec = PlanSpec {
+            runner_capabilities,
             system_text_items: vec![plan::head_persona_item(&self.model.plan_model())],
             ..Default::default()
         };
@@ -274,6 +279,7 @@ impl Fixture {
             )
             .await
             .unwrap();
+        plan::configure_head_reply_fields(&mut spec);
         plan::build_plan(&spec).unwrap()
     }
 
@@ -474,6 +480,7 @@ async fn reply_tool_swaps_match_full_unprotected_catalogs_with_or_without_notify
     use crate::fetch_plan::head_tool_groups::{Selection, ASK, NOTIFY};
     use crate::persona::manifest::{CapabilityDelivery, PersonaCapability, PersonaNeed};
     let f = Fixture::new(false).await;
+    let capabilities = super::super::runner_capabilities(&pi_describe());
     let root = f.runtime.data_dir().unwrap();
     let served = f
         .runtime
@@ -495,6 +502,7 @@ async fn reply_tool_swaps_match_full_unprotected_catalogs_with_or_without_notify
             .collect();
         let full = |tool: &str| {
             let mut spec = PlanSpec {
+                runner_capabilities: capabilities,
                 system_text_items: vec![plan::head_persona_item(&f.model.plan_model())],
                 ..Default::default()
             };
@@ -511,18 +519,58 @@ async fn reply_tool_swaps_match_full_unprotected_catalogs_with_or_without_notify
                 groups.meetings(),
             )
             .unwrap();
+            plan::configure_head_reply_fields(&mut spec);
             let mut plan = plan::build_plan(&spec).unwrap();
             plan.value["system_text_items"][0]["facts"] =
                 json!({"tools": plan.tool_names, "fixture": "keep"});
             plan.value
         };
         let before = full("say");
+        assert_eq!(before["reply_method"], "say");
+        assert!(before.get("turn_end_word").is_some());
+        assert!(before.get("answer_check").is_some());
         let mut refreshed = before.clone();
-        replace_message_tool(&mut refreshed, "notify", &served).unwrap();
+        replace_message_tool(&mut refreshed, "notify", &served, &capabilities).unwrap();
         assert_eq!(refreshed, full("notify"));
-        replace_message_tool(&mut refreshed, "say", &served).unwrap();
+        replace_message_tool(&mut refreshed, "say", &served, &capabilities).unwrap();
         assert_eq!(refreshed, before);
     }
+}
+
+fn pi_describe() -> Value {
+    serde_json::from_str(include_str!(
+        "../../../../../test-vectors/thalamus-new-rules-describe-v3/pi.json"
+    ))
+    .unwrap()
+}
+
+#[tokio::test]
+async fn before_send_repairs_stale_reply_fields_without_an_option_edit() {
+    let f = Fixture::new(false).await;
+    let describe = pi_describe();
+    let capabilities = super::super::runner_capabilities(&describe);
+    let said = f.compose_with(capabilities).await.value;
+    assert_eq!(f.save(0, "reply_style", "end_of_turn").await, 1);
+    let binding = f.binding();
+    let mut stale = binding.plan.clone();
+    for member in ["turn_end_word", "answer_check", "reply_method"] {
+        stale[member] = said[member].clone();
+    }
+    runner_head_refresh::refresh_options(&f.runtime.store, &binding, &f.backend.runner, &stale, 5)
+        .await
+        .unwrap();
+    assert_eq!(f.binding().plan, stale);
+
+    f.runtime
+        .runner_head_send_using(
+            &f.agent,
+            json!({"send_id":"option-turn","prompt":"Hello"}),
+            &f.backend.runner,
+            &describe,
+        )
+        .await
+        .unwrap();
+    assert_eq!(f.binding().plan, f.compose_with(capabilities).await.value);
 }
 
 #[tokio::test]
