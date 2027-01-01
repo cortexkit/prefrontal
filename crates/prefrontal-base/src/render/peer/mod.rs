@@ -139,7 +139,7 @@ fn render_peer_list(input: &Value) -> String {
         .and_then(|caller| {
             let name = nonempty_string_field(caller, &["name"])?;
             let agent_id = nonempty_string_field(caller, &["agentID", "agent_id"])?;
-            Some(format!("you: name={name} agent_id={agent_id}"))
+            Some(format!("you: {name} ({agent_id})"))
         })
         .or_else(|| {
             nonempty_string_field(input, &["callerUnavailable", "caller_unavailable"])
@@ -195,22 +195,22 @@ fn render_peer_list(input: &Value) -> String {
 fn render_peer_line(peer: &Value) -> String {
     let name = string_field(peer, &["name"]).unwrap_or_default();
     if let Some(agent_id) = nonempty_string_field(peer, &["agentID", "agentId", "agent_id"]) {
-        let mut columns = vec![format!("name={name}"), format!("agent_id={agent_id}")];
+        let mut columns = vec![format!("{name} ({agent_id})")];
         if let Some(tag) = nonempty_string_field(peer, &["tag"]) {
-            columns.push(format!("tag={tag}"));
+            columns.push(tag.to_string());
         }
         if let Some(workspace) = nonempty_string_field(peer, &["workspace"]) {
-            columns.push(format!("workspace={workspace}"));
+            columns.push(format!("workspace {workspace}"));
         }
         if let Some(harness) =
             nonempty_string_field(peer, &["residenceHarness", "residence_harness"])
         {
-            columns.push(format!("residence_harness={harness}"));
+            columns.push(format!("runs in {harness}"));
         }
         if let Some(state) = nonempty_string_field(peer, &["residenceState", "residence_state"]) {
-            columns.push(format!("residence_state={state}"));
+            columns.push(format!("residence {state}"));
         }
-        let line = columns.join("\t");
+        let line = columns.join(" · ");
         match render_peer_now(peer) {
             Some(now) => format!("{line}\n  {now}"),
             None => line,
@@ -222,6 +222,10 @@ fn render_peer_line(peer: &Value) -> String {
     }
 }
 
+/// A status older than this says nothing about now, so the row only tells when the agent was
+/// last active.
+const STATUS_SHOWN_MS: i64 = 3 * 24 * 60 * 60 * 1_000;
+
 /// Longest status text shown per peer, in characters; the rest is cut with an
 /// ellipsis so one verbose post cannot crowd out the list.
 const PEER_STATUS_TEXT_LIMIT: usize = 160;
@@ -232,7 +236,9 @@ const PEER_STATUS_TEXT_LIMIT: usize = 160;
 fn render_peer_now(peer: &Value) -> Option<String> {
     let mut parts = Vec::new();
     if let Some(status) = field(peer, &["status"]).filter(|value| value.is_object()) {
-        if let Some(text) = nonempty_string_field(status, &["text"]) {
+        let stale =
+            integer_field(status, &["ageMs", "age_ms"]).is_some_and(|age| age > STATUS_SHOWN_MS);
+        if let Some(text) = nonempty_string_field(status, &["text"]).filter(|_| !stale) {
             let mut details = Vec::new();
             if let Some(state) = nonempty_string_field(status, &["state"]).and_then(status_word) {
                 details.push(state.to_string());
@@ -241,7 +247,7 @@ fn render_peer_now(peer: &Value) -> Option<String> {
                 details.push(format!("{} ago", format_peer_message_age(0, age)));
             }
             let label = if field(status, &["old"]).and_then(Value::as_bool) == Some(true) {
-                "old status (may no longer be current)"
+                "old status"
             } else {
                 "status"
             };
@@ -257,8 +263,9 @@ fn render_peer_now(peer: &Value) -> Option<String> {
         let age = integer_field(activity, &["ageMs", "age_ms"])
             .map(|age| format_peer_message_age(0, age));
         match (string_field(activity, &["state"]), age) {
-            (Some("busy"), Some(age)) => parts.push(format!("busy (last activity {age} ago)")),
-            (Some("idle"), Some(age)) => parts.push(format!("idle (as of {age} ago)")),
+            (Some("busy"), Some(_)) => parts.push("busy".into()),
+            // The time of the last reading, not how long the agent has been idle.
+            (Some("idle"), Some(age)) => parts.push(format!("idle, seen {age} ago")),
             _ => {}
         }
     }
@@ -721,7 +728,7 @@ mod tests {
         }));
         assert_eq!(
             text,
-            "name=Peer\tagent_id=agent_peer\ttag=local\nname=CEDAR\tagent_id=agent_ios\ttag=iOS\tworkspace=ws-mobile"
+            "Peer (agent_peer) · local\nCEDAR (agent_ios) · iOS · workspace ws-mobile"
         );
     }
 
@@ -751,7 +758,7 @@ mod tests {
                 "caller": { "name": "LAKE", "agent_id": "agent_lake" },
                 "peers": [{ "name": "Peer", "agent_id": "agent_peer" }],
             })),
-            "you: name=LAKE agent_id=agent_lake\nname=Peer\tagent_id=agent_peer"
+            "you: LAKE (agent_lake)\nPeer (agent_peer)"
         );
     }
 
@@ -800,7 +807,7 @@ mod tests {
         // A state that is not one plain word is agent prose, so it is left out.
         assert_eq!(
             text,
-            "name=Peer\tagent_id=agent_peer\n  status: \"Merging\" (4m ago) | idle (as of 30s ago)"
+            "Peer (agent_peer)\n  status: \"Merging\" (4m ago) | idle, seen 30s ago"
         );
     }
 
@@ -812,7 +819,7 @@ mod tests {
             "peers": [{ "name": "Peer", "agentID": "agent_peer", "status": { "text": long } }],
         }));
         let expected = format!(
-            "name=Peer\tagent_id=agent_peer\n  status: \"{}…\"",
+            "Peer (agent_peer)\n  status: \"{}…\"",
             "x".repeat(PEER_STATUS_TEXT_LIMIT)
         );
         assert_eq!(text, expected);
