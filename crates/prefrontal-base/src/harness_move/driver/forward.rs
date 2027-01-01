@@ -131,11 +131,12 @@ impl Driver<'_> {
         let mut backoff = Backoff::default();
         let call = SwitchCall::Check;
         while self.prepare(Path::Forward, call)? {
+            let asked = Instant::now();
             let result = self.await_rpc(self.shared.mc.move_check(&request)).await;
             let delay = match self.owner_answer(Path::Forward, call, result)? {
                 Owner::Answer(MoveCheck::Running { retry_after_ms }) => {
                     backoff = Backoff::default();
-                    Duration::from_millis(retry_after_ms).clamp(Backoff::MIN, Backoff::MAX)
+                    super::postpoint::running_delay(retry_after_ms, asked)
                 }
                 Owner::Answer(MoveCheck::Busy) | Owner::Retry => backoff.next(),
                 Owner::Answer(

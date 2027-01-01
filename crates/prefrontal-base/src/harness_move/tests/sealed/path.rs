@@ -350,7 +350,7 @@ async fn sealing_stops_one_hour_after_the_last_growth() {
     rig.switch(ID, "claude-code").await;
     let took = rig.registry.now() - started;
     assert!(
-        (HOUR_MS + 2_000_000..HOUR_MS + 2_010_000).contains(&took),
+        (HOUR_MS + 500_000..HOUR_MS + 510_000).contains(&took),
         "{took}"
     );
     let detail = rig.assert_stopped_at(FIRST, SwitchStopCode::SealStalled);

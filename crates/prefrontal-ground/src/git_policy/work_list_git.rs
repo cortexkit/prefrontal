@@ -15,6 +15,8 @@ use crate::worktree::{
 thread_local! {
     static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
     static FAILURE: Cell<Option<GitFailure>> = const { Cell::new(None) };
+    /// On the thread that finishes comparisons after a listing has answered.
+    static IN_BACKGROUND: Cell<bool> = const { Cell::new(false) };
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -53,7 +55,9 @@ pub fn in_delivery_scope() -> bool {
 }
 
 pub(crate) fn lock_probe(flight: &Mutex<()>) -> Option<std::sync::MutexGuard<'_, ()>> {
-    if !in_delivery_scope() {
+    // Nobody waits for the background thread, and its answer is kept. Giving up here would keep
+    // "couldn't be read" for a branch that somebody else is reading in this moment.
+    if !in_delivery_scope() || IN_BACKGROUND.get() {
         return Some(flight.lock().unwrap_or_else(|e| e.into_inner()));
     }
     match flight.try_lock() {
@@ -387,6 +391,7 @@ fn finish_later(worktree: &TaskWorktree, key: Key, first: Option<ProbedDeliveryF
     let started = std::thread::Builder::new()
         .name("delivery-facts".into())
         .spawn(|| {
+            IN_BACKGROUND.set(true);
             let mut next = UNFINISHED.lock().unwrap().front().cloned();
             while let Some(PendingComparison {
                 worktree,
@@ -523,4 +528,28 @@ impl DeliveryProbe {
         keep(key, Some(&facts));
         Ok(Some(facts))
     }
+}
+
+#[cfg(test)]
+#[test]
+fn only_a_listing_gives_up_on_a_branch_that_is_being_read() {
+    let flight = Mutex::new(());
+    let (held, is_held) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let _reading = flight.lock().unwrap();
+            held.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(300));
+        });
+        is_held.recv().unwrap();
+        let read = || {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let (lock, failure) = with_deadline(deadline, || lock_probe(&flight).is_some());
+            lock && failure.is_none()
+        };
+        assert!(!read());
+        IN_BACKGROUND.set(true);
+        assert!(read());
+        IN_BACKGROUND.set(false);
+    });
 }

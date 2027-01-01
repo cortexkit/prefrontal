@@ -6,9 +6,10 @@ use crate::llm_runner_consumer::SpendingWait;
 
 pub(super) const ACCOUNT_LIMIT: &str = "account_limit";
 
-/// How often a frozen chat is asked whether its last turn ended.
+/// How often a frozen chat is asked whether its last turn ended. A stopped turn mostly ends at
+/// once, and the person watches the move.
 pub(super) fn busy_pace() -> Backoff {
-    Backoff::between(Duration::from_secs(2), Duration::from_secs(10))
+    Backoff::between(Duration::from_millis(250), Duration::from_secs(10))
 }
 
 pub(super) fn fresh_destination_name() -> String {

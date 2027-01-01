@@ -89,6 +89,7 @@ impl Driver<'_> {
         let mut checked_again = false;
         let mut backoff = Backoff::default();
         loop {
+            let asked = Instant::now();
             let delay = if recheck {
                 match self
                     .post_rpc(SwitchCall::Check, self.shared.mc.move_check(&request))
@@ -106,7 +107,7 @@ impl Driver<'_> {
                     }
                     Owner::Answer(MoveCheck::Running { retry_after_ms }) => {
                         backoff = Backoff::default();
-                        running_delay(retry_after_ms)
+                        running_delay(retry_after_ms, asked)
                     }
                     Owner::Answer(
                         MoveCheck::Busy | MoveCheck::Refused(_) | MoveCheck::LegacyRefused,
@@ -132,7 +133,7 @@ impl Driver<'_> {
                         }
                         MoveRun::Running { retry_after_ms } => {
                             backoff = Backoff::default();
-                            running_delay(retry_after_ms)
+                            running_delay(retry_after_ms, asked)
                         }
                         MoveRun::Incomplete { .. } | MoveRun::Busy | MoveRun::ChatHeld => {
                             backoff.next()
@@ -351,7 +352,20 @@ impl Driver<'_> {
     }
 }
 
-fn running_delay(retry_after_ms: u64) -> Duration {
+/// How long to wait before asking again. Magic Context keeps a request open for some seconds
+/// before it says that the work still runs, so that time counts as waited already.
+pub(super) fn running_delay(retry_after_ms: u64, asked: Instant) -> Duration {
     // Large retry-after hints cannot delay beyond the deadline (one hour at most).
-    Duration::from_millis(retry_after_ms.clamp(1, 3_600_000))
+    Duration::from_millis(retry_after_ms.clamp(1, 3_600_000)).saturating_sub(asked.elapsed())
+}
+
+#[cfg(test)]
+#[tokio::test(start_paused = true)]
+async fn an_answer_that_waited_itself_is_asked_for_again_at_once() {
+    let asked = Instant::now();
+    assert_eq!(running_delay(2_000, asked), Duration::from_secs(2));
+    tokio::time::advance(Duration::from_millis(500)).await;
+    assert_eq!(running_delay(2_000, asked), Duration::from_millis(1_500));
+    tokio::time::advance(Duration::from_secs(5)).await;
+    assert_eq!(running_delay(2_000, asked), Duration::ZERO);
 }
