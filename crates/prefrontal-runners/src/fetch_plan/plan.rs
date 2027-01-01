@@ -547,6 +547,7 @@ fn head_answer_check(
 }
 
 pub struct HeadReplyFields {
+    say: bool,
     turn_end_word: Option<String>,
     reply_method: Option<cortexkit_role_llm_runner::reply_method::ReplyMethod>,
     answer_check: Option<cortexkit_role_llm_runner::answer_check::AnswerCheck>,
@@ -556,6 +557,7 @@ impl HeadReplyFields {
     fn derive(able: &RunnerCapabilities, say: bool) -> Self {
         let answer_check = head_answer_check(able, say);
         Self {
+            say,
             turn_end_word: turn_end_word(able, say),
             reply_method: reply_method(able, say, answer_check.is_some()),
             answer_check,
@@ -577,10 +579,23 @@ impl HeadReplyFields {
         Self::derive(able, say)
     }
 
-    pub fn differs_from(&self, plan: &Value) -> bool {
-        self.members()
-            .into_iter()
-            .any(|(key, value)| plan.get(key) != value.as_ref())
+    /// Whether `plan` tells its head, or the apps, to use the reply tool that it doesn't offer.
+    /// Members that are only missing or worded differently don't count: they come with the next
+    /// ordinary refresh, while this answer leads to a refresh at once, which also applies every
+    /// change that still waits and so rewrites the head's whole prompt cache.
+    pub fn names_other_tool(&self, plan: &Value) -> bool {
+        use cortexkit_role_llm_runner::{
+            answer_check::PLAN_ANSWER_CHECK, reply_method::PLAN_REPLY_METHOD,
+            turn_end_word::PLAN_TURN_END_WORD,
+        };
+        let method = plan[PLAN_REPLY_METHOD].as_str();
+        if self.say {
+            method == Some("text")
+        } else {
+            method == Some("say")
+                || plan.get(PLAN_ANSWER_CHECK).is_some()
+                || plan.get(PLAN_TURN_END_WORD).is_some()
+        }
     }
 
     pub fn write_to(&self, plan: &mut Map<String, Value>) {

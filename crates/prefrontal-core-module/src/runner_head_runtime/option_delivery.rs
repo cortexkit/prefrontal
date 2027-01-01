@@ -377,7 +377,7 @@ impl ManagerRuntime {
         let changed = options
             .as_ref()
             .is_some_and(|options| stamp_values(&binding.plan).as_ref() != Some(&options.values));
-        let repair_reply = reply.differs_from(&binding.plan);
+        let repair_reply = reply.names_other_tool(&binding.plan);
         if options.is_none() && !repair_reply {
             return Ok(binding);
         }
@@ -405,7 +405,7 @@ impl ManagerRuntime {
         let options =
             options.filter(|options| stamp_values(&binding.plan).as_ref() != Some(&options.values));
         // A saved choice can already match a plan whose reply fields are stale.
-        if options.is_none() && !reply.differs_from(&binding.plan) {
+        if options.is_none() && !reply.names_other_tool(&binding.plan) {
             return Ok(binding);
         }
         let mut plan = binding.plan.clone();

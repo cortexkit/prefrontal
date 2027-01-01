@@ -573,6 +573,27 @@ async fn before_send_repairs_stale_reply_fields_without_an_option_edit() {
     assert_eq!(f.binding().plan, f.compose_with(capabilities).await.value);
 }
 
+/// A runner's update can declare new reply members for every head on the same day.
+#[tokio::test]
+async fn reply_fields_that_are_only_missing_wait_for_the_ordinary_refresh() {
+    let f = Fixture::new(false).await;
+    let describe = pi_describe();
+    let before = f.binding();
+    for member in ["turn_end_word", "answer_check", "reply_method"] {
+        assert!(before.plan.get(member).is_none());
+    }
+    f.runtime
+        .runner_head_send_using(
+            &f.agent,
+            json!({"send_id":"option-turn","prompt":"Hello"}),
+            &f.backend.runner,
+            &describe,
+        )
+        .await
+        .unwrap();
+    assert_eq!(f.binding().plan, before.plan);
+}
+
 #[tokio::test]
 async fn option_generations_do_not_hide_an_unrelated_waiting_plan_change() {
     let f = Fixture::new(false).await;
