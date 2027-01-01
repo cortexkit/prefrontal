@@ -492,6 +492,16 @@ impl WorkService {
         let Some(task) = self.ctx.store.get_task(&id).ok().flatten() else {
             return;
         };
+        if task.terminal_reason.as_deref()
+            == Some(prefrontal_core::manager::SPEND_CONTINUATION_MODEL_UNAVAILABLE)
+            && payload["reason"] == SPEND_LIMIT_MOVE
+        {
+            let _ = self
+                .ctx
+                .store
+                .finish_unavailable_spend_move(&intent.effect_id, now);
+            return;
+        }
         let Some(item) = payload["itemId"].as_str().map(str::to_owned) else {
             return;
         };
@@ -554,6 +564,7 @@ impl WorkService {
                 &task,
                 intent,
                 &payload,
+                hold,
                 now,
             ))
             .await
@@ -667,6 +678,7 @@ impl WorkService {
                             &task,
                             intent,
                             &payload,
+                            hold,
                             now,
                         ))
                         .await

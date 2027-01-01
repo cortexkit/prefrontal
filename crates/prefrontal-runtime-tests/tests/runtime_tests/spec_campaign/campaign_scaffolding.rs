@@ -21738,6 +21738,28 @@ Read the following references.
 
     #[tokio::test]
     async fn quota_model_move_campaign_preserves_work_demand_and_full_attempt_budget() {
+        check_campaign_quota_move(CampaignMove::CarryWork).await;
+    }
+
+    #[tokio::test]
+    async fn quota_model_move_campaign_keeps_an_answer_without_git_work_after_restart() {
+        check_campaign_quota_move(CampaignMove::AnswerAfterRestart).await;
+    }
+
+    #[tokio::test]
+    async fn unavailable_spend_model_campaign_waits_for_owner_and_keeps_work_and_answers() {
+        check_campaign_quota_move(CampaignMove::OwnerRearm).await;
+    }
+
+    #[derive(PartialEq, Eq)]
+    enum CampaignMove {
+        CarryWork,
+        AnswerAfterRestart,
+        OwnerRearm,
+    }
+
+    async fn check_campaign_quota_move(mode: CampaignMove) {
+        let carry_work = mode != CampaignMove::AnswerAfterRestart;
         let recorder = Arc::new(FakeRouteCooldownRecorder::default());
         *recorder.select_result.lock().unwrap() = Some(Ok(
             crate::runtime_tests::lifecycle::task_lifecycle::quota_move_broca_route("mock/model"),
@@ -21786,14 +21808,16 @@ Read the following references.
         let old = rt.store.get_task(&first.bg_task_id).unwrap().unwrap();
         let tree = crate::worktree::materialize_task_worktree(&cfg, parse_worktree(&old).unwrap())
             .unwrap();
-        std::fs::write(Path::new(&tree.path).join("saved.txt"), "committed work\n").unwrap();
-        campaign_root_git(Path::new(&tree.path), &["add", "saved.txt"]);
-        campaign_root_git(Path::new(&tree.path), &["commit", "-m", "slice work"]);
-        std::fs::write(
-            Path::new(&tree.path).join("dirty.txt"),
-            "uncommitted slice work\n",
-        )
-        .unwrap();
+        if carry_work {
+            std::fs::write(Path::new(&tree.path).join("saved.txt"), "committed work\n").unwrap();
+            campaign_root_git(Path::new(&tree.path), &["add", "saved.txt"]);
+            campaign_root_git(Path::new(&tree.path), &["commit", "-m", "slice work"]);
+            std::fs::write(
+                Path::new(&tree.path).join("dirty.txt"),
+                "uncommitted slice work\n",
+            )
+            .unwrap();
+        }
         let demand = crate::runtime_tests::lifecycle::task_lifecycle::seed_quota_move_evidence(
             &rt,
             &first.bg_task_id,
@@ -21802,11 +21826,109 @@ Read the following references.
             false,
         );
         let correction = "Only touch the parser.";
-        rt.store
-            .record_worker_prompt(&first.bg_task_id, "correction", correction, now_ms())
-            .unwrap();
+        let ask = AskStore::record(
+            rt.store.as_ref(),
+            &RecordAskInput {
+                request_id: Some("first-slice-question".into()),
+                asker_session_id: old.session_id.clone().unwrap(),
+                task_id: Some(first.bg_task_id.clone()),
+                owner_instance_id: Some("broca".into()),
+                recipient_kind: AskRecipientKind::ParentSession,
+                parent_session_id: old.parent_session_id.clone(),
+                question: "Which part should I change?".into(),
+                context: None,
+                why_it_matters: None,
+                reversibility: None,
+                scope: None,
+                material_damage: None,
+                refs: None,
+                default_decision: None,
+                silence_policy: None,
+                options: None,
+                answer_kind: None,
+                urgency: None,
+                blocking: Some(true),
+                asked_at: Some(now_ms()),
+            },
+        )
+        .unwrap();
+        AskStore::persist_answer(rt.store.as_ref(), &ask.request_id, correction, now_ms()).unwrap();
         let before_calls = recorder.select_calls.lock().unwrap().len();
         let old = rt.store.get_task(&first.bg_task_id).unwrap().unwrap();
+        if mode == CampaignMove::OwnerRearm {
+            use prefrontal_core::work_graph::types::{
+                RearmContinuation, RearmSliceInput, SliceWorkerDemand,
+            };
+            rt.store
+                .update_task_state(
+                    &first.bg_task_id,
+                    &TaskStateUpdate {
+                        task_state: Some("error".into()),
+                        status_snapshot: Some("error".into()),
+                        terminal_reason: Some("spend_continuation_model_unavailable".into()),
+                        last_error: Some("unknown_model".into()),
+                        completed_at: Some(now_ms()),
+                        ..Default::default()
+                    },
+                    old.row_version,
+                    now_ms(),
+                )
+                .unwrap();
+            for _ in 0..2 {
+                rt.campaign
+                    .spec_drive_dispatch_seam(rt.owned_campaign_ports(), &snapshot)
+                    .await
+                    .unwrap();
+            }
+            assert_eq!(
+                rt.store.get_item(slice).unwrap().unwrap().status,
+                WorkItemStatus::Cancelled
+            );
+            assert_eq!(rt.store.list_dispatch_attempts(slice, 1).unwrap().len(), 1);
+            assert_eq!(recorder.select_calls.lock().unwrap().len(), before_calls);
+            let receipt = rt
+                .store
+                .rearm_slice_with_demand(
+                    &RearmSliceInput {
+                        item_id: slice.clone(),
+                        idempotency_key: "owner-chooses-another-model".into(),
+                        caller_session_id: old.parent_session_id.clone(),
+                    },
+                    &RearmContinuation::default(),
+                    &SliceWorkerDemand {
+                        model: Some("mock/model".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            assert_eq!(
+                receipt.continue_bg_task_id.as_deref(),
+                Some(first.bg_task_id.as_str())
+            );
+            assert!(rt
+                .campaign
+                .spec_drive_dispatch_seam(rt.owned_campaign_ports(), &snapshot)
+                .await
+                .unwrap());
+            let next = rt.store.list_dispatch_attempts(slice, 1).unwrap().remove(0);
+            let launch: Value = serde_json::from_str(&next.launch_payload_json).unwrap();
+            assert_eq!(launch["routing"]["modelPin"], "mock/model");
+            assert_eq!(launch["retryDispatchBase"], base);
+            let tip = launch["base"].as_str().unwrap();
+            assert_ne!(tip, base);
+            let carried = std::process::Command::new("git")
+                .current_dir(&repo)
+                .args(["show", &format!("{tip}:dirty.txt")])
+                .output()
+                .unwrap();
+            assert!(carried.status.success());
+            assert_eq!(carried.stdout, b"uncommitted slice work\n");
+            let prompt = launch["initialPrompt"]["parts"][0]["text"]
+                .as_str()
+                .unwrap();
+            assert_eq!(prompt.matches(correction).count(), 1, "{prompt}");
+            return;
+        }
         assert!(rt.work.queue_quota_model_move(&old, now_ms()));
         let effect = format!("quota-model-move-{}", first.bg_task_id);
         let intent = rt.store.get_intent(&effect).unwrap().unwrap();
@@ -21830,6 +21952,20 @@ Read the following references.
                 .as_deref(),
             Some(first.bg_task_id.as_str())
         );
+        let rt = if carry_work {
+            rt
+        } else {
+            let (restarted, routing) = crate::test_runtime::consults::restarted_spare_runtime(&rt);
+            *routing.select_result.lock().unwrap() = recorder.select_result.lock().unwrap().clone();
+            *restarted.core_ctx.worktrees.lock().unwrap() = cfg.clone();
+            restarted
+                .set_substrate_config_op(json!({"substrates":{"workloads":{"mason":"broca"}}}))
+                .unwrap();
+            restarted.work.set_llm_runner_consumer_for_test(Arc::new(
+                crate::runtime_tests::runner::llm_runner_consumer::plan_consumer_for_test(true),
+            ));
+            restarted
+        };
         assert!(rt
             .campaign
             .spec_drive_dispatch_seam(rt.owned_campaign_ports(), &snapshot)
@@ -21841,6 +21977,16 @@ Read the following references.
             "quota depletion leaves the full attempt budget"
         );
         let launch: Value = serde_json::from_str(&next.launch_payload_json).unwrap();
+        for first_message in [
+            &launch["prompt"],
+            &launch["initialPrompt"]["parts"][0]["text"],
+        ] {
+            assert_eq!(
+                first_message.as_str().unwrap().matches(correction).count(),
+                1,
+                "the replacement must receive the saved answer exactly once: {first_message}"
+            );
+        }
         assert_eq!(launch["routing"]["requirements"], demand["requirements"]);
         assert_eq!(launch["routing"]["consumer"], demand["consumer"]);
         assert_eq!(launch["routing"]["project_root"], demand["project_root"]);
@@ -21848,6 +21994,11 @@ Read the following references.
             launch["routing"]["excludedRouteKeys"],
             demand["excludedRouteKeys"]
         );
+        if !carry_work {
+            assert_eq!(launch["base"], base);
+            assert!(launch["retryDispatchBase"].is_null());
+            return;
+        }
         assert_eq!(launch["retryDispatchBase"], base);
         assert!(launch["prompt"]
             .as_str()
@@ -21857,16 +22008,6 @@ Read the following references.
             .as_str()
             .unwrap()
             .contains("previous attempt's work is included"));
-        for first_message in [
-            &launch["prompt"],
-            &launch["initialPrompt"]["parts"][0]["text"],
-        ] {
-            assert_eq!(
-                first_message.as_str().unwrap().matches(correction).count(),
-                1,
-                "{first_message}"
-            );
-        }
         assert!(rt
             .campaign
             .spec_drive_dispatch_seam(rt.owned_campaign_ports(), &snapshot)

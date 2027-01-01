@@ -19,9 +19,17 @@ use prefrontal_core::effects::types::{EffectIntent, RecordIntentInput};
 use prefrontal_core::effects::EffectStore;
 use prefrontal_core::manager::store::TaskCasOutcome;
 use prefrontal_core::manager::task_record::ManagerTaskRecord;
-use prefrontal_core::manager::{ManagerTaskStore, BROCA_SUBSTRATE_OWNER};
+use prefrontal_core::manager::{
+    ManagerTaskStore, TaskTransitionEvent, BROCA_SUBSTRATE_OWNER,
+    SPEND_CONTINUATION_MODEL_UNAVAILABLE,
+};
 use prefrontal_core::work_graph::WorkGraphStore;
 use serde_json::{json, Value};
+
+struct SpendPinRefusal {
+    route: String,
+    cause: String,
+}
 
 /// Whether the stored routing names a send or launch that waits at a limit on the first model.
 pub(crate) fn waits_at_spend_limit(routing: Option<&str>) -> bool {
@@ -133,6 +141,7 @@ impl WorkService {
         task: &ManagerTaskRecord,
         move_intent: &EffectIntent,
         move_payload: &Value,
+        hold: Option<i64>,
         now: i64,
     ) -> bool {
         let (Some(effect_id), Some(session)) = (
@@ -197,7 +206,7 @@ impl WorkService {
         };
         let mut current = decode_routing_context(task.routing_json.as_deref());
         if current["spendWaitingSend"].as_str() != Some(effect_id) {
-            let Some(chosen) = Box::pin(self.select_first_spend_model(
+            match Box::pin(self.select_first_spend_model(
                 task,
                 move_intent,
                 move_payload,
@@ -205,10 +214,23 @@ impl WorkService {
                 now,
             ))
             .await
-            else {
-                return false;
-            };
-            model = chosen;
+            {
+                Some(Ok(chosen)) => model = chosen,
+                Some(Err(refusal)) => {
+                    Box::pin(self.fail_spend_continuation(
+                        ports,
+                        task,
+                        move_intent,
+                        move_payload,
+                        hold,
+                        refusal,
+                        now,
+                    ))
+                    .await;
+                    return false;
+                }
+                None => return false,
+            }
         }
         if routing[WORKER_RESTRICTION].is_object() {
             for key in [
@@ -275,7 +297,7 @@ impl WorkService {
         payload: &Value,
         current: &mut Value,
         now: i64,
-    ) -> Option<String> {
+    ) -> Option<Result<String, SpendPinRefusal>> {
         let original = &payload["launch"]["routing"];
         let route = original["spendFallbackRoute"]
             .as_str()
@@ -306,28 +328,84 @@ impl WorkService {
             input.run_on(substrate);
         }
         let recorder = task_recorder(&self.ctx.route_cooldown_recorder, task);
+        let probes = intent.reconcile_attempts;
         let selected = match recorder.select_route_pin_only(input).await {
             Ok(PinOnlySelection::Admitted(selected)) if selected.selected.route_key == route => {
                 selected
             }
-            outcome => {
-                let retry = match outcome {
-                    Ok(PinOnlySelection::Rejected(refusal)) => refusal.until_ms,
-                    Err(error) => crate::routing_cooldown::v1_select_refusal(&error)
-                        .and_then(|refusal| refusal.wait_until_ms())
-                        .and_then(|ms| i64::try_from(ms).ok()),
-                    Ok(_) => None,
-                };
-                self.wait_for_first_spend_model(intent, now, retry);
-                return None;
+            Ok(PinOnlySelection::Rejected(refusal)) => {
+                let retry_at = refusal
+                    .until_ms
+                    .map(|reset| {
+                        let at = if reset <= now {
+                            crate::routing_wait::account_recheck_at(now, i64::MAX, probes)
+                        } else {
+                            reset
+                        };
+                        at.min(now.saturating_add(crate::routing_wait::ACCOUNT_WAIT_RECHECK_MS))
+                    })
+                    .or_else(|| {
+                        crate::routing_wait::mason_account_wait(&refusal.cause, None, now, probes)
+                            .map(|wait| wait.next_recheck_at(now))
+                    })
+                    .or_else(|| {
+                        // Routing can know that an account is temporarily out of quota
+                        // without knowing when the quota resets.
+                        (crate::routing_wait::account_refusal_code(&refusal.cause)
+                            || refusal.cause == "quota_exhausted")
+                            .then(|| crate::routing_wait::account_recheck_at(now, i64::MAX, probes))
+                    });
+                if let Some(at) = retry_at {
+                    let _ = self.ctx.store.reschedule_reconcile(&intent.effect_id, at);
+                    return None;
+                }
+                return Some(Err(SpendPinRefusal {
+                    route,
+                    cause: refusal.cause,
+                }));
+            }
+            Err(error) => {
+                if let Some(wait) = crate::routing_wait::mason_selection_wait(&error, now, probes)
+                    .or_else(|| {
+                        crate::routing_wait::RoutingWait::select_after(
+                            &error,
+                            now,
+                            i64::MAX,
+                            probes,
+                        )
+                    })
+                {
+                    let _ = self
+                        .ctx
+                        .store
+                        .reschedule_reconcile(&intent.effect_id, wait.next_recheck_at(now));
+                    return None;
+                }
+                let cause = crate::routing_cooldown::v1_select_refusal(&error)
+                    .map(|refusal| {
+                        refusal.detail["reason"]
+                            .as_str()
+                            .unwrap_or(refusal.code.as_str())
+                            .to_owned()
+                    })
+                    .unwrap_or(error);
+                return Some(Err(SpendPinRefusal { route, cause }));
+            }
+            Ok(_) => {
+                return Some(Err(SpendPinRefusal {
+                    route,
+                    cause: "frozen_model_changed".into(),
+                }))
             }
         };
         let chosen = selected_model_json(&selected.selected);
         if !serde_json::from_str(&chosen)
             .is_ok_and(|model| crate::routing_report::frozen_model_matches(&frozen, &model))
         {
-            self.wait_for_first_spend_model(intent, now, None);
-            return None;
+            return Some(Err(SpendPinRefusal {
+                route,
+                cause: "frozen_model_changed".into(),
+            }));
         }
         persist_selection_project(current, &selected);
         if selected.decision_surface == DecisionSurface::V1 {
@@ -343,22 +421,58 @@ impl WorkService {
         current["decisionID"] = json!(selected.decision_id);
         current["decisionSurface"] = json!(selected.decision_surface);
         current["routeKey"] = json!(route);
-        Some(chosen)
+        Some(Ok(chosen))
     }
 
-    fn wait_for_first_spend_model(&self, intent: &EffectIntent, now: i64, reset: Option<i64>) {
-        let detail = reset.map(|reset| json!({"reset_at_ms":reset}));
-        if let Some(wait) = crate::routing_wait::mason_account_wait(
-            "account_pool_exhausted",
-            detail.as_ref(),
-            now,
-            intent.reconcile_attempts,
-        ) {
-            let _ = self
-                .ctx
-                .store
-                .reschedule_reconcile(&intent.effect_id, wait.next_recheck_at(now));
+    #[allow(clippy::too_many_arguments)]
+    async fn fail_spend_continuation(
+        &self,
+        ports: &dyn WorkPorts,
+        task: &ManagerTaskRecord,
+        intent: &EffectIntent,
+        payload: &Value,
+        hold: Option<i64>,
+        refusal: SpendPinRefusal,
+        now: i64,
+    ) {
+        if !self
+            .ctx
+            .store
+            .end_account_hold_for_model_move(&intent.effect_id, &task.background_task_id, hold, now)
+            .unwrap_or(false)
+        {
+            return;
         }
+        let SpendPinRefusal { route, cause } = refusal;
+        let reset_at = worker_restriction(&payload["launch"]["routing"])
+            .and_then(|restriction| restriction.resets_at_ms);
+        let tried_free_model = payload["skipSelection"] != true;
+        let error = format!("TODO-TEXT(original model {route} unavailable: {cause}; whether no-cost selection was tried: {tried_free_model}; limit reset in epoch milliseconds: {reset_at:?}; explain how to resume with saved work)");
+        let Ok(Some(tail)) = self
+            .finalize_terminal_durable_at_row_version(
+                ports,
+                task,
+                TaskTransitionEvent::SessionError,
+                SPEND_CONTINUATION_MODEL_UNAVAILABLE,
+                Some(error),
+                false,
+                false,
+                false,
+                Some(task.row_version),
+                false,
+            )
+            .await
+        else {
+            return;
+        };
+        if let Some(refused) = payload["refusedEffect"].as_str() {
+            let _ = self.ctx.store.supersede_intent(refused, now);
+        }
+        let _ = self
+            .ctx
+            .store
+            .finish_unavailable_spend_move(&intent.effect_id, now);
+        self.run_terminal_tail(ports, tail).await;
     }
 
     pub(super) async fn stop_waiting_spend_run(

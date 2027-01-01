@@ -488,6 +488,84 @@ async fn worker_spend_move_missing_sign_in_evidence_queues_same_model_once_witho
 }
 
 #[tokio::test]
+async fn worker_spend_move_ends_when_the_original_model_is_no_longer_offered() {
+    check_worker_spend_move_refused_pin(false).await;
+}
+
+#[tokio::test]
+async fn worker_spend_move_keeps_a_timed_pin_wait() {
+    check_worker_spend_move_refused_pin(true).await;
+}
+
+async fn check_worker_spend_move_refused_pin(timed: bool) {
+    use crate::llm_runner_consumer::{LlmRunnerLineageRunState, LlmRunnerStatusSnapshot};
+
+    let recorder = Arc::new(FakeRouteCooldownRecorder::default());
+    let rt = runtime_with_cooldown_recorder(recorder.clone());
+    let id = "bg_spend_original_removed";
+    let session = "ses-spend-original-removed";
+    let item = seed_routed_broca_launch(&rt, id, session, 0);
+    seed_quota_move_evidence(&rt, id, rt.core_ctx.project_root.to_str().unwrap(), "unrelated_refusal", false);
+    register_parent_heads(&rt);
+
+    let run = "run-sid-paused";
+    let mut state = parse_llm_runner_run_state(&rt.store.get_task(id).unwrap().unwrap());
+    let send = state.run_sends.get_mut(run).unwrap();
+    let mut request = send.request.as_ref().clone();
+    request["on_spend_limit"] = json!("refuse");
+    send.request = request.into();
+    let now = now_ms();
+    let pin_reset = now + 30_000;
+    let spend_reset = now + 60_000;
+    rt.store.set_task_substrate_run_json(id, Some(&serde_json::to_string(&state).unwrap()), now).unwrap();
+
+    let refusal = json!({"code":"no_route","message":"no route at this cost"});
+    *recorder.select_result.lock().unwrap() = Some(Err(format!("no_route routing_v1_refusal={refusal}")));
+    if timed {
+        recorder.timed_pin_rejections.lock().unwrap().insert("xai/grok-4.7".into(), ("cooldown_active".into(), pin_reset));
+    } else {
+        recorder.rejected_pins.lock().unwrap().insert("xai/grok-4.7".into(), "unknown_model".into());
+    }
+    let task = rt.store.get_task(id).unwrap().unwrap();
+    let snapshot = LlmRunnerStatusSnapshot {
+        state: Some(LlmRunnerLineageRunState::Error),
+        run_id: Some(run.into()),
+        error: Some(json!({"provider_code":"spend_limit_reached", "detail":{
+            "limit":{"scope":"project","id":"per-project","period":"day",
+                "limit_nanos":100,"spent_nanos":100,"resets_at_ms":spend_reset}
+        }})),
+        ..Default::default()
+    };
+    assert!(rt.work.handle_broca_terminal_status_inner(rt.work_context().ports, &task, session, BROCA_SUBSTRATE_OWNER, &snapshot, now).await);
+    let effect = format!("spend-model-move-{id}-{run}");
+    let intent = rt.store.get_intent(&effect).unwrap().unwrap();
+    rt.work.drive_quota_model_move(rt.owned_work_ports(), &intent, now).await;
+    let current = rt.store.get_task(id).unwrap().unwrap();
+    assert_eq!(rt.work.quota_model_move_pending(id), timed, "task state: {:?}; terminal reason: {:?}", current.task_state, current.terminal_reason);
+    if timed {
+        assert_eq!(current.task_state.as_deref(), Some("running"));
+        assert_eq!(rt.store.get_intent(&effect).unwrap().unwrap().next_reconcile_at, Some(pin_reset));
+    } else {
+        assert_eq!(current.task_state.as_deref(), Some("error"));
+        assert_eq!(rt.store.get_intent(&effect).unwrap().unwrap().status, EffectStatus::Terminal);
+        let error = current.last_error.unwrap();
+        assert!(error.contains("unknown_model"), "{error}");
+        assert!(error.contains("xai/grok-4.7"), "{error}");
+        assert!(error.contains(&spend_reset.to_string()), "{error}");
+        rt.work.drive_quota_model_move(rt.owned_work_ports(), &intent, now + 30_000).await;
+    }
+    assert_eq!(rt.store.executions(&item).unwrap(), [id]);
+    assert!(rt.store.get_intent(&format!("{effect}-continue")).unwrap().is_none());
+
+    let selections = recorder.select_calls.lock().unwrap();
+    assert_eq!(selections.len(), 1);
+    assert_eq!(selections[0].cost, Some(cortexkit_role_routing::cost::Cost::NothingExtra));
+    let pins = recorder.pin_select_calls.lock().unwrap();
+    assert_eq!(pins.len(), 1);
+    assert_eq!(pins[0].pin.as_ref().unwrap()["model"], "xai/grok-4.7");
+}
+
+#[tokio::test]
 async fn worker_spend_move_timed_retry_checks_card_and_exact_run_before_cancel() {
     use crate::llm_runner_consumer::{LlmRunnerLineageRunState, LlmRunnerStatusSnapshot};
     use prefrontal_base::test_support::runner::ScriptedBroca;

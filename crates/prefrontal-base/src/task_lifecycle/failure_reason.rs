@@ -5,6 +5,7 @@ use cortexkit_role_routing::errors::{Refusal, RefusalCode};
 use prefrontal_core::causes::{task, Cause, Causes};
 use prefrontal_core::manager::provider_policy::{ProviderPolicyRefusal, PROVIDER_POLICY_REFUSAL};
 use prefrontal_core::manager::runner_causes::RunnerCauses;
+use prefrontal_core::manager::SPEND_CONTINUATION_MODEL_UNAVAILABLE;
 use prefrontal_ground::cause_answer;
 use prefrontal_ground::routing_target::ROUTING_MODULE_ID;
 
@@ -30,6 +31,10 @@ const FAILURE_SENTENCES: &[(&str, &str)] = &[
     ),
     (ROUTING_LAUNCH_REFUSED, NO_MODEL),
     ("account_selection_final", NO_MODEL),
+    (
+        SPEND_CONTINUATION_MODEL_UNAVAILABLE,
+        "TODO-TEXT(the worker could not resume on its original model and needs the owner to restart it)",
+    ),
     (
         SPEND_LIMIT_DECLINED,
         "You didn't allow what its next step costs, so it stopped.",
@@ -206,6 +211,7 @@ fn failure_cause(code: &str, last_error: Option<&str>, progress_json: Option<&st
         }
         SPENDING_PLACEMENT_CHANGED => task::task_cost_changed(),
         SPEND_LIMIT_DECLINED => task::task_cost_declined(),
+        SPEND_CONTINUATION_MODEL_UNAVAILABLE => task::no_model_available(),
         "routing_launch_changed" => task::task_changed_at_start(),
         "session_error" => task::task_run_failed(),
         "initial_prompt_failed"

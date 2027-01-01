@@ -49,3 +49,5 @@ pub use task_state::{
     CanonicalTaskState, PublicTaskStatus, ResumeHost, TaskTransitionEvent, TaskTransitionResult,
     TransitionTokens,
 };
+
+pub const SPEND_CONTINUATION_MODEL_UNAVAILABLE: &str = "spend_continuation_model_unavailable";

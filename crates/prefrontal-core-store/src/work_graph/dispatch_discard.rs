@@ -1,6 +1,7 @@
 use super::{dispatch_refused_before_admission, err, parse_status, row_to_dispatch_intent};
 use crate::AlfonsoCoreStore;
 use prefrontal_core::manager::provider_policy::PROVIDER_POLICY_REFUSAL;
+use prefrontal_core::manager::SPEND_CONTINUATION_MODEL_UNAVAILABLE;
 use prefrontal_core::work_graph::{
     store::WorkGraphStoreError,
     types::{dispatch_intent_id_for_rearm, WorkDispatchIntent, WorkItemStatus},
@@ -13,13 +14,16 @@ pub fn dispatch_delivery_discarded(reason: Option<&str>) -> bool {
     reason == Some(DISCARDED)
 }
 
-/// Whether a worker ended because its input was refused. An automatic retry would send the
-/// same input again, or hand what one provider refused on policy to another; only the owner
-/// decides that, by rearming the slice.
+/// Whether only the owner may retry a refusal. Retrying automatically could repeat the
+/// refused input or spend on another model when the original model cannot continue.
 pub(super) fn input_was_refused(terminal_reason: Option<&str>) -> bool {
     matches!(
         terminal_reason,
-        Some("internal_doc_input_refused" | PROVIDER_POLICY_REFUSAL)
+        Some(
+            "internal_doc_input_refused"
+                | PROVIDER_POLICY_REFUSAL
+                | SPEND_CONTINUATION_MODEL_UNAVAILABLE
+        )
     )
 }
 

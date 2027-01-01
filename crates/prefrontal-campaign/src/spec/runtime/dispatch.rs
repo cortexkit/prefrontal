@@ -2263,6 +2263,26 @@ impl CampaignService {
                 }
                 Some(_) => continue,
             };
+            let quota_move = item
+                .rearm_at
+                .filter(|_| ordinal == 1)
+                .map(|at| ports.store().rearm_model_move_launch(&item.id, at))
+                .transpose()
+                .map_err(ManagerOpError::store)?
+                .flatten();
+            let spend_failure_source = item
+                .rearm_at
+                .filter(|_| ordinal == 1 && quota_move.is_none())
+                .map(|at| {
+                    ports.store().rearm_spend_failure_source(
+                        &item.id,
+                        campaign.spec_rounds_used,
+                        at,
+                    )
+                })
+                .transpose()
+                .map_err(ManagerOpError::store)?
+                .flatten();
             let owner_continuation = item
                 .rearm_at
                 .map(|rearm_at| {
@@ -2789,7 +2809,9 @@ impl CampaignService {
             let mut retry_dispatch_base = None;
             let mut retry_preserved_checkout = false;
             let mut retry_continuity_notice: Option<String> = None;
-            let mut quota_move = None;
+            if let Some(launch) = &quota_move {
+                prompt = launch["prompt"].as_str().unwrap_or_default().to_owned();
+            }
             // The successor of a poisoned-session re-arm preserves from the
             // saga-named execution exactly like an ordinary retry preserves
             // from its live failed attempt. A refused selection created no
@@ -2856,17 +2878,14 @@ impl CampaignService {
                         recovery_ref,
                         skipped_report,
                     } => {
-                        quota_move = continue_from
-                            .and_then(|(_, previous)| self.work.quota_model_move_launch(previous));
-                        if let Some(launch) = &quota_move {
-                            prompt = launch["prompt"].as_str().unwrap_or_default().to_owned();
-                        }
                         target_base = tip.clone();
                         retry_preserved_checkout = true;
                         // Explicit continuation includes carried work in review even when
                         // the integration base has not moved. Ordinary retries keep their anchor.
-                        retry_dispatch_base =
-                            (continue_from.is_some() || base_moved).then_some(dispatch_base);
+                        retry_dispatch_base = (continue_from.is_some()
+                            || spend_failure_source.is_some()
+                            || base_moved)
+                            .then_some(dispatch_base);
                         prompt.push_str(&format!(
                             "\n\nRetry continues from preserved previous attempt at {tip}; previous attempt's work is included.\n{skipped_report}\n"
                         ));
@@ -2912,6 +2931,18 @@ impl CampaignService {
                             );
                         }
                     }
+                }
+            }
+            if let Some(previous) = &spend_failure_source {
+                if let Some(messages) =
+                    prefrontal_base::task_lifecycle::retry_messages::earlier_answers(
+                        ports.store().as_ref(),
+                        previous,
+                    )
+                    .map_err(ManagerOpError::store)?
+                {
+                    prompt.push_str("\n\n");
+                    prompt.push_str(&messages);
                 }
             }
             let owner_addenda = ports

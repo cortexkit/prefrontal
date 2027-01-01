@@ -4576,7 +4576,7 @@ impl AlfonsoCoreStore {
                 ""
             };
             // Nobody asked for a change of model, so a pause recorded in the meantime wins.
-            let pause_guard = if update.terminal_reason.as_deref() == Some("quota_model_move") {
+            let pause_guard = if matches!(update.terminal_reason.as_deref(), Some("quota_model_move" | prefrontal_core::manager::SPEND_CONTINUATION_MODEL_UNAVAILABLE)) {
                 " AND NOT EXISTS (SELECT 1 FROM manager_task_pause p WHERE p.background_task_id = manager_task.background_task_id AND p.resumed_at IS NULL)"
             } else {
                 ""

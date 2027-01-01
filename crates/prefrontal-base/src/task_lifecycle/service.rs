@@ -3371,25 +3371,6 @@ impl WorkService {
         Some((task, intent))
     }
 
-    pub fn quota_model_move_launch(&self, previous: &str) -> Option<Value> {
-        self.ctx
-            .store
-            .latest_spend_model_move(previous, true)
-            .ok()
-            .flatten()
-            .and_then(|id| self.ctx.store.get_intent(&id).ok().flatten())
-            .or_else(|| {
-                self.ctx
-                    .store
-                    .get_intent(&format!("quota-model-move-{previous}"))
-                    .ok()
-                    .flatten()
-            })
-            .and_then(|intent| serde_json::from_str::<Value>(&intent.payload_json).ok())
-            .filter(|payload| payload["selected"] == true)
-            .map(|payload| payload["launch"].clone())
-    }
-
     pub fn quota_model_move_pending(&self, previous: &str) -> bool {
         self.ctx
             .store

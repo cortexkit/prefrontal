@@ -148,6 +148,31 @@ impl AlfonsoCoreStore {
         .map_err(|error| CoreStoreError::new(error.to_string()))
     }
 
+    /// Close the coordinator once its source worker has durably failed. Unlike a
+    /// host send, this effect is born in reconciliation, not pending dispatch.
+    pub fn finish_unavailable_spend_move(
+        &self,
+        effect: &str,
+        now: i64,
+    ) -> Result<(), CoreStoreError> {
+        use prefrontal_core::manager::SPEND_CONTINUATION_MODEL_UNAVAILABLE;
+
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE effect_intent SET status='terminal',terminal_reason=?2,settled_at=?3,
+                        next_reconcile_at=NULL,hold_reason=NULL,hold_recheck_at=NULL
+                 WHERE effect_id=?1 AND effect_type='quota_model_move'
+                   AND error_code='spend_limit_reached' AND status IN ('sent_pending','outcome_unknown')
+                   AND EXISTS (SELECT 1 FROM manager_task
+                     WHERE background_task_id=json_extract(effect_intent.payload_json,'$.taskId')
+                       AND terminal_reason=?2)",
+                params![effect, SPEND_CONTINUATION_MODEL_UNAVAILABLE, now],
+            )?;
+            Ok(())
+        })
+        .map_err(|error| CoreStoreError::new(error.to_string()))
+    }
+
     /// The work item's history entry, the owner's notice and the coordinator's
     /// completion share one commit,
     /// so replay cannot lose or duplicate the model-move notice.

@@ -125,6 +125,31 @@ impl MessageSuffix {
             self.newest.pop_first();
         }
     }
+
+    fn add_answers(&mut self, store: &AlfonsoCoreStore, execution: &str) -> Result<(), String> {
+        store
+            .visit_worker_answers(execution, |answer| {
+                self.push(
+                    answer.answered_at_ms,
+                    &[
+                        "answer to its question\nQuestion: ",
+                        answer.question.trim(),
+                        "\nAnswer: ",
+                        answer.answer.trim(),
+                    ],
+                );
+            })
+            .map_err(|error| error.to_string())
+    }
+
+    fn render(self) -> Option<String> {
+        let suffix: Vec<_> = self
+            .newest
+            .into_iter()
+            .map(|((at, _), message)| (at, message))
+            .collect();
+        render(&suffix, self.total)
+    }
 }
 
 /// What the workers of `executions` were told and still counts, as one section for
@@ -152,27 +177,19 @@ pub fn earlier_messages(
                 })
                 .map_err(|error| error.to_string())?;
         }
-        store
-            .visit_worker_answers(execution, |answer| {
-                messages.push(
-                    answer.answered_at_ms,
-                    &[
-                        "answer to its question\nQuestion: ",
-                        answer.question.trim(),
-                        "\nAnswer: ",
-                        answer.answer.trim(),
-                    ],
-                );
-            })
-            .map_err(|error| error.to_string())?;
+        messages.add_answers(store, execution)?;
     }
-    let total = messages.total;
-    let suffix: Vec<_> = messages
-        .newest
-        .into_iter()
-        .map(|((at, _), message)| (at, message))
-        .collect();
-    Ok(render(&suffix, total))
+    Ok(messages.render())
+}
+
+/// General answers are durable independently of the worker session and checkout.
+pub fn earlier_answers(
+    store: &AlfonsoCoreStore,
+    execution: &str,
+) -> Result<Option<String>, String> {
+    let mut messages = MessageSuffix::default();
+    messages.add_answers(store, execution)?;
+    Ok(messages.render())
 }
 
 fn render(messages: &[(i64, String)], total: usize) -> Option<String> {

@@ -5722,22 +5722,11 @@ impl WorkGraphStore for AlfonsoCoreStore {
                     input.item_id
                 )));
             }
-            // The poisoned-session re-arm names the failed execution the next
-            // dispatch inspects for saved work. Read it before the supersession below
-            // retires the era: afterwards no live failed attempt remains.
-            // Owner-cancelled, strike and infrastructure re-arms name none, so
-            // their successors start fresh from the checked base.
-            // (Infrastructure failures overlap this rule structurally, but
-            // their re-arm keeps its standing fresh-start contract.)
-            let continue_bg_task_id: Option<String> = if failed_execution && !infrastructure_failed {
-                tx.query_row(
-                    "SELECT bg_task_id FROM work_dispatch_intent
-                     WHERE item_id=?1 AND campaign_revision=?2 AND superseded_at IS NULL
-                     ORDER BY ordinal DESC LIMIT 1",
-                    params![input.item_id, revision],
-                    |row| row.get(0),
-                )
-                .optional()?
+            // Read the checkout candidate before retiring the failed dispatch era.
+            // A poisoned session or unavailable spend-continuation model stops the worker,
+            // not the owner's work. Other cancelled slices keep their fresh-start behavior.
+            let continue_bg_task_id = if !infrastructure_failed {
+                campaign_retry::rearm_retry_source_conn(&tx, &input.item_id, revision, None, failed_execution)?
             } else {
                 None
             };
