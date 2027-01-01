@@ -3558,7 +3558,7 @@ dependencies = [
 
 [[package]]
 name = "prefrontal-core-module"
-version = "0.1.21"
+version = "0.1.22"
 dependencies = [
  "arc-swap",
  "async-nats",
