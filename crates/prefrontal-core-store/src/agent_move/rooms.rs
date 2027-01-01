@@ -42,9 +42,17 @@ pub(super) fn told(c: &Connection, agent: &str) -> rusqlite::Result<RoomsTold> {
         )?
         .query_map([agent], |r| Ok((r.get(0)?, crate::sql_int::get(r, 1)?)))?
         .collect::<rusqlite::Result<_>>()?;
+    let hub_id = crate::room_hub::current_hub_id(c)?;
+    let lifecycle_through = crate::rooms::hub_apply::moved_head::lifecycle_watermarks(
+        c,
+        agent,
+        hub_id.as_deref(),
+        &through,
+    )?;
     Ok(RoomsTold {
-        hub_id: crate::room_hub::current_hub_id(c)?,
+        hub_id,
         through,
+        lifecycle_through,
     })
 }
 
@@ -155,12 +163,42 @@ pub(super) fn retire_pending(
     agent: &str,
     now: i64,
 ) -> rusqlite::Result<usize> {
+    let shared_posts = retire_pending_shared_posts(tx, agent, false, now)?;
+    // A notice made after the cut may still be caught up on a return here.
+    tx.prepare_cached(&format!(
+        "DELETE FROM inbox_receipt WHERE item_id IN (
+           SELECT i.item_id FROM inbox_item i WHERE i.target_kind='head' AND i.target_id=?1
+             AND i.state='pending' AND {})",
+        meeting_notice_predicate("i"),
+    ))?
+    .execute([agent])?;
     let room = predicate("inbox_item");
-    tx.execute(
+    let others = tx.execute(
         &format!(
             "UPDATE inbox_item SET state='retired', retired_reason='obsolete', terminal_at_ms=?2
         WHERE target_kind='head' AND target_id=?1 AND state='pending' AND {room}"
         ),
         params![agent, now],
-    )
+    )?;
+    Ok(shared_posts + others)
+}
+
+pub(crate) fn retire_pending_shared_posts(
+    tx: &Connection,
+    agent: &str,
+    only_readable: bool,
+    now: i64,
+) -> rusqlite::Result<usize> {
+    const PENDING: &str = "i.target_kind='head' AND i.target_id=?1 AND i.family='room_post' AND i.state='pending'
+       AND EXISTS (SELECT 1 FROM rooms r WHERE r.room_id=json_extract(i.source_json,'$.room_fold.room_id')
+         AND r.hub_mode<>'local' AND (NOT ?2 OR r.hub_mode='hub')
+         AND json_extract(i.source_json,'$.room_fold.generation')>r.hub_history_through_seq)";
+    // The hub can offer this post again under the same key on a return move.
+    // Only the receipts of pending posts are removed: delivered posts stay told.
+    tx.prepare_cached(&format!(
+        "DELETE FROM inbox_receipt WHERE item_id IN (SELECT i.item_id FROM inbox_item i WHERE {PENDING})"
+    ))?.execute(params![agent, only_readable])?;
+    tx.prepare_cached(&format!(
+        "UPDATE inbox_item AS i SET state='retired',retired_reason='obsolete',terminal_at_ms=?3 WHERE {PENDING}"
+    ))?.execute(params![agent, only_readable, now])
 }

@@ -485,6 +485,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
             statements: include_str!("../migrations/965_work_score.sql"),
         }],
     ),
+    (
+        crate::fed_handoff::RETENTION_NAMESPACE,
+        &[Migration {
+            version: 1,
+            statements: include_str!("../migrations/968_fed_handoff_retention.sql"),
+        }],
+    ),
 ];
 
 /// A namespace whose recorded version differs from what this build expects.

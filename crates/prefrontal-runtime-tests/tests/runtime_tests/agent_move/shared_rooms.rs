@@ -10,6 +10,7 @@ use super::vectors::{check_package_sample, ROOMS_TOLD};
 use super::*;
 use prefrontal_core::rooms::{
     CreateRoomInput, RoomIdentity, RoomInviteeInput, RoomKind, RoomMemberRole, RoomPostInput,
+    StartPolicy,
 };
 use prefrontal_core_store::bus_outbox::{with_room_announce_context, RoomAnnounceContext};
 use prefrontal_core_store::inbox::{BytesCommit, BytesReply, ReceiptOutcome, RenderedMember};
@@ -110,6 +111,7 @@ impl Fleet {
                 &chair(),
                 &CreateRoomInput {
                     room_id: Some(room.into()),
+                    start_policy: (mode == RoomKind::Meeting).then_some(StartPolicy::Cancel),
                     mode,
                     now: Some(self.now()),
                     ..CreateRoomInput::meeting(
@@ -179,10 +181,14 @@ impl Fleet {
     /// Give the head on this computer what waits for it, and return the texts
     /// of the room posts it was told.
     fn hear(&self, rig: &Rig) -> Vec<String> {
+        self.hear_family(rig, "room_post")
+    }
+
+    fn hear_family(&self, rig: &Rig, family: &str) -> Vec<String> {
         let target = InboxTarget::Head(AGENT.into());
         let mut heard = Vec::new();
         for item in rig.store.inbox_pending_items(&target).unwrap() {
-            if item.family != "room_post" {
+            if item.family != family {
                 continue;
             }
             let epoch = rig.store.inbox_target_residence(&target).unwrap().unwrap();
@@ -206,12 +212,14 @@ impl Fleet {
             let ClaimReply::Claimed(claim) = claim else {
                 panic!("the room post can't be delivered: {claim:?}");
             };
-            heard.extend(
-                claim.folds[0]
-                    .posts
-                    .iter()
-                    .map(|post| post.body["text"].as_str().unwrap().to_owned()),
-            );
+            if family == "room_post" {
+                heard.extend(
+                    claim.folds[0]
+                        .posts
+                        .iter()
+                        .map(|post| post.body["text"].as_str().unwrap().to_owned()),
+                );
+            }
             let attempt_id = claim.attempt.attempt_id;
             let committed = rig
                 .store
@@ -446,6 +454,56 @@ async fn a_head_that_comes_back_goes_on_where_it_stopped_elsewhere() {
 }
 
 #[tokio::test]
+async fn a_round_trip_requeues_only_the_shared_room_post_that_was_not_told() {
+    let (mut fleet, a, b) = Fleet::new();
+    fleet.create(ROOM, RoomKind::Channel);
+    fleet.post(ROOM, "@Head was told on A");
+    fleet.receive(&a);
+    assert_eq!(
+        fleet.observe_and_hear(&a, BOX_A, 41),
+        ["@Head was told on A"]
+    );
+    fleet.post(ROOM, "@Head still waits on A");
+    fleet.receive(&a);
+    fleet.receive(&b);
+    fleet.observe(&a, BOX_A, 41);
+    assert_eq!(waiting(&a), 1);
+
+    let (_, out) = export(&a, CUT).await;
+    let on_b = Receiver::new(&b);
+    for op in ["agent_data.import", "agent_data.activate"] {
+        receive(&b, &out, &on_b, op, CUT).await.unwrap();
+    }
+    release(&a, &out, CUT, BOX_B).await;
+    fleet.observe(&a, BOX_B, 42);
+    fleet.observe(&b, BOX_B, 42);
+    fleet.observe(&b, BOX_B, 42);
+    assert_eq!(waiting(&b), 1);
+
+    let (_, back) = export(&b, OTHER_CUT).await;
+    let on_a = Receiver::new(&a);
+    for op in ["agent_data.import", "agent_data.activate"] {
+        receive(&a, &back, &on_a, op, OTHER_CUT).await.unwrap();
+    }
+    release(&b, &back, OTHER_CUT, BOX_A).await;
+    assert_eq!(
+        fleet.observe_and_hear(&a, BOX_A, 43),
+        ["@Head still waits on A"]
+    );
+    let landed_receipts: i64 = a
+        .conn()
+        .query_row(
+            "SELECT count(*) FROM inbox_receipt r JOIN inbox_item i USING(item_id)
+         WHERE i.target_id='head' AND i.family='room_post' AND i.state='landed'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(landed_receipts, 2);
+    assert!(fleet.observe_and_hear(&a, BOX_A, 43).is_empty());
+}
+
+#[tokio::test]
 async fn an_aborted_move_leaves_every_shared_room_post_to_the_old_computer() {
     let (mut fleet, a, b) = Fleet::new();
     fleet.create(ROOM, RoomKind::Channel);
@@ -517,17 +575,21 @@ async fn cut_without_usable_room_numbers(replaced_hub: bool) {
     );
 }
 
-/// A meeting that is called off while the head is frozen writes a second notice. The
-/// first one belongs to the cut, so replacing it is refused, and that refusal
-/// must not stop the shared rooms of the whole computer.
 #[tokio::test]
-async fn a_waiting_meeting_notice_moves_and_a_later_one_does_not_stop_the_hub() {
+async fn a_meeting_cancelled_after_export_reaches_the_holder_after_move_or_abort() {
+    for (abort, deliver_start) in [(false, false), (false, true), (true, false)] {
+        meeting_cancelled_after_export(abort, deliver_start).await;
+    }
+}
+
+async fn meeting_cancelled_after_export(abort: bool, deliver_start: bool) {
     let (mut fleet, a, b) = Fleet::new();
     fleet.create(ROOM, RoomKind::Meeting);
     fleet.receive(&a);
     fleet.receive(&b);
     fleet.observe(&a, BOX_A, 41);
-    a.store
+    let starting = a
+        .store
         .inbox_insert(
             &InboxContext::core("room_lifecycle", Attention::Wake).with_source(
                 json!({"room_id": ROOM, "agent_id": AGENT,
@@ -545,6 +607,8 @@ async fn a_waiting_meeting_notice_moves_and_a_later_one_does_not_stop_the_hub() 
             20,
         )
         .unwrap()
+        .unwrap()
+        .item_id
         .unwrap();
     let (header, door) = export(&a, CUT).await;
     assert_eq!(header.counts.get("inbox_item"), Some(&1));
@@ -558,6 +622,7 @@ async fn a_waiting_meeting_notice_moves_and_a_later_one_does_not_stop_the_hub() 
     assert_eq!(staged, 1);
     fleet.publish();
     assert_eq!(fleet.receive(&a), [HubIntake::Applied]);
+    assert_eq!(fleet.receive(&b), [HubIntake::Applied]);
     let notices = |rig: &Rig| -> Vec<String> {
         rig.conn()
             .prepare("SELECT notice_json FROM inbox_item WHERE target_id='head' AND family='room_lifecycle' AND state='pending' ORDER BY insert_seq")
@@ -567,15 +632,56 @@ async fn a_waiting_meeting_notice_moves_and_a_later_one_does_not_stop_the_hub() 
             .map(Result::unwrap)
             .collect()
     };
-    assert_eq!(notices(&a).len(), 2, "an abort would tell both");
+    let frozen = notices(&a);
+    assert_eq!(frozen.len(), 2, "an abort would tell both");
+    assert!(frozen.iter().any(|n| n.contains("cancelled")));
+    assert!(notices(&b).is_empty());
 
     let receiver = Receiver::new(&b);
-    for op in ["agent_data.import", "agent_data.activate"] {
-        receive(&b, &door, &receiver, op, CUT).await.unwrap();
+    receive(&b, &door, &receiver, "agent_data.import", CUT)
+        .await
+        .unwrap();
+    if abort {
+        receive(&b, &door, &receiver, "agent_data.abort", CUT)
+            .await
+            .unwrap();
+        step(&a, &door, "agent_data.abort", CUT).await;
+        fleet.observe(&a, BOX_A, 41);
+        fleet.observe(&b, BOX_A, 41);
+        assert_eq!(
+            notices(&a)
+                .iter()
+                .filter(|n| n.contains("cancelled"))
+                .count(),
+            1
+        );
+        assert!(notices(&b).is_empty());
+        return;
     }
+    receive(&b, &door, &receiver, "agent_data.activate", CUT)
+        .await
+        .unwrap();
     release(&a, &door, CUT, BOX_B).await;
     assert!(notices(&a).is_empty());
+    if deliver_start {
+        fleet.hear_family(&b, "room_lifecycle");
+        assert!(notices(&b).is_empty());
+    }
+    fleet.observe(&b, BOX_B, 42);
+    fleet.observe(&b, BOX_B, 42);
     let moved = notices(&b);
     assert_eq!(moved.len(), 1);
-    assert!(moved[0].contains("the meeting starts"), "{}", moved[0]);
+    assert!(moved[0].contains("cancelled"), "{}", moved[0]);
+    let starting_state: String = b
+        .conn()
+        .query_row(
+            "SELECT state FROM inbox_item WHERE item_id=?1",
+            [&starting],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        starting_state,
+        if deliver_start { "landed" } else { "retired" }
+    );
 }

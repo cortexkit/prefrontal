@@ -100,9 +100,9 @@ pub const CUT_SPOOL_PREFIX: &str = "cut-";
 pub const CUT_SPOOL_RANDOM_LEN: usize = 6;
 pub use release::{MoveRelease, MoveReleaseTarget};
 pub use remove::{remove_carried_content, RemovedMoveContent};
-pub(crate) use rooms::is_room;
 pub use rooms::record_move_tombstone;
 pub use rooms::RoomsToldUse;
+pub(crate) use rooms::{is_room, retire_pending_shared_posts};
 pub(crate) use writers::{
     agent_write, artifact_write, ask_write, destination, frozen, kept_item, mute_write,
     protected_item, refuse_kept_item, refuse_new_released_ask, refuse_released, review_write,
@@ -184,6 +184,10 @@ pub struct RoomsTold {
     /// By room id, the highest hub sequence number up to which every post was
     /// delivered to the head or read by it.
     pub through: std::collections::BTreeMap<String, u64>,
+    /// By room id, the last lifecycle event the source had already handled at
+    /// freeze. Unlike posts, lifecycle notices don't advance the read cursor.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub lifecycle_through: std::collections::BTreeMap<String, u64>,
 }
 
 /// What the moving Fonso belongs to, and so where the other computer looks for

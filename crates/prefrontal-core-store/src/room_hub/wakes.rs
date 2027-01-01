@@ -594,13 +594,7 @@ fn discard_live_fanout(tx: &Connection, agent: &str, now: i64) -> rusqlite::Resu
            WHERE r.room_id=p.room_id AND r.hub_mode='hub' AND p.seq>r.hub_history_through_seq)",
         [agent],
     )?;
-    tx.execute(
-        "UPDATE inbox_item AS i SET state='retired',retired_reason='obsolete',terminal_at_ms=?2
-         WHERE target_kind='head' AND target_id=?1 AND family='room_post' AND state='pending'
-           AND EXISTS (SELECT 1 FROM rooms r WHERE r.room_id=json_extract(i.source_json,'$.room_fold.room_id')
-             AND r.hub_mode='hub' AND json_extract(i.source_json,'$.room_fold.generation')>r.hub_history_through_seq)",
-        params![agent, now],
-    )?;
+    crate::agent_move::retire_pending_shared_posts(tx, agent, true, now)?;
     Ok(())
 }
 

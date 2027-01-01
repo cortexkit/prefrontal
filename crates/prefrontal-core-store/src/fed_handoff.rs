@@ -30,7 +30,10 @@ use std::sync::atomic::Ordering;
 
 #[cfg(test)]
 mod candidate_tests;
+mod retention;
 mod terminal;
+
+pub(crate) use retention::{remember_received, RETENTION_NAMESPACE};
 
 use crate::{
     ask::supervisor::remote,
@@ -632,7 +635,11 @@ pub(crate) fn send_supervisor(
     Ok(SendOutcome::Sent)
 }
 
-pub(crate) fn stop_supervisor_questions(tx: &Connection, ask_id: &str) -> rusqlite::Result<()> {
+pub(crate) fn stop_supervisor_questions(
+    tx: &Connection,
+    ask_id: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
     let rows = tx
         .prepare_cached(
             "SELECT item_id,dest_box,attempt,frame_json,remaining_ms,retry_count
@@ -641,7 +648,7 @@ pub(crate) fn stop_supervisor_questions(tx: &Connection, ask_id: &str) -> rusqli
         .query_map([ask_id], read_sent)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for row in rows {
-        close(tx, &row, "expired")?;
+        close(tx, &row, "expired", now)?;
     }
     Ok(())
 }
@@ -687,10 +694,10 @@ fn retry(tx: &Connection, account: &str, sent: Sent, now: i64) -> rusqlite::Resu
     Ok(())
 }
 
-fn close(tx: &Connection, sent: &Sent, state: &str) -> rusqlite::Result<()> {
+fn close(tx: &Connection, sent: &Sent, state: &str, now: i64) -> rusqlite::Result<()> {
     tx.execute(
-        "UPDATE fed_handoff SET state=?3,frame_json=NULL,retry_at_ms=NULL WHERE delivery_id=?1 AND attempt=?2 AND state='sent'",
-        params![sent.frame.delivery_id, sent.attempt, state],
+        "UPDATE fed_handoff SET state=?3,frame_json=NULL,retry_at_ms=NULL,settled_at_ms=?4 WHERE delivery_id=?1 AND attempt=?2 AND state='sent'",
+        params![sent.frame.delivery_id, sent.attempt, state, now],
     )?;
     // A frame that never left the outbox must not go out after it loses custody.
     tx.execute(
@@ -709,7 +716,7 @@ fn redirect(
     now: i64,
 ) -> rusqlite::Result<()> {
     if local_acct.strip_prefix("box_") == Some(holder) {
-        close(tx, &sent, "returned")?;
+        close(tx, &sent, "returned", now)?;
         return_local(tx, &sent, now)?;
     } else {
         let mut next = sent.frame.clone();
@@ -718,7 +725,7 @@ fn redirect(
         if body.len() > MAX_BODY_BYTES {
             return Ok(());
         }
-        close(tx, &sent, "readdressed")?;
+        close(tx, &sent, "readdressed", now)?;
         send(
             tx,
             local_acct,
@@ -851,8 +858,8 @@ fn accept_expired(
         "SELECT terminal_at_ms FROM inbox_item WHERE item_id=?1 AND state='retired' AND retired_reason='handoff_expired'",
         [&sent.item_id], |row| row.get::<_, i64>(0),
     ).optional()?;
-    tx.execute("UPDATE fed_handoff SET state='accepted' WHERE delivery_id=?1 AND attempt=?2 AND state='expired'",
-        params![sent.delivery_id, sent.attempt])?;
+    tx.execute("UPDATE fed_handoff SET state='accepted',settled_at_ms=?3 WHERE delivery_id=?1 AND attempt=?2 AND state='expired'",
+        params![sent.delivery_id, sent.attempt, now])?;
     let Some(retired_at) = retired_at else {
         return Ok(());
     };
@@ -879,8 +886,8 @@ fn accept_returned(tx: &Connection, returned: &Returned, now: i64) -> rusqlite::
         return Ok(());
     }
     tx.execute(
-        "UPDATE fed_handoff SET state='accepted' WHERE delivery_id=?1 AND attempt=?2 AND state='returned'",
-        params![returned.delivery_id, returned.attempt],
+        "UPDATE fed_handoff SET state='accepted',settled_at_ms=?3 WHERE delivery_id=?1 AND attempt=?2 AND state='returned'",
+        params![returned.delivery_id, returned.attempt, now],
     )?;
     if returned.peer {
         record_peer_acceptance(tx, &returned.agent_id, &returned.item_id, now)?;
@@ -889,7 +896,7 @@ fn accept_returned(tx: &Connection, returned: &Returned, now: i64) -> rusqlite::
 }
 
 fn accept_sent(tx: &Connection, sent: &Sent, now: i64) -> rusqlite::Result<()> {
-    close(tx, sent, "accepted")?;
+    close(tx, sent, "accepted", now)?;
     land_remotely(tx, &sent.item_id, "handed_off", now)?;
     if sent.frame.family == Family::Peer {
         record_peer_acceptance(tx, &sent.frame.agent_id, &sent.item_id, now)?;
@@ -1337,13 +1344,13 @@ impl AlfonsoCoreStore {
                                  return Ok(Receive::Delay);
                              }
                          } else if !ordinary {
-                               tx.execute("INSERT INTO fed_handoff_received(delivery_id) VALUES(?1)", [&frame.delivery_id])?;
+                              // A new handoff is not in this head's frozen snapshot. Leave
+                              // custody with the sender so it can redirect the same delivery ID.
+                              if crate::agent_move::frozen(&tx, &frame.agent_id)? {
+                                  return Ok(Receive::Delay);
+                              }
+                              remember_received(&tx, &frame.delivery_id, now)?;
                               if let Some(messages) = &frame.peer_messages {
-                                  // A new peer must stay with its sender until the destination
-                                  // can take custody. It isn't in this head's frozen snapshot.
-                                  if crate::agent_move::frozen(&tx, &frame.agent_id)? {
-                                      return Ok(Receive::Delay);
-                                  }
                                   land_peer_messages(&tx, frame, messages, now)?;
                               } else if let Some(message) = &frame.chat_message {
                                   let item_id = inbox::chat::insert(
@@ -1369,6 +1376,9 @@ impl AlfonsoCoreStore {
                     }
                      "unclaimed" | "archived" => {}
                     _ => return Ok(Receive::Delay),
+            }
+            if ordinary {
+                remember_received(&tx, &frame.delivery_id, now)?;
             }
             publish_custody(&tx, account, origin, frame, answer, now)?;
             tx.commit_input()?;
@@ -1417,7 +1427,7 @@ impl AlfonsoCoreStore {
                 .query_map(named_params! {":cutoff": cutoff, ":expire": expire}, read_sent)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             for sent in expired {
-                close(&tx, &sent, "expired")?;
+                close(&tx, &sent, "expired", now)?;
                 tx.execute("UPDATE inbox_item SET state='retired',retired_reason='handoff_expired',terminal_at_ms=?2
                     WHERE item_id=?1 AND state='handed_off'", params![sent.item_id, now])?;
                 if sent.frame.family == Family::Peer {
@@ -1591,7 +1601,7 @@ impl AlfonsoCoreStore {
     ) -> Result<(), CoreStoreError> {
         self.with_conn(|conn| {
             let tx = crate::board_generations::transaction_with_behavior(conn, TransactionBehavior::Immediate)?;
-            if supervisor_custody(&tx, origin, answer)? {
+            if supervisor_custody(&tx, origin, answer, now)? {
                 tx.commit_input()?;
                 return Ok(());
             }
@@ -1639,7 +1649,12 @@ fn first_delivery_id(item_id: &str) -> String {
     format!("handoff_{}", &hex[..16])
 }
 
-fn supervisor_custody(tx: &Connection, origin: &str, answer: &Custody) -> rusqlite::Result<bool> {
+fn supervisor_custody(
+    tx: &Connection,
+    origin: &str,
+    answer: &Custody,
+    now: i64,
+) -> rusqlite::Result<bool> {
     let delivery = tx
         .query_row(
             "SELECT item_id, supervisor_kind, dest_box, gen, state
@@ -1673,7 +1688,7 @@ fn supervisor_custody(tx: &Connection, origin: &str, answer: &Custody) -> rusqli
                 [&answer.delivery_id],
                 read_sent,
             )?;
-            close(tx, &sent, "accepted")?;
+            close(tx, &sent, "accepted", now)?;
         }
     }
     Ok(true)

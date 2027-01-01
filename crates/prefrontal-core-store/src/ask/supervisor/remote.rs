@@ -202,7 +202,7 @@ fn send_question(
         deliver_by_ms: (!route.custody)
             .then(|| route.filed_at.saturating_add(fed_handoff::RETENTION_MS)),
     };
-    fed_handoff::stop_supervisor_questions(conn, &route.ask_id)?;
+    fed_handoff::stop_supervisor_questions(conn, &route.ask_id, now)?;
     match fed_handoff::send_supervisor(
         conn,
         account,
@@ -248,7 +248,7 @@ pub(crate) fn close_route(conn: &Connection, ask_id: &str, at: i64) -> rusqlite:
     let Some(route) = route else {
         return Ok(());
     };
-    fed_handoff::stop_supervisor_questions(conn, ask_id)?;
+    fed_handoff::stop_supervisor_questions(conn, ask_id, at)?;
     if let (Some(account), Some(revision)) = (route.account, route.sent_revision) {
         if fed_handoff::send_supervisor(
             conn,
