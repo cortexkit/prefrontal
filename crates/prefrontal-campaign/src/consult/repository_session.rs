@@ -163,9 +163,10 @@ fn forget_pictures(context: &mut Value) -> bool {
     picture_seat || staged.is_some()
 }
 
-/// What the attempt it repeats sent belongs to that one's session. With its send
-/// marker, this one would look as if it had been sent already: it would then go out
-/// without a session scope, and its cost would name no Fonso and no project.
+/// A new attempt starts from a copy of the failed attempt's context. Drop the record
+/// of what the failed one sent in its own session: with that record the new attempt
+/// counts as sent, goes out without a session scope, and its cost names no Fonso and
+/// no project.
 fn forget_sends(context: &mut Value) -> bool {
     let Some(context) = context.as_object_mut() else {
         return false;
