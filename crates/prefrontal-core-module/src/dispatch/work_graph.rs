@@ -79,6 +79,17 @@ fn rearm_err(error: WorkGraphStoreError) -> OpError {
     let Some(tagged) = tagged else {
         return mutate_err(error);
     };
+    if let Some((id, title)) = tagged
+        .strip_prefix("cancelled_blocker:")
+        .and_then(|blocker| serde_json::from_str::<(String, String)>(blocker).ok())
+    {
+        return OpError {
+            code: "rearm_slice_refused",
+            message: format!("This slice can't start yet, because a slice that it builds on is still cancelled: {title} ({id}). Bring that one back first with work(action=\"run\", id=\"{id}\"), then this one, if it didn't come back with it."),
+            detail: Some(json!({"blockerId": id, "blockerTitle": title})),
+            retry_after_ms: None,
+        };
+    }
     let (code, message) = if let Some(item) = tagged.strip_prefix("non_slice_item:") {
         (
             "rearm_slice_non_slice_item",
@@ -852,8 +863,18 @@ pub(crate) fn create(
 
 pub(crate) fn get(params: Value, store: &SharedStore) -> Result<Value, OpError> {
     let id = string_param(&params, "id")?;
-    let mut value = to_value(store.get_item(&id).map_err(|e| store_err(e.to_string()))?)?;
+    let item = store.get_item(&id).map_err(|e| store_err(e.to_string()))?;
+    let mut value = to_value(&item)?;
     if value.is_object() {
+        if let Some(blocker) = item.as_ref().and_then(|item| item.cancelled_blocker_id()) {
+            let title = store
+                .get_item(blocker)
+                .map_err(|error| store_err(error.to_string()))?
+                .map_or_else(|| blocker.to_owned(), |item| item.title);
+            value["cancellationReason"] = json!(format!(
+                "Cancelled, because a slice that it builds on is cancelled: {title}. It comes back together with that one."
+            ));
+        }
         let refusals = store.work_policy_refusals(&id).map_err(store_err)?;
         value["excludedRouteKeys"] = json!(refusals
             .iter()
@@ -1378,6 +1399,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn cancelled_rearm_prerequisite_is_carried_as_structured_detail() {
+        let error = rearm_err(WorkGraphStoreError(format!(
+            "rearm_slice_refused:cancelled_blocker:{}",
+            json!(["wi:ct_example:4:s1", "Task: revise the report"]),
+        )));
+        assert_eq!(error.code, "rearm_slice_refused");
+        assert_eq!(
+            error.detail,
+            Some(json!({
+                "blockerId": "wi:ct_example:4:s1",
+                "blockerTitle": "Task: revise the report",
+            }))
+        );
     }
 
     #[test]

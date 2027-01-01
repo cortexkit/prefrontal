@@ -6,6 +6,8 @@ use super::{
 };
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 
+use super::cancellation_restore::{cancel_stranded_pending, STRANDED_PENDING};
+
 /// Identifies the graph for which the runtime may check saved work. Item
 /// versions distinguish a re-arm and re-cancel even within one clock tick.
 #[derive(Debug, PartialEq, Eq)]
@@ -123,6 +125,37 @@ fn close_decision(
 }
 
 impl AlfonsoCoreStore {
+    /// Find dispatch graphs with no live leaves, and graphs where an old
+    /// restore left an idle dependent waiting on an owner-cancelled blocker.
+    pub fn list_closable_spec_graph_campaigns(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<(String, i64)>, WorkGraphStoreError> {
+        self.with_read(|conn| {
+            let mut statement = conn.prepare_cached(&format!(
+                "SELECT c.consult_id,p.spec_rounds_used
+                 FROM consult c
+                 JOIN campaign p ON p.campaign_id=c.consult_id
+                 JOIN work_graph_mint m ON m.campaign_id=c.consult_id AND m.revision=p.spec_rounds_used
+                 JOIN work_items epic ON epic.id=m.epic_id
+                 WHERE c.phase='dispatch' AND c.consult_kind='spec' AND p.phase='dispatch'
+                   AND epic.status NOT IN ('done','cancelled')
+                   AND EXISTS (SELECT 1 FROM work_items wi
+                               WHERE wi.campaign_id=c.consult_id AND wi.parent_id=epic.id)
+                   AND (NOT EXISTS (SELECT 1 FROM work_items wi
+                                    WHERE wi.campaign_id=c.consult_id AND wi.parent_id=epic.id
+                                      AND wi.status NOT IN ('done','cancelled'))
+                        OR EXISTS (SELECT 1 FROM {STRANDED_PENDING}))
+                 ORDER BY c.consult_id LIMIT ?1",
+            ))?;
+            let rows = statement
+                .query_map([limit as i64], |row| Ok((row.get(0)?, row.get(1)?)))?
+                .collect();
+            rows
+        })
+        .map_err(err)
+    }
+
     /// Plan only a partial close already past grace and not waiting for re-arm.
     /// The writer rechecks the plan after the runtime checks saved work.
     pub fn plan_spec_partial_close(
@@ -151,6 +184,7 @@ impl AlfonsoCoreStore {
     ) -> Result<Option<SettledSpecGraph>, WorkGraphStoreError> {
         self.with_conn(|connection| {
             let tx = crate::board_generations::transaction(connection)?;
+            cancel_stranded_pending(&tx, campaign_id, revision, now)?;
             let settled =
                 settle_closable_spec_graph_tx(&tx, campaign_id, revision, now, saved_work)?;
             tx.commit_input()?;

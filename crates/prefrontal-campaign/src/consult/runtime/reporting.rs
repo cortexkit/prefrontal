@@ -470,6 +470,8 @@ impl CampaignService {
             .await?;
         if matches!(outcome, MutationOutcome::Applied) {
             self.consult.evict_terminal(&snapshot.consult.consult_id);
+            self.spec
+                .evict_slice_fence_repair(&snapshot.consult.consult_id);
         }
         Ok(outcome)
     }
@@ -482,6 +484,7 @@ impl CampaignService {
     /// consults that recently failed, capped or waited on a child, so the
     /// sweep reads few rows.
     pub fn evict_ended_consult_drive_state(&self, ports: &dyn CampaignPorts) {
+        self.spec.evict_ended_slice_fence_repairs(ports.store());
         for consult_id in self.consult.tracked_consult_ids() {
             match ports.store().get_consult(&consult_id) {
                 Ok(Some(consult)) if !consult.phase.is_terminal() => {}

@@ -151,7 +151,7 @@ pub struct WorkItemRecord {
     /// The newest sanctioned retry era for a strike-cancelled campaign slice.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub rearm_at: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none", default)]
+    #[serde(skip_serializing_if = "omit_cancellation_reason", default)]
     pub cancellation_reason: Option<String>,
     /// Original exact head choice for the latest standalone execution; retries inherit it.
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -159,6 +159,21 @@ pub struct WorkItemRecord {
     /// Standalone launch defaults retained before any execution exists.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub run_defaults: Option<serde_json::Value>,
+}
+
+impl WorkItemRecord {
+    pub fn cancelled_blocker_id(&self) -> Option<&str> {
+        self.cancellation_reason
+            .as_deref()?
+            .strip_prefix("blocked_by_cancelled:")
+    }
+}
+
+fn omit_cancellation_reason(reason: &Option<String>) -> bool {
+    // A dependency marker is an internal restore key, not a description.
+    reason
+        .as_deref()
+        .is_none_or(|reason| reason.starts_with("blocked_by_cancelled:"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

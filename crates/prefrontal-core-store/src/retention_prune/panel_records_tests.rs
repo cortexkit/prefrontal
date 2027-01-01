@@ -192,6 +192,83 @@ fn panel_retention_leaves_unfinished_reopened_refired_and_undelivered_rows_whole
 }
 
 #[test]
+fn panel_retention_retries_delayed_notices_without_delaying_new_rounds() {
+    let scratch = ScratchDir::new("retry-panel-shortfalls");
+    let db = store(&scratch);
+    db.with_conn(|conn| {
+        let tx = conn.unchecked_transaction()?;
+        for i in 0..11 {
+            let id = format!("ct_{i:02}");
+            seed(&tx, &id, "done", DAY, None)?;
+            tx.execute(
+                "INSERT INTO inbox_item(item_id,principal,delegated_source,target_kind,target_id,
+                   family,source_json,idempotency_key,notice_json,attention,deliver_after_ms,created_at_ms)
+                 VALUES(?1,'core','consult_completion','head','owner','consult_completion',
+                   json_object('consult_id',?1),?1,'{}','wake',1,1)",
+                [&id],
+            )?;
+        }
+        // The old cursor already passed these rounds before their notices landed.
+        tx.execute(
+            "INSERT INTO module_config (key,value_json,updated_at) VALUES
+               ('ended_panel_shortfall_floor',?1,?2)",
+            params![json!([DAY, "ct_09", 0]).to_string(), NOW],
+        )?;
+        seed(&tx, "new", "done", 2 * DAY, None)?;
+        seed(&tx, "new-plan", "done", 2 * DAY, Some("old-plan"))?;
+        seed(&tx, "old-plan", "done", 2 * DAY, None)?;
+        tx.commit()
+    }).unwrap();
+    let bytes = |db: &AlfonsoCoreStore, id| db.list_panel_rounds(id).unwrap()[0].panel_json.len();
+    let before_new = bytes(&db, "new");
+    let before_delayed = bytes(&db, "ct_10");
+    let before_old = bytes(&db, "ct_00");
+    let pass = |db: &AlfonsoCoreStore| db.compact_ended_panel_shortfalls(NOW, CUTOFF).unwrap();
+    assert_eq!(pass(&db).compacted, 2);
+    assert!(
+        bytes(&db, "new") < before_new,
+        "the replay delayed fresh compaction"
+    );
+    assert_eq!(bytes(&db, "ct_10"), before_delayed);
+    assert_eq!(bytes(&db, "ct_00"), before_old);
+    db.with_conn(|conn| {
+        conn.execute(
+            "UPDATE inbox_item SET state='landed' WHERE item_id IN ('ct_00','ct_10')",
+            [],
+        )
+    })
+    .unwrap();
+    drop(db);
+
+    let reopened = store(&scratch);
+    for _ in 0..3 {
+        pass(&reopened);
+    }
+    assert!(
+        bytes(&reopened, "ct_10") < before_delayed,
+        "forward skip was lost on restart"
+    );
+    assert!(
+        bytes(&reopened, "ct_00") < before_old,
+        "old skipped round was never revisited"
+    );
+    assert_eq!(bytes(&reopened, "ct_01"), before_old);
+    let waiting: i64 = reopened
+        .with_conn(|conn| {
+            conn.query_row(
+                "SELECT count(*) FROM module_config WHERE key LIKE 'ended_panel_shortfall_retry:%'",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .unwrap();
+    assert_eq!(
+        waiting, 9,
+        "a plan that was started again waits for nothing"
+    );
+}
+
+#[test]
 fn panel_retention_pages_ten_rounds_and_never_takes_the_writer_at_end() {
     let scratch = ScratchDir::new("panel-shortfall-floor");
     let store = store(&scratch);

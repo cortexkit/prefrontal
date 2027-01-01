@@ -2956,6 +2956,181 @@ fn spec_partial_close_preflight_defers_when_a_rearm_races_it() {
 }
 
 #[test]
+fn shared_cancellation_restores_only_after_the_last_blocker_leaves() {
+    let (dir, store) = fresh_store();
+    for (campaign, outside, last_reason) in [
+        ("ct_shared_rearm", false, None),
+        ("ct_shared_outside", true, None),
+        ("ct_shared_legacy", false, Some("legacy")),
+    ] {
+        prepare_spec_dispatch(&store, campaign);
+        let mut mint = mint_input_for_campaign(campaign);
+        let slice = mint.slices.remove(0);
+        mint.slices = [vec![], vec![], vec![1, 2], vec![3]]
+            .into_iter()
+            .enumerate()
+            .map(|(index, dependencies)| MintSliceInput {
+                title: format!("slice {}", index + 1),
+                file_fence: vec![format!("slice-{}.rs", index + 1)],
+                dependencies,
+                ..slice.clone()
+            })
+            .collect();
+        store.mint_graph(&mint).unwrap();
+        let id = |role: &str| format!("wi:{campaign}:4:{role}");
+        let item = |role: &str| store.get_item(&id(role)).unwrap().unwrap();
+        let rearm = |role: &str| {
+            store.rearm_slice(&RearmSliceInput {
+                item_id: id(role),
+                idempotency_key: format!("{campaign}-{role}"),
+                caller_session_id: Some("parent".into()),
+            })
+        };
+        store.cancel_campaign_item(&id("s1")).unwrap();
+        store.cancel_campaign_item(&id("s2")).unwrap();
+        if last_reason.is_some() {
+            store
+                .with_conn(|conn| {
+                    conn.execute(
+                        "UPDATE work_items SET cancellation_reason=NULL WHERE id IN (?1,?2)",
+                        params![id("s2"), id("s2v")],
+                    )
+                })
+                .unwrap();
+        }
+
+        let restored = if outside {
+            let mut input = settle_input(id("s1"), "done-elsewhere");
+            input.execution_generation = None;
+            input.expected_state_version =
+                store.settlement_context(&id("s1")).unwrap().state_version;
+            input.outside_graph = true;
+            input.evaluator_session_id = Some("parent".into());
+            store.settle_work_item(&input).unwrap().restored_item_ids
+        } else {
+            rearm("s1").unwrap().restored_item_ids
+        };
+        assert!(
+            !restored.contains(&id("s3")),
+            "first blocker restored the shared descendant"
+        );
+        let expected_reason = item("s2")
+            .cancellation_reason
+            .unwrap_or_else(|| format!("blocked_by_cancelled:{}", id("s2")));
+        for role in ["s3", "s3v", "s4", "s4v"] {
+            assert_eq!(item(role).status, WorkItemStatus::Cancelled);
+            assert_eq!(
+                item(role).cancellation_reason.as_deref(),
+                Some(expected_reason.as_str())
+            );
+        }
+        let refused = rearm("s3").expect_err("direct re-arm bypassed a cancelled blocker");
+        assert!(
+            refused.0.contains(&id("s2")) && refused.0.contains("slice 2"),
+            "{refused:?}"
+        );
+        assert_eq!(item("s3").status, WorkItemStatus::Cancelled);
+
+        let restored = rearm("s2").unwrap().restored_item_ids;
+        for role in ["s3", "s3v", "s4", "s4v"] {
+            assert!(
+                restored.contains(&id(role)),
+                "last blocker did not restore {role}"
+            );
+        }
+        assert_eq!(item("s3").status, WorkItemStatus::Open);
+        assert_eq!(item("s4v").status, WorkItemStatus::Blocked);
+    }
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn spec_close_repairs_pending_cancellation_descendants_from_older_restores() {
+    let (dir, store) = fresh_store();
+    let campaign = "ct_older_restore";
+    prepare_spec_dispatch(&store, campaign);
+    store
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE campaign SET spec_rounds_used=4 WHERE campaign_id=?1",
+                [campaign],
+            )
+        })
+        .unwrap();
+    let mut mint = mint_input_for_campaign(campaign);
+    mint.slices.push(MintSliceInput {
+        title: "dependent".into(),
+        file_fence: vec!["src/dependent.rs".into()],
+        dependencies: vec![1],
+        ..mint.slices[0].clone()
+    });
+    store.mint_graph(&mint).unwrap();
+    store
+        .cancel_campaign_item(&format!("wi:{campaign}:4:s1"))
+        .unwrap();
+    store.with_conn(|conn| conn.execute(
+        "UPDATE work_items SET status=CASE WHEN requires_merged_ref=1 THEN 'blocked' ELSE 'open' END,
+            cancellation_reason=NULL WHERE campaign_id=?1 AND campaign_role IN ('s2','s2v')",
+        [campaign],
+    )).unwrap();
+    let now = now_ms();
+    store
+        .with_conn(|conn| {
+            conn.execute(
+                "INSERT INTO work_item_executions(id,work_item_id,background_task_id,created_at)
+         VALUES ('exec','wi:ct_older_restore:4:s2','bg_live',?1)",
+                [now],
+            )
+        })
+        .unwrap();
+    assert!(!store
+        .list_closable_spec_graph_campaigns(10)
+        .unwrap()
+        .contains(&(campaign.into(), 4)));
+    store
+        .settle_closable_spec_graph_with_saved_work(campaign, 4, now, None)
+        .unwrap();
+    store
+        .with_conn(|conn| {
+            conn.execute(
+                "UPDATE work_item_executions SET terminal_state='settled' WHERE id='exec'",
+                [],
+            )
+        })
+        .unwrap();
+    assert!(store
+        .list_closable_spec_graph_campaigns(10)
+        .unwrap()
+        .contains(&(campaign.into(), 4)));
+    store
+        .settle_closable_spec_graph_with_saved_work(campaign, 4, now, None)
+        .unwrap();
+    let get = |role| {
+        store
+            .get_item(&format!("wi:{campaign}:4:{role}"))
+            .unwrap()
+            .unwrap()
+    };
+    let repaired = get("s2");
+    assert_eq!(repaired.status, WorkItemStatus::Cancelled);
+    assert_eq!(repaired.cancellation_reason, get("s1").cancellation_reason);
+    assert_eq!(get("s2v").status, WorkItemStatus::Cancelled);
+    store
+        .settle_closable_spec_graph_with_saved_work(campaign, 4, now + 1, None)
+        .unwrap();
+    assert_eq!(get("s2"), repaired);
+    assert!(matches!(
+        store
+            .settle_closable_spec_graph(campaign, 4, now + SPEC_PARTIAL_CLOSE_GRACE_MS + 1)
+            .unwrap(),
+        Some(SettledSpecGraph::ClosedPartial { .. })
+    ));
+    drop(store);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn outside_settlement_restores_only_the_cancelled_slice_cascade() {
     let (dir, store) = fresh_store();
     let campaign = "ct_outside_cascade";

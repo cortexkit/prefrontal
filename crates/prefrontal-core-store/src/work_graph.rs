@@ -40,8 +40,8 @@ mod campaign_retry;
 pub(crate) mod campaign_view;
 mod cancellation_restore;
 use cancellation_restore::{
-    cancelled_with_slice, owner_cancellation, restore_cancelled_items,
-    restore_outside_settlement_cascade, retain_recoverable_downstream_slices,
+    owner_cancellation, rearm_cancellation_cascade, restore_outside_settlement_cascade,
+    retain_recoverable_downstream_slices,
 };
 pub(crate) mod dispatch_discard;
 use dispatch_discard::{dispatch_budget_offsets_tx, input_was_refused, DISCARDED};
@@ -2142,7 +2142,9 @@ fn cancelled_slice_awaits_owner_rearm(
     reason: Option<&str>,
 ) -> rusqlite::Result<bool> {
     if reason.is_some_and(|reason| {
-        reason.starts_with("owner_cancelled:") || reason.starts_with("superseded by relaunch")
+        reason.starts_with("owner_cancelled:")
+            || reason.starts_with("blocked_by_cancelled:")
+            || reason.starts_with("superseded by relaunch")
     }) {
         return Ok(false);
     }
@@ -4166,38 +4168,6 @@ impl AlfonsoCoreStore {
         })
         .map_err(err)
     }
-
-    /// Spec campaigns in dispatch whose minted graph has an open epic and no
-    /// open leaf: nothing in them can run, so each needs a close, a grace wait
-    /// or an owner re-arm. Reads only dispatch-phase consults (indexed by phase)
-    /// and each graph's children (indexed by campaign and parent).
-    pub fn list_closable_spec_graph_campaigns(
-        &self,
-        limit: usize,
-    ) -> Result<Vec<(String, i64)>, WorkGraphStoreError> {
-        self.with_read(|connection| {
-            let mut statement = connection.prepare(
-                "SELECT c.consult_id,p.spec_rounds_used
-                 FROM consult c
-                 JOIN campaign p ON p.campaign_id=c.consult_id
-                 JOIN work_graph_mint m ON m.campaign_id=c.consult_id AND m.revision=p.spec_rounds_used
-                 JOIN work_items epic ON epic.id=m.epic_id
-                 WHERE c.phase='dispatch' AND c.consult_kind='spec' AND p.phase='dispatch'
-                   AND epic.status NOT IN ('done','cancelled')
-                   AND EXISTS (SELECT 1 FROM work_items wi
-                               WHERE wi.campaign_id=c.consult_id AND wi.parent_id=m.epic_id)
-                   AND NOT EXISTS (SELECT 1 FROM work_items wi
-                                   WHERE wi.campaign_id=c.consult_id AND wi.parent_id=m.epic_id
-                                     AND wi.status NOT IN ('done','cancelled'))
-                 ORDER BY c.consult_id LIMIT ?1",
-            )?;
-            let rows = statement
-                .query_map(params![limit as i64], |row| Ok((row.get(0)?, row.get(1)?)))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(rows)
-        })
-        .map_err(err)
-    }
 }
 
 fn row_to_alias_candidate(row: &Row<'_>) -> rusqlite::Result<WorkAliasCandidate> {
@@ -5750,27 +5720,11 @@ impl WorkGraphStore for AlfonsoCoreStore {
             let rearm_at = now_ms()
                 .max(previous_rearm_at.unwrap_or(-1).saturating_add(1))
                 .max(newest_failed_at.unwrap_or(-1).saturating_add(1));
-            let restored_item_ids = if owner_cancelled {
-                cancelled_with_slice(&tx, &input.item_id, &campaign_id, revision, cancellation_reason.as_deref(), cancelled_at)?
-            } else {
-                vec![input.item_id.clone()]
-            };
-            let (attempts_superseded, epic_failure_cleared) = restore_cancelled_items(&tx, &restored_item_ids, revision, rearm_at)?;
-            // Exhaustion cancelled the slice's paired verifier with it. A rearm that
-            // revives only the slice leaves that verifier cancelled forever: the
-            // replacement delivery can be accepted and stamped, but the epic then
-            // never closes, for a verification the owner never chose to skip. Restore it to the state a verifier holds
-            // before its slice is accepted.
-            if let Some(role) = role.as_deref() {
-                tx.execute(
-                    "UPDATE work_items
-                     SET status='blocked',claimed_by=NULL,claimed_at=NULL,completed_at=NULL,
-                         cancellation_reason=NULL,state_version=state_version+1,updated_at=?3
-                     WHERE campaign_id=?1 AND campaign_revision=?4 AND campaign_role=?2
-                       AND status='cancelled'",
-                    params![campaign_id, format!("{role}v"), rearm_at, revision],
-                )?;
-            }
+            let cancellation = (status == WorkItemStatus::Cancelled.as_str())
+                .then_some((cancellation_reason.as_deref(), cancelled_at, owner_cancelled));
+            let (restored_item_ids, attempts_superseded, epic_failure_cleared) = rearm_cancellation_cascade(
+                &tx, &input.item_id, &campaign_id, revision, role.as_deref(), cancellation, rearm_at,
+            )?;
             if closed_partial {
                 // Reopen the same graph atomically with its slice. Updating the epic
                 // also restarts the partial-close grace period from this re-arm.

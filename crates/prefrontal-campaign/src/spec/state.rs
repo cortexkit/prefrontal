@@ -217,6 +217,7 @@ pub fn check_emission_postcondition(
 }
 
 const BOOT_REPROBE_JITTER_MS: i64 = 5_000;
+const MAX_FENCE_REPAIR_CAMPAIGNS: usize = 128;
 
 /// A deferred spec-dispatch launch waits before the dispatcher tries the same
 /// intent again. The intent ID is the durable retry identity; the campaign and
@@ -301,8 +302,47 @@ impl Spec {
             return Ok(());
         }
         repair()?;
+        if repaired.len() >= MAX_FENCE_REPAIR_CAMPAIGNS && !repaired.contains_key(campaign_id) {
+            // A miss repeats the idempotent fence repair; no dispatch depends
+            // on which campaign stays cached when the sweep hasn't kept up.
+            if let Some(evicted) = repaired.keys().next().cloned() {
+                repaired.remove(&evicted);
+            }
+        }
         repaired.insert(campaign_id.to_string(), key);
         Ok(())
+    }
+
+    pub(crate) fn evict_slice_fence_repair(&self, campaign_id: &str) {
+        self.slice_fence_repairs
+            .lock()
+            .expect("slice fence repairs poisoned")
+            .remove(campaign_id);
+    }
+
+    pub(crate) fn evict_ended_slice_fence_repairs(
+        &self,
+        store: &prefrontal_core_store::AlfonsoCoreStore,
+    ) {
+        let ids = self
+            .slice_fence_repairs
+            .lock()
+            .expect("slice fence repairs poisoned")
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        let Ok(ended) = store.ended_or_missing_consult_ids(&ids) else {
+            return;
+        };
+        if !ended.is_empty() {
+            let mut repaired = self
+                .slice_fence_repairs
+                .lock()
+                .expect("slice fence repairs poisoned");
+            for id in ended {
+                repaired.remove(&id);
+            }
+        }
     }
 
     /// Rebuild one process-local registration from its durable intent after boot.
@@ -480,7 +520,74 @@ impl Spec {
 
 #[cfg(test)]
 mod tests {
-    use super::{Spec, SpecCtx};
+    use super::{SliceFenceRepairSource, Spec, SpecCtx};
+
+    #[test]
+    fn fence_repair_cache_bounds_distinct_dispatched_campaigns() {
+        let spec = Spec::default();
+        let mut repairs = 0;
+        let mut repair = |campaign: &str| {
+            spec.repair_slice_fences_once(
+                campaign,
+                1,
+                vec![(1, format!("{campaign}:s1"))],
+                SliceFenceRepairSource::AppendOnlyFiles(vec![]),
+                || {
+                    repairs += 1;
+                    Ok::<_, ()>(())
+                },
+            )
+            .unwrap();
+        };
+        for i in 0..129 {
+            repair(&format!("ct_{i:03}"));
+        }
+        assert!(spec.slice_fence_repairs.lock().unwrap().len() <= 128);
+        let retained = spec
+            .slice_fence_repairs
+            .lock()
+            .unwrap()
+            .keys()
+            .next()
+            .unwrap()
+            .clone();
+        repair(&retained);
+        assert_eq!(repairs, 129, "a retained campaign repeats its fence reads");
+    }
+
+    #[test]
+    fn fence_repair_cache_evicts_ended_and_missing_campaigns_not_active_ones() {
+        use prefrontal_core_store::{dev_descriptor, open_migrated_for_tests, ScratchDir};
+
+        let scratch = ScratchDir::new("ended-fence-repairs");
+        let store = open_migrated_for_tests(&dev_descriptor(
+            "ended-fence-repairs",
+            scratch.join("store.db").to_string_lossy(),
+        ))
+        .unwrap();
+        store.with_board_write_for_test(|conn| conn.execute_batch(
+            "INSERT INTO consult (consult_id,consult_kind,caller_kind,caller_directory,
+              prompt_json,resolved_scope_json,phase,created_at,updated_at,caller_origin_dir,
+              caller_project_id,caller_project_id_provisional,available_models_json,round)
+             VALUES ('ended','spec','test','/fixture','{}','{}','done',1,1,'/fixture','fixture',0,'[]',0),
+                    ('active','spec','test','/fixture','{}','{}','dispatch',1,1,'/fixture','fixture',0,'[]',0);",
+        )).unwrap();
+        let spec = Spec::default();
+        for id in ["ended", "active", "missing"] {
+            spec.repair_slice_fences_once(
+                id,
+                1,
+                vec![(1, format!("{id}:s1"))],
+                SliceFenceRepairSource::AppendOnlyFiles(vec![]),
+                || Ok::<_, ()>(()),
+            )
+            .unwrap();
+        }
+        spec.evict_ended_slice_fence_repairs(&store);
+        let cached = spec.slice_fence_repairs.lock().unwrap();
+        assert_eq!(cached.len(), 1);
+        assert!(cached.contains_key("active"));
+    }
 
     struct TestCtx;
 

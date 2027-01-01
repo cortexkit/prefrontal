@@ -1804,10 +1804,12 @@ impl CampaignService {
                 &consult_id, revision, now, plan.as_ref().zip(saved_work_refs.as_deref()),
             ) {
                 Ok(Some(prefrontal_core_store::SettledSpecGraph::Completed)) => {
+                    self.spec.evict_slice_fence_repair(&consult_id);
                     eprintln!("[alfonso-core] spec {consult_id}: every leaf done; campaign closed as completed");
                     closed += 1;
                 }
                 Ok(Some(prefrontal_core_store::SettledSpecGraph::ClosedPartial { cancelled })) => {
+                    self.spec.evict_slice_fence_repair(&consult_id);
                     eprintln!(
                         "[alfonso-core] spec {consult_id}: closed as partial; cancelled leaves {}",
                         cancelled.join(",")

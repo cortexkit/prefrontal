@@ -48,6 +48,24 @@ pub(super) fn settle_legacy_canceling_attempts(
 }
 
 impl AlfonsoCoreStore {
+    pub fn ended_or_missing_consult_ids(&self, ids: &[String]) -> ConsultStoreResult<Vec<String>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.with_read(|conn| {
+            let mut statement = conn.prepare_cached(
+                "SELECT requested.value FROM json_each(?1) requested
+                 LEFT JOIN consult c ON c.consult_id=requested.value
+                 WHERE c.consult_id IS NULL OR c.phase IN ('done','failed','superseded')",
+            )?;
+            let rows = statement
+                .query_map([serde_json::json!(ids).to_string()], |row| row.get(0))?
+                .collect();
+            rows
+        })
+        .map_err(err)
+    }
+
     pub fn has_partition_assessment(&self, child_consult_id: &str) -> ConsultStoreResult<bool> {
         self.with_read(|conn| {
             conn.prepare_cached(
