@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 mod choice;
 mod rollback;
 
+pub(crate) use choice::is_choice_id;
 pub use choice::Chat;
 pub(crate) use choice::{apply_follow_newest_answer, open_choice_for_ask};
 
@@ -90,6 +91,10 @@ fn load(conn: &Connection, agent: &str) -> rusqlite::Result<Option<Attempt>> {
         .transpose()
 }
 
+pub(crate) fn holds_delivery_in(conn: &Connection, agent: &str) -> rusqlite::Result<bool> {
+    Ok(load(conn, agent)?.is_some_and(|attempt| attempt.holds_delivery()))
+}
+
 fn save(conn: &Connection, agent: &str, attempt: Option<&Attempt>) -> rusqlite::Result<()> {
     super::ensure_observation_row(conn, agent)?;
     if let Some(attempt) = attempt {
@@ -135,12 +140,15 @@ impl AlfonsoCoreStore {
         let open = self
             .with_read(|conn| {
                 conn.prepare_cached(
-                    "SELECT o.agent_id, json_extract(o.observation_json,'$.follow_newest.retry_at_ms') AS at
+                    "SELECT o.agent_id, json_extract(o.observation_json,'$.follow_newest.retry_at_ms') AS at,
+                       EXISTS(SELECT 1 FROM agent_move_freeze f WHERE f.agent_id=o.agent_id
+                              UNION ALL SELECT 1 FROM runner_head_harness_switch s
+                                WHERE s.agent_id=o.agent_id AND s.phase='open') AS paused
                      FROM runner_head_observation o JOIN agent a USING(agent_id)
                      WHERE a.terminal_reason IS NULL AND at IS NOT NULL ORDER BY at, o.agent_id",
                 )?
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-                .collect::<rusqlite::Result<Vec<(String, i64)>>>()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                .collect::<rusqlite::Result<Vec<(String, i64, bool)>>>()
             })
             .map_err(store_error)?;
         if open.is_empty() {
@@ -153,7 +161,7 @@ impl AlfonsoCoreStore {
         }
         Ok(open
             .into_iter()
-            .filter(|(_, at)| *at <= now)
+            .filter(|(_, at, paused)| *at <= now && !paused)
             .take(limit)
             .map(|(agent, _)| agent)
             .collect())
@@ -264,12 +272,12 @@ impl AlfonsoCoreStore {
         .map_err(store_error)
     }
 
-    /// Nobody can name a newer chat now. Another computer or a later answer still may, so look
-    /// again every hour; the person hears of it once.
-    pub fn no_newest_chat_yet(
+    /// Keep looking with the same hold, even if the binding already points to a chat that left.
+    pub fn schedule_follow_newest_search(
         &self,
         agent: &str,
         expected: &Attempt,
+        replacement_known: bool,
         now: i64,
     ) -> Result<(), CoreStoreError> {
         self.with_conn(|conn| {
@@ -277,38 +285,58 @@ impl AlfonsoCoreStore {
                 conn,
                 TransactionBehavior::Immediate,
             )?;
-            if load(&tx, agent)?.as_ref() != Some(expected) {
+            if !matches!(expected.phase, Phase::Find | Phase::Adopt)
+                || !current(&tx, agent, expected)?
+            {
                 return Ok(());
             }
             let mut next = expected.clone();
-            next.retry_at_ms = now.saturating_add(60 * 60 * 1_000);
+            next.phase = Phase::Find;
+            next.retries = 0;
+            next.retry_at_ms = if replacement_known {
+                now
+            } else {
+                now.saturating_add(60 * 60 * 1_000)
+            };
             save(&tx, agent, Some(&next))?;
-            notice(&tx, agent, expected, Told::NobodyNamesOne, now)?;
+            if !replacement_known {
+                notice(&tx, agent, &next, Told::NobodyNamesOne, now)?;
+            }
             tx.commit_at(now)
         })
         .map_err(store_error)
     }
 
-    /// A switch, a move or another binding decides about this Fonso now, and lifts the hold on
-    /// its messages itself. If the old chat refuses one after that, a new attempt begins.
+    /// Clear the inbox delivery hold when dropping an obsolete check. A move or switch in
+    /// progress still needs that hold and will either replace the check or let it continue.
     pub fn forget_follow_newest(
         &self,
         agent: &str,
         expected: &Attempt,
         now: i64,
     ) -> Result<(), CoreStoreError> {
-        self.with_conn(|conn| {
-            let tx = crate::board_generations::transaction_with_behavior(
-                conn,
-                TransactionBehavior::Immediate,
-            )?;
-            if load(&tx, agent)?.as_ref() == Some(expected) {
+        let changed = self
+            .with_conn(|conn| {
+                let tx = crate::board_generations::transaction_with_behavior(
+                    conn,
+                    TransactionBehavior::Immediate,
+                )?;
+                if load(&tx, agent)?.as_ref() != Some(expected)
+                    || crate::agent_move::frozen(&tx, agent)?
+                    || switch_harness::switch_is_open(&tx, agent)?
+                {
+                    return Ok(false);
+                }
                 save(&tx, agent, None)?;
+                switch_harness::clear_hold(&tx, agent, now)?;
                 tx.commit_at(now)?;
-            }
-            Ok(())
-        })
-        .map_err(store_error)
+                Ok(true)
+            })
+            .map_err(store_error)?;
+        if changed {
+            self.inbox_changed_for(&crate::inbox::InboxTarget::Head(agent.into()));
+        }
+        Ok(())
     }
 
     pub fn bind_follow_newest(

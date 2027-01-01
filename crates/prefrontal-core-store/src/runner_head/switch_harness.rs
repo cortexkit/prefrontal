@@ -757,7 +757,9 @@ impl AlfonsoCoreStore {
                 return Ok(false);
             }
             crate::session_scope::refresh_agent_scope_tx(&tx, agent, now)?;
-            clear_hold(&tx, agent, now)?;
+            if !super::follow_newest::holds_delivery_in(&tx, agent)? {
+                clear_hold(&tx, agent, now)?;
+            }
             resolve_stuck_notices(&tx, id, "The move was stopped.", now)?;
             tx.commit_at(now)?;
             Ok(true)

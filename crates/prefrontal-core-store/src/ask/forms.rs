@@ -671,6 +671,9 @@ impl AlfonsoCoreStore {
     ) -> Result<Option<AskProceedSnapshot>, AskStoreError> {
         self.with_ask_conn(|conn| {
             let tx = crate::board_generations::transaction(conn)?;
+            if only_elapsed_veto && self.rollback_veto_reset_pending.load(std::sync::atomic::Ordering::Acquire) {
+                return Ok(None);
+            }
             if crate::replaced_computer::active(&tx)? { return Ok(None); }
             if !revision_matches_conn(&tx, id, expected_revision)? { return Ok(None); }
             if only_elapsed_veto && !get_ask_conn(&tx, id)?.and_then(|ask| ask.silence_policy).is_some_and(|policy| {

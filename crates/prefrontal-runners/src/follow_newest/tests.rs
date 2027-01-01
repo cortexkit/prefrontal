@@ -21,6 +21,7 @@ mod rollback;
 const AGENT: &str = "head";
 const A: &str = "ses_previous_head";
 const B: &str = "ses_registered_head";
+const C: &str = "ses_replacement_head";
 const B_HARNESS: &str = "claude-code";
 const ROOT: &str = prefrontal_test_support::test_absolute_path!("/project");
 const NOW: i64 = 1_800_000_000_000;
@@ -213,6 +214,7 @@ struct TestRunner {
     head: Mutex<Option<ErrorBody>>,
     a_heads: Mutex<VecDeque<Result<Value, ErrorBody>>>,
     b_heads: Mutex<VecDeque<Result<Value, ErrorBody>>>,
+    missing_adoption: Option<&'static str>,
 }
 
 #[async_trait::async_trait]
@@ -273,15 +275,19 @@ impl Runner for TestRunner {
     }
 
     async fn adopt(&self, binding: &RunnerHeadBinding) -> Result<Adoption, ErrorBody> {
-        assert_eq!(binding.native_session, B);
+        assert!(matches!(binding.native_session.as_str(), B | C));
         assert_eq!(binding.plan_identity, "b-plan");
         assert_eq!(binding.model["model"], "b");
         assert_eq!(binding.model["variant"], "high");
         assert_eq!(binding.model["service_tier"], "standard");
-        self.calls
-            .lock()
-            .unwrap()
-            .push((B.into(), "adopt".into(), Value::Null));
+        self.calls.lock().unwrap().push((
+            binding.native_session.clone(),
+            "adopt".into(),
+            Value::Null,
+        ));
+        if self.missing_adoption == Some(binding.native_session.as_str()) {
+            return Ok(Adoption::MissingSession);
+        }
         Ok(Adoption::Adopted { generation: 3 })
     }
 }
@@ -289,7 +295,7 @@ impl Runner for TestRunner {
 #[async_trait::async_trait]
 impl Compose for TestRunner {
     async fn compose(&self, binding: &RunnerHeadBinding) -> Result<ComposedPlan, ErrorBody> {
-        assert_eq!(binding.native_session, B);
+        assert!(matches!(binding.native_session.as_str(), B | C));
         self.calls
             .lock()
             .unwrap()
@@ -410,6 +416,114 @@ async fn a_message_finished_on_a_is_not_available_for_delivery_on_b() {
             json!({"send_id":send.send_id})
         )
     );
+}
+
+#[tokio::test]
+async fn following_only_returns_proven_unsent_messages_and_keeps_refusal_backoff() {
+    use rusqlite::OptionalExtension;
+
+    let spend_reset = NOW + 60_000;
+    for (status, expected, retry_at) in [
+        (
+            Err(ErrorBody::new("send_retracted", "fixture")),
+            "pending",
+            None,
+        ),
+        (
+            Ok(json!({"state":"not_delivered","reason":"handover_failed"})),
+            "pending",
+            Some(NOW + prefrontal_core_store::inbox::REFUSAL_RETRY_MS),
+        ),
+        (
+            Ok(json!({"state":"not_delivered",
+                "reason":cortexkit_role_llm_runner::send::REASON_SPEND_LIMIT_REACHED,
+                "detail":{"limit":{"reason":"declined","resets_at_ms":spend_reset}}
+            })),
+            "pending",
+            Some(spend_reset),
+        ),
+        (
+            Ok(json!({"state":"not_delivered",
+                "reason":cortexkit_role_llm_runner::send::REASON_HOST_REFUSED,
+            })),
+            "retired",
+            None,
+        ),
+        (
+            Err(ErrorBody::new(
+                crate::llm_runner_consumer::SEND_OUTCOME_UNKNOWN,
+                "fixture",
+            )),
+            "unconfirmed",
+            None,
+        ),
+    ] {
+        let f = Fixture::new();
+        let landed = f.message("finished-on-a");
+        let first = f.hand_over(&landed, NOW - 2);
+        f.store
+            .inbox_receipt(&first.attempt_id, &ReceiptOutcome::Landed, NOW - 2)
+            .unwrap();
+        let outstanding = f.message("outstanding-on-a");
+        let old = f.hand_over(&outstanding, NOW - 1);
+        f.trigger();
+        let runner = TestRunner {
+            status: Mutex::new(Some(status)),
+            ..Default::default()
+        };
+        for now in NOW..NOW + 3 {
+            f.pass(&sessions(B), &runner, now).await;
+        }
+        assert_eq!(f.binding().native_session, B);
+        assert_eq!(f.state(&outstanding), expected);
+        assert_eq!(f.state(&landed), "landed");
+        let conn = rusqlite::Connection::open(&f.db).unwrap();
+        let backoff: Option<(String, Option<i64>)> = conn
+            .query_row(
+                "SELECT kind,retry_at_ms FROM inbox_claim_block WHERE item_id=?1",
+                [&outstanding],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .unwrap();
+        if let Some(retry_at) = retry_at {
+            let (kind, deadline) = backoff.unwrap();
+            assert_eq!(kind, "backoff");
+            assert_eq!(deadline, Some(retry_at));
+            assert!(!matches!(
+                f.claim(&outstanding, retry_at - 1),
+                ClaimReply::Claimed(_)
+            ));
+            deliver_once_on_b(&f, &outstanding, retry_at).await;
+        } else if expected == "pending" {
+            assert!(backoff.is_none());
+            deliver_once_on_b(&f, &outstanding, NOW + 3).await;
+        } else {
+            let refusal: String = conn
+                .query_row(
+                    "SELECT code FROM inbox_target_refusal WHERE item_id=?1",
+                    [&outstanding],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            assert_eq!(
+                refusal,
+                if expected == "retired" {
+                    "host_refused"
+                } else {
+                    "outcome_unknown"
+                }
+            );
+            assert!(!matches!(
+                f.claim(&outstanding, NOW + 3),
+                ClaimReply::Claimed(_)
+            ));
+        }
+        assert_eq!(
+            runner.calls.lock().unwrap()[0].2,
+            json!({"send_id":old.send_id})
+        );
+    }
 }
 
 #[tokio::test]
@@ -546,4 +660,36 @@ async fn reopening_after_bind_and_after_pin_resumes_b_without_replaying_a() {
         ["publish", "adopt"]
     );
     deliver_once_on_b(&f, &item, NOW + 3).await;
+}
+
+#[tokio::test]
+async fn adoption_of_a_missing_chat_rediscovers_its_replacement_after_restart() {
+    let f = Fixture::new();
+    let waiting = f.message("still-pending");
+    f.trigger();
+    let runner = TestRunner {
+        missing_adoption: Some(B),
+        ..Default::default()
+    };
+    f.pass(&sessions(B), &runner, NOW).await;
+    f.pass(&sessions(B), &runner, NOW + 1).await;
+    assert_eq!(f.binding().native_session, B);
+    assert!(!f.binding().plan_identity.is_empty());
+
+    let f = f.reopen();
+    f.pass(&sessions(C), &runner, NOW + 2).await;
+    let attempt = f.store.follow_newest_attempt(AGENT).unwrap().unwrap();
+    assert_eq!(attempt.phase, Phase::Find);
+    assert_eq!(attempt.retry_at_ms, NOW + 2);
+    assert!(!matches!(
+        f.claim(&waiting, NOW + 2),
+        ClaimReply::Claimed(_)
+    ));
+    for now in NOW + 3..NOW + 6 {
+        f.pass(&sessions(C), &runner, now).await;
+    }
+    assert_eq!(f.binding().native_session, C);
+    assert!(f.binding().adopted_at_ms.is_some());
+    assert!(f.store.follow_newest_attempt(AGENT).unwrap().is_none());
+    assert_eq!(f.hand_over(&waiting, NOW + 6).address["session"], C);
 }

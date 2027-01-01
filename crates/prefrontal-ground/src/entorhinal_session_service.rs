@@ -3,6 +3,7 @@
 use cortexkit_agent_identity::{
     AgentWhereParams, AgentWhereReply, Outcome, Presence, Request, WhereStatus,
 };
+use prefrontal_core_store::entorhinal_residence::LivenessResidence;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use subc_client_rs::CallError;
@@ -340,7 +341,10 @@ pub async fn check_not_moving(
     Ok(())
 }
 
-pub async fn read_held_here(service: &dyn SessionService, agent: &str) -> Result<bool, ErrorBody> {
+pub async fn read_liveness_residence(
+    service: &dyn SessionService,
+    agent: &str,
+) -> Result<LivenessResidence, ErrorBody> {
     let view = where_agent(service, agent).await?;
     if !view.known || view.stale {
         return Err(ErrorBody::new(
@@ -348,13 +352,22 @@ pub async fn read_held_here(service: &dyn SessionService, agent: &str) -> Result
             "nobody confirms now where this Fonso lives",
         ));
     }
-    Ok(matches!(view.status, WhereStatus::HeldHere)
-        && view.epoch > 0
-        && view
-            .holder
-            .as_ref()
-            .is_some_and(|holder| !holder.is_empty())
-        && !matches!(view.moving, Presence::Present(_)))
+    if matches!(view.moving, Presence::Present(_)) {
+        return Ok(LivenessResidence::Handover);
+    }
+    Ok(
+        if matches!(view.status, WhereStatus::HeldHere)
+            && view.epoch > 0
+            && view
+                .holder
+                .as_ref()
+                .is_some_and(|holder| !holder.is_empty())
+        {
+            LivenessResidence::Here
+        } else {
+            LivenessResidence::Away
+        },
+    )
 }
 
 pub fn archived_refusal() -> ErrorBody {

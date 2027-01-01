@@ -475,7 +475,10 @@ fn delivery_pending(reply: &Value) -> bool {
         || reply["delivered"]["as"] == "pending"
 }
 
-fn spending_decline_deadline(reply: Result<&Value, &ErrorBody>, now: i64) -> Option<i64> {
+pub(crate) fn spending_decline_deadline(
+    reply: Result<&Value, &ErrorBody>,
+    now: i64,
+) -> Option<i64> {
     use crate::llm_runner_consumer::{spend_limit::SpendLimitEvidence, LlmRunnerSendReply};
     let evidence = match reply {
         Ok(reply) if reply["state"] == "not_delivered" && reply["delivered"].is_null() => {

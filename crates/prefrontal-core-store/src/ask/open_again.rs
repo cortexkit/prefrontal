@@ -123,11 +123,15 @@ fn eligible_asks(conn: &Connection, ids: &str) -> rusqlite::Result<HashMap<Strin
     );
     conn.prepare_cached(&sql)?
         .query_map([ids], |row| {
+            let id: String = row.get("request_id")?;
             let purpose: String = row.get("purpose")?;
             let review: bool = row.get("is_review")?;
             let head: Option<String> = row.get("head")?;
             let worker: Option<String> = row.get("worker")?;
             let blocked = match purpose.as_str() {
+                _ if crate::runner_head::follow_newest::is_choice_id(&id) => {
+                    Some("newest_chat_choice")
+                }
                 "hire_decision" => Some("hire"),
                 "campaign_approval" => Some("campaign"),
                 "tool_permission" => Some("permission"),
@@ -137,7 +141,7 @@ fn eligible_asks(conn: &Connection, ids: &str) -> rusqlite::Result<HashMap<Strin
                 _ => None,
             };
             Ok((
-                row.get("request_id")?,
+                id,
                 Eligibility {
                     blocked,
                     head,

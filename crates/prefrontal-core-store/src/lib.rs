@@ -1398,6 +1398,8 @@ pub struct AlfonsoCoreStore {
     ask_reminder_cursor: Mutex<Option<(i64, String)>>,
     /// Where the next page of elapsed user vetoes starts, by asking time and row.
     user_veto_cursor: Mutex<Option<(i64, i64)>>,
+    rollback_veto_reset_pending: AtomicBool,
+    rollback_bus_rewinds_pending: AtomicBool,
     /// Where the next pages of cards that await the phones start, by opening time and row:
     /// those with a decision about their destination, then those without one.
     card_push_cursors: Mutex<[Option<(i64, i64)>; 2]>,
@@ -1863,6 +1865,8 @@ impl AlfonsoCoreStore {
             ask_revival_cursor: Mutex::new(None),
             ask_reminder_cursor: Mutex::new(None),
             user_veto_cursor: Mutex::new(None),
+            rollback_veto_reset_pending: AtomicBool::new(false),
+            rollback_bus_rewinds_pending: AtomicBool::new(false),
             card_push_cursors: Mutex::new([None; 2]),
             stranded_repair_cursor: Mutex::new(None),
             raw_attempt_prune_cursor: Mutex::new(None),

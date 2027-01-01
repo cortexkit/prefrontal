@@ -96,9 +96,10 @@ async fn advance(
     attempt: &Attempt,
     now: i64,
 ) -> Result<(), ErrorBody> {
-    if !prefrontal_ground::entorhinal_session_service::read_held_here(sessions, agent).await?
-        || store.runner_head_switch_open(agent).map_err(store_error)?
-    {
+    if store.runner_head_switch_open(agent).map_err(store_error)? {
+        return Ok(());
+    }
+    if !still_here(sessions, agent).await? {
         return store
             .forget_follow_newest(agent, attempt, now)
             .map_err(store_error);
@@ -153,7 +154,7 @@ async fn advance(
                         return Err(retry("plan_stale"));
                     }
                     Adoption::MissingSession => {
-                        read_again_and_wait(store, sessions, agent, attempt, now).await?;
+                        reschedule_search(store, sessions, &binding, attempt, None, now).await?;
                     }
                 }
             }
@@ -173,7 +174,7 @@ async fn find(
     let agent = &binding.agent_id;
     let Some(candidate) = newest_other_head(store, sessions, &binding).await? else {
         return store
-            .no_newest_chat_yet(agent, attempt, now)
+            .schedule_follow_newest_search(agent, attempt, false, now)
             .map_err(store_error);
     };
     settle_and_bind(
@@ -231,7 +232,7 @@ async fn settle_and_bind(
         if attempt.phase == Phase::UseNewer && reply.as_ref().is_ok_and(rollback::send_unsettled) {
             return Err(retry("follow_newest_old_send_pending"));
         }
-        receipts.push((send, read_receipt(reply)?));
+        receipts.push((send, read_receipt(reply, now)?));
     }
 
     let head = match runner
@@ -246,7 +247,8 @@ async fn settle_and_bind(
     {
         Ok(head) => head,
         Err(error) if error.code == "session_left" && attempt.phase == Phase::Find => {
-            return read_again_and_wait(store, sessions, agent, attempt, now).await;
+            return reschedule_search(store, sessions, &binding, attempt, Some(&candidate), now)
+                .await;
         }
         Err(error) if attempt.phase != Phase::Find && rollback::unusable(&error) => {
             return store
@@ -305,7 +307,7 @@ async fn settle_and_bind(
         host_started_at_ms: None,
         adopted_at_ms: None,
     };
-    if !prefrontal_ground::entorhinal_session_service::read_held_here(sessions, agent).await? {
+    if !still_here(sessions, agent).await? {
         return store
             .forget_follow_newest(agent, attempt, now)
             .map_err(store_error);
@@ -333,42 +335,62 @@ async fn settle_and_bind(
     Ok(())
 }
 
-async fn read_again_and_wait(
+async fn reschedule_search(
     store: &AlfonsoCoreStore,
     sessions: &dyn SessionService,
-    agent: &str,
+    binding: &RunnerHeadBinding,
     attempt: &Attempt,
+    failed_candidate: Option<&RegisteredHead>,
     now: i64,
 ) -> Result<(), ErrorBody> {
-    let machine = store.ensure_local_machine_binding().map_err(store_error)?;
-    newest_registered_local_head(sessions, agent, &machine.machine_id)
-        .await
-        .map_err(store_error)?;
+    let replacement_known = newest_other_head(store, sessions, binding)
+        .await?
+        .is_some_and(|latest| {
+            failed_candidate.is_none_or(|failed| {
+                latest.session != failed.session
+                    || latest.harness != failed.harness
+                    || latest.runner != failed.runner
+            })
+        });
     store
-        .no_newest_chat_yet(agent, attempt, now)
+        .schedule_follow_newest_search(&binding.agent_id, attempt, replacement_known, now)
         .map_err(store_error)
 }
 
-fn read_receipt(reply: Result<Value, ErrorBody>) -> Result<FollowNewestReceipt, ErrorBody> {
-    use crate::inbox::runner_head::{delivery_receipt, unreceipted_failed_run};
+fn read_receipt(
+    reply: Result<Value, ErrorBody>,
+    now: i64,
+) -> Result<FollowNewestReceipt, ErrorBody> {
+    use crate::inbox::runner_head::{
+        delivery_receipt, spending_decline_deadline, unreceipted_failed_run,
+    };
     use prefrontal_core_store::inbox::ReceiptOutcome;
     match reply {
         Err(error) if error.code == cortexkit_role_llm_runner::errors::UNKNOWN_SEND => {
             Ok(FollowNewestReceipt::UnknownSend)
         }
-        Err(error)
-            if error.code == crate::llm_runner_consumer::SEND_OUTCOME_UNKNOWN
-                || crate::llm_runner_consumer::refusal_rule::send_retracted(&error.code) =>
-        {
+        Err(error) if crate::llm_runner_consumer::refusal_rule::send_retracted(&error.code) => {
+            Ok(FollowNewestReceipt::Retracted)
+        }
+        Err(error) if error.code == crate::llm_runner_consumer::SEND_OUTCOME_UNKNOWN => {
             Ok(FollowNewestReceipt::Closed)
         }
         Err(error) => Err(error),
         Ok(status) => match delivery_receipt(&status) {
             Some(ReceiptOutcome::Landed) => Ok(FollowNewestReceipt::Landed),
-            None if unreceipted_failed_run(&status)
-                || (status["state"] == "not_delivered" && status["reason"].is_string()) =>
+            Some(ReceiptOutcome::Unknown) => Ok(FollowNewestReceipt::Closed),
+            None if unreceipted_failed_run(&status) => Ok(FollowNewestReceipt::Closed),
+            None if status["delivered"].is_null()
+                && status["state"] == "not_delivered"
+                && status["reason"].is_string() =>
             {
-                Ok(FollowNewestReceipt::Closed)
+                if status["reason"] == cortexkit_role_llm_runner::send::REASON_HOST_REFUSED {
+                    Ok(FollowNewestReceipt::HostRefused)
+                } else {
+                    Ok(FollowNewestReceipt::NotDelivered {
+                        retry_at_ms: spending_decline_deadline(Ok(&status), now),
+                    })
+                }
             }
             _ => Err(retry("follow_newest_send_status_unreadable")),
         },
@@ -382,4 +404,15 @@ fn store_error(error: impl std::fmt::Display) -> ErrorBody {
 
 fn retry(code: &str) -> ErrorBody {
     ErrorBody::new(code, "the change to the newest chat will be tried again")
+}
+
+async fn still_here(sessions: &dyn SessionService, agent: &str) -> Result<bool, ErrorBody> {
+    use prefrontal_core_store::entorhinal_residence::LivenessResidence;
+    use prefrontal_ground::entorhinal_session_service::read_liveness_residence;
+
+    match read_liveness_residence(sessions, agent).await? {
+        LivenessResidence::Here => Ok(true),
+        LivenessResidence::Away => Ok(false),
+        LivenessResidence::Handover => Err(retry("agent_moving")),
+    }
 }

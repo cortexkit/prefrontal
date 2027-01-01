@@ -106,6 +106,8 @@ impl AlfonsoCoreStore {
             ask_revival_cursor: _,
             ask_reminder_cursor: _,
             user_veto_cursor: _,
+            rollback_veto_reset_pending: _,
+            rollback_bus_rewinds_pending: _,
             card_push_cursors: _,
             stranded_repair_cursor: _,
             raw_attempt_prune_cursor: _,

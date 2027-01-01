@@ -734,40 +734,52 @@ impl AlfonsoCoreStore {
     /// path, then retire obsolete notices before another claim can see them.
     pub fn inbox_runner_head_retracted(&self, id: &str, now: i64) -> Result<(), CoreStoreError> {
         self.with_inbox_writer("runner_head_retracted", |c| {
-            let tx = crate::board_generations::transaction_with_behavior(c, TransactionBehavior::Immediate)?;
+            let tx = crate::board_generations::transaction_with_behavior(
+                c,
+                TransactionBehavior::Immediate,
+            )?;
             if !attempt::get_attempt(&tx, id)?.is_some_and(|a| {
                 a.adapter == RUNNER_HEAD_ADAPTER && a.phase == attempt::AttemptPhase::Sending
             }) {
                 return Ok(());
             }
-            let owned = tx.prepare(
-                "SELECT m.item_id
-                 FROM inbox_attempt_member m JOIN inbox_item i USING (item_id)
-                 WHERE m.attempt_id=?1 AND i.attempt_id=?1 AND i.state='in_flight' ORDER BY m.ordinal",
-            )?
-                .query_map([id], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            attempt::receipt_tx(
-                &tx,
-                id,
-                &ReceiptOutcome::Unsent(ReturnCause::Unblocked),
-                now,
-                "runner_retract",
-            )?;
-            for member in owned {
-                let Some(item) = load_item(&tx, &member)? else {
-                    continue;
-                };
-                if item.state != ItemState::Pending {
-                    continue;
-                }
-                if revocable_currentness(&tx, &item)? == Some(false) {
-                    attempt::retire(&tx, &item, "obsolete", now)?;
-                } else if let Some(reason) = super::fold::settled_reason(&tx, &item)? {
-                    attempt::retire(&tx, &item, reason, now)?;
-                }
-            }
+            return_retracted_tx(&tx, id, now)?;
             tx.commit_input()
         })
     }
+}
+
+pub(super) fn return_retracted_tx(
+    tx: &Transaction<'_>,
+    id: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let owned = tx.prepare(
+                "SELECT m.item_id
+                 FROM inbox_attempt_member m JOIN inbox_item i USING (item_id)
+                 WHERE m.attempt_id=?1 AND i.attempt_id=?1 AND i.state IN ('in_flight','unconfirmed') ORDER BY m.ordinal",
+            )?
+                .query_map([id], |r| r.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+    attempt::receipt_tx(
+        tx,
+        id,
+        &ReceiptOutcome::Unsent(ReturnCause::Unblocked),
+        now,
+        "runner_retract",
+    )?;
+    for member in owned {
+        let Some(item) = load_item(tx, &member)? else {
+            continue;
+        };
+        if item.state != ItemState::Pending {
+            continue;
+        }
+        if revocable_currentness(tx, &item)? == Some(false) {
+            attempt::retire(tx, &item, "obsolete", now)?;
+        } else if let Some(reason) = super::fold::settled_reason(tx, &item)? {
+            attempt::retire(tx, &item, reason, now)?;
+        }
+    }
+    Ok(())
 }

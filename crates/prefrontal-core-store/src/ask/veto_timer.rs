@@ -1,5 +1,6 @@
 use prefrontal_core::ask::{store::AskStoreError, AskSilencePolicy, SilencePolicyMode};
 use rusqlite::{params, Connection, OptionalExtension};
+use std::sync::atomic::Ordering;
 
 use super::{
     err, parse_json, row_to_ask, stored_policy::StoredPolicy, AskThreadEntry, CountdownClock,
@@ -106,6 +107,11 @@ pub(super) fn countdown_started(conn: &Connection, id: &str) -> rusqlite::Result
 }
 
 impl AlfonsoCoreStore {
+    pub fn set_rollback_veto_reset_pending(&self, pending: bool) {
+        self.rollback_veto_reset_pending
+            .store(pending, Ordering::Release);
+    }
+
     pub fn ask_timer_suspended(&self, request_id: &str) -> Result<bool, AskStoreError> {
         self.with_read(|conn| timer_suspended(conn, request_id))
             .map_err(err)
@@ -119,6 +125,9 @@ impl AlfonsoCoreStore {
         now: i64,
         limit: usize,
     ) -> Result<Vec<String>, AskStoreError> {
+        if self.rollback_veto_reset_pending.load(Ordering::Acquire) {
+            return Ok(Vec::new());
+        }
         let mut cursor = self
             .user_veto_cursor
             .lock()

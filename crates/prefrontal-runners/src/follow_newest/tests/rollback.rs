@@ -43,6 +43,84 @@ async fn rollback_with_no_newer_registration_releases_a_and_does_not_repeat() {
 }
 
 #[tokio::test]
+async fn residence_move_in_progress_keeps_the_rollback_check_until_it_can_retry() {
+    let f = Fixture::new();
+    let item = f.message("during-move");
+    stage(&f);
+    let moving = Fake {
+        where_reply: Some(
+            serde_json::to_vec(&json!({"result": {
+                "known": true, "status": "held_here", "holder": "local", "epoch": 1,
+                "stale": false, "moving": {"side": "source", "step": "published"}
+            }}))
+            .unwrap(),
+        ),
+        ..Fake::default()
+    };
+    let runner = TestRunner::default();
+    f.pass(&moving, &runner, NOW).await;
+    let attempt = f.store.follow_newest_attempt(AGENT).unwrap().unwrap();
+    assert_eq!(attempt.phase, Phase::CheckRollback);
+    assert!(attempt.retry_at_ms > NOW);
+    assert!(!matches!(f.claim(&item, NOW + 1), ClaimReply::Claimed(_)));
+    assert!(moving.calls("agent.sessions").is_empty());
+
+    let f = f.reopen();
+    f.pass(&sessions(A), &runner, attempt.retry_at_ms).await;
+    assert_released(&f, &item, attempt.retry_at_ms);
+}
+
+#[tokio::test]
+async fn dropping_a_rollback_check_clears_its_hold_if_no_move_froze_the_agent() {
+    let f = Fixture::new();
+    let item = f.message("departed-in-registry");
+    stage(&f);
+    let departed = Fake {
+        held_elsewhere: true,
+        ..Fake::default()
+    };
+    f.pass(&departed, &TestRunner::default(), NOW).await;
+    let f = f.reopen();
+    assert_released(&f, &item, NOW + 1);
+}
+
+#[tokio::test]
+async fn aborting_a_harness_switch_lets_the_waiting_rollback_check_release_delivery() {
+    use prefrontal_core_store::runner_head::switch_harness::{app::AppSwitchCancel, StartSwitch};
+
+    let f = Fixture::new();
+    let item = f.message("switch-overlap");
+    stage(&f);
+    assert!(matches!(
+        f.store
+            .seed_legacy_copy_switch(
+                "switch",
+                AGENT,
+                Some(&f.binding()),
+                B_HARNESS,
+                &json!({"provider":"test","model":"b"}),
+                NOW,
+            )
+            .unwrap(),
+        StartSwitch::Held
+    ));
+    let runner = TestRunner::default();
+    f.pass(&sessions(A), &runner, NOW).await;
+    assert!(f.store.follow_newest_holds_delivery(AGENT).unwrap());
+
+    assert_eq!(
+        f.store
+            .cancel_app_runner_head_switch("switch", "fixture", NOW + 1)
+            .unwrap(),
+        AppSwitchCancel::Started
+    );
+    assert!(f.store.abort_runner_head_switch("switch", NOW + 2).unwrap());
+    assert!(!matches!(f.claim(&item, NOW + 2), ClaimReply::Claimed(_)));
+    f.pass(&sessions(A), &runner, NOW + 3).await;
+    assert_released(&f, &item, NOW + 3);
+}
+
+#[tokio::test]
 async fn rollback_retries_an_unreachable_registry_without_sending_or_registering() {
     let f = Fixture::new();
     let item = f.message("registry-down");
@@ -317,6 +395,46 @@ async fn stay_or_dismiss(dismiss: bool) {
 #[tokio::test]
 async fn rollback_stay_registers_a_even_when_a_has_a_receipt() {
     stay_or_dismiss(false).await;
+}
+
+#[tokio::test]
+async fn an_answered_rollback_chat_choice_cannot_be_opened_again() {
+    use prefrontal_core_store::{CountdownClock, KeepForLaterChange};
+
+    let f = Fixture::new();
+    let ask = diverged(&f, a_head(Some(REGISTERED + 1), "completed")).await;
+    let id = ask.request_id;
+    let label = &ask.options.unwrap()[1].label;
+    assert!(matches!(
+        f.store
+            .persist_answer_by(&id, label, NOW + 1, None)
+            .unwrap(),
+        PersistAnswerResult::Ok {
+            already_answered: false,
+            ..
+        }
+    ));
+    let closed = f.store.agent_details_closed_asks(AGENT, None, 2).unwrap();
+    let row = closed.iter().find(|row| row.ask_id == id).unwrap();
+    assert!(row.reopen_blocked.is_some());
+    assert!(f
+        .store
+        .reopen_user_ask(&id, row.revision, None, NOW + 2)
+        .is_err());
+    assert!(f
+        .store
+        .set_ask_keep_for_later_checked(
+            &id,
+            KeepForLaterChange::Keep(None),
+            Some(row.revision),
+            NOW + 2,
+            &CountdownClock::PLAIN,
+        )
+        .is_err());
+    assert_eq!(
+        f.store.get(&id).unwrap().unwrap().answer.as_deref(),
+        Some(label.as_str())
+    );
 }
 
 #[tokio::test]

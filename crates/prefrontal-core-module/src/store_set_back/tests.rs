@@ -16,6 +16,7 @@ use std::sync::{
 
 #[cfg(debug_assertions)]
 mod bus_replay;
+mod local_repairs;
 
 const T0: i64 = 1_790_000_000_000;
 const HOUR: i64 = 3_600_000;

@@ -2,6 +2,7 @@
 
 use crate::{AlfonsoCoreStore, CoreStoreError};
 use rusqlite::{params, Connection, OptionalExtension};
+use std::sync::atomic::Ordering;
 
 pub(crate) fn stage_rewinds(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute(
@@ -31,6 +32,15 @@ impl ReaderStream {
 }
 
 impl AlfonsoCoreStore {
+    pub fn set_rollback_bus_rewinds_pending(&self, pending: bool) {
+        self.rollback_bus_rewinds_pending
+            .store(pending, Ordering::Release);
+    }
+
+    pub fn rollback_bus_rewinds_pending(&self) -> bool {
+        self.rollback_bus_rewinds_pending.load(Ordering::Acquire)
+    }
+
     pub fn bus_reader_positions(&self) -> Result<Vec<(ReaderStream, u64)>, CoreStoreError> {
         self.read_bus_reader_positions("SELECT ack_floor FROM bus_reader_position WHERE stream=?1")
     }

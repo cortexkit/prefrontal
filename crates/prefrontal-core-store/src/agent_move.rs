@@ -1009,7 +1009,9 @@ fn clear_source_staging(
     c.execute("DELETE FROM agent_move_member WHERE cut_id=?1", [cut])?;
     waiting_messages::forget(c, cut)?;
     crate::ask::slept_countdown::settle_frozen_countdowns(c, cut)?;
-    if c.execute("DELETE FROM agent_move_freeze WHERE cut_id=?1", [cut])? != 0 {
+    if c.execute("DELETE FROM agent_move_freeze WHERE cut_id=?1", [cut])? != 0
+        && !crate::runner_head::follow_newest::holds_delivery_in(c, agent)?
+    {
         clear_move_claim(c, agent, now)?;
     }
     Ok(())

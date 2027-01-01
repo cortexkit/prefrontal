@@ -167,6 +167,9 @@ pub struct FollowNewestSend {
 pub enum FollowNewestReceipt {
     Landed,
     UnknownSend,
+    Retracted,
+    NotDelivered { retry_at_ms: Option<i64> },
+    HostRefused,
     Closed,
 }
 
@@ -244,6 +247,38 @@ pub(crate) fn apply_follow_newest_receipts(
                     now,
                     "follow_newest_send_status",
                 )?;
+            }
+            FollowNewestReceipt::Retracted => {
+                super::runner_head_queue::return_retracted_tx(tx, id, now)?
+            }
+            FollowNewestReceipt::NotDelivered { retry_at_ms } => {
+                let cause = retry_at_ms.map_or(ReturnCause::Backoff, |retry_at_ms| {
+                    ReturnCause::RetryAt { retry_at_ms }
+                });
+                receipt_tx(
+                    tx,
+                    id,
+                    &ReceiptOutcome::Unsent(cause),
+                    now,
+                    "follow_newest_send_status",
+                )?;
+                stamp_returned_with_outcome(tx, id, now);
+            }
+            FollowNewestReceipt::HostRefused => {
+                use crate::user_notice::system::head_delivery_refusals::{self, RefusalScope};
+                let code = "host_refused";
+                if retire_refused_attempt_tx(tx, id, code, code, now, true)? > 0 {
+                    head_delivery_refusals::refused(
+                        tx,
+                        &source.agent_id,
+                        code,
+                        None,
+                        RefusalScope::Item,
+                        now,
+                        None,
+                    )?;
+                }
+                stamp_returned_with_outcome(tx, id, now);
             }
             FollowNewestReceipt::Closed => final_unknown_send_tx(tx, id, now)?,
         }
@@ -1035,10 +1070,25 @@ pub(super) fn retire_attempt_undeliverable_tx(
     reason: &str,
     now: i64,
 ) -> rusqlite::Result<usize> {
+    retire_refused_attempt_tx(tx, id, code, reason, now, false)
+}
+
+fn retire_refused_attempt_tx(
+    tx: &Transaction<'_>,
+    id: &str,
+    code: &str,
+    reason: &str,
+    now: i64,
+    allow_settled: bool,
+) -> rusqlite::Result<usize> {
     let Some(attempt) = get_receipt_attempt(tx, id)? else {
         return Ok(0);
     };
-    if attempt.phase != AttemptPhase::Sending {
+    if attempt.phase != AttemptPhase::Sending
+        && !(allow_settled
+            && attempt.phase == AttemptPhase::Settled
+            && attempt.sending_at_ms.is_some())
+    {
         return Ok(0);
     }
     super::follow_up::on_receipt(

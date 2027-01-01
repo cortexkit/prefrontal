@@ -152,7 +152,7 @@ pub(crate) fn open_choice_for_ask(
         .map(|attempt| (agent, attempt)))
 }
 
-fn is_choice_id(id: &str) -> bool {
+pub(crate) fn is_choice_id(id: &str) -> bool {
     id.strip_prefix(ASK_PREFIX)
         .is_some_and(|tail| tail.starts_with('_'))
 }

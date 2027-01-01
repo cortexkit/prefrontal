@@ -185,6 +185,10 @@ async fn attempt(
 }
 
 fn pending(store: &AlfonsoCoreStore, stream: ReaderStream) -> Result<Option<u64>, ()> {
+    // An empty list isn't final until startup has staged the rewind positions.
+    if store.rollback_bus_rewinds_pending() {
+        return Err(());
+    }
     store
         .pending_bus_reader_rewinds()
         .map(|positions| positions.into_iter().find_map(|(kind, seq)| (kind == stream).then_some(seq)))
