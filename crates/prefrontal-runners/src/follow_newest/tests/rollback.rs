@@ -6,6 +6,8 @@ use prefrontal_core::ask::{
 
 const REGISTERED: u64 = 100;
 
+mod registration_revision;
+
 fn stage(f: &Fixture) {
     f.store
         .stage_follow_newest_rollback(NOW - 60_000, NOW)

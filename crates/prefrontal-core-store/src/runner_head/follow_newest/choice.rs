@@ -193,6 +193,7 @@ pub(crate) fn apply_follow_newest_answer(
         if answer.is_some() {
             return Err(choice_changed());
         }
+        crate::entorhinal_head_registration::forget_registration_change(conn, &agent)?;
         return save(conn, &agent, None);
     }
     if newer {
@@ -206,6 +207,7 @@ pub(crate) fn apply_follow_newest_answer(
         crate::inbox::establish_agent_move_hold(conn, &agent, now)?;
         save(conn, &agent, Some(&next))
     } else {
+        crate::entorhinal_head_registration::keep_registered_head(conn, &agent)?;
         // Keep a record that this session was registered so retirement can end it. Clear only
         // the success timestamp, so sync registers the same binding again.
         conn.execute(

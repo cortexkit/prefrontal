@@ -444,6 +444,7 @@ impl AlfonsoCoreStore {
             if let Err(collision) = content.apply_import(&tx, &MoveBindingPlan {
                 project_root: &stage.plan.project_root, plan_json: &plan, plan_identity: &stage.plan.identity,
             }, now, archive.as_deref())? { return Ok(Err(IncomingRefusal::Collision(collision))); }
+            crate::entorhinal_head_registration::clear_revisions(&tx, agent)?;
             crate::runner_head_session_hold::forget(&tx, agent)?;
             crate::runner_head_session_hold::remember_unread_chat(&tx, agent)?;
             super::purpose::clear_left_out(&tx, header)?;

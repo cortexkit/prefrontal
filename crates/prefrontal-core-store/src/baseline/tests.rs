@@ -31,6 +31,33 @@ fn production_open(path: &Path) {
 }
 
 #[test]
+fn entorhinal_registration_revision_migrates_an_existing_receipt() {
+    let scratch = ScratchDir::new("head-registration-before-revisions");
+    let path = scratch.path().join("store.db");
+    reconcile_only(&path);
+    execute(
+        &path,
+        "INSERT INTO entorhinal_head_registration
+             (agent_id,harness,native_session,project_root,runner,residence_epoch,
+              registered_at_ms,last_attempt_at_ms,may_have_registered)
+         VALUES ('head','broca','chat','/project','broca',2,14,14,1)",
+        [],
+    );
+    production_open(&path);
+    let row = Connection::open(&path)
+        .unwrap()
+        .query_row(
+            "SELECT native_session,registered_at_ms,may_have_registered,registration_revision,changed_revision
+             FROM entorhinal_head_registration WHERE agent_id='head'",
+            [],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, bool>(2)?,
+                r.get::<_, Option<i64>>(3)?, r.get::<_, Option<i64>>(4)?)),
+        )
+        .unwrap();
+    assert_eq!(row, ("chat".into(), 14, true, None, None));
+}
+
+#[test]
 fn quick_sessions_own_folder_migration_keeps_rows_and_schema_objects() {
     use rusqlite::types::Value;
 
@@ -1185,6 +1212,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("dead_store_tables", 5),
             ("dead_store_tables", 6),
             ("delivery_capture", 1),
+            ("entorhinal_registration_revision", 1),
             ("fed_handoff_retention", 1),
             ("flow_packages", 10),
             ("flow_template_instance_optional_expiry", 1),

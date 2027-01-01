@@ -38,18 +38,22 @@ impl Fixture {
     }
 
     fn with_model(model: Value) -> Self {
+        Self::with_chat(model, "opencode2", A, "thalamus-harness")
+    }
+
+    fn with_chat(model: Value, harness: &str, session: &str, runner: &str) -> Self {
         let scratch = ScratchDir::new("follow-newest-head");
         let db = scratch.join("store.db");
         let store =
             open_migrated_for_tests(&dev_descriptor("follow-head", db.to_string_lossy())).unwrap();
         store
-            .register_inbox_test_head(AGENT, "opencode2", A)
+            .register_inbox_test_head(AGENT, harness, session)
             .unwrap();
         let binding = RunnerHeadBinding {
             agent_id: AGENT.into(),
-            runner_module: "thalamus-harness".into(),
-            harness: "opencode2".into(),
-            native_session: A.into(),
+            runner_module: runner.into(),
+            harness: harness.into(),
+            native_session: session.into(),
             project_root: ROOT.into(),
             model,
             plan: json!({}),
@@ -188,7 +192,7 @@ impl Fixture {
             .unwrap()
     }
 
-    async fn pass(&self, sessions: &Fake, runner: &TestRunner, now: i64) {
+    async fn pass(&self, sessions: &dyn SessionService, runner: &TestRunner, now: i64) {
         run_due(
             &self.store,
             sessions,

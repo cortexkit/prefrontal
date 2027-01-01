@@ -289,9 +289,8 @@ impl Effects for Clients {
     }
 
     async fn register(&self, binding: &RunnerHeadBinding) -> Result<()> {
-        // Entorhinal takes no request key for registration: the same session
-        // binding tuple re-registers in place if its reply was lost.
-        entorhinal_sessions::register(
+        entorhinal_sessions::register_imported_head(
+            &self.runtime.store,
             &self.runtime.session_service(),
             &Registration::runner_head(binding),
         )

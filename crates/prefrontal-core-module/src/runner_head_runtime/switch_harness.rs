@@ -316,8 +316,8 @@ impl SwitchRunner for ManagerRuntime {
     }
 
     async fn register(&self, binding: &RunnerHeadBinding) -> Result<(), ErrorBody> {
-        use crate::entorhinal_sessions::{register_head_and_record, Registration};
-        register_head_and_record(
+        use crate::entorhinal_sessions::{register_switched_head_and_record, Registration};
+        register_switched_head_and_record(
             &self.store,
             &self.session_service(),
             &Registration::runner_head(binding),

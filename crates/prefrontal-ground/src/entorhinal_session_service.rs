@@ -214,6 +214,10 @@ pub trait SessionService: Send + Sync {
         false
     }
 
+    async fn registration_revision_advertised(&self) -> bool {
+        false
+    }
+
     /// Whether this Entorhinal serves `agent.set_data_refs`. A service that
     /// can't read the daemon catalog answers false, so nothing is sent.
     async fn data_refs_advertised(&self) -> bool {

@@ -68,7 +68,8 @@ fn queue_archived_registration_end(
         params![header.agent_id,header.residence_epoch,header.harness,header.native_session,now],
     )?;
     c.execute(
-        "UPDATE entorhinal_head_registration SET registered_at_ms=NULL,retry_due_at_ms=NULL
+        "UPDATE entorhinal_head_registration SET registered_at_ms=NULL,retry_due_at_ms=NULL,
+             registration_revision=NULL,changed_revision=NULL
         WHERE agent_id=?1 AND residence_epoch=?2 AND harness=?3 AND native_session=?4",
         params![
             header.agent_id,

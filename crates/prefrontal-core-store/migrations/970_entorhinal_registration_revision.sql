@@ -1,0 +1,2 @@
+ALTER TABLE entorhinal_head_registration ADD COLUMN registration_revision INTEGER;
+ALTER TABLE entorhinal_head_registration ADD COLUMN changed_revision INTEGER;

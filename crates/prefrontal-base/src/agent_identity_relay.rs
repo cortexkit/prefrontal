@@ -65,6 +65,10 @@ pub trait IdentityRelay: Send + Sync {
     async fn network_advertised(&self) -> bool {
         false
     }
+
+    async fn registration_revision_advertised(&self) -> bool {
+        false
+    }
 }
 
 pub struct SubcIdentityRelay {
@@ -162,6 +166,11 @@ impl IdentityRelay for SubcIdentityRelay {
     async fn network_advertised(&self) -> bool {
         crate::entorhinal_sessions::LifecycleGate::network()
             .advertised(&self.connection_file, &self.catalog_consumer)
+            .await
+    }
+
+    async fn registration_revision_advertised(&self) -> bool {
+        crate::entorhinal_sessions::watched_registration_revision_advertised(&self.catalog_consumer)
             .await
     }
 }
@@ -1333,6 +1342,10 @@ impl crate::entorhinal_sessions::SessionService for RelaySessionService<'_> {
 
     async fn network_advertised(&self) -> bool {
         self.0.network_advertised().await
+    }
+
+    async fn registration_revision_advertised(&self) -> bool {
+        self.0.registration_revision_advertised().await
     }
 }
 

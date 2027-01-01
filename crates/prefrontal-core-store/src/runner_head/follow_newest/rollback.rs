@@ -209,6 +209,7 @@ impl AlfonsoCoreStore {
                     return Ok(false);
                 }
                 save(&tx, agent, None)?;
+                crate::entorhinal_head_registration::keep_registered_head(&tx, agent)?;
                 switch_harness::clear_hold(&tx, agent, now)?;
                 if expected.phase == Phase::UseNewer {
                     notice(&tx, agent, expected, Told::NewerGone, now)?;

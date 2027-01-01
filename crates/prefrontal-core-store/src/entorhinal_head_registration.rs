@@ -1,7 +1,7 @@
 //! Successful head registrations are receipts for an exact residence, not for
 //! the agent forever: a session, root, or hosting runner change needs a new write.
 
-use rusqlite::params;
+use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
@@ -14,6 +14,36 @@ pub struct HeadRegistration {
     pub runner: Option<String>,
     pub residence_epoch: i64,
     pub attempts: i64,
+}
+
+pub(crate) fn clear_revisions(conn: &Connection, agent: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE entorhinal_head_registration SET registration_revision=NULL,changed_revision=NULL
+         WHERE agent_id=?1 AND (registration_revision IS NOT NULL OR changed_revision IS NOT NULL)",
+        [agent],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn keep_registered_head(conn: &Connection, agent: &str) -> rusqlite::Result<()> {
+    // A check only settles the revision that triggered it. If another write has
+    // since advanced the registry, the next registration will have to compare again.
+    conn.execute(
+        "UPDATE entorhinal_head_registration SET registration_revision=changed_revision,
+             changed_revision=NULL,registered_at_ms=NULL,retry_due_at_ms=NULL
+         WHERE agent_id=?1 AND changed_revision IS NOT NULL",
+        [agent],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn forget_registration_change(conn: &Connection, agent: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE entorhinal_head_registration SET changed_revision=NULL
+         WHERE agent_id=?1 AND changed_revision IS NOT NULL",
+        [agent],
+    )?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,11 +199,37 @@ impl AlfonsoCoreStore {
 }
 
 impl AlfonsoCoreStore {
+    pub fn entorhinal_registration_revision(
+        &self,
+        agent: &str,
+    ) -> Result<Option<i64>, CoreStoreError> {
+        self.with_read(|conn| {
+            conn.query_row(
+                "SELECT registration_revision FROM entorhinal_head_registration WHERE agent_id=?1",
+                [agent],
+                |row| row.get::<_, Option<i64>>(0),
+            )
+            .optional()
+            .map(Option::flatten)
+        })
+        .map_err(|error| CoreStoreError::new(error.to_string()))
+    }
+
     pub fn record_entorhinal_head_registration(
         &self,
         head: &HeadRegistration,
         now: i64,
         failure: Option<&str>,
+    ) -> Result<(), CoreStoreError> {
+        self.record_entorhinal_head_registration_with_revision(head, now, failure, None)
+    }
+
+    pub fn record_entorhinal_head_registration_with_revision(
+        &self,
+        head: &HeadRegistration,
+        now: i64,
+        failure: Option<&str>,
+        revision: Option<i64>,
     ) -> Result<(), CoreStoreError> {
         let attempts = if failure.is_some() {
             head.attempts.saturating_add(1)
@@ -207,8 +263,9 @@ impl AlfonsoCoreStore {
             transaction.execute(
                 "INSERT INTO entorhinal_head_registration
                     (agent_id, harness, native_session, project_root, runner, residence_epoch,
-                     registered_at_ms, attempts, retry_due_at_ms, last_attempt_at_ms, last_error, may_have_registered)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                     registered_at_ms, attempts, retry_due_at_ms, last_attempt_at_ms, last_error,
+                     may_have_registered, registration_revision)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                  ON CONFLICT(agent_id) DO UPDATE SET
                     harness = excluded.harness, native_session = excluded.native_session,
                     project_root = excluded.project_root, runner = excluded.runner,
@@ -216,10 +273,14 @@ impl AlfonsoCoreStore {
                     registered_at_ms = excluded.registered_at_ms, attempts = excluded.attempts,
                     retry_due_at_ms = excluded.retry_due_at_ms,
                     last_attempt_at_ms = excluded.last_attempt_at_ms, last_error = excluded.last_error,
-                    may_have_registered = excluded.may_have_registered",
+                    may_have_registered = excluded.may_have_registered,
+                    registration_revision = CASE WHEN excluded.last_error IS NULL
+                        THEN excluded.registration_revision ELSE entorhinal_head_registration.registration_revision END,
+                    changed_revision = CASE WHEN excluded.last_error IS NULL
+                        THEN NULL ELSE entorhinal_head_registration.changed_revision END",
                 params![head.agent_id, head.harness, head.native_session, head.project_root,
                     head.runner, head.residence_epoch, failure.is_none().then_some(now), attempts,
-                    retry_due, now, failure, registration_may_have_committed(failure)],
+                    retry_due, now, failure, registration_may_have_committed(failure), revision],
             )?;
             transaction.commit()?;
             Ok(())

@@ -525,7 +525,8 @@ impl AlfonsoCoreStore {
             }
             // A same-session adoption may reuse the local residence epoch. It
             // still needs to register again, even if its prior receipt matches.
-            tx.execute("UPDATE entorhinal_head_registration SET registered_at_ms=NULL,retry_due_at_ms=NULL
+            tx.execute("UPDATE entorhinal_head_registration SET registered_at_ms=NULL,retry_due_at_ms=NULL,
+                    registration_revision=NULL,changed_revision=NULL
                 WHERE agent_id=?1 AND harness=?2 AND native_session=?3",
                 params![head.agent_id,head.harness,head.session])?;
             crate::ask::supervisor::escalate_all(&tx, &head.agent_id, now)?;

@@ -1012,6 +1012,14 @@ async fn sync_heads(
                     continue;
                 }
             }
+            use crate::entorhinal_sessions::registration_revision::{
+                expectation, write, Write, Writer,
+            };
+            // Read the revision before rechecking the candidate. A concurrent change of
+            // binding must not lend its newer receipt to the stale chat's registration.
+            let expectation = expectation(store, service, &head.agent_id)
+                .await
+                .map_err(|error| error.message)?;
             let current = store
                 .entorhinal_head_candidates(&machine.machine_id, now, Some(&head.agent_id), 1)
                 .map_err(|error| error.to_string())?;
@@ -1036,15 +1044,28 @@ async fn sync_heads(
                 &head.native_session,
             );
             request.runner = Some(runner.to_owned());
-            let result = crate::entorhinal_sessions::register_head(service, &request).await;
-            let failure = match result {
-                Ok(()) => {
+            let result = write(
+                store,
+                service,
+                &request,
+                &head,
+                now,
+                expectation,
+                Writer::Ordinary,
+            )
+            .await;
+            let (failure, revision) = match result {
+                Ok(Write::Accepted(revision)) => {
                     report.registered += 1;
-                    None
+                    (None, revision)
+                }
+                Ok(Write::Checking(_)) => {
+                    report.retried += 1;
+                    continue;
                 }
                 Err(error) if error.code == "agent_archived" => {
                     report.skipped += 1;
-                    Some(describe(&error))
+                    (Some(describe(&error)), None)
                 }
                 Err(error) => {
                     if error.code == "agent_held_elsewhere" {
@@ -1054,12 +1075,15 @@ async fn sync_heads(
                     }
                     tracing::warn!(agent_id = %head.agent_id, error = %error.message,
                         "Head Entorhinal registration skipped; session sync will recheck");
-                    Some(describe(&error))
+                    (Some(describe(&error)), None)
                 }
             };
-            if let Err(error) =
-                store.record_entorhinal_head_registration(&head, now, failure.as_deref())
-            {
+            if let Err(error) = store.record_entorhinal_head_registration_with_revision(
+                &head,
+                now,
+                failure.as_deref(),
+                revision,
+            ) {
                 tracing::warn!(agent_id = %head.agent_id, %error, "Head Entorhinal registration receipt not recorded");
             }
         }

@@ -503,6 +503,13 @@ pub const AFTER: &[(&str, &[Migration])] = &[
             statements: include_str!("../migrations/969_agent_tool_choice.sql"),
         }],
     ),
+    (
+        "entorhinal_registration_revision",
+        &[Migration {
+            version: 1,
+            statements: include_str!("../migrations/970_entorhinal_registration_revision.sql"),
+        }],
+    ),
 ];
 
 /// A namespace whose recorded version differs from what this build expects.

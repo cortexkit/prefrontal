@@ -138,6 +138,7 @@ struct Acknowledged {
     harness: String,
     session_id: String,
     project_root: Option<String>,
+    registration_revision: Option<i64>,
 }
 
 impl Registration {
@@ -412,15 +413,28 @@ impl LifecycleGate {
 /// accepts `role` on `agent.register_session`. `agent.sessions` is an operation
 /// name, never a declared capability, so it must not be required here.
 fn session_role_advertised(catalog: &subc_client_rs::CatalogList) -> bool {
+    provides(catalog, "agent-session-role/v1")
+}
+
+fn provides(catalog: &subc_client_rs::CatalogList, capability: &str) -> bool {
     catalog.modules.iter().any(|module| {
         module.module_id == ENTORHINAL_MODULE_ID
             && module.capabilities.as_ref().is_some_and(|capabilities| {
-                capabilities
-                    .provides
-                    .iter()
-                    .any(|cap| cap == "agent-session-role/v1")
+                capabilities.provides.iter().any(|cap| cap == capability)
             })
     })
+}
+
+pub async fn watched_registration_revision_advertised(
+    catalog_consumer: &crate::catalog_follower::CatalogSlot,
+) -> bool {
+    catalog_consumer
+        .lock()
+        .await
+        .as_ref()
+        .and_then(|consumer| consumer.watched_catalog())
+        .as_deref()
+        .is_some_and(|catalog| provides(catalog, "agent-session-registration-revision/v1"))
 }
 
 pub struct SubcSessionService {
@@ -536,6 +550,7 @@ impl SessionService for SubcSessionService {
             || (method == END && params["if_runnerless"] == true)
             || (method == END && params["harness"] == "opencode2" && params.get("runner").is_none())
             || (method == REGISTER && params.get("project_root").is_none())
+            || (method == REGISTER && params.get("expected_registration_revision").is_some())
         {
             crate::entorhinal_route::Retry::BeforeRequest
         } else {
@@ -622,6 +637,10 @@ impl SessionService for SubcSessionService {
             .and_then(|consumer| consumer.watched_catalog())
             .as_deref()
             .is_some_and(session_role_advertised)
+    }
+
+    async fn registration_revision_advertised(&self) -> bool {
+        watched_registration_revision_advertised(&self.catalog_consumer).await
     }
 }
 
@@ -848,34 +867,65 @@ pub async fn register(
     service: &dyn SessionService,
     request: &Registration,
 ) -> Result<(), ErrorBody> {
+    register_with_expectation(service, request, None)
+        .await
+        .map(|_| ())
+}
+
+fn read_registration(bytes: &[u8]) -> Result<Acknowledged, ErrorBody> {
+    serde_json::from_slice::<Envelope<Acknowledged>>(bytes)
+        .map(|envelope| envelope.result)
+        .map_err(|error| ErrorBody::new("invalid_reply", error.to_string()))
+}
+
+async fn register_with_expectation(
+    service: &dyn SessionService,
+    request: &Registration,
+    expected: Option<i64>,
+) -> Result<Option<i64>, ErrorBody> {
     crate::project_root_guard::check_project_root(
         std::path::Path::new(&request.project_root),
         "entorhinal_sessions::register",
     )?;
     let params = request.params();
-    let bytes = if request.delegated && service.session_role_advertised().await {
+    let (bytes, compared) = if let Some(expected) = expected {
+        let mut with_revision = params.clone();
+        with_revision["expected_registration_revision"] = json!(expected);
+        match service.call(REGISTER, with_revision).await {
+            Err(error) if refuses_field(&error, "expected_registration_revision") => {
+                // The watched catalog can still advertise the capability after a downgrade.
+                (service.call(REGISTER, params).await?, false)
+            }
+            result => (result?, true),
+        }
+    } else if request.delegated && service.session_role_advertised().await {
         let mut with_role = params.clone();
         with_role["role"] = json!("delegated");
-        match service.call(REGISTER, with_role).await {
+        let response = match service.call(REGISTER, with_role).await {
             // The watch can still describe the previous Entorhinal release
             // after a downgrade. Retry only a refusal of the new field.
             Err(error) if refuses_session_role(&error) => service.call(REGISTER, params).await?,
             result => result?,
-        }
+        };
+        (response, false)
     } else {
-        service.call(REGISTER, params).await?
+        (service.call(REGISTER, params).await?, false)
     };
     // A response must acknowledge this binding, not merely contain a result key.
-    let binding = serde_json::from_slice::<Envelope<Acknowledged>>(&bytes)
-        .map_err(|e| ErrorBody::new("invalid_reply", e.to_string()))?
-        .result;
+    let binding = read_registration(&bytes)?;
     if !request.acknowledged_by(&binding) {
         return Err(ErrorBody::new(
             "invalid_reply",
             "Entorhinal acknowledged a different session binding",
         ));
     }
-    Ok(())
+    if compared && binding.registration_revision.is_none() {
+        return Err(ErrorBody::new(
+            "invalid_reply",
+            "missing registration revision",
+        ));
+    }
+    Ok(binding.registration_revision)
 }
 
 pub(crate) async fn register_head_runner(
@@ -893,9 +943,7 @@ pub(crate) async fn register_head_runner(
         "harness": harness, "session_id": session, "runner": runner,
     });
     let bytes = service.call(REGISTER, params).await?;
-    let binding = serde_json::from_slice::<Envelope<Acknowledged>>(&bytes)
-        .map_err(|e| ErrorBody::new("invalid_reply", e.to_string()))?
-        .result;
+    let binding = read_registration(&bytes)?;
     if binding.agent_id != agent
         || binding.ref_kind != ref_kind
         || binding.session_ref != session_ref
@@ -914,41 +962,60 @@ fn refuses_session_role(error: &ErrorBody) -> bool {
     // Only an Entorhinal that doesn't know the field refuses it. A release that
     // knows `role` accepts "delegated", so a value refusal there must surface:
     // retrying without the field would register the session as a head.
+    refuses_field(error, "role")
+}
+
+fn refuses_field(error: &ErrorBody, field: &str) -> bool {
     error.code == "invalid_request"
         && (error
             .detail
             .as_ref()
             .and_then(|detail| detail["field"].as_str())
-            == Some("role")
-            || error.message.starts_with("unknown field `role`,"))
+            == Some(field)
+            || error
+                .message
+                .starts_with(&format!("unknown field `{field}`,")))
 }
 
+#[cfg(test)]
 pub async fn register_head(
     service: &dyn SessionService,
     request: &Registration,
 ) -> Result<(), ErrorBody> {
+    register_head_once(service, request, None).await.map(|_| ())
+}
+
+async fn register_head_once(
+    service: &dyn SessionService,
+    request: &Registration,
+    expected: Option<i64>,
+) -> Result<Option<i64>, ErrorBody> {
     crate::project_root_guard::check_project_root(
         std::path::Path::new(&request.project_root),
         "entorhinal_sessions::register_head",
     )?;
     check_claim(service, &request.agent_id).await?;
-    register(service, request).await.map_err(|error| {
-        // Ownership may change between the read and the binding write.
-        if error.code == "held_elsewhere" {
-            ErrorBody {
-                code: "agent_held_elsewhere".into(),
-                message: format!(
-                    "agent {} is held elsewhere: {}",
-                    request.agent_id, error.message
-                ),
-                detail: error.detail,
+    register_with_expectation(service, request, expected)
+        .await
+        .map_err(|error| {
+            // Ownership may change between the read and the binding write.
+            if error.code == "held_elsewhere" {
+                ErrorBody {
+                    code: "agent_held_elsewhere".into(),
+                    message: format!(
+                        "agent {} is held elsewhere: {}",
+                        request.agent_id, error.message
+                    ),
+                    detail: error.detail,
+                }
+            } else if error.code == "agent_archived" {
+                archived_refusal()
+            } else if expected.is_some() && error.code == "registration_changed" {
+                error
+            } else {
+                refused(&request.agent_id, REGISTER, error)
             }
-        } else if error.code == "agent_archived" {
-            archived_refusal()
-        } else {
-            refused(&request.agent_id, REGISTER, error)
-        }
-    })
+        })
 }
 
 pub async fn register_runner_head(
@@ -964,12 +1031,64 @@ pub async fn register_runner_head(
     }
 }
 
+pub(crate) mod registration_revision;
+
 pub async fn register_head_and_record(
     store: &prefrontal_core_store::AlfonsoCoreStore,
     service: &dyn SessionService,
     request: &Registration,
 ) -> Result<(), ErrorBody> {
-    let result = register_head(service, request).await;
+    register_and_record(
+        store,
+        service,
+        request,
+        registration_revision::Writer::Ordinary,
+    )
+    .await
+}
+
+/// A switch calls this only after the destination has been adopted and the source cannot resume.
+pub async fn register_switched_head_and_record(
+    store: &prefrontal_core_store::AlfonsoCoreStore,
+    service: &dyn SessionService,
+    request: &Registration,
+) -> Result<(), ErrorBody> {
+    register_and_record(
+        store,
+        service,
+        request,
+        registration_revision::Writer::AdoptedSwitch,
+    )
+    .await
+}
+
+pub async fn register_imported_head(
+    store: &prefrontal_core_store::AlfonsoCoreStore,
+    service: &dyn SessionService,
+    request: &Registration,
+) -> Result<(), ErrorBody> {
+    register_and_record(
+        store,
+        service,
+        request,
+        registration_revision::Writer::Import,
+    )
+    .await
+}
+
+async fn register_and_record(
+    store: &prefrontal_core_store::AlfonsoCoreStore,
+    service: &dyn SessionService,
+    request: &Registration,
+    writer: registration_revision::Writer,
+) -> Result<(), ErrorBody> {
+    use registration_revision::{Expectation, Write, Writer};
+
+    let expectation = registration_revision::expectation(store, service, &request.agent_id).await?;
+    if matches!(writer, Writer::Import) && matches!(expectation, Expectation::Legacy) {
+        // Older Entorhinal versions get exactly the import's original write and no receipt.
+        return register(service, request).await;
+    }
     let residence_epoch = store
         .get_agent_row(&request.agent_id)
         .ok()
@@ -985,16 +1104,38 @@ pub async fn register_head_and_record(
         residence_epoch,
         attempts: 0,
     };
+    let now = crate::clock::now_ms();
+    let result = match registration_revision::write(
+        store,
+        service,
+        request,
+        &head,
+        now,
+        expectation,
+        writer,
+    )
+    .await
+    {
+        Ok(Write::Accepted(None)) if matches!(writer, Writer::Import) => return Ok(()),
+        Ok(Write::Accepted(revision)) => Ok(revision),
+        // A staged check owns further registration. It must not hold up the import.
+        Ok(Write::Checking(_)) if matches!(writer, Writer::Import) => return Ok(()),
+        Ok(Write::Checking(error)) => return Err(error),
+        Err(error) => Err(error),
+    };
     let failure = result
         .as_ref()
         .err()
         .map(|error| format!("{}: {}", error.code, error.message));
-    if let Err(error) =
-        store.record_entorhinal_head_registration(&head, crate::clock::now_ms(), failure.as_deref())
-    {
+    if let Err(error) = store.record_entorhinal_head_registration_with_revision(
+        &head,
+        now,
+        failure.as_deref(),
+        result.as_ref().ok().copied().flatten(),
+    ) {
         tracing::warn!(agent_id = %request.agent_id, %error, "Head Entorhinal registration receipt not recorded");
     }
-    result
+    result.map(|_| ())
 }
 
 static BROCA_REGISTRATION_FAILURES: AtomicU64 = AtomicU64::new(0);

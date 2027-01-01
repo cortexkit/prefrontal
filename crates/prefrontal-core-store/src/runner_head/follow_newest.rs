@@ -178,6 +178,56 @@ impl AlfonsoCoreStore {
         epoch: i64,
         now: i64,
     ) -> Result<bool, CoreStoreError> {
+        self.stage_head_check(
+            agent,
+            Attempt {
+                harness: harness.into(),
+                runner: runner.into(),
+                session: session.into(),
+                residence_epoch: epoch,
+                phase: Phase::Find,
+                retry_at_ms: now,
+                retries: 0,
+                started_at_ms: now,
+                choice: None,
+            },
+            None,
+        )
+    }
+
+    pub fn request_follow_newest_after_registration_change(
+        &self,
+        head: &crate::entorhinal_head_registration::HeadRegistration,
+        expected_revision: i64,
+        changed_revision: i64,
+        now: i64,
+    ) -> Result<bool, CoreStoreError> {
+        let Some(runner) = head.runner.clone() else {
+            return Ok(false);
+        };
+        self.stage_head_check(
+            &head.agent_id,
+            Attempt {
+                harness: head.harness.clone(),
+                runner,
+                session: head.native_session.clone(),
+                residence_epoch: head.residence_epoch,
+                phase: Phase::CheckRollback,
+                retry_at_ms: now,
+                retries: 0,
+                started_at_ms: now,
+                choice: None,
+            },
+            Some((expected_revision, changed_revision)),
+        )
+    }
+
+    fn stage_head_check(
+        &self,
+        agent: &str,
+        attempt: Attempt,
+        revision_change: Option<(i64, i64)>,
+    ) -> Result<bool, CoreStoreError> {
         let requested = self.with_conn(|conn| {
             let tx = crate::board_generations::transaction_with_behavior(conn, TransactionBehavior::Immediate)?;
             let valid = tx.query_row(
@@ -188,18 +238,26 @@ impl AlfonsoCoreStore {
                     AND a.residence_harness=b.harness AND COALESCE(json_extract(a.residence_address_json,'$.session'),
                         json_extract(a.residence_address_json,'$.lineage'))=b.native_session
                     AND b.probe=0)",
-                params![agent, harness, runner, session, epoch], |r| r.get::<_, bool>(0),
+                params![agent, attempt.harness, attempt.runner, attempt.session, attempt.residence_epoch],
+                |r| r.get::<_, bool>(0),
             )?;
             if !valid || switch_harness::switch_is_open(&tx, agent)?
                 || crate::agent_move::reserved(&tx, agent)? || load(&tx, agent)?.is_some()
             {
                 return Ok(false);
             }
-            save(&tx, agent, Some(&Attempt {
-                harness: harness.into(), runner: runner.into(), session: session.into(),
-                residence_epoch: epoch, phase: Phase::Find, retry_at_ms: now, retries: 0,
-                started_at_ms: now, choice: None,
-            }))?;
+            if let Some((expected, changed)) = revision_change {
+                // A registration revision that advanced during the request makes its refusal stale.
+                if tx.execute(
+                    "UPDATE entorhinal_head_registration SET changed_revision=?3
+                     WHERE agent_id=?1 AND registration_revision=?2",
+                    params![agent, expected, changed],
+                )? != 1 {
+                    return Ok(false);
+                }
+            }
+            let now = attempt.started_at_ms;
+            save(&tx, agent, Some(&attempt))?;
             crate::inbox::establish_agent_move_hold(&tx, agent, now)?;
             tx.commit_at(now)?;
             Ok(true)
@@ -328,6 +386,7 @@ impl AlfonsoCoreStore {
                     return Ok(false);
                 }
                 save(&tx, agent, None)?;
+                crate::entorhinal_head_registration::forget_registration_change(&tx, agent)?;
                 switch_harness::clear_hold(&tx, agent, now)?;
                 tx.commit_at(now)?;
                 Ok(true)
@@ -417,6 +476,7 @@ impl AlfonsoCoreStore {
                 return Ok(false);
             }
             crate::session_scope::raise_head_epoch_to_wall_clock_tx(&tx, agent, now)?;
+            crate::entorhinal_head_registration::clear_revisions(&tx, agent)?;
             save(
                 &tx,
                 agent,
