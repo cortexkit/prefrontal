@@ -778,6 +778,94 @@ impl RunnerHeadPort for CatalogDispatchPort {
     }
 }
 
+#[test]
+fn ordinary_inbox_send_does_not_reload_the_attempt_body() {
+    use crate::inbox::runner_head::{RunnerHeadAdapter, RunnerHeadSender};
+    use prefrontal_core_store::inbox::read_metrics::measure_inbox_reads;
+    use tokio::sync::Notify;
+
+    struct Sender {
+        wire: Notify,
+        sent: Mutex<Option<Value>>,
+        runtime: Arc<ManagerRuntime>,
+    }
+
+    #[async_trait]
+    impl RunnerHeadPort for Sender {
+        async fn call(&self, method: &str, params: Value) -> Result<Value, ErrorBody> {
+            assert_eq!(method, "session.send");
+            *self.sent.lock().unwrap() = Some(params);
+            self.wire.notify_one();
+            std::future::pending().await
+        }
+    }
+
+    #[async_trait]
+    impl RunnerHeadSender for Sender {
+        async fn send(&self, head: &str, request: Value) -> Result<Value, ErrorBody> {
+            let result = self
+                .runtime
+                .runner_head_catalog_send_using(head, request, self, &json!({}))
+                .await;
+            assert!(result.is_ok(), "head send was refused: {result:?}");
+            result
+        }
+    }
+
+    let (scratch, store, binding) = fixture_on_runner_with_plan(
+        "opencode",
+        "thalamus-harness",
+        accepted_plan(None),
+        "plan-current".into(),
+    );
+    let (runtime, _) = policy_runtime(store.clone(), scratch.path());
+    let target = InboxTarget::Head(binding.agent_id);
+    let now = crate::clock::now_ms();
+    let item = post_input(&store, &target, "ordinary-send", now);
+    let mut attempt = sending_item(&store, target, item, now);
+    let send_id = attempt.send_id.clone();
+    let request =
+        json!({"send_id":send_id,"prompt":"Fixture input",(crate::message_marks::USER_TURN):true});
+    assert!(store
+        .inbox_save_runner_request(&attempt.attempt_id, &send_id, &request)
+        .unwrap());
+    attempt.wire_request = Some(request);
+    let sender = Arc::new(Sender {
+        runtime: runtime.clone(),
+        wire: Notify::new(),
+        sent: Mutex::new(None),
+    });
+    let adapter = RunnerHeadAdapter::new(store, sender.clone())
+        .with_head_catalog(runtime.catalog_policy.clone());
+    let executor = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    // Stop at the RPC boundary so receipt handling is not counted as dispatch.
+    let (_, reads) = measure_inbox_reads(|| {
+        executor.block_on(async {
+            tokio::select! {
+                () = adapter.deliver(attempt) => panic!("adapter did not reach session.send"),
+                () = sender.wire.notified() => (),
+            }
+        })
+    });
+    let sent = sender.sent.lock().unwrap();
+    let sent = sent.as_ref().unwrap();
+    assert_eq!(sent["send_id"], send_id);
+    assert_eq!(sent["prompt"], "Fixture input");
+    let loads = |operation| {
+        reads
+            .get(&("inbox".into(), operation))
+            .map_or(0, |row| row.calls)
+    };
+    assert_eq!(
+        (loads("attempt_full_row"), loads("attempt_send_projection")),
+        (0, 5),
+        "(full, narrow) inbox attempt loads before session.send"
+    );
+}
+
 async fn released_attempt(
     store: &AlfonsoCoreStore,
     binding: &RunnerHeadBinding,
@@ -838,7 +926,7 @@ async fn dispatch_rejects_a_continuation_without_its_bound_hold_but_sends_ordina
     // Test dispatch with no bound hold directly: the later liveness checks
     // can also reject this retired attempt.
     assert!(
-        !rt.catalog_dispatch_current(&wire, &continuation, &continuation.send_id, now, false)
+        !rt.catalog_dispatch_current(&wire, &continuation.attempt_id, None, now, false)
             .await
             .unwrap(),
         "a continuation without its hold must not pass dispatch"

@@ -84,11 +84,29 @@ impl HeadCatalogScope {
     }
 
     pub fn of_attempt(attempt: &InboxAttempt) -> Option<Self> {
-        let InboxTarget::Head(agent) = &attempt.target else {
+        Self::for_send(
+            &attempt.target,
+            &attempt.adapter,
+            attempt.residence_epoch,
+            &attempt.address,
+        )
+    }
+
+    fn of_send(attempt: &super::HeadSendAttempt) -> Option<Self> {
+        Self::for_send(
+            &attempt.target,
+            &attempt.adapter,
+            attempt.residence_epoch,
+            &attempt.address,
+        )
+    }
+
+    fn for_send(target: &InboxTarget, adapter: &str, epoch: i64, address: &Value) -> Option<Self> {
+        let InboxTarget::Head(agent) = target else {
             return None;
         };
-        (attempt.adapter == RUNNER_HEAD_ADAPTER)
-            .then(|| Self::at(agent, attempt.residence_epoch, &attempt.address))
+        (adapter == RUNNER_HEAD_ADAPTER)
+            .then(|| Self::at(agent, epoch, address))
             .flatten()
     }
 
@@ -171,9 +189,19 @@ impl HeadCatalogHold {
     /// A binding belongs to the store, not to the policy snapshot. The caller
     /// applies the binding to its in-memory policy before computing a receipt.
     fn bound_to(&self, attempt: &InboxAttempt) -> bool {
-        self.claimed_attempt_id.as_deref() == Some(attempt.attempt_id.as_str())
-            && self.claimed_send_id.as_deref() == Some(actual_send(attempt).as_str())
+        self.bound_to_send(&attempt.attempt_id, &actual_send(attempt))
     }
+
+    fn bound_to_send(&self, id: &str, send: &str) -> bool {
+        self.claimed_attempt_id.as_deref() == Some(id)
+            && self.claimed_send_id.as_deref() == Some(send)
+    }
+}
+
+pub enum HeadSendEligibility {
+    Blocked,
+    Expired,
+    Ready(Option<Box<HeadCatalogHold>>),
 }
 
 /// What may happen now with a send the runner has no record of. A runner keeps
@@ -320,10 +348,31 @@ impl AlfonsoCoreStore {
         now: i64,
     ) -> Result<bool, CoreStoreError> {
         self.with_inbox_reader("head_catalog_dispatch", |c| {
-            let Some(attempt) = super::attempt::get_attempt(c, attempt_id)? else {
+            let Some(attempt) = super::attempt::get_head_send_attempt(c, attempt_id)? else {
                 return Ok(false);
             };
-            can_dispatch(c, &attempt, enabled, now, &self.head_availability)
+            let Some(scope) = HeadCatalogScope::of_send(&attempt) else {
+                return Ok(true);
+            };
+            CatalogDispatch::of_send(&attempt, &scope, enabled, now).allowed(
+                c,
+                &current_holds(c, &scope)?,
+                &self.head_availability,
+            )
+        })
+    }
+
+    pub fn inbox_head_send_eligibility(
+        &self,
+        id: &str,
+        send: &str,
+        now: i64,
+    ) -> Result<HeadSendEligibility, CoreStoreError> {
+        self.with_inbox_reader("head_send_eligibility", |c| {
+            let Some(attempt) = super::attempt::get_head_send_attempt(c, id)? else {
+                return Ok(HeadSendEligibility::Blocked);
+            };
+            send_eligibility(c, &attempt, send, now, &self.head_availability)
         })
     }
 
@@ -344,7 +393,7 @@ impl AlfonsoCoreStore {
             };
             let asleep = claim::dnd_hold(c, &attempt.target)?;
             if claim::move_hold_active(c, &attempt.target)?
-                || asleep.is_active() && !members_pass_hold(c, &attempt, asleep)?
+                || asleep.is_active() && !members_pass_hold(c, &attempt.attempt_id, asleep)?
             {
                 return Ok(Some(HeadRepeat::Asleep));
             }
@@ -383,16 +432,16 @@ impl AlfonsoCoreStore {
         send_id: &str,
     ) -> Result<Option<HeadCatalogHold>, CoreStoreError> {
         self.with_inbox_reader("head_catalog_bound", |c| {
-            let Some(attempt) = super::attempt::get_attempt(c, attempt_id)? else {
+            let Some(attempt) = super::attempt::get_head_send_attempt(c, attempt_id)? else {
                 return Ok(None);
             };
-            let Some(scope) = HeadCatalogScope::of_attempt(&attempt) else {
+            let Some(scope) = HeadCatalogScope::of_send(&attempt) else {
                 return Ok(None);
             };
-            if actual_send(&attempt) != send_id || !scope.is_current(c)? {
+            if attempt.actual_send_id != send_id || !scope.is_current(c)? {
                 return Ok(None);
             }
-            receipt::bound_hold(c, &scope, &attempt)
+            receipt::bound_hold_for_send(c, &scope, attempt_id, send_id)
         })
     }
 }
@@ -519,18 +568,14 @@ fn current_holds(
     ])
 }
 
-fn members_pass_hold(
-    c: &Connection,
-    attempt: &InboxAttempt,
-    dnd: super::DndHold,
-) -> rusqlite::Result<bool> {
+fn members_pass_hold(c: &Connection, id: &str, dnd: super::DndHold) -> rusqlite::Result<bool> {
     let mut statement = c.prepare_cached(
         "SELECT i.family,i.source_json,i.dnd_exempt,
         coalesce(i.attempt_id=?1 AND i.state='in_flight',0)
         FROM inbox_attempt_member m JOIN inbox_item i USING(item_id)
         WHERE m.attempt_id=?1 AND m.kept=1",
     )?;
-    let mut rows = statement.query([&attempt.attempt_id])?;
+    let mut rows = statement.query([id])?;
     let mut present = false;
     while let Some(row) = rows.next()? {
         present = true;
@@ -563,43 +608,127 @@ pub(super) fn can_dispatch(
         [&attempt.attempt_id],
         |r| r.get(0),
     )?;
-    let holds = current_holds(c, &scope)?;
-    if holds.iter().all(Option::is_none) {
-        return Ok(related.is_none());
+    CatalogDispatch {
+        scope: &scope,
+        target: &attempt.target,
+        id: &attempt.attempt_id,
+        send: &actual_send(attempt),
+        related: related.is_some(),
+        enabled,
+        now,
     }
-    if holds
-        .iter()
-        .flatten()
-        .any(|hold| !hold.snapshot_supported())
-    {
-        return Ok(false);
-    }
-    let asleep = claim::dnd_hold_at(c, &attempt.target, now)?;
-    let mut matched = None;
-    for hold in holds.into_iter().flatten() {
-        if hold.kind == HeadCatalogKind::StoppedTurn && asleep.is_active() {
-            continue;
+    .allowed(c, &current_holds(c, &scope)?, availability)
+}
+
+struct CatalogDispatch<'a> {
+    scope: &'a HeadCatalogScope,
+    target: &'a InboxTarget,
+    id: &'a str,
+    send: &'a str,
+    related: bool,
+    enabled: bool,
+    now: i64,
+}
+
+impl<'a> CatalogDispatch<'a> {
+    fn of_send(
+        attempt: &'a super::HeadSendAttempt,
+        scope: &'a HeadCatalogScope,
+        enabled: bool,
+        now: i64,
+    ) -> Self {
+        Self {
+            scope,
+            target: &attempt.target,
+            id: &attempt.attempt_id,
+            send: &attempt.actual_send_id,
+            related: attempt.catalog_hold_id.is_some(),
+            enabled,
+            now,
         }
-        match hold.policy.state {
-            HeadCatalogState::Waiting => return Ok(false),
-            HeadCatalogState::Released if hold.bound_to(attempt) => {
-                matched = Some(hold.kind);
-                break;
-            }
-            HeadCatalogState::Released => return Ok(false),
-            _ => {}
+    }
+
+    fn allowed(
+        &self,
+        c: &Connection,
+        holds: &[Option<HeadCatalogHold>; 2],
+        availability: &crate::head_availability::Availability,
+    ) -> rusqlite::Result<bool> {
+        if holds.iter().all(Option::is_none) {
+            return Ok(!self.related);
         }
-    }
-    if asleep.is_active() && !members_pass_hold(c, attempt, asleep)? {
-        return Ok(false);
-    }
-    if let Some(kind) = matched {
-        if !enabled || !lifecycle::release_eligible(c, &scope, kind, now)? {
+        if holds
+            .iter()
+            .flatten()
+            .any(|hold| !hold.snapshot_supported())
+        {
             return Ok(false);
         }
-        return members_sendable(c, &attempt.attempt_id, now, Some(availability));
+        let asleep = claim::dnd_hold_at(c, self.target, self.now)?;
+        let mut matched = None;
+        for hold in holds.iter().flatten() {
+            if hold.kind == HeadCatalogKind::StoppedTurn && asleep.is_active() {
+                continue;
+            }
+            match hold.policy.state {
+                HeadCatalogState::Waiting => return Ok(false),
+                HeadCatalogState::Released if hold.bound_to_send(self.id, self.send) => {
+                    matched = Some(hold.kind);
+                    break;
+                }
+                HeadCatalogState::Released => return Ok(false),
+                _ => {}
+            }
+        }
+        if asleep.is_active() && !members_pass_hold(c, self.id, asleep)? {
+            return Ok(false);
+        }
+        if let Some(kind) = matched {
+            if !self.enabled || !lifecycle::release_eligible(c, self.scope, kind, self.now)? {
+                return Ok(false);
+            }
+            return members_sendable(c, self.id, self.now, Some(availability));
+        }
+        Ok(!self.related)
     }
-    Ok(related.is_none())
+}
+
+fn send_eligibility(
+    c: &Connection,
+    attempt: &super::HeadSendAttempt,
+    send: &str,
+    now: i64,
+    availability: &crate::head_availability::Availability,
+) -> rusqlite::Result<HeadSendEligibility> {
+    use HeadSendEligibility::*;
+    let Some(scope) = HeadCatalogScope::of_send(attempt) else {
+        return Ok(Blocked);
+    };
+    if attempt.phase != super::AttemptPhase::Sending
+        || attempt.body_cleared
+        || attempt.actual_send_id != send
+        || !scope.is_current(c)?
+    {
+        return Ok(Blocked);
+    }
+    if attempt.expires_at_ms.is_some_and(|expires| expires <= now) {
+        return Ok(Expired);
+    }
+    let holds = current_holds(c, &scope)?;
+    if claim::move_hold_active(c, &attempt.target)?
+        || claim::target_terminal(c, &attempt.target)?
+        || !CatalogDispatch::of_send(attempt, &scope, true, now).allowed(c, &holds, availability)?
+        || !members_sendable(c, &attempt.attempt_id, now, Some(availability))?
+    {
+        return Ok(Blocked);
+    }
+    Ok(Ready(
+        holds
+            .into_iter()
+            .flatten()
+            .find(|hold| hold.bound_to_send(&attempt.attempt_id, send))
+            .map(Box::new),
+    ))
 }
 
 const SENDABLE_MEMBERS: &str = "SELECT coalesce(i.attempt_id=?1 AND i.state='in_flight',0),

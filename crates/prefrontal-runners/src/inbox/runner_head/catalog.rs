@@ -597,35 +597,27 @@ impl RunnerHeadAdapter {
 
     pub(super) fn catalog_can_dispatch(
         &self,
-        attempt: &InboxAttempt,
+        id: &str,
+        send: &str,
         now: i64,
     ) -> Result<bool, CoreStoreError> {
-        let send = Self::queued_send_id(attempt);
-        let allowed = self.store.inbox_head_catalog_can_dispatch(
-            &attempt.attempt_id,
-            self.catalog.is_some(),
-            now,
-        )?;
-        if !allowed || self.catalog.is_none() {
-            return Ok(allowed);
-        }
-        if !self
-            .store
-            .inbox_runner_head_attempt_live(&attempt.attempt_id, &send, now)?
-        {
-            return Ok(false);
-        }
-        let Some(row) = self
-            .store
-            .inbox_head_catalog_bound_hold(&attempt.attempt_id, &send)?
-        else {
-            return Ok(true);
+        use prefrontal_core_store::inbox::head_catalog::HeadSendEligibility;
+        let Some(policy) = &self.catalog else {
+            return self.store.inbox_head_catalog_can_dispatch(id, false, now);
         };
-        Ok(head_catalog_snapshot(&row).is_some_and(|hold| {
-            self.catalog
-                .as_ref()
-                .is_some_and(|policy| policy.can_dispatch(&hold, CatalogSurface::Head))
-        }))
+        Ok(
+            match self.store.inbox_head_send_eligibility(id, send, now)? {
+                HeadSendEligibility::Blocked => false,
+                HeadSendEligibility::Expired => {
+                    self.store
+                        .inbox_head_catalog_expire_request(id, send, now)?;
+                    false
+                }
+                HeadSendEligibility::Ready(None) => true,
+                HeadSendEligibility::Ready(Some(row)) => head_catalog_snapshot(&row)
+                    .is_some_and(|hold| policy.can_dispatch(&hold, CatalogSurface::Head)),
+            },
+        )
     }
 
     /// Note the repeat that is about to go out, or say why it must not. Two
@@ -737,7 +729,7 @@ impl RunnerHeadAdapter {
         {
             return self.catalog_repeat_ambiguous(expected.as_ref(), id, &sent.send_id, now);
         }
-        if !self.catalog_can_dispatch(&latest, now)? {
+        if !self.catalog_can_dispatch(id, &sent.send_id, now)? {
             return Ok(());
         }
         let revision = expected.as_ref().map(|row| row.policy.revision);

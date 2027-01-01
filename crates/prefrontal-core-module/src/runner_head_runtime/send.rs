@@ -455,14 +455,26 @@ impl ManagerRuntime {
         }
         let inbox_attempt =
             if let Some(send_id) = send_id.as_deref().filter(|_| catalog_send_error.is_some()) {
-                RuntimeRunnerHeadSender::require_inbox_send_scope(
-                    &self.store,
-                    &(&binding).into(),
-                    &request,
-                )?;
-                self.store
-                    .inbox_attempt_by_send_id(send_id.strip_suffix("-text").unwrap_or(send_id))
-                    .map_err(|error| refuse("runner_head_store", error.to_string()))?
+                let attempt = self
+                    .store
+                    .inbox_head_send_by_id(
+                        send_id.strip_suffix("-text").unwrap_or(send_id),
+                        same_id_repeat || !crate::inbox::runner_head::is_person_input(&request),
+                    )
+                    .map_err(|error| refuse("runner_head_store", error.to_string()))?;
+                if let Some(attempt) = &attempt {
+                    RuntimeRunnerHeadSender::require_attempt_scope(
+                        &(&binding).into(),
+                        &attempt.target,
+                        &attempt.address,
+                        attempt.residence_epoch,
+                        current
+                            .as_ref()
+                            .and_then(|agent| agent.residence.as_ref())
+                            .map(|r| r.epoch),
+                    )?;
+                }
+                attempt
             } else {
                 None
             };
@@ -505,6 +517,14 @@ impl ManagerRuntime {
                 .replay_typed_runner_head_first_send(&binding, saved_id)
                 .map_err(|error| refuse("runner_head_store", error.to_string()))?
                 .ok_or_else(|| refuse("runner_head_residence_changed", RESIDENCE_CHANGED))?
+        } else if let Some(attempt) = &inbox_attempt {
+            crate::inbox::runner_head::project_send_with_attempt(
+                &self.store,
+                agent_id,
+                request,
+                describe,
+                Some(attempt),
+            )?
         } else {
             crate::inbox::runner_head::project_send(&self.store, agent_id, request, describe)?
         };
@@ -844,16 +864,27 @@ impl ManagerRuntime {
         &self,
         agent_id: &str,
         port: &dyn RunnerHeadPort,
-        attempt: Option<&prefrontal_core_store::inbox::InboxAttempt>,
+        attempt: Option<&prefrontal_core_store::inbox::HeadSendAttempt>,
         request: Value,
         catalog_send_error: Option<&AtomicBool>,
         same_id_repeat: bool,
     ) -> Result<Value, ErrorBody> {
         if let Some(attempt) = attempt {
+            use prefrontal_core_store::inbox::head_catalog::HeadCatalogKind;
             let send = request["send_id"].as_str().unwrap_or_default();
-            let now = crate::clock::now_ms();
+            let checked_stop = self
+                .store
+                .inbox_head_catalog_bound_hold(&attempt.attempt_id, send)
+                .map_err(|error| refuse("runner_head_store", error.to_string()))?
+                .filter(|row| row.kind == HeadCatalogKind::StoppedTurn);
             if !self
-                .catalog_dispatch_current(port, attempt, send, now, same_id_repeat)
+                .catalog_dispatch_current(
+                    port,
+                    &attempt.attempt_id,
+                    checked_stop.as_ref(),
+                    crate::clock::now_ms(),
+                    same_id_repeat,
+                )
                 .await
                 .map_err(|error| refuse("runner_head_store", error))?
             {
@@ -869,25 +900,15 @@ impl ManagerRuntime {
             }
             if !self
                 .store
-                .inbox_head_catalog_can_dispatch(&attempt.attempt_id, true, now)
-                .and_then(|allowed| {
-                    if allowed {
-                        self.store
-                            .inbox_runner_head_attempt_live(&attempt.attempt_id, send, now)
-                    } else {
-                        Ok(false)
-                    }
-                })
+                .inbox_pin_head_catalog_dispatch(
+                    &attempt.attempt_id,
+                    send,
+                    &request,
+                    same_id_repeat,
+                    checked_stop.as_ref(),
+                    crate::clock::now_ms(),
+                )
                 .map_err(|error| refuse("runner_head_store", error.to_string()))?
-                || !self
-                    .store
-                    .inbox_pin_head_catalog_dispatch(
-                        &attempt.attempt_id,
-                        send,
-                        &request,
-                        same_id_repeat,
-                    )
-                    .map_err(|error| refuse("runner_head_store", error.to_string()))?
             {
                 return Err(refuse("runner_head_catalog_dispatch_deferred", ""));
             }

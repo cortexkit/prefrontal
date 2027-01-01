@@ -135,7 +135,138 @@ fn revision(conn: &Connection, id: &str) -> rusqlite::Result<Option<Vec<u8>>> {
     .optional()
 }
 
+fn campaign_revision(conn: &Connection, id: &str) -> rusqlite::Result<Option<Vec<u8>>> {
+    conn.query_row(
+        "SELECT campaign_revision FROM consult_read_revision WHERE consult_id=?1",
+        [id],
+        |row| row.get(0),
+    )
+    .optional()
+}
+
+struct ReadRevisions {
+    snapshot: Vec<u8>,
+    consult: Vec<u8>,
+}
+
+pub(super) struct AttemptClockPatch {
+    consult_id: String,
+    before: ReadRevisions,
+    after: ReadRevisions,
+}
+
+fn read_revisions(conn: &Connection, id: &str) -> rusqlite::Result<Option<ReadRevisions>> {
+    conn.query_row(
+        "SELECT revision,campaign_revision FROM consult_read_revision WHERE consult_id=?1",
+        [id],
+        |row| {
+            Ok(ReadRevisions {
+                snapshot: row.get(0)?,
+                consult: row.get(1)?,
+            })
+        },
+    )
+    .optional()
+}
+
+pub(super) fn refresh_attempt_after_preflight(
+    conn: &Connection,
+    attempt_id: &str,
+    next_action_at: i64,
+    (state, previous_next, previous_probes): &(String, i64, i64),
+) -> rusqlite::Result<bool> {
+    Ok(conn.prepare_cached(REFRESH_ATTEMPT_SQL)?.execute(params![
+        attempt_id,
+        next_action_at,
+        state,
+        previous_next,
+        previous_probes
+    ])? == 1)
+}
+
+pub(super) fn write_attempt_clock(
+    conn: &Connection,
+    id: &str,
+    next_action_at: i64,
+    clock: &(String, i64, i64),
+) -> rusqlite::Result<(bool, Option<AttemptClockPatch>)> {
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    let consult_id: Option<String> = tx
+        .query_row(
+            "SELECT consult_id FROM llm_attempt WHERE attempt_id=?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(consult_id) = consult_id else {
+        return Ok((false, None));
+    };
+    let before = read_revisions(&tx, &consult_id)?;
+    let changes = tx.total_changes();
+    if !refresh_attempt_after_preflight(&tx, id, next_action_at, clock)? {
+        return Ok((false, None));
+    }
+    let after = read_revisions(&tx, &consult_id)?;
+    // The attempt and its revision change. Moving the earliest clock may also
+    // update consult.recovery_order_at (not part of ConsultRecord) and its revision.
+    // Do not repair cache entries if any additional row changed in this write.
+    let patch = before.zip(after).and_then(|(before, after)| {
+        let expected = if before.consult == after.consult {
+            2
+        } else {
+            4
+        };
+        (before.snapshot != after.snapshot && tx.total_changes() - changes == expected).then_some(
+            AttemptClockPatch {
+                consult_id,
+                before,
+                after,
+            },
+        )
+    });
+    tx.commit()?;
+    Ok((true, patch))
+}
+
 impl AlfonsoCoreStore {
+    pub(super) fn patch_attempt_clock(
+        &self,
+        attempt_id: &str,
+        next_action_at: i64,
+        patch: AttemptClockPatch,
+    ) {
+        let mut cache = self
+            .consult_read_cache
+            .lock()
+            .expect("consult read cache poisoned");
+        // A different writer or an older SQLite reader may have published in
+        // the meantime. Only a cache at this write's exact predecessor can be patched.
+        if let Some((revision, _)) = cache.records.get_mut(&patch.consult_id) {
+            if *revision == patch.before.consult {
+                revision.clone_from(&patch.after.consult);
+            }
+        }
+        for phase_only in [false, true] {
+            let key = (patch.consult_id.clone(), phase_only);
+            if let Some((revision, snapshot)) = cache.snapshots.get_mut(&key) {
+                if *revision != patch.before.snapshot {
+                    continue;
+                }
+                if let Some(attempt) = snapshot
+                    .attempts
+                    .iter_mut()
+                    .find(|row| row.attempt_id == attempt_id)
+                {
+                    attempt.next_action_at = next_action_at;
+                    attempt.probe_attempts = 0;
+                    revision.clone_from(&patch.after.snapshot);
+                } else {
+                    cache.snapshots.remove(&key);
+                }
+            }
+        }
+    }
+
     /// Full campaign and consult snapshot requests, including retained-cache hits.
     #[cfg(any(test, feature = "test-support"))]
     pub fn full_campaign_and_snapshot_reads_for_test(&self) -> [usize; 2] {
@@ -152,13 +283,7 @@ impl AlfonsoCoreStore {
             let [campaign, snapshot] = count.get();
             count.set([campaign + 1, snapshot]);
         });
-        let token: Option<Vec<u8>> = conn
-            .query_row(
-                "SELECT campaign_revision FROM consult_read_revision WHERE consult_id=?1",
-                [id],
-                |row| row.get(0),
-            )
-            .optional()?;
+        let token = campaign_revision(conn, id)?;
         let mut cache = self
             .consult_read_cache
             .lock()
@@ -187,7 +312,9 @@ impl AlfonsoCoreStore {
         conn: &Connection,
         id: &str,
     ) -> rusqlite::Result<Option<ConsultRecord>> {
-        let token = revision(conn, id)?;
+        // A consult row write invalidates this token, but changes to panel
+        // children do not unless they also move the consult's recovery order.
+        let token = campaign_revision(conn, id)?;
         let mut cache = self
             .consult_read_cache
             .lock()

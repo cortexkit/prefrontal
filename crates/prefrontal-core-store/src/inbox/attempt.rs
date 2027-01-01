@@ -7,8 +7,8 @@ use super::{claim, decode, encode, fold, load_item, InboxItem, InboxTarget};
 use crate::{AlfonsoCoreStore, CoreStoreError};
 
 mod metadata;
-pub use metadata::InboxSendMetadata;
-pub(super) use metadata::{get_receipt_attempt, ReceiptAttempt};
+pub(super) use metadata::{get_head_send_attempt, get_receipt_attempt, ReceiptAttempt};
+pub use metadata::{HeadSendAttempt, InboxSendMetadata};
 
 /// How often a sending attempt's in-custody stamp may move; see
 /// [`AlfonsoCoreStore::inbox_report_progress`].
@@ -70,7 +70,10 @@ fn decode_target(r: &Row<'_>) -> rusqlite::Result<InboxTarget> {
 
 fn decode_attempt(r: &Row<'_>) -> rusqlite::Result<InboxAttempt> {
     #[cfg(any(test, feature = "test-support"))]
-    super::read_metrics::record_body_columns(r, "attempt_id", &["bytes", "wire_request_json"]);
+    {
+        super::read_metrics::record_row("attempt_full_row");
+        super::read_metrics::record_body_columns(r, "attempt_id", &["bytes", "wire_request_json"]);
+    }
     Ok(InboxAttempt {
         attempt_id: r.get("attempt_id")?,
         send_id: r.get("send_id")?,

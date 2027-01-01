@@ -110,6 +110,51 @@ fn unchanged_consult_recovery_and_drive_reads_do_not_reload_documents() {
 }
 
 #[test]
+fn moving_an_attempt_clock_reuses_consult_and_snapshot_documents() {
+    let db = TestDb::new("consult-clock-cache");
+    let store = db.open();
+    create(&store, "panel", 1);
+    for (id, number) in [("due-seat", 1), ("other-seat", 2)] {
+        store
+            .prepare_llm_attempt(
+                &attempt(id, "panel", ConsultPhase::Classify, -1, "", number, 0),
+                2,
+            )
+            .unwrap();
+    }
+    let consult = store.get_consult("panel").unwrap().unwrap();
+    let mut full = store.get_consult_snapshot("panel").unwrap().unwrap();
+    let mut drive = store.get_consult_drive_snapshot("panel").unwrap().unwrap();
+    let loads = read_cache::SNAPSHOT_LOADS.with(std::cell::Cell::get);
+    let decodes = read_cache::CONSULT_DECODES.with(std::cell::Cell::get);
+
+    assert!(store.refresh_llm_attempt("due-seat", 123, 3).unwrap());
+    for snapshot in [&mut full, &mut drive] {
+        let seat = snapshot
+            .attempts
+            .iter_mut()
+            .find(|row| row.attempt_id == "due-seat")
+            .unwrap();
+        seat.next_action_at = 123;
+        seat.probe_attempts = 0;
+    }
+    assert_eq!(store.get_consult("panel").unwrap().unwrap(), consult);
+    assert_eq!(store.get_consult_snapshot("panel").unwrap().unwrap(), full);
+    assert_eq!(
+        store.get_consult_drive_snapshot("panel").unwrap().unwrap(),
+        drive
+    );
+    assert_eq!(
+        (
+            read_cache::CONSULT_DECODES.with(std::cell::Cell::get) - decodes,
+            read_cache::SNAPSHOT_LOADS.with(std::cell::Cell::get) - loads
+        ),
+        (0, 0),
+        "clock-only refresh must not reload the consult or either snapshot variant"
+    );
+}
+
+#[test]
 fn consult_attempt_reads_do_not_wait_for_writer() {
     use std::sync::mpsc;
     use std::time::Duration;

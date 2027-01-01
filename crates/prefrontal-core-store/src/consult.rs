@@ -368,21 +368,6 @@ fn attempt_refresh_clock(
         .optional()
 }
 
-fn refresh_attempt_after_preflight(
-    conn: &Connection,
-    attempt_id: &str,
-    next_action_at: i64,
-    (state, previous_next, previous_probes): &(String, i64, i64),
-) -> rusqlite::Result<bool> {
-    Ok(conn.prepare_cached(REFRESH_ATTEMPT_SQL)?.execute(params![
-        attempt_id,
-        next_action_at,
-        state,
-        previous_next,
-        previous_probes
-    ])? == 1)
-}
-
 pub(crate) const SNAPSHOT_INDEXES_SQL: &str = include_str!("consult_snapshot_indexes.sql");
 
 #[path = "consult_read_cache.rs"]
@@ -3875,12 +3860,15 @@ impl ConsultStore for AlfonsoCoreStore {
             }
             // If another writer moved the clock or settled the attempt, decide
             // again from the new state without holding the writer connection.
-            if self
+            let (changed, patch) = self
                 .with_conn(|conn| {
-                    refresh_attempt_after_preflight(conn, attempt_id, next_action_at, &clock)
+                    read_cache::write_attempt_clock(conn, attempt_id, next_action_at, &clock)
                 })
-                .map_err(err)?
-            {
+                .map_err(err)?;
+            if let Some(patch) = patch {
+                self.patch_attempt_clock(attempt_id, next_action_at, patch);
+            }
+            if changed {
                 return Ok(true);
             }
         }

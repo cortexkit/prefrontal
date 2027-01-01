@@ -109,7 +109,7 @@ fn refresh_rejects_stale_clock_and_leaves_settled_attempts_alone() {
     ] {
         store.with_conn(|conn| {
             conn.execute("UPDATE llm_attempt SET state=?1,next_action_at=?2,probe_attempts=?3 WHERE attempt_id='refresh'", params![state, next, probes])?;
-            assert!(!refresh_attempt_after_preflight(conn, "refresh", 11, &observed)?);
+            assert!(!read_cache::refresh_attempt_after_preflight(conn, "refresh", 11, &observed)?);
             let clock = attempt_refresh_clock(conn, REFRESH_ATTEMPT_CLOCK_COVERING_SQL, "refresh")?.unwrap();
             assert_eq!(clock, (state.into(), next, probes));
             Ok(())
@@ -124,6 +124,51 @@ fn refresh_rejects_stale_clock_and_leaves_settled_attempts_alone() {
             usize::from(expected)
         );
     }
+}
+
+#[test]
+fn out_of_order_clock_cache_patches_reload_the_latest_snapshot() {
+    let db = TestDb::new("refresh-out-of-order");
+    let store = db.open();
+    create(&store, "panel", 1);
+    store
+        .prepare_llm_attempt(
+            &attempt("seat", "panel", ConsultPhase::Classify, -1, "", 1, 0),
+            2,
+        )
+        .unwrap();
+    store.get_consult_snapshot("panel").unwrap().unwrap();
+    store.get_consult_drive_snapshot("panel").unwrap().unwrap();
+    let loads = read_cache::SNAPSHOT_LOADS.with(std::cell::Cell::get);
+    let write = |before, after| {
+        let (changed, patch) = store
+            .with_conn(|conn| {
+                read_cache::write_attempt_clock(
+                    conn,
+                    "seat",
+                    after,
+                    &("prepared".into(), before, 0),
+                )
+            })
+            .unwrap();
+        assert!(changed);
+        patch.unwrap()
+    };
+    let first = write(10, 11);
+    let second = write(11, 12);
+    store.patch_attempt_clock("seat", 12, second);
+    store.patch_attempt_clock("seat", 11, first);
+
+    for snapshot in [
+        store.get_consult_snapshot("panel"),
+        store.get_consult_drive_snapshot("panel"),
+    ] {
+        assert_eq!(snapshot.unwrap().unwrap().attempts[0].next_action_at, 12);
+    }
+    assert_eq!(
+        read_cache::SNAPSHOT_LOADS.with(std::cell::Cell::get) - loads,
+        2
+    );
 }
 
 #[test]

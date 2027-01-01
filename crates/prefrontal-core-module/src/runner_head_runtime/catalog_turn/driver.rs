@@ -234,20 +234,15 @@ impl ManagerRuntime {
     pub(in super::super) async fn catalog_dispatch_current(
         &self,
         port: &dyn RunnerHeadPort,
-        attempt: &prefrontal_core_store::inbox::InboxAttempt,
-        send: &str,
+        attempt_id: &str,
+        row: Option<&HeadCatalogHold>,
         now: i64,
         same_id_repeat: bool,
     ) -> Result<bool, String> {
-        let Some(row) = self
-            .store
-            .inbox_head_catalog_bound_hold(&attempt.attempt_id, send)
-            .map_err(|error| error.to_string())?
-            .filter(|row| row.kind == HeadCatalogKind::StoppedTurn)
-        else {
+        let Some(row) = row else {
             return self
                 .store
-                .runner_head_catalog_continuation(&attempt.attempt_id)
+                .runner_head_catalog_continuation(attempt_id)
                 .map(|continuation| !continuation)
                 .map_err(|error| error.to_string());
         };
@@ -263,16 +258,12 @@ impl ManagerRuntime {
         else {
             return Ok(false);
         };
-        if !head_catalog_snapshot(&row)
+        if !head_catalog_snapshot(row)
             .is_some_and(|hold| head.policy.can_dispatch(&hold, CatalogSurface::Head))
         {
             return Ok(false);
         }
-        head.current(
-            &row,
-            now,
-            (!same_id_repeat).then_some(attempt.attempt_id.as_str()),
-        )
-        .await
+        head.current(row, now, (!same_id_repeat).then_some(attempt_id))
+            .await
     }
 }

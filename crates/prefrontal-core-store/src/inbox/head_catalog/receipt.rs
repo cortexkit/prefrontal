@@ -57,8 +57,17 @@ pub(super) fn bound_hold(
     scope: &HeadCatalogScope,
     attempt: &InboxAttempt,
 ) -> rusqlite::Result<Option<HeadCatalogHold>> {
+    bound_hold_for_send(tx, scope, &attempt.attempt_id, &actual_send(attempt))
+}
+
+pub(super) fn bound_hold_for_send(
+    tx: &Connection,
+    scope: &HeadCatalogScope,
+    id: &str,
+    send: &str,
+) -> rusqlite::Result<Option<HeadCatalogHold>> {
     for kind in [HeadCatalogKind::StoppedTurn, HeadCatalogKind::PendingInbox] {
-        if let Some(hold) = scoped(tx, scope, kind)?.filter(|hold| hold.bound_to(attempt)) {
+        if let Some(hold) = scoped(tx, scope, kind)?.filter(|hold| hold.bound_to_send(id, send)) {
             return Ok(Some(hold));
         }
     }
@@ -142,15 +151,15 @@ impl AlfonsoCoreStore {
         now: i64,
     ) -> Result<bool, CoreStoreError> {
         self.with_inbox_reader("runner_head_attempt_live", |c| {
-            let Some(sent) = attempt::get_attempt(c, id)? else {
+            let Some(sent) = attempt::get_head_send_attempt(c, id)? else {
                 return Ok(false);
             };
-            let Some(scope) = HeadCatalogScope::of_attempt(&sent) else {
+            let Some(scope) = HeadCatalogScope::of_send(&sent) else {
                 return Ok(false);
             };
             if sent.phase != AttemptPhase::Sending
                 || sent.body_cleared
-                || actual_send(&sent) != send
+                || sent.actual_send_id != send
                 || !scope.is_current(c)?
                 || claim::move_hold_active(c, &sent.target)?
                 || claim::target_terminal(c, &sent.target)?
@@ -191,11 +200,17 @@ impl AlfonsoCoreStore {
         send: &str,
         projected: &Value,
         same_id_repeat: bool,
+        checked_stop: Option<&HeadCatalogHold>,
+        now: i64,
     ) -> Result<bool, CoreStoreError> {
         self.with_inbox_writer("head_catalog_pin_rpc", |c| {
             let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
-            let Some((sent, _)) = usable_receipt_attempt(&tx, id, send)? else { return Ok(false); };
-            if sent.phase != AttemptPhase::Sending || sent.body_cleared || !owns_live_members(&tx, &sent)? {
+            let Some(sent) = attempt::get_head_send_attempt(&tx, id)? else { return Ok(false); };
+            let HeadSendEligibility::Ready(bound) = send_eligibility(&tx, &sent, send, now, &self.head_availability)? else { return Ok(false); };
+            // A different stopped turn needs its own observation from the runner.
+            if sent.sending_at_ms.is_none()
+                || bound.as_deref().filter(|hold| hold.kind == HeadCatalogKind::StoppedTurn) != checked_stop
+            {
                 return Ok(false);
             }
             if same_id_repeat && (sent.runner_run_id.is_some() || submission_id(&tx, id)?.is_some()) {
@@ -219,11 +234,13 @@ impl AlfonsoCoreStore {
     ) -> Result<bool, CoreStoreError> {
         self.with_inbox_writer("head_catalog_request_expired", |c| {
             let tx = Transaction::new_unchecked(c, TransactionBehavior::Immediate)?;
-            let Some((sent, scope)) = usable_receipt_attempt(&tx, id, send)? else { return Ok(false); };
-            if !sent.wire_request.as_ref().and_then(|value| value["expires_at_ms"].as_i64()).is_some_and(|expires| expires <= now) {
+            let Some(sent) = attempt::get_head_send_attempt(&tx, id)? else { return Ok(false); };
+            let Some(scope) = HeadCatalogScope::of_send(&sent) else { return Ok(false); };
+            if sent.sending_at_ms.is_none() || sent.actual_send_id != send || !scope.is_current(&tx)?
+                || sent.expires_at_ms.is_none_or(|expires| expires > now) {
                 return Ok(false);
             }
-            let hold = bound_hold(&tx, &scope, &sent)?;
+            let hold = bound_hold_for_send(&tx, &scope, id, send)?;
             let pending = scoped(&tx, &scope, HeadCatalogKind::PendingInbox)?;
             let owns_pending = pending.as_ref().is_some_and(|row| row.triggering_attempt_id.as_deref() == Some(id));
             let mut query = tx.prepare("SELECT item_id FROM inbox_attempt_member WHERE attempt_id=?1 AND kept=1 ORDER BY ordinal")?;

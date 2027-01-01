@@ -1237,7 +1237,7 @@ fn accepted_admission_fences_same_id_dispatch_and_later_ids() {
     let wire_id = &attempt.attempt.send_id;
     let request = json!({"send_id": wire_id, "prompt":"original"});
     assert!(store
-        .inbox_pin_head_catalog_dispatch(id, wire_id, &request, false)
+        .inbox_pin_head_catalog_dispatch(id, wire_id, &request, false, None, NOW)
         .unwrap());
     assert!(store
         .inbox_runner_head_record_admission(id, wire_id, Some("accepted"), Some("run"))
@@ -1246,7 +1246,7 @@ fn accepted_admission_fences_same_id_dispatch_and_later_ids() {
         .inbox_runner_head_record_admission(id, wire_id, Some("later"), Some("other-run"))
         .unwrap());
     assert!(!store
-        .inbox_pin_head_catalog_dispatch(id, wire_id, &request, true)
+        .inbox_pin_head_catalog_dispatch(id, wire_id, &request, true, None, NOW)
         .unwrap());
     assert_eq!(
         store.inbox_runner_head_submission(id).unwrap().as_deref(),

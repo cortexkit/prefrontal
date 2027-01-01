@@ -867,28 +867,43 @@ pub fn display_name(name: &str) -> Option<&str> {
 pub fn project_send(
     store: &AlfonsoCoreStore,
     agent_id: &str,
-    mut request: Value,
+    request: Value,
     describe: &Value,
 ) -> Result<Value, ErrorBody> {
-    request.as_object_mut().unwrap().remove(RECORDED_MARKS);
     let send_id = request["send_id"].as_str().unwrap_or_default();
+    let wire = !is_person_input(&request);
     let attempt = store
-        .inbox_attempt_by_send_id(send_id)
+        .inbox_head_send_by_id(send_id, wire)
         .map_err(media_error)?;
     let attempt = match attempt {
         Some(attempt) => Some(attempt),
         None if request.get("_core_inbox_delivery").is_some() => {
             match send_id.strip_suffix("-text") {
                 Some(original) => store
-                    .inbox_attempt_by_send_id(original)
+                    .inbox_head_send_by_id(original, wire)
                     .map_err(media_error)?,
                 None => None,
             }
         }
         None => None,
     };
+    project_send_with_attempt(store, agent_id, request, describe, attempt.as_ref())
+}
+
+pub fn is_person_input(request: &Value) -> bool {
+    request[crate::message_marks::USER_TURN] == true || request["_core_inbox_keep"] == true
+}
+
+pub fn project_send_with_attempt(
+    store: &AlfonsoCoreStore,
+    agent_id: &str,
+    mut request: Value,
+    describe: &Value,
+    attempt: Option<&prefrontal_core_store::inbox::HeadSendAttempt>,
+) -> Result<Value, ErrorBody> {
+    request.as_object_mut().unwrap().remove(RECORDED_MARKS);
     if store.runner_head_is_probe(agent_id).map_err(media_error)? {
-        if let Some(attempt) = &attempt {
+        if let Some(attempt) = attempt {
             let epoch = store
                 .get_agent_row(agent_id)
                 .map_err(media_error)?
@@ -904,20 +919,20 @@ pub fn project_send(
             }
         }
     }
-    let person_words =
-        request[crate::message_marks::USER_TURN] == true || request["_core_inbox_keep"] == true;
+    let person_words = is_person_input(&request);
     let mut send = crate::runner_head::core_send_request(request, describe);
     if person_words {
         return Ok(send);
     }
     let Some(attempt) = attempt.filter(|attempt| {
-        attempt.adapter == RUNNER_HEAD_ADAPTER && RunnerHeadAdapter::head(attempt) == Some(agent_id)
+        attempt.adapter == RUNNER_HEAD_ADAPTER
+            && matches!(&attempt.target, InboxTarget::Head(agent) if agent == agent_id)
     }) else {
         return Ok(send);
     };
-    let mut recorded = attempt
+    let recorded = attempt
         .wire_request
-        .clone()
+        .as_ref()
         .ok_or_else(|| media_error("missing inbox request"))?;
     let marks = match recorded.get(RECORDED_MARKS) {
         // Older journals predate paired marks. Preserve their legacy
@@ -941,14 +956,10 @@ pub fn project_send(
                     marks[field] = value.clone();
                 }
             }
-            recorded[RECORDED_MARKS] = marks.clone();
-            if !store
-                .inbox_save_runner_request(&attempt.attempt_id, &attempt.send_id, &recorded)
+            store
+                .inbox_freeze_runner_marks(&attempt.attempt_id, &attempt.send_id, &marks)
                 .map_err(media_error)?
-            {
-                return Err(media_error("attempt is no longer sending"));
-            }
-            marks
+                .ok_or_else(|| media_error("attempt is no longer sending"))?
         }
     };
     crate::message_marks::strip(&mut send);
@@ -2548,22 +2559,13 @@ impl RunnerHeadAdapter {
         let mut retry = false;
         loop {
             if self.catalog.is_some() {
-                let latest = self
-                    .store
-                    .inbox_attempt(&attempt.attempt_id)
+                let eligible = self
+                    .catalog_can_dispatch(
+                        &attempt.attempt_id,
+                        request["send_id"].as_str().unwrap_or_default(),
+                        self.receipt_now(),
+                    )
                     .map_err(media_error)?;
-                let eligible = if let Some(latest) = latest {
-                    if self
-                        .expire_catalog_request(&latest, self.receipt_now())
-                        .map_err(media_error)?
-                    {
-                        return Err(ErrorBody::new("runner_head_catalog_dispatch_deferred", ""));
-                    }
-                    self.catalog_can_dispatch(&latest, self.receipt_now())
-                        .map_err(media_error)?
-                } else {
-                    false
-                };
                 if !eligible {
                     if !retry {
                         self.store
@@ -2604,7 +2606,7 @@ impl RunnerHeadAdapter {
             }
             if !self
                 .store
-                .inbox_attempt(&attempt.attempt_id)
+                .inbox_head_send_by_id(&attempt.send_id, false)
                 .map_err(media_error)?
                 .is_some_and(|latest| {
                     latest.phase == prefrontal_core_store::inbox::AttemptPhase::Sending
@@ -2781,15 +2783,11 @@ impl RunnerHeadAdapter {
                 return;
             }
         }
-        let eligible = self
-            .expire_catalog_request(&attempt, self.receipt_now())
-            .and_then(|retired| {
-                if retired {
-                    Ok(false)
-                } else {
-                    self.catalog_can_dispatch(&attempt, self.receipt_now())
-                }
-            });
+        let eligible = self.catalog_can_dispatch(
+            &attempt.attempt_id,
+            &Self::queued_send_id(&attempt),
+            self.receipt_now(),
+        );
         match eligible {
             Ok(true) => {}
             Ok(false) => {

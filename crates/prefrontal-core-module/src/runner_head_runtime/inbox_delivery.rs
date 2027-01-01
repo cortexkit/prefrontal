@@ -33,7 +33,6 @@ impl RuntimeRunnerHeadSender {
         binding: &RunnerHeadSubscriptionBinding,
         request: &Value,
     ) -> Result<(), ErrorBody> {
-        use prefrontal_core_store::inbox::InboxTarget;
         let Some(send_id) = request["send_id"].as_str() else {
             return Ok(());
         };
@@ -43,17 +42,34 @@ impl RuntimeRunnerHeadSender {
         else {
             return Ok(());
         };
-        let same_epoch = store
+        let current_epoch = store
             .get_agent_row(&binding.agent_id)
             .map_err(|error| refuse("runner_head_store", error.to_string()))?
             .and_then(|agent| agent.residence)
-            .is_some_and(|residence| residence.epoch == attempt.residence_epoch);
-        if same_epoch
-            && attempt.target == InboxTarget::Head(binding.agent_id.clone())
-            && attempt.address["session"] == binding.native_session
-            && attempt.address["runner_module"] == binding.runner_module
-            && attempt.address["harness"] == binding.harness
-            && attempt.address["project_root"] == binding.project_root
+            .map(|residence| residence.epoch);
+        Self::require_attempt_scope(
+            binding,
+            &attempt.target,
+            &attempt.address,
+            attempt.residence_epoch,
+            current_epoch,
+        )
+    }
+
+    pub(super) fn require_attempt_scope(
+        binding: &RunnerHeadSubscriptionBinding,
+        target: &prefrontal_core_store::inbox::InboxTarget,
+        address: &Value,
+        epoch: i64,
+        current_epoch: Option<i64>,
+    ) -> Result<(), ErrorBody> {
+        use prefrontal_core_store::inbox::InboxTarget;
+        if current_epoch == Some(epoch)
+            && matches!(target, InboxTarget::Head(agent) if agent == &binding.agent_id)
+            && address["session"] == binding.native_session
+            && address["runner_module"] == binding.runner_module
+            && address["harness"] == binding.harness
+            && address["project_root"] == binding.project_root
         {
             return Ok(());
         }
