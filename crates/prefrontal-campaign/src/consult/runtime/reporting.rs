@@ -205,7 +205,7 @@ impl CampaignService {
             use std::fmt::Write as _;
             if let (Some(model), Some(sent)) = (send["model"].as_str(), send["sentAtMs"].as_i64()) {
                 let sent = prefrontal_base::clock::iso(sent);
-                let _ = write!(digest, "\nTODO-TEXT({model}, {sent}: the review request may have gone out and was not sent again)");
+                let _ = write!(digest, "\n{model} gave no answer: its request of {sent} may have gone out, and it was not sent again, so that nobody pays twice.");
             }
         }
         let mint_refusal_correction = if terminal_phase == ConsultPhase::Failed
