@@ -43,6 +43,104 @@ fn catalog_hire_choice(head: &Head, scenario: Scenario) {
         .unwrap();
 }
 
+#[tokio::test]
+async fn renumbering_catalog_install_preserves_composed_tools() {
+    use prefrontal_core_store::catalog_reconcile::Selections;
+
+    let head = Head::new_at("swe-head", TOOL_CHOICE_CUTOFF_MS);
+    let catalog = catalog_fixture(&head.runtime, head.root());
+    let mut pins = release_pins(head.root(), BASE_140, Scenario::Base);
+    publish_release(&catalog, &pins).await;
+    catalog_hire_choice(&head, Scenario::Base);
+
+    let before = head
+        .compose_with(&head.capture(), false, Services::default())
+        .await
+        .1;
+    assert!(before.tool_names.iter().any(|name| name == "web_search"));
+    assert!(!before.tool_names.iter().any(|name| name == "code_search"));
+    pins[0]["incarnation"] = json!("43".repeat(16));
+    catalog.publish(4, &pins).await;
+    head.runtime
+        .store
+        .reconcile_catalog_selections(
+            Selections {
+                generation: 4,
+                locked: [(BASE.into(), "43".repeat(16))].into(),
+                persona_versions: [(BASE.into(), "1.4.0".into())].into(),
+                ..Default::default()
+            },
+            22,
+        )
+        .unwrap();
+    let input = head.capture();
+    assert_eq!(
+        input.saved.as_ref().unwrap().persona_incarnation.as_deref(),
+        pins[0]["incarnation"].as_str()
+    );
+    let after = head
+        .compose_with(&input, false, Services::default())
+        .await
+        .1;
+    assert_eq!(after.tool_names, before.tool_names);
+    assert_eq!(input.saved.unwrap().updated_by, ConfigurationActor::Person);
+}
+
+#[tokio::test]
+async fn resetting_only_skill_preserves_imported_heads_composed_tools() {
+    use crate::agent_configuration::plan::tests::skill_pins::sandbox_home;
+    use crate::agent_configuration::{ChangeRequest, ReadRequest};
+
+    let head = Head::new_at(BASE, TOOL_CHOICE_CUTOFF_MS);
+    let home = prefrontal_test_support::ScratchDir::new("tool-choices-home");
+    let _home = sandbox_home(home.path());
+    let folder = home.path().join(".agents/skills/notes");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(
+        folder.join("SKILL.md"),
+        "---\nname: notes\ntitle: Notes\ndescription: Notes\n---\n",
+    )
+    .unwrap();
+    let catalog = catalog_fixture(&head.runtime, head.root());
+    publish_release(
+        &catalog,
+        &release_pins(head.root(), BASE_140, Scenario::Base),
+    )
+    .await;
+
+    let compose = || async {
+        head.compose_with(&head.capture(), false, Services::default())
+            .await
+            .1
+            .tool_names
+    };
+    let before = compose().await;
+    assert!(before.iter().any(|name| name == "code_search"));
+    for delivery in ["off", "default"] {
+        let page = head
+            .runtime
+            .read_agent_configuration(ReadRequest {
+                agent_id: head.agent.clone(),
+            })
+            .await
+            .unwrap();
+        let row = page["skillInventory"]["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["title"] == "Notes")
+            .unwrap();
+        let request: ChangeRequest = serde_json::from_value(json!({
+            "agentId": head.agent, "expectedRevision": page["revision"],
+            "requestKey": delivery, "skillInventoryRevision": page["skillInventory"]["revision"],
+            "changes": [{"kind":"skill","id":row["id"],"delivery":delivery}],
+        }))
+        .unwrap();
+        head.runtime.configure_agent(request).await.unwrap();
+        assert_eq!(compose().await, before, "skill delivery: {delivery}");
+    }
+}
+
 fn private_hire_choice(
     head: &Head,
     catalog: &crate::persona_selection_test_support::CatalogFixture,

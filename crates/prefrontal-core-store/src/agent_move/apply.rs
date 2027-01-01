@@ -51,6 +51,7 @@ pub struct MoveContent {
     frozen_at_ms: Option<i64>,
     chat_switches: Vec<ChatSwitch>,
     ask_extras: BTreeMap<String, super::AskExtras>,
+    tools_chosen: Option<bool>,
 }
 
 pub(super) fn invalid(reason: impl Into<String>) -> rusqlite::Error {
@@ -441,6 +442,7 @@ impl MoveContent {
             frozen_at_ms: header.frozen_at_ms,
             chat_switches: header.chat_switches.clone(),
             ask_extras: header.ask_extras.clone(),
+            tools_chosen: header.tools_chosen,
         })
     }
 
@@ -709,6 +711,14 @@ impl MoveContent {
                 row.insert(tx, &values)?;
             } else {
                 row.insert(tx, &row.values)?;
+                if row.table.name == "agent_configuration" {
+                    if let Some(chosen) = self.tools_chosen {
+                        tx.execute(
+                            "UPDATE agent_configuration SET tools_chosen=?2 WHERE agent_id=?1",
+                            params![agent, chosen],
+                        )?;
+                    }
+                }
                 if row.table.name == "inbox_move_hold_claim" {
                     crate::inbox::install_imported_move_hold(
                         tx,
@@ -826,7 +836,7 @@ fn wire_columns(c: &Connection, table: &Table) -> rusqlite::Result<BTreeSet<Stri
         ))?
         .column_names()
         .into_iter()
-        .filter(|column| !super::ask_extras::is_left_out(table.name, column))
+        .filter(|column| !super::is_left_out_of_rows(table.name, column))
         .map(str::to_owned)
         .collect();
     if table.name == "inbox_item" {

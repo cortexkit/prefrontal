@@ -15,7 +15,7 @@ use crate::persona_skill::{PersonaNeed, PersonaSkill, SkillDelivery};
 mod tests;
 
 pub const PIN_LIMIT: usize = 200;
-const ROW_ID_PREFIX: &str = "skill/v1/";
+use prefrontal_core_store::agent_configuration::SKILL_ROW_ID_PREFIX as ROW_ID_PREFIX;
 
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd, Serialize)]
 #[serde(transparent)]

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use prefrontal_base::fetch_plan::head_tool_groups::{
-    Selection, ASK, BOARD, HEAD_PROGRAM_TOOLS, INBOX, PEERS, ROOMS,
+    Selection, ASK, BOARD, HEAD_PROGRAM_TOOLS, INBOX, MEETINGS, PEERS, ROOMS,
 };
 use prefrontal_base::persona::manifest::{OptionMessageTool, PersonaOption, PersonaOptionValue};
 use prefrontal_core_store::agent_configuration::ConfigurationDelivery::Search;
@@ -338,4 +338,43 @@ fn protected_head_uses_existing_inventory_only_for_its_legacy_rows() {
     );
     assert_eq!(row(&page, INBOX)["checked"], false);
     assert_eq!(row(&page, NOTIFY)["checked"], false);
+}
+
+#[test]
+fn protected_head_can_enable_explicit_optional_meetings() {
+    let mut lists = lists(&[(MEETINGS, Optional)]);
+    lists.protected_head_tools = true;
+    let inventory = inventory(&lists);
+    let page = inventory.read(&lists, &[]);
+    assert_eq!(row(&page, MEETINGS)["checked"], false);
+    assert_eq!(
+        row(&page, MEETINGS)["tools"],
+        json!([{"name":"meeting","unticked":false},{"name":"meeting_wait","unticked":false}])
+    );
+    assert!(inventory.read(
+        &PersonaLists {
+            protected_head_tools: true,
+            ..Default::default()
+        },
+        &[]
+    )["other"]["capabilities"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    let changes = inventory
+        .validate(
+            &lists,
+            &[],
+            &[change(
+                json!({"kind":"capability", "id":MEETINGS, "checked":true}),
+            )],
+        )
+        .unwrap();
+    let stored = with_changes(&[], &changes);
+    assert_eq!(
+        row(&inventory.read(&lists, &stored), MEETINGS)["checked"],
+        true
+    );
+    let selection = Selection::from_choices(&lists.capabilities, &stored, true, false).unwrap();
+    assert!(selection.meetings());
 }

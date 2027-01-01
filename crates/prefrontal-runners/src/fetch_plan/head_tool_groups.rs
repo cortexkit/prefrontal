@@ -30,7 +30,6 @@ pub const SAY: &str = "prefrontal:say/v1";
 /// 1.4.1 never select it, and the coarse runner-head tag doesn't cover it.
 pub const MEETINGS: &str = "prefrontal:meetings/v1";
 
-// Forks of persona-base before 1.4.1 append the tags in this order.
 pub const GROUPS: &[(&str, &[&str])] = &[
     (WORK, &["work"]),
     (BOARD, &["board"]),

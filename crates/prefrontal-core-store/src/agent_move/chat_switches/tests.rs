@@ -17,6 +17,7 @@ use crate::{dev_descriptor, open_cut_migrated_for_tests, AlfonsoCoreStore, Scrat
 mod registered_parts;
 mod release_files;
 mod retired;
+mod tool_choice;
 
 const HEAD: &str = "head";
 pub(in crate::agent_move) const FIRST_CUT: &str = "cut-there";

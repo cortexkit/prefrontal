@@ -170,6 +170,7 @@ fn only_the_agent_bound_continuation_moves_with_its_head() {
         accepted_handoffs: BTreeMap::new(),
         peer_messages: vec![],
         ask_extras: Default::default(),
+        tools_chosen: None,
     };
     let moved = store
         .with_conn(|c| select(c, &header))

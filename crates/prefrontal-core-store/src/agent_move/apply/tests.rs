@@ -33,6 +33,7 @@ pub(super) fn header() -> MoveHeader {
         accepted_handoffs: BTreeMap::new(),
         peer_messages: vec![],
         ask_extras: Default::default(),
+        tools_chosen: None,
     }
 }
 

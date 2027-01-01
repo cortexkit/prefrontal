@@ -1,7 +1,7 @@
 use super::*;
 use crate::persona_authoring::{dispatch, READ, SAVE};
 use crate::persona_selection_test_support::{catalog_fixture, package_pin};
-use prefrontal_base::fetch_plan::head_tool_groups::{GROUPS, WORK};
+use prefrontal_base::fetch_plan::head_tool_groups::WORK;
 use prefrontal_core_store::agent_configuration::ApplyAgentConfiguration;
 
 const BASE: &str = "@cortexkit/persona-base";
@@ -127,13 +127,6 @@ async fn catalog_forks_keep_legacy_tools_and_routes_and_freeze_own_message_optio
     let mut read = call(READ, json!({"digest":fork["digest"]})).unwrap();
     assert_eq!(read["title"], BASE);
     assert_eq!(read["body"]["options"], json!([reply_option("say")]));
-    assert_eq!(
-        read["body"]["capabilities"],
-        json!(GROUPS
-            .iter()
-            .map(|(tag, _)| { json!({"capability":tag,"need":"mandatory"}) })
-            .collect::<Vec<_>>())
-    );
     let without_origin = |method, params| {
         dispatch(
             &runtime.store,
@@ -167,6 +160,74 @@ async fn catalog_forks_keep_legacy_tools_and_routes_and_freeze_own_message_optio
     let mut body = again["body"].clone();
     body["options"][0]["title"] = json!("Message");
     assert_eq!(without_origin(SAVE, invalid(body)).unwrap()["version"], 2);
+}
+
+#[tokio::test]
+async fn unedited_legacy_base_fork_keeps_its_original_coordination_tools() {
+    let runtime = crate::manager_runtime::tests::runtime();
+    let agent = crate::runner_head_runtime::persona_option_test_head(&runtime);
+    let root = runtime.data_dir().unwrap();
+    let catalog = catalog_fixture(&runtime, root);
+    let base = package_pin(
+        root,
+        catalog_layer(BASE, "1.3.0", reply_option("say"), json!({})),
+        None,
+        "Base prompt.\n",
+        true,
+    );
+    catalog.publish(3, &[base]).await;
+    runtime
+        .store
+        .set_agent_persona_ref(&agent, Some(BASE), 2)
+        .unwrap();
+    let composed = || async {
+        let input = runtime
+            .capture_head_plan_input(&agent, root)
+            .unwrap()
+            .unwrap();
+        let revision = input.guard.persona.as_ref().unwrap();
+        let mut options = crate::runner_head_runtime::HeadPersonaOptions::resolve(
+            Some(&revision.payload_json),
+            &input.saved_options,
+        )
+        .unwrap();
+        options.select_tool_groups(Some(&input), false).unwrap();
+        let mut spec = PlanSpec::default();
+        runtime
+            .compose_runner_core_tools(
+                &mut spec,
+                &[],
+                root,
+                &agent,
+                false,
+                false,
+                &Value::Null,
+                &options,
+            )
+            .await
+            .unwrap();
+        spec.tool_items
+            .into_iter()
+            .flat_map(|item| item.tools.into_iter().map(|tool| tool.name))
+            .collect::<BTreeSet<_>>()
+    };
+    let original = composed().await;
+    assert!(original.contains("ask"));
+    assert!(!original.contains("meeting"));
+    let fork = dispatch(
+        &runtime.store, &catalog.consumer.installed_packages(), &catalog.consumer.cache, SAVE,
+        json!({"request_key":"fork-base", "slug":"fork-base", "from":{"name":BASE,"version":"1.3.0"}}),
+    ).unwrap();
+    let row = runtime
+        .store
+        .private_persona(fork["digest"].as_str().unwrap())
+        .unwrap()
+        .unwrap();
+    runtime
+        .store
+        .import_local_persona_pin_for_test(&agent, &row.bytes)
+        .unwrap();
+    assert_eq!(composed().await, original);
 }
 
 #[test]

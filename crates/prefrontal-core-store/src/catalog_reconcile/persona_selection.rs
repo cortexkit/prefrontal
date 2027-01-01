@@ -203,12 +203,20 @@ pub(super) fn write_persona_choice(
 ) -> rusqlite::Result<()> {
     conn.execute(
         "INSERT INTO agent_configuration
-         (agent_id,persona_id,revision,updated_at_ms,updated_by,persona_incarnation)
-         VALUES (?1,?2,1,?3,?4,?5)
+         (agent_id,persona_id,revision,updated_at_ms,updated_by,persona_incarnation,tools_chosen)
+         VALUES (?1,?2,1,?3,?4,?5,?6)
          ON CONFLICT(agent_id) DO UPDATE SET persona_id=excluded.persona_id,
          persona_incarnation=excluded.persona_incarnation,revision=revision+1,
-         updated_at_ms=excluded.updated_at_ms,updated_by=excluded.updated_by,autonomy_only=0",
-        params![agent, persona, now, actor.as_str(), incarnation],
+         updated_at_ms=excluded.updated_at_ms,updated_by=excluded.updated_by,autonomy_only=0,
+         tools_chosen=excluded.tools_chosen",
+        params![
+            agent,
+            persona,
+            now,
+            actor.as_str(),
+            incarnation,
+            (actor == ConfigurationActor::Person).then_some(true)
+        ],
     )?;
     Ok(())
 }

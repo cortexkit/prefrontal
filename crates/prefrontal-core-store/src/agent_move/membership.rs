@@ -712,7 +712,7 @@ pub(super) fn project(c: &Connection, table: &Table, key: &str) -> rusqlite::Res
                     ))
                 }
             };
-            if !super::ask_extras::is_left_out(table.name, name) {
+            if !super::is_left_out_of_rows(table.name, name) {
                 values.insert(name.clone(), value);
             }
         }

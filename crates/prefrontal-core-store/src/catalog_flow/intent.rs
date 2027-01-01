@@ -129,9 +129,9 @@ pub(super) fn settle(
         Answer::State(State::NotInstalled, _, _) => TurnOnOutcome::NotInstalled,
         Answer::State(_, _, _) => {
             c.execute(
-                "INSERT INTO agent_configuration(agent_id,persona_id,revision,updated_at_ms,updated_by)
-                 VALUES (?1,?2,1,?3,'person') ON CONFLICT(agent_id) DO UPDATE
-                 SET revision=revision+1,updated_at_ms=?3,updated_by='person',
+                "INSERT INTO agent_configuration(agent_id,persona_id,revision,updated_at_ms,updated_by,tools_chosen)
+                 VALUES (?1,?2,1,?3,'person',1) ON CONFLICT(agent_id) DO UPDATE
+                 SET revision=revision+1,updated_at_ms=?3,updated_by='person',tools_chosen=1,
                      persona_id=CASE WHEN autonomy_only=1 THEN excluded.persona_id ELSE persona_id END,
                      autonomy_only=0",
                 params![agent, send.fallback_persona, now],

@@ -96,6 +96,7 @@ async fn media_plan(
         revision: 1,
         updated_at_ms: 0,
         updated_by: prefrontal_core_store::agent_configuration::ConfigurationActor::Person,
+        tools_chosen: None,
         items,
     });
     let (mut spec, _) = default_head_spec();
@@ -312,6 +313,7 @@ async fn broca_head_with_web_search_delivery_search_uses_the_program_path() {
         revision: 1,
         updated_at_ms: 0,
         updated_by: prefrontal_core_store::agent_configuration::ConfigurationActor::Person,
+        tools_chosen: None,
         items: vec![choice(
             "plexus:web.search/v1",
             true,
@@ -389,6 +391,7 @@ async fn runner_served_head_tools_follow_persona_and_saved_deliveries() {
             revision: 1,
             updated_at_ms: 0,
             updated_by: prefrontal_core_store::agent_configuration::ConfigurationActor::Person,
+            tools_chosen: None,
             items: vec![
                 choice(BROWSER_ALIAS, true, Search, prefrontal_core::MODULE_ID, &[]),
                 choice("computer.use/v1", true, Direct, "cerebellum", &[]),
@@ -516,6 +519,7 @@ fn saved_ability_use_choice_overrides_program_only_default() {
         revision: 1,
         updated_at_ms: 0,
         updated_by: prefrontal_core_store::agent_configuration::ConfigurationActor::Person,
+        tools_chosen: None,
         items: vec![choice(
             ABILITY_CAPABILITY,
             true,

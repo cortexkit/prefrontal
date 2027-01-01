@@ -45,7 +45,7 @@ pub(super) fn has_choice(
     rows: &[AgentConfigurationItem],
     options: &PersonaOptionValues,
 ) -> bool {
-    rows.iter().any(super::chooses_tools)
+    rows.iter().any(|row| row.kind.chooses_tools(&row.item_id))
         || lists.options.iter().any(|option| {
             options
                 .get(&option.id)

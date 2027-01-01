@@ -98,6 +98,7 @@ fn accepts_a_batch_and_round_trips_updates_and_removals() {
             revision: 2,
             updated_at_ms: 200,
             updated_by: ConfigurationActor::System,
+            tools_chosen: None,
             items: vec![item],
         })
     );
