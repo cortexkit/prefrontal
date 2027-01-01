@@ -26,7 +26,7 @@ const SETTINGS_INVALID_SUMMARY: &str = "Agent Coordination's settings file can't
 const STORE_NEWER_SUMMARY: &str = "The store was written by a newer Agent Coordination than this one. Install that newer version again, or restore the store copy made before it was installed.";
 const STORE_IN_USE_SUMMARY: &str = "Agent Coordination is running, or didn't shut down cleanly, so its store wasn't opened. Stop it, then run the check again.";
 const BOOT_TRIPPED_SUMMARY: &str = "Agent Coordination failed to start several times in a row and now starts read-only. Fix what made it fail before you clear the failed starts.";
-const STORE_CORRUPT_SUMMARY: &str = "Agent Coordination's store or archive failed SQLite's integrity check. Restore the latest store copy, and don't edit the file by hand.";
+const STORE_CORRUPT_SUMMARY: &str = "Agent Coordination's database or its archive is damaged, or the main file of one of them is gone. Bring back the latest copy, and don't delete or edit any of its files before that.";
 const STORE_FOREIGN_KEYS_SUMMARY: &str = "Agent Coordination's store has rows that point at rows that no longer exist. After two failed starts this makes it read-only. Restore the latest store copy, or repair those rows before you restart it.";
 const BOOT_REPAIR_STEP: &str =
     "First fix what made Agent Coordination fail to start. Its daemon log names the error.";

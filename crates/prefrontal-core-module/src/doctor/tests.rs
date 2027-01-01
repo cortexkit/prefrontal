@@ -452,3 +452,23 @@ fn a_damaged_archive_is_found_after_a_clean_stop() {
     drop(open_store(&fixture.paths));
     assert_eq!(ids(&fixture.check(Mode::Full)), vec![STORE_CORRUPT]);
 }
+
+#[test]
+fn a_database_that_lost_its_main_file_is_damaged_and_an_absent_one_is_not() {
+    for archive in [false, true] {
+        let fixture = Fixture::new("lost-main-file");
+        let lost = if archive {
+            fixture.create_database(&fixture.paths.store);
+            &fixture.paths.archive
+        } else {
+            &fixture.paths.store
+        };
+        assert!(fixture.check(Mode::Full).is_empty());
+        let wal = checks::sidecar(lost, "-wal");
+        fs::write(&wal, "").unwrap();
+        assert!(fixture.check(Mode::Full).is_empty());
+        fs::write(&wal, "the newest data").unwrap();
+        assert_eq!(ids(&fixture.check(Mode::Full)), vec![STORE_CORRUPT]);
+        assert_eq!(fs::read(&wal).unwrap(), b"the newest data");
+    }
+}

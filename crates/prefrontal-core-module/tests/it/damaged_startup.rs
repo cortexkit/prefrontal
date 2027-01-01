@@ -140,6 +140,8 @@ impl Peer {
                 let report = self.health(corr).await;
                 if report["status"] == "failing" {
                     assert_eq!(report["summary"], summary);
+                    // `ck health`, `ck doctor` and the apps word this code, not the summary.
+                    assert_eq!(report["causes"][0]["code"], "own_store_damaged", "{report}");
                     return;
                 }
                 sleep(Duration::from_millis(10)).await;

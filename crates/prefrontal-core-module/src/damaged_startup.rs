@@ -45,12 +45,18 @@ impl DamagedStartup {
     }
 
     pub(super) fn health(&self) -> HealthAssessment {
-        HealthAssessment::from(HealthReport {
+        let mut assessment = HealthAssessment::from(HealthReport {
             status: HealthStatus::Failing,
             detail: None,
             metrics: None,
             summary: Some(self.summary().into()),
-        })
+        });
+        // `ck health`, `ck doctor` and the apps word the cause. Without one they only say
+        // that Agent Coordination isn't working, and the person never hears of the database.
+        assessment
+            .causes
+            .push(prefrontal_core::causes::health::own_store_damaged());
+        assessment
     }
 
     pub(super) fn answer(&self, body: &[u8]) -> HandlerOutcome {

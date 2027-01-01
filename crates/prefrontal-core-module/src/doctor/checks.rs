@@ -199,8 +199,10 @@ fn readable_store(path: &Path) -> ReadableStore {
         Err(_) => true,
     };
     if !exists {
+        // The newest data can stand in the -wal alone. Agent Coordination doesn't start then,
+        // so that it makes no empty database over it, and here it counts as a damaged one.
         return ReadableStore {
-            exists: false,
+            exists: fs::metadata(sidecar(path, "-wal")).is_ok_and(|wal| wal.len() > 0),
             in_use: false,
             connection: None,
         };
