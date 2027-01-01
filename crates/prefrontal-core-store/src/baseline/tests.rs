@@ -538,7 +538,8 @@ fn the_switch_table_rebuild_keeps_every_row_index_and_rule() {
             (
                 "destination_route_projection_jsonTEXT,",
                 "destination_route_projection_jsonTEXT,\
-                 historyTEXTNOTNULLDEFAULT'copy'CHECK(historyIN('copy','sealed')),sealed_jsonTEXT,",
+                 historyTEXTNOTNULLDEFAULT'copy'CHECK(historyIN('copy','sealed')),sealed_jsonTEXT,\
+                 first_send_attemptINTEGERNOTNULLDEFAULT0,",
             ),
             (
                 "OR(phase='aborted'ANDstate='aborted')))",
@@ -1166,6 +1167,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("agent_configuration", 17),
             ("agent_move", 16),
             ("agent_move", 17),
+            ("agent_tool_choice", 1),
             ("artifact", 5),
             ("ask", 54),
             ("ask", 55),
@@ -1183,6 +1185,7 @@ fn a_store_at_890_runs_only_the_later_migrations_and_matches_a_fresh_open() {
             ("dead_store_tables", 5),
             ("dead_store_tables", 6),
             ("delivery_capture", 1),
+            ("fed_handoff_retention", 1),
             ("flow_packages", 10),
             ("flow_template_instance_optional_expiry", 1),
             ("flows", 20),

@@ -377,7 +377,8 @@ async fn moves_fence_delayed_apply_and_missed_tenure_without_backfill_or_digest(
     observe(&a, held(BOX, 4), &fleet);
     cursors_at_head(&a_db);
     no_backfill(&a, &a_db);
-    assert_eq!(heard(&a_db), 50);
+    // None of the 50 had been delivered, so their receipts went with the waiting notice.
+    assert_eq!(heard(&a_db), 0);
     assert_eq!(
         a_db.count("SELECT count(*) FROM inbox_item WHERE family='room_post' AND state='pending'"),
         0
@@ -391,14 +392,15 @@ async fn moves_fence_delayed_apply_and_missed_tenure_without_backfill_or_digest(
     posts(&fleet, &b, 54..55).await;
     fleet.receive_new(&b).await;
     observe(&b, held(REPLICA, 7), &fleet);
-    assert_eq!(heard(&b_db), 5);
+    // The four posts that still waited went with the earlier stay.
+    assert_eq!(heard(&b_db), 1);
     let a = a_db.open(BOX);
     observe(&a, held(BOX, 8), &fleet);
     fleet.receive_new(&a).await;
     observe(&a, held(BOX, 8), &fleet);
     cursors_at_head(&a_db);
     no_backfill(&a, &a_db);
-    assert_eq!(heard(&a_db), 50);
+    assert_eq!(heard(&a_db), 0);
     assert_eq!(
         a_db.count("SELECT count(*) FROM inbox_item WHERE family='room_post' AND state='pending'"),
         0

@@ -193,11 +193,27 @@ pub(crate) fn retire_pending_shared_posts(
        AND EXISTS (SELECT 1 FROM rooms r WHERE r.room_id=json_extract(i.source_json,'$.room_fold.room_id')
          AND r.hub_mode<>'local' AND (NOT ?2 OR r.hub_mode='hub')
          AND json_extract(i.source_json,'$.room_fold.generation')>r.hub_history_through_seq)";
-    // When the Fonso comes back, the hub can offer this post again under the same key.
-    // Only the receipts of pending posts are removed: delivered posts stay told.
+    // When the Fonso comes back, the hub can offer these posts again under the same keys.
+    // Only receipts of undelivered posts are removed: those of the waiting notice, and of the
+    // earlier editions that it replaced while it waited. A busy room keeps thousands of older
+    // editions, so the search walks back from the waiting one and stops at the first older one.
     tx.prepare_cached(&format!(
-        "DELETE FROM inbox_receipt WHERE item_id IN (SELECT i.item_id FROM inbox_item i WHERE {PENDING})"
-    ))?.execute(params![agent, only_readable])?;
+        "DELETE FROM inbox_receipt WHERE item_id IN (
+           SELECT i.item_id FROM inbox_item i WHERE {PENDING}
+           UNION ALL
+           SELECT e.item_id FROM inbox_item i CROSS JOIN inbox_item e
+             ON e.principal=i.principal AND e.delegated_source=i.delegated_source
+               AND e.target_kind=i.target_kind AND e.target_id=i.target_id AND e.replace_key=i.replace_key
+           WHERE {PENDING} AND e.state='retired' AND e.retired_reason='replaced'
+             AND e.insert_seq>coalesce((SELECT o.insert_seq FROM inbox_item o
+               WHERE o.principal=i.principal AND o.delegated_source=i.delegated_source
+                 AND o.target_kind=i.target_kind AND o.target_id=i.target_id
+                 AND o.replace_key=i.replace_key AND o.insert_seq<i.insert_seq
+                 AND o.created_at_ms<coalesce(
+                   json_extract(i.source_json,'$.room_fold.first_pending_at_ms'),i.created_at_ms)
+               ORDER BY o.insert_seq DESC LIMIT 1),0))"
+    ))?
+    .execute(params![agent, only_readable])?;
     tx.prepare_cached(&format!(
         "UPDATE inbox_item AS i SET state='retired',retired_reason='obsolete',terminal_at_ms=?3 WHERE {PENDING}"
     ))?.execute(params![agent, only_readable, now])
