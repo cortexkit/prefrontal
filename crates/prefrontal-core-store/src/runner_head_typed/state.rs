@@ -494,30 +494,11 @@ impl AlfonsoCoreStore {
                 return Ok(false);
             }
             let mut next = next.clone();
-            if let Some(notice) = owner_notice {
+            if owner_notice.is_some() {
                 if next.details.fixed_member_notice_sent != Some(true)
                     && compatibility_notice_eligible(&tx, binding)?
                 {
-                    use crate::user_notice::{system::SystemNoticePrefix, UserNoticeContent};
-                    let key = SystemNoticePrefix::HeadPlanCompatibility.key(&format!(
-                        "{agent}:{}:{}:{}",
-                        binding.runner_module, binding.harness, binding.native_session,
-                    ));
-                    crate::user_notice::send_system_notice_content_conn(
-                        &tx,
-                        Some(agent),
-                        &key,
-                        || UserNoticeContent {
-                            title: "TODO-TEXT(title for a Fonso whose chat needs to be replaced)"
-                                .into(),
-                            body: Some(notice.into()),
-                            words_json: None,
-                            severity: "attention".into(),
-                            key: None,
-                            attachments: None,
-                        },
-                        || now_ms,
-                    )?;
+                    crate::user_notice::system::chat_takes_no_changes(&tx, binding, now_ms)?;
                     next.details.fixed_member_notice_sent = Some(true);
                 }
             }

@@ -42,7 +42,7 @@ system_notice_prefixes! {
     DecisionWait => ("decision_wait", "agents waiting for your answer"),
     HeadTurnFailures => ("head-turn-failures", "agents whose turns keep failing"),
     HeadDeliveryRefusals => ("head-delivery-refusals", "agents whose messages the runner keeps refusing"),
-    HeadPlanCompatibility => ("head-plan-compatibility", "TODO-TEXT(label for Fonsos that need a new chat for plan updates)"),
+    HeadPlanCompatibility => ("head-plan-compatibility", "agents whose chat can't take new instructions"),
     QuotaWait => ("quota-wait", "work waiting for quota"),
     PaidChoice => ("paid-choice", "work waiting for a decision about a pay-per-use key"),
     SpendLimit => ("spend-limit", "spend limits reached"),
@@ -200,6 +200,21 @@ pub(crate) fn agent_name(conn: &Connection, agent_id: &str) -> rusqlite::Result<
         .optional()?
         .flatten();
     Ok(clip(name.as_deref().unwrap_or(agent_id), 40))
+}
+
+/// Tell the person once per chat that its plan can't change any more.
+pub(crate) fn chat_takes_no_changes(
+    conn: &Connection,
+    binding: &crate::runner_head::RunnerHeadBinding,
+    now_ms: i64,
+) -> rusqlite::Result<()> {
+    let agent = &binding.agent_id;
+    let key = SystemNoticePrefix::HeadPlanCompatibility.key(&format!(
+        "{agent}:{}:{}:{}",
+        binding.runner_module, binding.harness, binding.native_session,
+    ));
+    let content = FonsoChatTakesNoChanges(fonso(conn, agent)?).content();
+    send_system_notice_content_conn(conn, Some(agent), &key, || content, || now_ms)
 }
 
 pub(crate) fn fonso(conn: &Connection, id: &str) -> rusqlite::Result<Thing> {

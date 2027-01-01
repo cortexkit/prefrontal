@@ -989,7 +989,7 @@ fn record_fixed_members(
             && details.fixed_member_notice_sent != Some(true))
         .then(|| {
             format!(
-                "TODO-TEXT(explain why Fonso {agent} needs a new session after {member} changed)"
+                "{agent} takes no new plan in its present chat: {member} changed, and it is fixed when a chat begins"
             )
         });
         details.fixed_member = Some(member.clone());

@@ -311,6 +311,10 @@ pub fn notice_cases() -> Vec<(&'static str, UserNoticeContent)> {
             "fonso-needs-spending-check",
             FonsoNeedsSpendingCheck(fonso()).content(),
         ),
+        (
+            "fonso-chat-takes-no-changes",
+            FonsoChatTakesNoChanges(fonso()).content(),
+        ),
         ("fonso-runs-again", FonsoRunsAgain(fonso()).content()),
         (
             "fonso-turns-fail",

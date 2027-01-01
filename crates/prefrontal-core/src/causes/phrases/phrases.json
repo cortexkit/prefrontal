@@ -607,6 +607,30 @@
       ]
     },
     {
+      "code": "fonso_chat_takes_no_changes",
+      "as": "title",
+      "about": "A Fonso's chat can't take new instructions and tools, because something changed that is fixed when a chat begins. It goes on working as before.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
+      "code": "fonso_chat_takes_no_changes_more",
+      "as": "sentence",
+      "about": "The text below the title of `fonso_chat_takes_no_changes`.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
       "code": "fonso_needs_sign_in",
       "as": "title",
       "about": "Nobody is signed in at the provider of the Fonso's model on this computer.",

@@ -266,6 +266,18 @@ phrases! {
             Spec::new("waiting", ValueType::Count) => Some(Value::count(waiting))
         ];
 
+    fonso_chat_takes_no_changes(fonso: &Thing) => "title",
+        "A Fonso's chat can't take new instructions and tools, because something changed that is fixed when a chat begins. It goes on working as before.",
+        [
+            Spec::thing("fonso", "fonso") => Some(fonso.value())
+        ];
+
+    fonso_chat_takes_no_changes_more(fonso: &Thing) => "sentence",
+        "The text below the title of `fonso_chat_takes_no_changes`.",
+        [
+            Spec::thing("fonso", "fonso") => Some(fonso.value())
+        ];
+
     fonso_needs_sign_in(fonso: &Thing) => "title",
         "Nobody is signed in at the provider of the Fonso's model on this computer.",
         [
