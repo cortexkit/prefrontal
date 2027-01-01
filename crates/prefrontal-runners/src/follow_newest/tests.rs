@@ -99,13 +99,17 @@ impl Fixture {
     }
 
     fn message(&self, key: &str) -> String {
+        self.message_at(key, NOW - 60_100)
+    }
+
+    fn message_at(&self, key: &str, at: i64) -> String {
         self.store
             .inbox_insert(
                 &InboxContext::core("test", Attention::Wake),
                 &target(),
                 &Notice::new(key, Content::text("Hello"), Attention::Wake),
                 &[],
-                NOW - 60_100,
+                at,
             )
             .unwrap()
             .unwrap()
@@ -459,10 +463,10 @@ async fn following_only_returns_proven_unsent_messages_and_keeps_refusal_backoff
         ),
     ] {
         let f = Fixture::new();
-        let landed = f.message("finished-on-a");
-        let first = f.hand_over(&landed, NOW - 2);
+        let landed = f.message_at("finished-on-a", NOW - 122_000);
+        let first = f.hand_over(&landed, NOW - 61_000);
         f.store
-            .inbox_receipt(&first.attempt_id, &ReceiptOutcome::Landed, NOW - 2)
+            .inbox_receipt(&first.attempt_id, &ReceiptOutcome::Landed, NOW - 61_000)
             .unwrap();
         let outstanding = f.message("outstanding-on-a");
         let old = f.hand_over(&outstanding, NOW - 1);

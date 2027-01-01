@@ -51,12 +51,19 @@ async fn residence_move_in_progress_keeps_the_rollback_check_until_it_can_retry(
         where_reply: Some(
             serde_json::to_vec(&json!({"result": {
                 "known": true, "status": "held_here", "holder": "local", "epoch": 1,
-                "stale": false, "moving": {"side": "source", "step": "published"}
+                "stale": false, "moving": {
+                    "cut_id": "fixture-cut", "peer": "destination", "side": "source", "step": "staged"
+                }
             }}))
             .unwrap(),
         ),
         ..Fake::default()
     };
+    let moving_refusal =
+        prefrontal_ground::entorhinal_session_service::check_not_moving(&moving, AGENT)
+            .await
+            .unwrap_err();
+    assert_eq!(moving_refusal.code, "agent_moving");
     let runner = TestRunner::default();
     f.pass(&moving, &runner, NOW).await;
     let attempt = f.store.follow_newest_attempt(AGENT).unwrap().unwrap();
