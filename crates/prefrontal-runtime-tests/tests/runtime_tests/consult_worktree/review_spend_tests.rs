@@ -36,6 +36,7 @@ type RoutingReply<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Case {
     Declined,
+    PendingDeclined,
     Chair,
     Batch,
     Delivered,
@@ -64,6 +65,15 @@ enum RunState {
     Active,
     Completed,
     Cancelled,
+}
+
+#[derive(Clone, Copy)]
+enum ChairStatus {
+    Declined,
+    Pending,
+    PendingWithSubmission,
+    Missing,
+    Gone,
 }
 
 #[derive(Clone, Debug)]
@@ -100,6 +110,7 @@ struct RunnerState {
     runs: BTreeMap<String, RunState>,
     events: Vec<Event>,
     cut: Option<Cut>,
+    chair_status: ChairStatus,
 }
 
 struct Fixture {
@@ -145,7 +156,31 @@ impl Fixture {
             }),
             "session.send_status" => {
                 let id = params["send_id"].as_str().unwrap();
-                if self.runner.lock().unwrap().runs.contains_key(id) {
+                let runner = self.runner.lock().unwrap();
+                if self.case == Case::PendingDeclined
+                    && runner
+                        .sends
+                        .iter()
+                        .any(|send| send.run() == id && send.route() == CHAIR)
+                {
+                    match runner.chair_status {
+                        ChairStatus::Declined => Ok(
+                            json!({"state":"not_delivered", "reason":"spend_limit_reached", "detail":self.detail}),
+                        ),
+                        ChairStatus::Pending => Ok(json!({"state":"pending"})),
+                        ChairStatus::PendingWithSubmission => {
+                            let mut receipt = self.chair_pending();
+                            receipt["submission_id"] = json!("chair-submission");
+                            Ok(receipt)
+                        }
+                        ChairStatus::Missing => {
+                            Err(json!({"code":"unknown_send", "message":"send_id is not known"}))
+                        }
+                        ChairStatus::Gone => {
+                            Err(json!({"code":"unknown_module", "message":"runner removed"}))
+                        }
+                    }
+                } else if runner.runs.contains_key(id) {
                     Ok(receipt(id))
                 } else {
                     Err(json!({"code":"unknown_send", "message":"send_id is not known"}))
@@ -177,6 +212,9 @@ impl Fixture {
         );
         runner.events.push(Event::Send(route.clone()));
         runner.sends.push(send);
+        if self.case == Case::PendingDeclined && route == CHAIR {
+            return Ok(self.chair_pending());
+        }
         let limited = match self.case {
             Case::Chair => route == CHAIR,
             Case::Batch => matches!(route.as_str(), "mock/member-0" | "mock/member-1"),
@@ -194,6 +232,13 @@ impl Fixture {
         };
         runner.runs.insert(run.clone(), state);
         Ok(receipt(&run))
+    }
+
+    fn chair_pending(&self) -> Value {
+        json!({"state":"pending", "send_awaits":{
+            "party":"runner", "reason":"spend_check", "since_ms":self.reset - 60_000,
+            "deadline_ms":self.reset
+        }})
     }
 
     fn run_call(&self, session: &str, method: &str, run: &str) -> Option<Value> {
@@ -362,7 +407,7 @@ impl RouteCooldownRecorder for Router {
             };
             if !restricted {
                 let mut panel = selected_panel(3, None);
-                if self.fixture.case == Case::Chair {
+                if matches!(self.fixture.case, Case::Chair | Case::PendingDeclined) {
                     panel.policy = Some(json!({"pins":{"synthesizer":{"model":CHAIR}}}));
                 }
                 for (slot, member) in panel.members.iter_mut().enumerate() {
@@ -445,7 +490,7 @@ impl Review {
         .unwrap();
         let mut detail = limit["refusal"]["detail"].clone();
         detail["limit"]["resets_at_ms"] = json!(start + 3_600_000);
-        if case == Case::Declined {
+        if matches!(case, Case::Declined | Case::PendingDeclined) {
             detail["limit"]["reason"] = json!("declined");
         }
         let fixture = Arc::new(Fixture {
@@ -457,6 +502,7 @@ impl Review {
                 runs: BTreeMap::new(),
                 events: vec![],
                 cut: None,
+                chair_status: ChairStatus::Declined,
             }),
             stopped: Notify::new(),
         });
@@ -648,6 +694,29 @@ impl Review {
         assert_eq!(self.attempt(&sends[1]).next_action_at, self.fixture.reset);
         sends[1].clone()
     }
+
+    async fn pending_chair(&self) -> SentRequest {
+        self.due().await;
+        self.due().await;
+        self.phase().await;
+        assert_eq!(self.snapshot().consult.phase, LifecyclePhase::Synthesize);
+        self.phase().await;
+        let prepared = self
+            .snapshot()
+            .attempts
+            .into_iter()
+            .find(|row| row.phase == ConsultPhase::Synthesize)
+            .unwrap();
+        self.clock.fetch_max(prepared.next_action_at, SeqCst);
+        self.due().await;
+        let sends = self.sends(CHAIR);
+        assert_eq!(sends.len(), 1);
+        sends[0].clone()
+    }
+
+    fn chair_status(&self, status: ChairStatus) {
+        self.fixture.runner.lock().unwrap().chair_status = status;
+    }
 }
 
 fn assert_opt_in(send: &SentRequest) {
@@ -761,6 +830,163 @@ async fn spend_declined_review_drops_the_seat_without_another_send() {
         serde_json::from_str::<Value>(attempt.error_json.as_deref().unwrap()).unwrap()["code"],
         "spend_limit_declined"
     );
+}
+
+#[tokio::test]
+async fn review_spend_pending_decline_survives_restart_after_receipt() {
+    let mut review = Review::start("ct-pending-decline", Case::PendingDeclined, true, true).await;
+    let send = review.pending_chair().await;
+    let attempt = review.attempt(&send);
+    assert_eq!(attempt.state, LlmAttemptState::Prepared);
+    let context: Value =
+        serde_json::from_str(attempt.registry_context_json.as_deref().unwrap()).unwrap();
+    assert_eq!(
+        context["brocaSend"]["receipt"]["send_awaits"]["reason"],
+        "spend_check"
+    );
+
+    // Restart between saving the receipt and marking the chair attempt as failed.
+    let consumer = review.runner.consumer_with_store(review.rt.store.clone());
+    let root = &review.rt.core_ctx.project_root;
+    let receipt = consumer
+        .follow_runner_owned_send(root, &attempt.session_id, &attempt.send_id, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        receipt,
+        prefrontal_base::llm_runner_consumer::LlmRunnerSendResponse::NotDelivered {
+            reason: "spend_limit_reached".into(),
+        }
+    );
+    review
+        .rt
+        .campaign
+        .record_consult_send_receipt(
+            review.rt.owned_campaign_ports().as_ref(),
+            root,
+            &consumer,
+            &attempt,
+            &receipt,
+        )
+        .await
+        .unwrap();
+
+    review.restart();
+    review.clock.fetch_max(attempt.next_action_at, SeqCst);
+    review.due().await;
+    let attempt = review.attempt(&send);
+    assert_eq!(attempt.state, LlmAttemptState::Failed);
+    assert_eq!(
+        serde_json::from_str::<Value>(attempt.error_json.as_deref().unwrap()).unwrap()["code"],
+        "spend_limit_declined"
+    );
+    review.phase().await;
+    review.clock.fetch_add(120_000, SeqCst);
+    review.due().await;
+    assert_eq!(review.sends(CHAIR).len(), 1);
+    assert!(review.sends(COVERED).is_empty());
+}
+
+async fn assert_review_spending_status_loss(id: &'static str, gone: bool) {
+    let mut review = Review::start(id, Case::PendingDeclined, true, true).await;
+    let send = review.pending_chair().await;
+    if gone {
+        review.chair_status(ChairStatus::Gone);
+        review
+            .clock
+            .fetch_max(review.attempt(&send).next_action_at, SeqCst);
+    } else {
+        const MINUTE: i64 = 60_000;
+        let first = review.attempt(&send).next_action_at;
+        for (at, status) in [
+            (first, ChairStatus::Missing),
+            (first + 28 * MINUTE, ChairStatus::Pending),
+            (first + 29 * MINUTE, ChairStatus::Missing),
+            (first + 58 * MINUTE, ChairStatus::Missing),
+        ] {
+            review.clock.store(at, SeqCst);
+            review.chair_status(status);
+            review.due().await;
+            assert_eq!(review.attempt(&send).state, LlmAttemptState::Prepared);
+        }
+        review.restart();
+        review.clock.store(first + 59 * MINUTE, SeqCst);
+    }
+    review.due().await;
+    let attempt = review.attempt(&send);
+    assert_eq!(attempt.state, LlmAttemptState::Dead, "{id}");
+    assert_eq!(
+        serde_json::from_str::<Value>(attempt.error_json.as_deref().unwrap()).unwrap()
+            ["runner_code"],
+        "outcome_unknown"
+    );
+    review.phase().await;
+    review.clock.fetch_add(120_000, SeqCst);
+    review.due().await;
+    assert_eq!(review.sends(CHAIR).len(), 1);
+    assert!(review.sends(COVERED).is_empty());
+}
+
+#[tokio::test]
+async fn review_spend_status_gone_ends_without_another_send() {
+    assert_review_spending_status_loss("ct-pending-gone", true).await;
+}
+
+#[tokio::test]
+async fn review_spend_status_missing_ends_without_another_send() {
+    assert_review_spending_status_loss("ct-pending-missing", false).await;
+}
+
+#[tokio::test]
+async fn review_spend_pending_poll_reads_one_request_and_only_writes_a_changed_receipt() {
+    use prefrontal_core_store::AlfonsoCoreStore;
+
+    let review = Review::start("ct-pending-cost", Case::PendingDeclined, true, true).await;
+    let send = review.pending_chair().await;
+    let conn = rusqlite::Connection::open(&review.rt.core_ctx.sqlite_path).unwrap();
+    conn.execute_batch(
+        "CREATE TABLE receipt_updates (n INTEGER NOT NULL);
+         INSERT INTO receipt_updates VALUES (0);
+         CREATE TRIGGER count_receipt_updates AFTER UPDATE OF registry_context_json ON llm_attempt
+           WHEN NEW.phase='synthesize'
+           BEGIN UPDATE receipt_updates SET n=n+1; END;",
+    )
+    .unwrap();
+    review.chair_status(ChairStatus::PendingWithSubmission);
+    let writes = || {
+        conn.query_row("SELECT n FROM receipt_updates", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap()
+    };
+    let mut measurements = Vec::new();
+    for _ in 0..2 {
+        let attempt = review.attempt(&send);
+        review.clock.fetch_max(attempt.next_action_at, SeqCst);
+        let previous = (
+            AlfonsoCoreStore::pending_send_request_reads_for_test(),
+            writes(),
+        );
+        review.drive(&attempt).await;
+        measurements.push((
+            AlfonsoCoreStore::pending_send_request_reads_for_test() - previous.0,
+            writes() - previous.1,
+        ));
+        let attempt = review.attempt(&send);
+        assert_eq!(attempt.state, LlmAttemptState::Prepared);
+        let context: Value =
+            serde_json::from_str(attempt.registry_context_json.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            context["brocaSend"]["receipt"]["submission_id"],
+            "chair-submission"
+        );
+    }
+    assert_eq!(
+        measurements,
+        [(1, 1), (1, 0)],
+        "(request reads, receipt writes)"
+    );
+    assert_eq!(review.sends(CHAIR).len(), 1);
 }
 
 #[tokio::test]

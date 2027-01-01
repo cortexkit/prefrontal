@@ -100,6 +100,28 @@ impl AlfonsoCoreStore {
     }
 }
 
+impl AlfonsoCoreStore {
+    pub fn reschedule_attempt_without_spending_status(
+        &self,
+        attempt_id: &str,
+        send_id: &str,
+        now: i64,
+        next_action_at: i64,
+    ) -> ConsultStoreResult<bool> {
+        self.with_conn(|conn| {
+            conn.execute(
+                "UPDATE llm_attempt SET next_action_at=?4,probe_attempts=probe_attempts+1,
+                   registry_context_json=json_set(registry_context_json, '$.brocaSend.statusMissingSinceMs',
+                     COALESCE(json_extract(registry_context_json,'$.brocaSend.statusMissingSinceMs'),?3))
+                 WHERE attempt_id=?1 AND send_id=?2 AND state='prepared'
+                   AND json_extract(registry_context_json,'$.brocaSend.sendId')=?2",
+                params![attempt_id, send_id, now, next_action_at],
+            )
+            .map(|changed| changed == 1)
+        }).map_err(err)
+    }
+}
+
 pub(super) fn reschedule(
     store: &AlfonsoCoreStore,
     attempt_id: &str,

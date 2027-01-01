@@ -151,11 +151,22 @@ impl BrocaSession {
         &mut self,
         turn: usize,
         response: &LlmRunnerSendResponse,
+        fresh: bool,
     ) -> Result<(), StageError> {
         let next = response.runner_wait().map(|_| response);
-        let saved = &mut self.journal.turns[turn].runner_wait_receipt;
-        if saved.as_ref() != next {
-            *saved = next.cloned();
+        let saved = &mut self.journal.turns[turn];
+        let ended_loss = fresh && saved.spending_status_missing_since_ms.take().is_some();
+        if saved.runner_wait_receipt.as_ref() != next || ended_loss {
+            saved.runner_wait_receipt = next.cloned();
+            self.save_journal(false)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn note_missing_spending_status(&mut self, turn: usize) -> Result<(), StageError> {
+        let since = &mut self.journal.turns[turn].spending_status_missing_since_ms;
+        if since.is_none() {
+            *since = Some(now_ms());
             self.save_journal(false)?;
         }
         Ok(())

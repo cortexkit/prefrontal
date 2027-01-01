@@ -196,6 +196,18 @@ impl CampaignService {
         if panel_notice.is_some() && output_path.is_some() {
             digest.push_str("\nFull routing rejection list is in the consult output file.");
         }
+        for send in unknown_spending_sends(snapshot).iter().chain(
+            result["unknownSpendingSends"]
+                .as_array()
+                .into_iter()
+                .flatten(),
+        ) {
+            use std::fmt::Write as _;
+            if let (Some(model), Some(sent)) = (send["model"].as_str(), send["sentAtMs"].as_i64()) {
+                let sent = prefrontal_base::clock::iso(sent);
+                let _ = write!(digest, "\nTODO-TEXT({model}, {sent}: the review request may have gone out and was not sent again)");
+            }
+        }
         let mint_refusal_correction = if terminal_phase == ConsultPhase::Failed
             && ports
                 .store()
@@ -494,6 +506,19 @@ impl CampaignService {
             }
         }
     }
+}
+
+pub(super) fn unknown_spending_sends(snapshot: &ConsultSnapshot) -> Vec<Value> {
+    snapshot
+        .attempts
+        .iter()
+        .filter_map(|attempt| {
+            let sent = attempts::unknown_spending_send_time(attempt)?;
+            let model =
+                frozen_attempt_route_key(attempt).unwrap_or_else(|| attempt.subject_key.clone());
+            Some(json!({"model": model, "sentAtMs": sent}))
+        })
+        .collect()
 }
 
 pub fn synthesis_sentinels(raw: Option<&str>) -> Vec<String> {

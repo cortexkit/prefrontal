@@ -1,6 +1,7 @@
 use super::*;
 use prefrontal_base::llm_runner_consumer::{LlmRunnerSendResponse, RunnerSendWait, SpendingWait};
 use prefrontal_core::consult::AttemptTrigger;
+use prefrontal_core::spending_wait::SPENDING_SEND_STATUS_LOSS_MS;
 
 type Delivery =
     Result<Result<LlmRunnerSendResponse, LlmRunnerConsumerError>, tokio::time::error::Elapsed>;
@@ -16,6 +17,13 @@ pub(super) fn saved_runner_receipt(attempt: &LlmAttemptRecord) -> Option<LlmRunn
         return None;
     };
     serde_json::from_value(receipt).ok()
+}
+
+fn status_missing_since(attempt: &LlmAttemptRecord) -> Option<i64> {
+    let context: Value = serde_json::from_str(attempt.registry_context_json.as_deref()?).ok()?;
+    (context["brocaSend"]["sendId"] == attempt.send_id)
+        .then(|| context["brocaSend"]["statusMissingSinceMs"].as_i64())
+        .flatten()
 }
 
 pub(super) fn prepared_consult_body(
@@ -61,6 +69,41 @@ pub(super) fn can_follow(
 }
 
 impl CampaignService {
+    fn spending_send_status_missing(
+        &self,
+        ports: &dyn CampaignPorts,
+        attempt: &LlmAttemptRecord,
+        consumer_reports_gone: bool,
+        now: i64,
+    ) {
+        let deadline = status_missing_since(attempt)
+            .unwrap_or(now)
+            .saturating_add(SPENDING_SEND_STATUS_LOSS_MS);
+        if consumer_reports_gone
+            || self
+                .work
+                .runner_outage_for(&Self::consult_worker_placement(attempt).module)
+                .is_some_and(|outage| outage.is_gone())
+            || now >= deadline
+        {
+            self.end_unknown_seat(ports, attempt, now);
+        } else {
+            let next = now
+                .saturating_add(CONSULT_RUNNER_WAIT_POLL_MS)
+                .min(deadline);
+            attempt_write_applied(
+                &attempt.attempt_id,
+                "reschedule runner send wait",
+                ports.store().reschedule_attempt_without_spending_status(
+                    &attempt.attempt_id,
+                    &attempt.send_id,
+                    now,
+                    next,
+                ),
+            );
+        }
+    }
+
     pub(crate) fn settle_consult_spending_wait(
         &self,
         ports: &dyn CampaignPorts,
@@ -210,7 +253,11 @@ impl CampaignService {
             Ok(consumer) => consumer,
             Err(error) => {
                 if let Some(wait) = waiting {
-                    self.settle_runner_send_wait(ports.as_ref(), current, wait, now);
+                    if wait.is_spending_wait() {
+                        self.spending_send_status_missing(ports.as_ref(), current, false, now);
+                    } else {
+                        self.settle_runner_send_wait(ports.as_ref(), current, wait, now);
+                    }
                     return true;
                 }
                 self.defer_blocked_prepared_send(
@@ -249,15 +296,11 @@ impl CampaignService {
         send: Delivery,
         now: i64,
     ) {
-        if matches!(&send,
-            Ok(Ok(LlmRunnerSendResponse::NotDelivered { reason }))
-                if reason == cortexkit_role_llm_runner::send::REASON_SPEND_LIMIT_REACHED)
-            || matches!(&send, Ok(Err(LlmRunnerConsumerError::Module { code, .. }))
-                if code == cortexkit_role_llm_runner::errors::SPEND_LIMIT_REACHED)
+        if matches!(&send, Ok(Err(LlmRunnerConsumerError::Module { code, .. }))
+            if code == cortexkit_role_llm_runner::errors::SPEND_LIMIT_REACHED)
+            && self.settle_consult_spend_refusal(ports.as_ref(), attempt_for_send, now)
         {
-            if self.settle_consult_spend_refusal(ports.as_ref(), attempt_for_send, now) {
-                return;
-            }
+            return;
         }
         match send {
             Ok(Ok(response)) => {
@@ -285,6 +328,12 @@ impl CampaignService {
                     .await
                 {
                     eprintln!("[{PREFRONTAL_MODULE_ID}] WARN: could not persist consult send receipt: {error}");
+                    return;
+                }
+                if matches!(&response, LlmRunnerSendResponse::NotDelivered { reason }
+                    if reason == cortexkit_role_llm_runner::send::REASON_SPEND_LIMIT_REACHED)
+                    && self.settle_consult_spend_refusal(ports.as_ref(), attempt_for_send, now)
+                {
                     return;
                 }
                 if let Some(wait) = response.runner_wait() {
@@ -333,6 +382,15 @@ impl CampaignService {
             }
             Ok(Err(error)) if error.is_final_send_unknown() => {
                 self.end_unknown_seat(ports.as_ref(), attempt, now);
+            }
+            ref missing
+                if saved_runner_receipt(attempt_for_send)
+                    .as_ref()
+                    .and_then(LlmRunnerSendResponse::runner_wait)
+                    .is_some_and(RunnerSendWait::is_spending_wait) =>
+            {
+                let gone = matches!(missing, Ok(Err(error)) if consumer.recovery_for(error) == Some(prefrontal_base::runner_outage::RunnerRecovery::Gone));
+                self.spending_send_status_missing(ports.as_ref(), attempt_for_send, gone, now);
             }
             Ok(Err(error)) => {
                 if self.hold_refused_seat_send(ports.as_ref(), attempt_for_send, &error) {

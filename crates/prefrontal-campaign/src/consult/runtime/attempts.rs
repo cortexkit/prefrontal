@@ -683,7 +683,7 @@ impl CampaignService {
         root: &Path,
         consumer: &LlmRunnerConsumer,
         attempt: &LlmAttemptRecord,
-        frozen: Option<&LlmAttemptRecord>,
+        prepared_for_settlement: Option<&LlmAttemptRecord>,
     ) -> Result<prefrontal_base::llm_runner_consumer::LlmRunnerSendResponse, LlmRunnerConsumerError>
     {
         let current = ports
@@ -744,24 +744,31 @@ impl CampaignService {
                 .map(prefrontal_base::llm_runner_consumer::RecordedScope::capture);
             let response = match prefrontal_base::bus::broca_run_events::read_as(
                 "consult_send",
-                consumer.follow_runner_owned_send(
+                consumer.follow_runner_owned_send_status(
                     root,
                     &attempt.session_id,
                     &attempt.send_id,
                     scope.as_ref(),
+                    saved.runner_wait(),
                 ),
             )
             .await
             {
-                Ok(response) => response,
+                Ok(reply) => reply.response,
                 Err(error) if error.is_final_send_unknown() => return Err(error),
+                Err(error)
+                    if saved
+                        .runner_wait()
+                        .is_some_and(|wait| wait.is_spending_wait()) =>
+                {
+                    return Err(error);
+                }
                 Err(_) => return Ok(saved),
             };
-            if self.names_catalog_refusal(&response) {
-                return Ok(response);
+            if prepared_for_settlement.is_none() && !self.names_catalog_refusal(&response) {
+                self.record_consult_send_receipt(ports, root, consumer, attempt, &response)
+                    .await?;
             }
-            self.record_consult_send_receipt(ports, root, consumer, attempt, &response)
-                .await?;
             return Ok(response);
         }
         if let Some(refusal) = ports
@@ -846,7 +853,7 @@ impl CampaignService {
             )
             .await?
         } else {
-            let frozen = match frozen.filter(|frozen| {
+            let frozen = match prepared_for_settlement.filter(|frozen| {
                 !frozen.send_payload_json.is_empty()
                     && current
                         .as_ref()
@@ -871,8 +878,10 @@ impl CampaignService {
             )
             .await?
         };
-        if self.names_catalog_refusal(&response) {
-            // The hold keeps the send's own receipt, and its request is still needed.
+        if prepared_for_settlement.is_some() || self.names_catalog_refusal(&response) {
+            // The prepared-send driver saves its receipt when it settles the
+            // delivery. The model catalog refusal path keeps its own receipt
+            // and still needs the original request.
             return Ok(response);
         }
         self.record_consult_send_receipt(ports, root, consumer, attempt, &response)
@@ -1097,64 +1106,38 @@ impl CampaignService {
         attempt: &LlmAttemptRecord,
         response: &prefrontal_base::llm_runner_consumer::LlmRunnerSendResponse,
     ) -> Result<(), LlmRunnerConsumerError> {
-        let pending = if matches!(
-            response,
-            prefrontal_base::llm_runner_consumer::LlmRunnerSendResponse::Pending { .. }
-        ) {
-            consumer
-                .pending_raw_send(root, &attempt.session_id, &attempt.send_id)
-                .await
-        } else {
-            None
-        };
-        let pending = pending.map(|mut pending| {
-            if let Ok(Some(scope)) =
-                repository_session::stored_selector(ports.store(), &attempt.session_id)
-            {
-                pending.scope =
-                    Some(prefrontal_base::llm_runner_consumer::RecordedScope::capture(&scope));
-            }
-            pending
-        });
-        let pending = if matches!(
-            response,
-            prefrontal_base::llm_runner_consumer::LlmRunnerSendResponse::Pending { .. }
-        ) {
-            pending
-                .map(|request| serde_json::to_string(&request).expect("recorded send serializes"))
-                .or(ports
-                    .store()
-                    .pending_attempt_broca_request(&attempt.session_id, &attempt.send_id)
-                    .map_err(|error| LlmRunnerConsumerError::Message(error.to_string()))?)
-        } else {
-            None
-        };
         // Keep this send's admission-reporting choice after its replay body is
         // no longer needed. Later runner advertisements must not change who
         // reports its back-offs.
-        let admission = ports
+        let recorded = ports
             .store()
             .pending_attempt_broca_request(&attempt.session_id, &attempt.send_id)
-            .map_err(|error| LlmRunnerConsumerError::Message(error.to_string()))?
-            .filter(|raw| {
-                serde_json::from_str::<prefrontal_base::llm_runner_consumer::AdmissionSend>(raw)
-                    .ok()
-                    .is_some_and(|send| send.recorded.send_id == attempt.send_id)
-            });
-        let holder = admission
+            .map_err(|error| LlmRunnerConsumerError::Message(error.to_string()))?;
+        let holder = recorded
             .as_deref()
             .and_then(|raw| {
                 serde_json::from_str::<prefrontal_base::llm_runner_consumer::AdmissionSend>(raw)
                     .ok()
             })
+            .filter(|send| send.recorded.send_id == attempt.send_id)
             .map(|send| json!({"reportsAdmissions": send.reports_admissions()}).to_string());
-        let pending = if matches!(
-            response,
-            prefrontal_base::llm_runner_consumer::LlmRunnerSendResponse::Pending { .. }
-        ) {
-            admission.or(pending)
-        } else {
+        let pending = if !response.queued() {
             None
+        } else if holder.is_some() {
+            recorded
+        } else if let Some(mut request) = consumer
+            .pending_raw_send(root, &attempt.session_id, &attempt.send_id)
+            .await
+        {
+            if let Ok(Some(scope)) =
+                repository_session::stored_selector(ports.store(), &attempt.session_id)
+            {
+                request.scope =
+                    Some(prefrontal_base::llm_runner_consumer::RecordedScope::capture(&scope));
+            }
+            Some(serde_json::to_string(&request).expect("recorded send serializes"))
+        } else {
+            recorded
         };
         let saved = ports
             .store()
@@ -3768,6 +3751,17 @@ pub(crate) fn consult_send_is_final_unknown(attempt: &LlmAttemptRecord) -> bool 
             .is_some_and(|error| {
                 error["runner_code"] == prefrontal_base::llm_runner_consumer::SEND_OUTCOME_UNKNOWN
             })
+}
+
+pub(super) fn unknown_spending_send_time(attempt: &LlmAttemptRecord) -> Option<i64> {
+    if !consult_send_is_final_unknown(attempt) {
+        return None;
+    }
+    let receipt = prepared_send::saved_runner_receipt(attempt)?;
+    let wait = receipt
+        .runner_wait()
+        .filter(|wait| wait.is_spending_wait())?;
+    Some(attempt.sent_at.unwrap_or(wait.since_ms))
 }
 
 #[cfg(any(test, feature = "test-support"))]
