@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use prefrontal_base::harness_move::ports::FirstSendReceipt;
+
 use super::{magic_context as mc, model_runner as broca, thalamus as th, *};
 
 mod sealed;
@@ -20,6 +22,49 @@ fn sample(set: &str, file: &str) -> WireReply {
 const BROCA_SET: &str = "move-onto-broca-1204";
 
 #[test]
+fn broca_switch_does_not_accept_a_pending_first_send_as_delivery() {
+    let pending = serde_json::from_slice(&sample_bytes(
+        "runner-send-not-delivered-v1",
+        "01-send-reply-pending.json",
+    ))
+    .unwrap();
+    assert_eq!(
+        broca::decode_start_send(Ok(pending)),
+        Ok(Answer::Accepted(FirstSendReceipt::Pending))
+    );
+    let read =
+        |file| serde_json::from_slice(&sample_bytes("runner-send-not-delivered-v1", file)).unwrap();
+    let status = read("02-send-status-not-delivered-handover-failed.json");
+    let replay = read("03-send-resend-same-id-not-delivered.json");
+    assert!(matches!(
+        broca::decode_start_send_status(Ok(status)),
+        Ok(FirstSendReceipt::NotDelivered(_))
+    ));
+    assert!(matches!(
+        broca::decode_start_send(Ok(replay)),
+        Ok(Answer::Accepted(FirstSendReceipt::NotDelivered(_)))
+    ));
+    assert_eq!(
+        broca::decode_start_send_status(Ok(json!({"state":"active","run_id":"run-first"}))),
+        Ok(FirstSendReceipt::Pending)
+    );
+    let landed = json!({"state":"active","run_id":"run-first","delivered":{"as":"turn"}});
+    assert_eq!(
+        broca::decode_start_send_status(Ok(landed.clone())),
+        Ok(FirstSendReceipt::Landed(landed))
+    );
+    for unclear in [
+        json!({"state":"finished","delivered":{"as":"unknown"}}),
+        json!({"state":"not_delivered"}),
+    ] {
+        assert_eq!(
+            broca::decode_start_send_status(Ok(unclear)),
+            Err(CallFailure::UnreadableReply)
+        );
+    }
+}
+
+#[test]
 fn broca_immediate_turn_harness_move_and_prompt_delivery() {
     for sample in prefrontal_base::broca_immediate_turn_samples::samples() {
         let body = sample.body();
@@ -32,7 +77,7 @@ fn broca_immediate_turn_harness_move_and_prompt_delivery() {
         if sample.method == "session.send" {
             assert_eq!(
                 broca::decode_start_send(Ok(body.clone())),
-                Ok(Answer::Accepted(body)),
+                Ok(Answer::Accepted(FirstSendReceipt::Landed(body))),
                 "{}",
                 sample.file
             );
@@ -251,7 +296,7 @@ fn model_runner_samples() {
         .unwrap();
     assert_eq!(
         broca::decode_start_send(Ok(sent.clone())),
-        Ok(Answer::Accepted(sent))
+        Ok(Answer::Accepted(FirstSendReceipt::Landed(sent)))
     );
     for name in [
         "session.send.other_model.error.json",

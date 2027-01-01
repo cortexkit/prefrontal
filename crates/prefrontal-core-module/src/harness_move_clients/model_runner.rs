@@ -1,6 +1,8 @@
 use async_trait::async_trait;
 
 use cortexkit_role_llm_runner::errors;
+use prefrontal_base::harness_move::ports::FirstSendReceipt;
+use prefrontal_core_store::runner_head::switch_harness::app::first_send_is_pending;
 
 use super::*;
 use crate::llm_runner_consumer::refusal_rule;
@@ -90,7 +92,7 @@ pub(super) fn decode_release(reply: WireReply) -> CallResult<Answer<Release, Ref
 
 pub(crate) fn decode_start_send(
     result: Result<Value, subc_protocol::ErrorBody>,
-) -> CallResult<Answer<Value, Refused>> {
+) -> CallResult<Answer<FirstSendReceipt, Refused>> {
     let reply = match result {
         Err(error)
             if matches!(
@@ -103,17 +105,43 @@ pub(crate) fn decode_start_send(
                 message: error.message,
             }));
         }
-        result => Ok(result.map_err(start_failure)?),
+        result => result.map_err(start_failure)?,
     };
-    match crate::inbox::runner_head::verdict(&reply) {
-        crate::inbox::runner_head::Verdict::Landed => reply
-            .map(Answer::Accepted)
+    decode_first_send_receipt(reply, false).map(Answer::Accepted)
+}
+
+pub(crate) fn decode_start_send_status(
+    result: Result<Value, subc_protocol::ErrorBody>,
+) -> CallResult<FirstSendReceipt> {
+    decode_first_send_receipt(result.map_err(start_failure)?, true)
+}
+
+fn decode_first_send_receipt(reply: Value, following: bool) -> CallResult<FirstSendReceipt> {
+    use crate::inbox::runner_head::{awaiting_delivery_receipt, verdict, Verdict};
+
+    if first_send_is_pending(&reply) || (following && awaiting_delivery_receipt(&reply)) {
+        return Ok(FirstSendReceipt::Pending);
+    }
+    if reply["delivered"]
+        .get("as")
+        .is_some_and(|kind| !matches!(kind.as_str(), Some("step" | "turn")))
+    {
+        return Err(CallFailure::UnreadableReply);
+    }
+    let proves_non_delivery = reply["state"] == "not_delivered"
+        && reply["reason"]
+            .as_str()
+            .is_some_and(|reason| !reason.is_empty())
+        && reply.get("delivered").is_none();
+    let reply = Ok(reply);
+    match verdict(&reply) {
+        Verdict::Landed => reply
+            .map(FirstSendReceipt::Landed)
             .map_err(|_| CallFailure::UnreadableReply),
-        crate::inbox::runner_head::Verdict::Refused(message) => Ok(Answer::Refused(Refused {
-            code: "not_delivered".into(),
-            message,
-        })),
-        crate::inbox::runner_head::Verdict::Unknown(_) => Err(CallFailure::UnreadableReply),
+        Verdict::Refused(message) if proves_non_delivery => {
+            Ok(FirstSendReceipt::NotDelivered(message))
+        }
+        _ => Err(CallFailure::UnreadableReply),
     }
 }
 

@@ -768,7 +768,12 @@ fn broca_adoption_needs_a_pinned_plan_and_an_accepted_first_send() {
         .mark_app_runner_head_switch_call_attempted(id, SwitchCall::FirstSend, 15)
         .unwrap());
     assert!(!store
-        .record_app_runner_head_switch_accepted_first_send(id, &reply, 16)
+        .record_app_runner_head_switch_first_send(
+            id,
+            0,
+            &FirstSendReceipt::Landed(reply.clone()),
+            16
+        )
         .unwrap());
     assert!(!store.confirm_runner_head_switch_adopted(id, 17).unwrap());
     target.plan_identity = source.plan_identity.clone();
@@ -794,7 +799,16 @@ fn broca_adoption_needs_a_pinned_plan_and_an_accepted_first_send() {
         .record_staged_runner_head_hold(&chat, &attempted)
         .unwrap());
     assert!(store
-        .record_app_runner_head_switch_accepted_first_send(id, &reply, 19)
+        .record_app_runner_head_switch_first_send(id, 0, &FirstSendReceipt::Pending, 19)
+        .unwrap());
+    assert!(!store.confirm_runner_head_switch_adopted(id, 19).unwrap());
+    assert!(store
+        .record_app_runner_head_switch_first_send(
+            id,
+            0,
+            &FirstSendReceipt::Landed(reply.clone()),
+            19
+        )
         .unwrap());
     assert!(store.confirm_runner_head_switch_adopted(id, 20).unwrap());
     assert!(store.confirm_runner_head_switch_adopted(id, 21).unwrap());
@@ -950,9 +964,10 @@ fn a_stuck_app_switch_notice_resolves_on_resume_and_stays_closed_after_finish() 
     target.plan = json!({"sealed":true});
     assert!(store.pin_runner_head_switch_plan(id, &target).unwrap());
     assert!(store
-        .record_app_runner_head_switch_accepted_first_send(
+        .record_app_runner_head_switch_first_send(
             id,
-            &json!({"state":"active","run_id":"run-first"}),
+            0,
+            &FirstSendReceipt::Landed(json!({"state":"active","run_id":"run-first"})),
             16
         )
         .unwrap());
@@ -1077,9 +1092,10 @@ fn finished_switch_leaves_no_unreferenced_runner_head_content() {
     target.plan = json!({"sealed":true,"senders":[{"templates":shared}]});
     assert!(store.pin_runner_head_switch_plan(id, &target).unwrap());
     assert!(store
-        .record_app_runner_head_switch_accepted_first_send(
+        .record_app_runner_head_switch_first_send(
             id,
-            &json!({"state":"active","run_id":"run-first"}),
+            0,
+            &FirstSendReceipt::Landed(json!({"state":"active","run_id":"run-first"})),
             19,
         )
         .unwrap());

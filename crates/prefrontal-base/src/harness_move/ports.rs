@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
+pub use prefrontal_core_store::runner_head::switch_harness::app::FirstSendReceipt;
 use prefrontal_core_store::runner_head::{
     switch_harness::app::{AppSwitchStall, FreezeBlocker},
     RunnerHeadBinding,
@@ -404,13 +405,19 @@ pub trait Start: Send + Sync {
         staged: &RunnerHeadBinding,
     ) -> CallResult<ComposedPlan>;
 
-    /// Send using the binding's pinned plan and sealed model. Only an accepted
-    /// response object proves the first turn was handed to the destination.
+    /// Send using the binding's pinned plan and sealed model.
     async fn first_send(
         &self,
         pinned: &RunnerHeadBinding,
         request: &FirstSend,
-    ) -> CallResult<Answer<Value, Refused>>;
+    ) -> CallResult<Answer<FirstSendReceipt, Refused>>;
+
+    /// Follow the receipt of a first send the runner has already queued.
+    async fn first_send_status(
+        &self,
+        pinned: &RunnerHeadBinding,
+        send_id: &str,
+    ) -> CallResult<FirstSendReceipt>;
 
     async fn register(&self, switch_id: &str, destination: &RunnerHeadBinding) -> CallResult<()>;
 

@@ -46,6 +46,13 @@ impl Driver<'_> {
             SwitchStep::CodeHistory => self.code_history(row).await,
             SwitchStep::FirstView => self.first_view(row).await,
             SwitchStep::Start => self.start_destination(row).await,
+            // Older versions could advance to Leave when the runner queued the send,
+            // without confirming delivery.
+            SwitchStep::Leave
+                if row.target_harness == "broca" && !progress(row).first_send_landed() =>
+            {
+                self.start_destination(row).await
+            }
             SwitchStep::Leave => self.leave(row).await,
             _ => Err(inconsistent("post-point step")),
         }

@@ -8,8 +8,8 @@ use checks::{AgentWhere, StartReads};
 use prefrontal_base::harness_move::sealed::HistoryRefusal;
 use prefrontal_core_store::runner_head::switch_harness::{
     app::{
-        AppSwitchCancel, AppSwitchPostpoint, FreezeBlocker, FreezeReceipt, SwitchCall, SwitchStep,
-        SwitchStepState, SwitchStopCode,
+        AppSwitchCancel, AppSwitchPostpoint, FirstSendReceipt, FreezeBlocker, FreezeReceipt,
+        SwitchCall, SwitchStep, SwitchStepState, SwitchStopCode,
     },
     StartSwitch, SwitchHistory,
 };
@@ -544,9 +544,10 @@ async fn capture_steps(samples: &mut Samples) {
         .mark_app_runner_head_switch_call_attempted(ID, SwitchCall::FirstSend, AT + 4)
         .unwrap());
     assert!(store
-        .record_app_runner_head_switch_accepted_first_send(
+        .record_app_runner_head_switch_first_send(
             ID,
-            &json!({"state": "active", "run_id": "run-first"}),
+            0,
+            &FirstSendReceipt::Landed(json!({"state": "active", "run_id": "run-first"})),
             AT + 5
         )
         .unwrap());

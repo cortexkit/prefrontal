@@ -3,9 +3,9 @@ use cortexkit_role_llm_runner::errors::PLAN_STALE;
 use super::*;
 use crate::harness_move::{
     driver::notices::done_text,
-    ports::{Commit, FirstSend},
+    ports::{Commit, FirstSend, FirstSendReceipt},
 };
-use prefrontal_core_store::runner_head::switch_harness::PlanPin;
+use prefrontal_core_store::runner_head::{switch_harness::PlanPin, RunnerHeadBinding};
 
 /// When the person is told that the new harness keeps the switch waiting.
 const TELL_PERSON_AFTER: Duration = Duration::from_secs(5 * 60);
@@ -150,56 +150,8 @@ impl Driver<'_> {
             );
         }
 
-        if progress(row).first_send_reply.is_none() {
-            let request = FirstSend {
-                send_id: format!("{}:first", self.id),
-                prompt: done_text(row),
-            };
-            let reply = match self
-                .post_rpc(SwitchCall::FirstSend, start.first_send(&binding, &request))
-                .await?
-            {
-                Owner::Answer(Answer::Accepted(reply)) => reply,
-                Owner::Answer(Answer::Refused(refusal)) if refusal.code == PLAN_STALE => {
-                    // The runner wrote nothing, and it would refuse this plan
-                    // every time. Let the next try start with a new one.
-                    self.store()
-                        .unpin_runner_head_switch_plan(self.id, self.now())?;
-                    if std::mem::replace(composed_again, true) {
-                        if row.is_legacy_copy() {
-                            return Ok(Cutover::Retry);
-                        }
-                        self.stop_on_refusal(
-                            row,
-                            SwitchCall::FirstSend,
-                            SwitchStopCode::OwnerRefused,
-                            &refusal,
-                        )?;
-                        return Ok(Cutover::Stop);
-                    }
-                    return Ok(Cutover::Progress);
-                }
-                Owner::Answer(Answer::Refused(refusal)) => {
-                    self.record_retry_refusal(row, SwitchCall::FirstSend, &refusal)?;
-                    return Ok(Cutover::Retry);
-                }
-                Owner::Retry => return Ok(Cutover::Retry),
-                Owner::Stop => return Ok(Cutover::Stop),
-            };
-            return Ok(
-                if self
-                    .store()
-                    .record_app_runner_head_switch_accepted_first_send(
-                        self.id,
-                        &reply,
-                        self.now(),
-                    )?
-                {
-                    Cutover::Progress
-                } else {
-                    Cutover::Retry
-                },
-            );
+        if !progress(row).first_send_landed() {
+            return self.broca_first_send(row, &binding, composed_again).await;
         }
 
         if binding.adopted_at_ms.is_none() {
@@ -229,7 +181,9 @@ impl Driver<'_> {
                 .await;
         }
         if is_sealed(row) {
-            self.advance(SwitchStep::Start, SwitchStep::Leave)?;
+            if progress(row).step == SwitchStep::Start {
+                self.advance(SwitchStep::Start, SwitchStep::Leave)?;
+            }
             return Ok(Cutover::Stop);
         }
         Ok(
@@ -242,6 +196,88 @@ impl Driver<'_> {
                 Cutover::Retry
             },
         )
+    }
+
+    async fn broca_first_send(
+        &self,
+        row: &HarnessSwitch,
+        binding: &RunnerHeadBinding,
+        composed_again: &mut bool,
+    ) -> Result<Cutover, CoreStoreError> {
+        let app = progress(row);
+        let attempt = app.first_send_attempt;
+        // Attempt zero must match the send ID used before attempts were stored.
+        let send_id = if attempt == 0 {
+            format!("{}:first", self.id)
+        } else {
+            format!("{}:first:{attempt}", self.id)
+        };
+        let start = &self.shared.start;
+        let call = SwitchCall::FirstSend;
+        let answer = if app.first_send_pending() {
+            self.post_rpc(call, async {
+                start
+                    .first_send_status(binding, &send_id)
+                    .await
+                    .map(Answer::Accepted)
+            })
+            .await?
+        } else {
+            let request = FirstSend {
+                send_id,
+                prompt: done_text(row),
+            };
+            self.post_rpc(call, start.first_send(binding, &request))
+                .await?
+        };
+        let receipt = match answer {
+            Owner::Answer(Answer::Accepted(receipt)) => receipt,
+            Owner::Answer(Answer::Refused(refusal)) if refusal.code == PLAN_STALE => {
+                // The runner wrote nothing, and it would refuse this plan
+                // every time. Let the next try start with a new one.
+                self.store()
+                    .unpin_runner_head_switch_plan(self.id, self.now())?;
+                if std::mem::replace(composed_again, true) {
+                    if row.is_legacy_copy() {
+                        return Ok(Cutover::Retry);
+                    }
+                    self.stop_on_refusal(row, call, SwitchStopCode::OwnerRefused, &refusal)?;
+                    return Ok(Cutover::Stop);
+                }
+                return Ok(Cutover::Progress);
+            }
+            Owner::Answer(Answer::Refused(refusal)) => {
+                self.record_retry_refusal(row, call, &refusal)?;
+                return Ok(Cutover::Retry);
+            }
+            Owner::Retry => return Ok(Cutover::Retry),
+            Owner::Stop => return Ok(Cutover::Stop),
+        };
+        if receipt == FirstSendReceipt::Pending && app.first_send_pending() {
+            return Ok(Cutover::Retry);
+        }
+        let saved = self.store().record_app_runner_head_switch_first_send(
+            self.id,
+            attempt,
+            &receipt,
+            self.now(),
+        )?;
+        if let FirstSendReceipt::NotDelivered(message) = receipt {
+            self.record_retry_refusal(
+                row,
+                call,
+                &crate::harness_move::ports::Refused {
+                    code: "not_delivered".into(),
+                    message,
+                },
+            )?;
+            return Ok(Cutover::Retry);
+        }
+        Ok(if saved {
+            Cutover::Progress
+        } else {
+            Cutover::Retry
+        })
     }
 
     async fn confirm_cutover_call(
