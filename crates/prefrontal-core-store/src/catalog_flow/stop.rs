@@ -3,7 +3,7 @@
 
 use super::*;
 
-/// Refusals after which the same removal can succeed later: Basal is starting, stopping,
+/// Refusals after which the same request can succeed later: Basal is starting, stopping,
 /// overloaded or can't use its store, or the Fonso is on its way to another computer.
 const NOT_NOW: [&str; 9] = [
     "agent_moving",
