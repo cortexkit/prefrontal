@@ -87,7 +87,7 @@ fn on(runner: &Mutex<Runner>) -> bool {
 
 #[tokio::test]
 async fn session_hold_sleep_precedes_reply_and_wake_releases_runner_queue() {
-    let rig = Rig::new("opencode2", false).await;
+    let rig = Rig::new("opencode2").await;
     let runner = Arc::new(Mutex::new(Runner {
         supports_hold: true,
         ..Default::default()
@@ -132,7 +132,7 @@ fn ready(ready: bool) -> Option<subc_client_rs::CatalogList> {
 
 #[tokio::test]
 async fn session_hold_release_only_cleans_up_on_wake_but_does_not_read_untouched_chats() {
-    let rig = Rig::new("opencode2", false).await;
+    let rig = Rig::new("opencode2").await;
     rig.state
         .store
         .with_board_write_for_test(|conn| {
@@ -171,7 +171,7 @@ async fn session_hold_release_only_cleans_up_on_wake_but_does_not_read_untouched
 
 #[tokio::test]
 async fn session_hold_wake_survives_runner_downgrade_and_is_read_on_return() {
-    let rig = Rig::new("opencode2", false).await;
+    let rig = Rig::new("opencode2").await;
     let runner = Arc::new(Mutex::new(Runner {
         supports_hold: true,
         ..Default::default()
@@ -229,7 +229,7 @@ async fn session_hold_boot_roster_retries_without_another_change() {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static DENIED: AtomicUsize = AtomicUsize::new(0);
-    let rig = Rig::new("opencode2", false).await;
+    let rig = Rig::new("opencode2").await;
     let runner = Arc::new(Mutex::new(Runner {
         supports_hold: true,
         hold: Some(SessionHoldState::new(true, 12).with_reason("agent_asleep")),
@@ -270,7 +270,7 @@ async fn session_hold_boot_roster_retries_without_another_change() {
 
 #[tokio::test]
 async fn session_hold_arrival_is_unknown_and_person_wrote_and_deadline_wake() {
-    let mut rig = Rig::new("opencode2", false).await;
+    let mut rig = Rig::new("opencode2").await;
     // The local binding has just been adopted and no local hold evidence came with it.
     let runner = Arc::new(Mutex::new(Runner {
         supports_hold: true,
@@ -336,7 +336,7 @@ async fn session_hold_arrival_is_unknown_and_person_wrote_and_deadline_wake() {
 async fn session_hold_runner_return_and_newer_revision_reconcile_latest_claim() {
     // The highest revision that the contract allows, and it may only lift a hold.
     const HIGHEST: u64 = (1 << 53) - 1;
-    let rig = Rig::new("opencode2", false).await;
+    let rig = Rig::new("opencode2").await;
     let runner = Arc::new(Mutex::new(Runner {
         supports_hold: true,
         ..Default::default()
@@ -400,7 +400,7 @@ async fn session_hold_runner_return_and_newer_revision_reconcile_latest_claim() 
 
 #[tokio::test]
 async fn session_hold_is_not_called_without_its_feature_group() {
-    let rig = Rig::new("opencode2", false).await;
+    let rig = Rig::new("opencode2").await;
     let runner = Arc::new(Mutex::new(Runner::default()));
     script(&rig, runner.clone());
     assert_eq!(
@@ -418,7 +418,7 @@ async fn session_hold_is_not_called_without_its_feature_group() {
 
 #[tokio::test]
 async fn session_hold_is_not_rewritten_after_restart_when_sleep_still_wants_it() {
-    let rig = Rig::new("opencode2", false).await;
+    let rig = Rig::new("opencode2").await;
     let runner = Arc::new(Mutex::new(Runner {
         supports_hold: true,
         ..Default::default()
@@ -471,69 +471,4 @@ async fn session_hold_is_not_rewritten_after_restart_when_sleep_still_wants_it()
     let _ = scopes.await;
     daemon.abort();
     let _ = daemon.await;
-}
-
-#[tokio::test]
-async fn session_hold_reaches_the_staged_chat_before_the_first_send() {
-    let rig = Rig::new("opencode2", false).await;
-    let mut describe: Value = serde_json::from_slice(include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../test-vectors/broca-head-selection-v2/after/role.describe.json"
-    )))
-    .unwrap();
-    describe["result"]["capabilities"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!("session_hold"));
-    describe["result"]["majors"][0]["ops"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!("session.hold"));
-    let mut state = SessionHoldState::new(false, 0);
-    rig.owners.script(move |call| {
-        if call.owner != BROCA {
-            return None;
-        }
-        match call.method.as_str() {
-            "role.describe" => Some(Reply::Answer(Ok(describe.clone()))),
-            "session.hold" => {
-                let request = serde_json::from_value(call.params.clone()).unwrap();
-                (state, _) = apply(&state, &request);
-                Some(Reply::Answer(Ok(
-                    json!({"result":SessionHoldReply::new(state.clone(), 0)}),
-                )))
-            }
-            "session.send" => {
-                assert!(
-                    state.on,
-                    "the destination must be held before its first send"
-                );
-                Some(Reply::Answer(Ok(
-                    json!({"result":{"state":"pending","submission_id":"first-send"}}),
-                )))
-            }
-            _ => None,
-        }
-    });
-    dnd(&rig, "dnd.set", MoveHoldOwner::Person, None).await;
-    let id = rig.drive_legacy_copy(BROCA);
-    rig.owners.settle_release.notify_one();
-    rig.wait(
-        "Sleep does not stop cutover of the queued first send",
-        || rig.row(&id).state == SwitchState::Done,
-    )
-    .await;
-    let binding = rig.state.store.runner_head_binding(AGENT).unwrap().unwrap();
-    assert_eq!(binding.runner_module, BROCA);
-    let evidence = rig
-        .state
-        .store
-        .runner_head_hold_evidence(&(&binding).into())
-        .unwrap();
-    assert!(evidence.confirmed.is_some_and(|(on, _)| on));
-    assert!(
-        rig.held(),
-        "ending the move did not end the person's Sleep claim"
-    );
-    rig.close().await;
 }

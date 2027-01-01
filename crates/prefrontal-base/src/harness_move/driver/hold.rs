@@ -1,10 +1,7 @@
 use rand_core::{OsRng, RngCore};
 use serde_json::json;
 
-use super::{
-    super::ports::{CallFailure, Freeze},
-    *,
-};
+use super::{super::ports::CallFailure, *};
 use crate::llm_runner_consumer::SpendingWait;
 
 pub(super) const ACCOUNT_LIMIT: &str = "account_limit";
@@ -20,13 +17,7 @@ pub(super) fn fresh_destination_name() -> String {
 
 impl Driver<'_> {
     pub(super) async fn hold(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
-        // A sealed switch names the new chat for every harness. A copy names it
-        // only where the destination takes a name: Claude Code through translate,
-        // Model Runner through import. For other harnesses of a copy Thalamus
-        // picks the id at translate.
-        if (is_sealed(row) || matches!(row.target_harness.as_str(), "claude-code" | "broca"))
-            && progress(row).destination_name.is_none()
-        {
+        if progress(row).destination_name.is_none() {
             let name = fresh_destination_name();
             self.store()
                 .pin_app_runner_head_switch_destination_name(self.id, &name, self.now())?;
@@ -40,17 +31,12 @@ impl Driver<'_> {
         }
         // Poll freeze first, but don't wait for its RPC or busy loop to finish
         // before draining deliveries. Both branches settle before abort runs.
-        let (frozen, drained) = tokio::join!(biased; self.freeze_loop(row), self.drain_loop(row));
+        let (frozen, drained) = tokio::join!(biased; self.freeze_sealed(row), self.drain_loop(row));
         let ready = frozen? && drained?;
         if !ready || !self.settle_sends(row).await? {
             return Ok(());
         }
-        if is_sealed(row) {
-            self.after_sealed_freeze().await
-        } else {
-            // A copy starts at the last summarized message, so it always needs one.
-            self.start_summary("copy")
-        }
+        self.after_sealed_freeze().await
     }
 
     /// Ask for a summary, and keep in the row why one was needed.
@@ -96,81 +82,6 @@ impl Driver<'_> {
                 Owner::Stop => break,
             }
             if !self.owner_pause(call, backoff.next()).await? {
-                break;
-            }
-        }
-        Ok(false)
-    }
-
-    async fn freeze_loop(&self, row: &HarnessSwitch) -> Result<bool, CoreStoreError> {
-        if is_sealed(row) {
-            return self.freeze_sealed(row).await;
-        }
-        if reply(row, SwitchCall::Freeze)? == Some(FreezeReceipt::Frozen) {
-            return Ok(true);
-        }
-        let mut backoff = Backoff::default();
-        let (mut pace, mut seen) = (busy_pace(), None);
-        let mut wait_checked = false;
-        let call = SwitchCall::Freeze;
-        self.take_back_open_sends(row).await?;
-        while self.prepare(Path::Forward, call)? {
-            let result = self
-                .await_rpc(self.shared.thalamus.freeze(self.id, &row.source))
-                .await;
-            let duration = match self.owner_answer(Path::Forward, call, result)? {
-                Owner::Answer(answer) => {
-                    if answer == Freeze::Frozen && self.move_wait_pending(row)? {
-                        let Some(left) = self
-                            .account_wait_hold(row, SwitchStep::Hold, &mut wait_checked)
-                            .await?
-                        else {
-                            return Ok(false);
-                        };
-                        if !wait_checked {
-                            if !self.owner_pause(call, pace.next().min(left)).await? {
-                                break;
-                            }
-                            continue;
-                        }
-                    }
-                    let blocker = match &answer {
-                        Freeze::Busy(blocker) => blocker.as_ref(),
-                        Freeze::Frozen => None,
-                    };
-                    if seen.as_ref() != Some(&answer) {
-                        self.store().record_app_runner_head_switch_freeze_reply(
-                            self.id,
-                            answer.receipt(),
-                            blocker,
-                            self.now(),
-                        )?;
-                    }
-                    if answer == Freeze::Frozen {
-                        return Ok(true);
-                    }
-                    if seen.is_none() {
-                        self.hold_waiting()?;
-                    }
-                    let reason = blocker.map(|blocker| blocker.code.as_str());
-                    let left = if self.account_pause(row, reason)? {
-                        self.account_wait_hold(row, SwitchStep::Hold, &mut wait_checked)
-                            .await?
-                    } else {
-                        self.time_left_for_the_turn(reason)?
-                    };
-                    let Some(left) = left else {
-                        return Ok(false);
-                    };
-                    self.take_back_open_sends(row).await?;
-                    backoff = Backoff::default();
-                    seen = Some(answer);
-                    pace.next().min(left)
-                }
-                Owner::Retry => backoff.next(),
-                Owner::Stop => break,
-            };
-            if !self.owner_pause(call, duration).await? {
                 break;
             }
         }

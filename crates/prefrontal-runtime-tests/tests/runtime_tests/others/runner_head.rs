@@ -2202,7 +2202,7 @@ mod fresh_start {
         let now = crate::clock::now_ms();
         assert_eq!(
             store
-                .start_app_runner_head_switch(
+                .seed_legacy_copy_switch(
                     switch,
                     agent,
                     Some(&source),

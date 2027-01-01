@@ -152,7 +152,7 @@ async fn runner_head_subscription_drops_app_switch_source_past_point_even_if_stu
     let (_, sender) = next_open(&mut opened).await;
     assert_eq!(
         store
-            .start_app_runner_head_switch(
+            .seed_legacy_copy_switch(
                 "switch-source",
                 &binding.agent_id,
                 Some(&binding),

@@ -16,6 +16,8 @@ const DONE_WITHOUT_UNDO_TEXT: &str = concat!(
     done_text!(),
     " Your undo history didn't come along, so you can't undo file changes from before the move."
 );
+/// The one text for a copy that an older version began and left unfinished.
+const DONE_WITHOUT_ALL_TEXT: &str = "The person moved you to another harness, and an update interrupted the move. Your conversation came with you, but your memory of its older part and your undo history may be missing. Check what you need before you carry on.";
 const ALFONSO_WRAP_UP_STALLED_TEXT: &str = "The person's move of you to another harness stopped before anything moved, because summarizing your history stalled. You stay where you are, so carry on.";
 const ALFONSO_CHECK_STALLED_TEXT: &str = "The person's move of you to another harness stopped before anything moved, because Magic Context's memory check didn't finish in an hour. You stay where you are, so carry on.";
 const ALFONSO_SEAL_STALLED_TEXT: &str = "The person's move of you to another harness stopped before anything moved, because saving your older messages stalled. You stay where you are, so carry on.";
@@ -24,6 +26,7 @@ const ALFONSO_SEAL_STALLED_TEXT: &str = "The person's move of you to another har
 pub(super) enum Notice {
     Stuck(i64),
     Done,
+    LegacyCopyIncomplete,
     Stalled(AppSwitchStall),
 }
 
@@ -32,8 +35,12 @@ pub(super) fn next_notice(row: &HarnessSwitch) -> Option<Notice> {
         return None;
     }
     let app = progress(row);
+    if row.state == SwitchState::Done && app.legacy_copy_incomplete && !app.done_notice_sent {
+        return Some(Notice::LegacyCopyIncomplete);
+    }
     if app.stuck_notice_sent_through < app.stuck_episode {
-        Some(Notice::Stuck(app.stuck_notice_sent_through + 1))
+        (!row.is_legacy_copy() || row.phase != SwitchPhase::Open)
+            .then_some(Notice::Stuck(app.stuck_notice_sent_through + 1))
     } else if row.state == SwitchState::Done
         && row.target_harness != "broca"
         && !app.done_notice_sent
@@ -249,7 +256,9 @@ fn causes_cover_switch_stops_and_require_an_owner_for_owner_failures() {
 
 /// What the Fonso reads first in its new chat.
 pub(super) fn done_text(row: &HarnessSwitch) -> &'static str {
-    if postpoint::undo_history_left_behind(row) {
+    if progress(row).legacy_copy_incomplete {
+        DONE_WITHOUT_ALL_TEXT
+    } else if postpoint::undo_history_left_behind(row) {
         DONE_WITHOUT_UNDO_TEXT
     } else {
         DONE_TEXT
@@ -329,6 +338,22 @@ impl Driver<'_> {
                     .await?;
                 self.store()
                     .mark_app_runner_head_switch_done_notice_sent(self.id, self.now())?;
+            }
+            Notice::LegacyCopyIncomplete => {
+                let name = self.fonso_name(row)?;
+                let to = harness_title(&row.target_harness);
+                self.store().send_legacy_copy_incomplete_notice(
+                    self.id,
+                    UserNoticeContent {
+                        title: format!("{name} is in {to} now, perhaps without its older memory."),
+                        body: Some(format!("An update interrupted this change of program, and it has been finished now. {name} can answer, but it may not remember the older part of its chat. The old chat is kept.")),
+                        words_json: None,
+                        severity: "attention".into(),
+                        key: None,
+                        attachments: None,
+                    },
+                    self.now(),
+                )?;
             }
             Notice::Stalled(stall) => {
                 let runner_reason = progress(row)

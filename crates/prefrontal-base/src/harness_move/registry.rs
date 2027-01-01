@@ -7,10 +7,7 @@ use tokio::{
     sync::{watch, Notify},
 };
 
-use super::{
-    driver::{Driver, STOP_MESSAGE},
-    ports::*,
-};
+use super::{driver::Driver, ports::*};
 use crate::inbox::runner_head::RunnerHeadAdapter;
 
 /// Own one task and one wake channel per switch id in the process.
@@ -75,7 +72,7 @@ impl DriverRegistry {
     pub fn start_existing(&self) -> Result<(), CoreStoreError> {
         self.shared
             .store
-            .prepare_app_switches_at_startup(STOP_MESSAGE, self.shared.now())?;
+            .prepare_app_switches_at_startup(self.shared.now())?;
         for id in self
             .shared
             .store

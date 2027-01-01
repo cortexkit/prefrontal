@@ -23,7 +23,7 @@ fn a_switch_is_listed_from_the_moment_the_fonso_lives_in_the_new_chat() {
     };
     assert_eq!(
         store
-            .start_app_runner_head_switch("sw", AGENT, Some(&source), "claude-code", &model(), 10)
+            .seed_legacy_copy_switch("sw", AGENT, Some(&source), "claude-code", &model(), 10)
             .unwrap(),
         StartSwitch::Held
     );
@@ -61,7 +61,7 @@ fn a_switch_that_was_called_off_is_not_listed() {
     let (_dir, store, source) = fixture();
     assert_eq!(
         store
-            .start_app_runner_head_switch("sw", AGENT, Some(&source), "claude-code", &model(), 10)
+            .seed_legacy_copy_switch("sw", AGENT, Some(&source), "claude-code", &model(), 10)
             .unwrap(),
         StartSwitch::Held
     );

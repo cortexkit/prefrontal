@@ -10,7 +10,7 @@ async fn computer_move_prepare_refuses_an_open_app_harness_switch() {
     let model = json!({"provider":"anthropic","model":"claude"});
     assert_eq!(
         rig.store
-            .start_app_runner_head_switch("switch", AGENT, Some(&source), "claude-code", &model, 21)
+            .seed_legacy_copy_switch("switch", AGENT, Some(&source), "claude-code", &model, 21)
             .unwrap(),
         StartSwitch::Held
     );

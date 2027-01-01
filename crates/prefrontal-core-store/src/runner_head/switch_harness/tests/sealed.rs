@@ -38,7 +38,7 @@ fn history(last: u64) -> SealedHistory {
     }
 }
 
-fn start_sealed(store: &AlfonsoCoreStore, source: &RunnerHeadBinding, harness: &str) {
+pub(super) fn start_sealed(store: &AlfonsoCoreStore, source: &RunnerHeadBinding, harness: &str) {
     assert_eq!(
         store
             .start_sealed_runner_head_switch("app", AGENT, Some(source), harness, &model(), 10)
@@ -56,6 +56,10 @@ fn attempt(store: &AlfonsoCoreStore, call: SwitchCall, now: i64) {
 
 fn answer(store: &AlfonsoCoreStore, reply: SealedFreezeReply<'_>, now: i64) {
     assert!(store.record_sealed_freeze_reply("app", reply, now).unwrap());
+}
+
+pub(super) fn frozen(store: &AlfonsoCoreStore, now: i64) {
+    answer(store, SealedFreezeReply::Frozen(Some(&history(5))), now);
 }
 
 fn insert(store: &AlfonsoCoreStore, text: &str) -> String {
@@ -238,7 +242,7 @@ fn a_switch_that_still_seals_blocks_other_moves_of_the_agent() {
         .unwrap());
     assert_eq!(
         store
-            .start_app_runner_head_switch("other", AGENT, Some(&source), "broca", &model(), 12)
+            .seed_legacy_copy_switch("other", AGENT, Some(&source), "broca", &model(), 12)
             .unwrap(),
         StartSwitch::Busy(Some("app".into()))
     );
@@ -440,35 +444,6 @@ fn a_copy_switch_is_stored_as_before_sealed_history() {
     );
 }
 
-fn thawed_unsealed(store: &AlfonsoCoreStore, source: &RunnerHeadBinding, harness: &str) {
-    start_sealed(store, source, harness);
-    answer(store, SealedFreezeReply::Frozen(None), 12);
-    attempt(store, SwitchCall::AbortSource, 13);
-}
-
-#[test]
-fn an_unsealable_chat_restarts_as_a_copy_once_and_only_after_the_thaw() {
-    let (_dir, store, source) = fixture();
-    thawed_unsealed(&store, &source, "claude-code");
-    assert!(!store.restart_sealed_switch_as_copy("app", 14).unwrap());
-    assert!(store
-        .record_app_runner_head_switch_call_reply("app", SwitchCall::AbortSource, &json!(true), 15)
-        .unwrap());
-    assert!(store.restart_sealed_switch_as_copy("app", 16).unwrap());
-    let row = store.app_runner_head_switch("app").unwrap().unwrap();
-    assert_eq!((row.history, row.sealed), (SwitchHistory::Copy, None));
-    let progress = row.app.unwrap();
-    assert_eq!(progress.step, SwitchStep::Hold);
-    assert_eq!(
-        progress.steps.keys().copied().collect::<Vec<_>>(),
-        app_switch_steps("claude-code").collect::<Vec<_>>()
-    );
-    // The copy's own thaw must not be taken for done.
-    assert!(progress.call_replies.is_empty() && progress.attempted_calls.is_empty());
-    assert!(held(&store));
-    assert!(!store.restart_sealed_switch_as_copy("app", 17).unwrap());
-}
-
 /// Commit a switch of the current binding straight in the table. The driver's
 /// tests run the whole path; these tests need only its result.
 fn committed(store: &AlfonsoCoreStore, id: &str, epoch: i64, from: &str, sealed: Option<Value>) {
@@ -536,120 +511,6 @@ fn a_committed_sealed_switch_without_its_list_is_an_error_not_no_parts() {
         })
         .unwrap();
     assert!(store.runner_head_sealed_parts(AGENT).is_err());
-}
-
-/// The last guard against a copy that lacks the older messages: it holds
-/// whatever the caller decided.
-#[test]
-fn a_chat_that_depends_on_its_parts_is_never_copied() {
-    for refused_by_its_runner in [false, true] {
-        let (_dir, store, source) = fixture();
-        if refused_by_its_runner {
-            start_app(&store, &source, "claude-code");
-            attempt(&store, SwitchCall::Freeze, 11);
-            assert!(store
-                .begin_app_runner_head_switch_owner_abort(
-                    "app",
-                    SwitchStep::Hold,
-                    SwitchStopCode::OwnerRefused,
-                    "refused",
-                    &json!({"code": "sealed_history_required"}),
-                    Some(SwitchCall::Freeze),
-                    false,
-                    12,
-                )
-                .unwrap());
-            assert!(store.abort_runner_head_switch("app", 13).unwrap());
-        } else {
-            committed(&store, "sealed", 2, "ses_a", Some(json!(history(5))));
-        }
-        assert!(store.runner_head_chat_depends_on_parts(&source).unwrap());
-        assert_eq!(
-            store
-                .start_app_runner_head_switch(
-                    "copy",
-                    AGENT,
-                    Some(&source),
-                    "claude-code",
-                    &model(),
-                    20
-                )
-                .unwrap(),
-            StartSwitch::DependsOnParts
-        );
-        assert!(!held(&store) && !store.runner_head_switch_open(AGENT).unwrap());
-
-        store
-            .with_board_write_for_test(|c| {
-                c.execute(
-                    "UPDATE runner_head_harness_switch SET switch_id='earlier' WHERE switch_id='app'",
-                    [],
-                )
-            })
-            .unwrap();
-        thawed_unsealed(&store, &source, "claude-code");
-        assert!(store
-            .record_app_runner_head_switch_call_reply(
-                "app",
-                SwitchCall::AbortSource,
-                &json!(true),
-                21
-            )
-            .unwrap());
-        assert!(!store.sealed_switch_can_become_copy("app").unwrap());
-        assert!(!store.restart_sealed_switch_as_copy("app", 22).unwrap());
-    }
-}
-
-/// Nothing of the chat was closed when it switched, so it left no message behind.
-#[test]
-fn a_chat_that_moved_without_parts_can_be_copied_and_moved_until_its_first_part() {
-    let empty = SealedHistory {
-        parts: vec![],
-        ..history(5)
-    };
-    let (_dir, store, source) = fixture();
-    committed(&store, "whole", 2, "ses_a", Some(json!(empty)));
-    assert_eq!(store.runner_head_sealed_parts(AGENT).unwrap(), Some(vec![]));
-    assert!(!store.runner_head_chat_depends_on_parts(&source).unwrap());
-    assert!(!store
-        .agent_move_leaves_messages_behind(AGENT, false)
-        .unwrap());
-    assert!(!matches!(begin_move(&store), PrepareSource::SealedHistory));
-
-    // A source that can't seal the chat this time still leaves the copy.
-    let (_dir, store, source) = fixture();
-    committed(&store, "whole", 2, "ses_a", Some(json!(empty)));
-    thawed_unsealed(&store, &source, "claude-code");
-    assert!(store.sealed_switch_can_become_copy("app").unwrap());
-
-    let (_dir, store, source) = fixture();
-    committed(&store, "whole", 2, "ses_a", Some(json!(empty)));
-    start_app(&store, &source, "claude-code");
-
-    let (_dir, store, source) = fixture();
-    committed(&store, "whole", 2, "ses_a", Some(json!(empty)));
-    committed(&store, "parts", 3, "ses_b", Some(json!(history(5))));
-    assert!(store.runner_head_chat_depends_on_parts(&source).unwrap());
-    assert!(matches!(begin_move(&store), PrepareSource::SealedHistory));
-}
-
-#[test]
-fn only_a_sealed_switch_can_go_to_pi() {
-    let (_dir, store, source) = fixture();
-    let copy = store
-        .start_app_runner_head_switch("app", AGENT, Some(&source), "pi", &model(), 10)
-        .unwrap_err();
-    assert!(
-        format!("{copy:?}").contains("CHECK constraint failed"),
-        "{copy:?}"
-    );
-    thawed_unsealed(&store, &source, "pi");
-    assert!(store
-        .record_app_runner_head_switch_call_reply("app", SwitchCall::AbortSource, &json!(true), 14)
-        .unwrap());
-    assert!(!store.sealed_switch_can_become_copy("app").unwrap());
-    assert!(!store.restart_sealed_switch_as_copy("app", 15).unwrap());
 }
 
 /// Without a move list there is no memory to move, so its steps leave the list

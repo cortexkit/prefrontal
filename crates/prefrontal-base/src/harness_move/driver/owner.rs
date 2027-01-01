@@ -304,6 +304,12 @@ impl Driver<'_> {
             ),
         };
         self.owner_recovered(call)?;
+        if row.is_legacy_copy() && matches!(path, Path::Abort | Path::Postpoint) {
+            // Neither thawing the source nor adopting the destination can be
+            // skipped when a legacy owner gives an unusable answer.
+            self.warn_refusal(&row, call, &detail);
+            return Ok(Owner::Retry);
+        }
         let changed = match path {
             Path::Forward => self.store().begin_app_runner_head_switch_owner_abort(
                 self.id,

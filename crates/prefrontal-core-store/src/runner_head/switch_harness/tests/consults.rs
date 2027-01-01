@@ -82,7 +82,7 @@ fn adopt(store: &AlfonsoCoreStore, source: &RunnerHeadBinding) {
     };
     assert_eq!(
         store
-            .start_app_runner_head_switch("sw", AGENT, Some(source), "claude-code", &model(), 10)
+            .seed_legacy_copy_switch("sw", AGENT, Some(source), "claude-code", &model(), 10)
             .unwrap(),
         StartSwitch::Held
     );
@@ -152,7 +152,7 @@ fn an_aborted_switch_leaves_the_heads_consults_alone() {
     let before = callers(&store);
     assert_eq!(
         store
-            .start_app_runner_head_switch("sw", AGENT, Some(&source), "claude-code", &model(), 10)
+            .seed_legacy_copy_switch("sw", AGENT, Some(&source), "claude-code", &model(), 10)
             .unwrap(),
         StartSwitch::Held
     );

@@ -214,7 +214,7 @@ fn start_app_copy(rig: &Rig, id: &str, harness: &str, model: &Value) {
     let source = rig.store.runner_head_binding(AGENT).unwrap().unwrap();
     assert_eq!(
         rig.store
-            .start_app_runner_head_switch(id, AGENT, Some(&source), harness, model, now())
+            .seed_legacy_copy_switch(id, AGENT, Some(&source), harness, model, now())
             .unwrap(),
         StartSwitch::Held
     );
@@ -569,7 +569,7 @@ async fn app_commit_ignores_late_landing_and_preserves_scope_across_start_failur
     let model = json!({"provider":"anthropic","model":"synthetic-model"});
     assert_eq!(
         rig.store
-            .start_app_runner_head_switch(id, AGENT, Some(&source), "claude-code", &model, now())
+            .seed_legacy_copy_switch(id, AGENT, Some(&source), "claude-code", &model, now())
             .unwrap(),
         StartSwitch::Held
     );
@@ -659,7 +659,7 @@ async fn agent_move_and_harness_switch_exclude_each_other() {
     let source = rig.store.runner_head_binding(AGENT).unwrap().unwrap();
     assert_eq!(
         rig.store
-            .start_app_runner_head_switch(
+            .seed_legacy_copy_switch(
                 "app-switch",
                 AGENT,
                 Some(&source),

@@ -306,7 +306,7 @@ fn assert_requests(rig: &Rig, from: &str, to: &str, calls: &[Call]) {
 #[tokio::test]
 async fn a_round_sends_the_contracts_requests_on_the_right_routes_for_each_kind_of_pair() {
     for (from, to) in PAIRS {
-        let rig = Rig::new(from, false).await;
+        let rig = Rig::new(from).await;
         let mut sealing = 1;
         rig.owners.script(move |call| {
             if call.method == ops::HARNESS_MOVE_FREEZE && sealing > 0 {
@@ -347,7 +347,7 @@ fn answer_without_parts(call: &Call) -> Option<Reply> {
 #[tokio::test]
 async fn a_round_of_a_chat_without_a_summary_sends_an_empty_list_and_leaves_it_free() {
     for (from, to) in PAIRS.into_iter().chain([("opencode2", "pi")]) {
-        let rig = Rig::new(from, false).await;
+        let rig = Rig::new(from).await;
         rig.owners.script(answer_without_parts);
         open(&rig, to);
         let run = Run::start(&rig);
@@ -383,7 +383,7 @@ fn answer_without_list(call: &Call) -> Option<Reply> {
 #[tokio::test]
 async fn a_round_without_a_list_sends_nothing_to_magic_context_and_installs_no_view() {
     for (from, to) in PAIRS.into_iter().chain([("opencode2", "antigravity")]) {
-        let rig = Rig::new(from, false).await;
+        let rig = Rig::new(from).await;
         rig.owners.script(answer_without_list);
         open(&rig, to);
         let run = Run::start(&rig);
@@ -411,7 +411,7 @@ async fn a_round_without_a_list_sends_nothing_to_magic_context_and_installs_no_v
 #[tokio::test]
 async fn a_missing_list_stops_when_the_composed_plan_names_magic_context() {
     for to in ["claude-code", BROCA] {
-        let rig = Rig::new("opencode2", false).await;
+        let rig = Rig::new("opencode2").await;
         rig.owners
             .compacts
             .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -448,7 +448,7 @@ async fn a_missing_list_stops_when_the_composed_plan_names_magic_context() {
 async fn restart_at_every_call(from: &str, to: &str) {
     let expected = expected_calls(from, to);
     for at in 0..expected.len() {
-        let rig = Rig::new(from, false).await;
+        let rig = Rig::new(from).await;
         let (silent, mut stopped) = mpsc::unbounded_channel();
         let mut seen = 0;
         rig.owners.script(move |call| {
@@ -526,7 +526,7 @@ async fn a_restart_at_any_call_from_model_runner_sends_the_same_bytes() {
 /// dropped, the old chat thawed, each on its own route.
 #[tokio::test]
 async fn a_refused_import_thaws_the_old_chat_and_asks_the_new_program_nothing() {
-    let rig = Rig::new("opencode2", false).await;
+    let rig = Rig::new("opencode2").await;
     rig.owners.script(|call| {
         if call.method == ops::HARNESS_MOVE_IMPORT {
             return Some(Reply::Answer(Err(json!({
@@ -607,7 +607,7 @@ async fn a_switch_requires_every_owner_to_declare_sealed_history() {
             Some(HistoryRefusal::CompactionProviderCannotFollow),
         ),
     ] {
-        let rig = Rig::new("opencode2", false).await;
+        let rig = Rig::new("opencode2").await;
         for (side, harness) in [("source", "opencode2"), ("destination", "claude-code")] {
             if undeclared != Some(side) {
                 rig.owners
@@ -677,7 +677,7 @@ async fn a_switch_requires_every_owner_to_declare_sealed_history() {
 /// A chat on Model Runner, and Third-Party Harnesses as recorded. The head names
 /// `needed` for the chat, or fails with `needed`.
 async fn listed_from_model_runner(needed: Result<Value, Value>) -> (Rig, Value) {
-    let mut rig = Rig::new(BROCA, false).await;
+    let mut rig = Rig::new(BROCA).await;
     let describe: Value = serde_json::from_str(include_str!(
         "../../../../../../test-vectors/thalamus-sealed-history-describe-v5.5/with-sealed-history.json"
     ))
@@ -784,7 +784,7 @@ async fn a_list_reads_the_head_once_and_offers_what_can_read_the_chat() {
 #[tokio::test]
 async fn a_package_that_is_not_dropped_still_ends_in_a_finished_switch() {
     for code in ["harness_move_not_permitted", "module_restarting"] {
-        let rig = Rig::new("opencode2", false).await;
+        let rig = Rig::new("opencode2").await;
         rig.owners.script(move |call| {
             if call.method == ops::HARNESS_MOVE_RELEASE_PACKAGE {
                 return Some(Reply::Answer(Err(

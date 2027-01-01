@@ -3,9 +3,15 @@ use std::{future, path::Path, time::Duration};
 use prefrontal_core_module::scope_owner::{self, AcceptedSync, ScopeOwner, ScopeSyncPort};
 use prefrontal_core_store::{
     inbox::InboxTarget,
-    runner_head::switch_harness::{
-        app::{SwitchCall, SwitchState, SwitchStep, SwitchStepState, SwitchStopCode},
-        HarnessSwitch, StartSwitch,
+    runner_head::{
+        switch_harness::{
+            app::{
+                AppSwitchPostpoint, SwitchCall, SwitchState, SwitchStep, SwitchStepState,
+                SwitchStopCode,
+            },
+            HarnessSwitch, StartSwitch,
+        },
+        RunnerHeadBinding,
     },
 };
 use subc_client_rs::{
@@ -20,24 +26,16 @@ use super::*;
 use crate::{bind_identity_tests::initialized_handler_with_manager, harness_switch_app as app};
 use app::tests::{owner_catalog, seed_source_at, start_params, AGENT};
 
-#[path = "harness_switch_wiring/broca_restart.rs"]
-mod broca_restart;
-#[path = "harness_switch_wiring/mc_preview.rs"]
-mod mc_preview;
 #[path = "harness_switch_wiring/model_list.rs"]
 mod model_list;
 #[path = "harness_switch_wiring/owners.rs"]
 mod owners;
-#[path = "harness_switch_wiring/request_samples.rs"]
-mod request_samples;
 #[path = "harness_switch_wiring/retire.rs"]
 mod retire;
 #[path = "harness_switch_wiring/sealed.rs"]
 mod sealed;
 #[path = "harness_switch_wiring/session_hold.rs"]
 mod session_hold;
-#[path = "harness_switch_wiring/staged_catalog.rs"]
-mod staged_catalog;
 #[path = "harness_switch_wiring/startup_recovery.rs"]
 mod startup_recovery;
 use owners::{Call, Owners};
@@ -93,16 +91,12 @@ struct Rig {
 }
 
 impl Rig {
-    async fn new(source: &str, late_landing: bool) -> Self {
+    async fn new(source: &str) -> Self {
         use prefrontal_core_module::persona_selection_test_support::default_persona_pin;
-        Self::with_persona(source, late_landing, default_persona_pin).await
+        Self::with_persona(source, default_persona_pin).await
     }
 
-    async fn with_persona(
-        source: &str,
-        late_landing: bool,
-        pin: impl FnOnce(&Path) -> Value,
-    ) -> Self {
+    async fn with_persona(source: &str, pin: impl FnOnce(&Path) -> Value) -> Self {
         let logs = prefrontal_base::log_capture::LogCapture::default();
         let subscriber = tracing::subscriber::set_default(logs.clone());
         let (handler, root) = initialized_handler_with_manager(|manager| {
@@ -115,7 +109,7 @@ impl Rig {
         };
         publish_catalog(&state.manager, &root, &[pin(&root)]).await;
         seed_applied_head_persona(&state.store, AGENT);
-        let owners = Arc::new(Owners::new(late_landing));
+        let owners = Arc::new(Owners::default());
         let daemon = owners.start(&handler.inner.connection_file_path).await;
         let scopes = sync_scopes(state.store.clone());
         let mut module = ModuleHarness::start(|_| handler, std::iter::empty()).await;
@@ -167,42 +161,6 @@ impl Rig {
             names(&self.owners.calls()),
         );
         body.as_object_mut().unwrap().remove("result").unwrap()
-    }
-
-    async fn start(&mut self, to: &str) -> String {
-        let mut params = start_params(to);
-        params["noticeShown"] = json!(true);
-        self.request(app::START, params).await["switchId"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    }
-
-    /// Simulate a driver from before admission required sealed history.
-    fn drive_legacy_copy(&self, to: &str) -> String {
-        let id = "legacy-copy";
-        let source = self
-            .state
-            .store
-            .runner_head_binding(AGENT)
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            self.state
-                .store
-                .start_app_runner_head_switch(
-                    id,
-                    AGENT,
-                    Some(&source),
-                    to,
-                    &start_params(to)["model"],
-                    now_ms() as i64,
-                )
-                .unwrap(),
-            StartSwitch::Held,
-        );
-        app::drivers(&self.state).signal(id);
-        id.into()
     }
 
     fn row(&self, id: &str) -> HarnessSwitch {
@@ -269,11 +227,6 @@ const BROCA: &str = "broca";
 const CONTEXT: &str = "magic-context";
 const ENTORHINAL: &str = "entorhinal";
 
-const FIRST_STEPS: &[(&str, &str)] = &[
-    (THALAMUS, "harness_move.freeze"),
-    (CONTEXT, "wrapup.start"),
-    (THALAMUS, "harness_move.translate"),
-];
 const MEMORY: &[(&str, &str)] = &[
     (CONTEXT, "move.check"),
     ("aft", "agent_data.copy_session"),
@@ -344,7 +297,7 @@ impl Rig {
 
 #[tokio::test]
 async fn live_targets_read_the_destination_role_without_a_session_scope() {
-    let mut rig = Rig::new("opencode2", false).await;
+    let mut rig = Rig::new("opencode2").await;
     rig.owners.describe_thalamus(
         "opencode2",
         serde_json::from_str(include_str!(
@@ -415,106 +368,6 @@ async fn live_targets_read_the_destination_role_without_a_session_scope() {
     rig.close().await;
 }
 
-#[tokio::test]
-async fn legacy_copy_driver_uses_the_owner_ports_in_each_direction() {
-    let mut done_prompt = None;
-    for (from, to) in [
-        ("opencode2", "claude-code"),
-        ("claude-code", "opencode2"),
-        ("opencode2", BROCA),
-    ] {
-        let rig = Rig::new(from, false).await;
-        let id = rig.drive_legacy_copy(to);
-        if to == BROCA {
-            rig.wait("old Thalamus chat was not released", || {
-                rig.owners
-                    .switch_calls()
-                    .iter()
-                    .any(|call| call.method == "session.release")
-            })
-            .await;
-            assert!(rig.held(), "the hold must outlast the old chat's release");
-            assert_eq!(
-                rig.state
-                    .store
-                    .runner_head_binding(AGENT)
-                    .unwrap()
-                    .unwrap()
-                    .native_session,
-                app::tests::OLD
-            );
-            rig.owners.settle_release.notify_one();
-        }
-        rig.done(&id).await;
-        let notice = rig.assert_cutover(&id, to);
-        let calls = rig.owners.switch_calls();
-        let mut expected = FIRST_STEPS.to_vec();
-        if to == BROCA {
-            expected.push((BROCA, "session.import"));
-            expected.extend_from_slice(MEMORY);
-            expected.extend([(BROCA, "session.install_view"), (BROCA, "session.send")]);
-            expected.extend_from_slice(ENTORHINAL_CUTOVER);
-            expected.push((THALAMUS, "session.release"));
-            let send = calls
-                .iter()
-                .find(|call| call.method == "session.send")
-                .unwrap();
-            assert_eq!(send.params["send_id"], format!("{id}:first"));
-            assert_eq!(send.params["prompt"], done_prompt.as_deref().unwrap());
-        } else {
-            done_prompt = notice;
-            expected.extend_from_slice(MEMORY);
-            expected.extend([
-                (THALAMUS, "harness_move.install_view"),
-                (THALAMUS, "harness.host_start"),
-                (THALAMUS, "session.adopt"),
-            ]);
-            expected.extend_from_slice(ENTORHINAL_CUTOVER);
-        }
-        assert_eq!(names(&calls), expected, "{from} -> {to}");
-        let row = rig.row(&id);
-        let destination = row.destination.as_ref().unwrap();
-        let copy = calls.iter().find(|call| call.owner == "aft").unwrap();
-        assert_eq!(
-            copy.params,
-            json!({
-                "request_key": format!("{id}:code_history"),
-                "from": {"harness": from, "session": app::tests::OLD},
-                "to": {"harness": to, "session": destination.native_session},
-                "folder": rig.root.to_str().unwrap(),
-            })
-        );
-        assert_eq!(
-            copy.route["target"],
-            json!(RouteTarget::ManagementSurface {
-                module_id: "aft".into()
-            })
-        );
-        assert_eq!(
-            copy.route["identity"],
-            json!(BindIdentity::new("prefrontal", "harness-move"))
-        );
-        assert!(copy.route["scope"].is_null());
-        request_samples::assert_cutover_requests(&calls, &rig.row(&id), done_prompt.as_deref());
-        // Thalamus reads the old chat from the route's bind identity. Its move
-        // operations refuse a `session_ref` member, and freeze and abort take no
-        // members at all (test-vectors/harness-switch-ops-v3/*.request.json).
-        for call in calls
-            .iter()
-            .filter(|call| call.owner == THALAMUS && call.method.starts_with("harness_move."))
-        {
-            assert!(call.params.get("session_ref").is_none(), "{call:?}");
-            if matches!(
-                call.method.as_str(),
-                "harness_move.freeze" | "harness_move.abort"
-            ) {
-                assert_eq!(call.params, json!({}), "{call:?}");
-            }
-        }
-        rig.close().await;
-    }
-}
-
 fn insert_open_switch(store: &AlfonsoCoreStore, id: &str) {
     use prefrontal_core_store::runner_head::switch_harness::app::FreezeReceipt;
 
@@ -522,7 +375,7 @@ fn insert_open_switch(store: &AlfonsoCoreStore, id: &str) {
     let now = now_ms() as i64;
     assert_eq!(
         store
-            .start_app_runner_head_switch(
+            .seed_legacy_copy_switch(
                 id,
                 AGENT,
                 Some(&source),
@@ -541,54 +394,118 @@ fn insert_open_switch(store: &AlfonsoCoreStore, id: &str) {
         .unwrap());
 }
 
-#[tokio::test]
-async fn refused_memory_check_reaches_the_switch_row_and_app_status() {
-    let mut rig = Rig::new("opencode2", false).await;
-    let obstacles = json!([
-        {"code":"history_changed","count":1},
-        {"code":"history_changed","count":2}
-    ]);
-    rig.owners
-        .reply_to_next_check(json!({"ok":false,"obstacles":obstacles}));
-
-    let id = rig.drive_legacy_copy("claude-code");
-    rig.wait("switch did not abort after refused memory check", || {
-        rig.row(&id).state == SwitchState::Aborted
-    })
-    .await;
-    let expected = json!({"obstacles":obstacles});
-    let abort = rig.row(&id).app.unwrap().abort.unwrap();
-    assert_eq!(abort.reason.code, SwitchStopCode::CheckFailed);
-    assert_eq!(abort.reason.detail.as_ref(), Some(&expected));
-
-    let reply = rig.request(app::STATUS, json!({"agentId":AGENT})).await;
-    let stopped = &reply["switch"]["stopped"];
-    assert_eq!(stopped["code"], "check_failed");
-    assert_eq!(stopped["detail"], expected);
-
-    let warnings: Vec<_> = rig
-        .logs
-        .entries()
-        .into_iter()
-        .filter(|(level, fields)| {
-            *level == tracing::Level::WARN
-                && fields.contains("Magic Context refused the memory move check")
-        })
-        .collect();
-    assert_eq!(warnings.len(), 1, "{warnings:?}");
-    let fields = &warnings[0].1;
-    assert!(fields.contains(&format!("switch_id={id:?}")), "{fields}");
-    assert!(fields.contains(&format!("agent_id={AGENT:?}")), "{fields}");
-    assert!(
-        fields.contains(&format!("obstacles={obstacles}")),
-        "{fields}"
+fn insert_postpoint_copy(store: &AlfonsoCoreStore, id: &str, target: &str) -> String {
+    let source = store.runner_head_binding(AGENT).unwrap().unwrap();
+    let now = now_ms() as i64;
+    let model = start_params(target)["model"].clone();
+    assert_eq!(
+        store
+            .seed_legacy_copy_switch(id, AGENT, Some(&source), target, &model, now)
+            .unwrap(),
+        StartSwitch::Held
     );
+    assert!(store.mark_runner_head_switch_drained(id, now).unwrap());
+    for (from, to) in [
+        (SwitchStep::Hold, SwitchStep::WrapUp),
+        (SwitchStep::WrapUp, SwitchStep::Translate),
+        (
+            SwitchStep::Translate,
+            if target == BROCA {
+                SwitchStep::Import
+            } else {
+                SwitchStep::Check
+            },
+        ),
+        (SwitchStep::Import, SwitchStep::Check),
+    ] {
+        if from == SwitchStep::Import && target != BROCA {
+            break;
+        }
+        assert!(store
+            .set_app_runner_head_switch_step(id, from, to, SwitchStepState::Running, None, now)
+            .unwrap());
+    }
+    let destination = RunnerHeadBinding {
+        runner_module: if target == BROCA { BROCA } else { THALAMUS }.into(),
+        harness: target.into(),
+        native_session: "ses_recovery_destination".into(),
+        model,
+        plan: Value::Null,
+        plan_identity: String::new(),
+        host_started_at_ms: None,
+        adopted_at_ms: None,
+        ..source
+    };
+    assert!(store
+        .stage_runner_head_switch(id, &destination, now)
+        .unwrap());
+    let translated = if target == BROCA {
+        json!({"Accepted": {"Broca": {}}})
+    } else {
+        json!({"Accepted":{"Thalamus":{"session_id_new":destination.native_session}}})
+    };
+    let mut replies = vec![(SwitchCall::Translate, translated)];
+    if target == BROCA {
+        replies.push((SwitchCall::Import, json!({"Accepted": {}})));
+    }
+    for (call, accepted) in replies {
+        assert!(store
+            .mark_app_runner_head_switch_call_attempted(id, call, now)
+            .unwrap());
+        assert!(store
+            .record_app_runner_head_switch_call_reply(id, call, &accepted, now)
+            .unwrap());
+    }
+    assert_eq!(
+        store
+            .enter_app_runner_head_switch_postpoint(id, now)
+            .unwrap(),
+        AppSwitchPostpoint::Entered
+    );
+    destination.native_session
+}
+
+#[tokio::test]
+async fn live_try_again_finishes_a_stuck_copy_without_retrying_its_old_steps() {
+    let mut rig = Rig::new("opencode2").await;
+    let id = "old-stuck-copy";
+    let destination = insert_postpoint_copy(&rig.state.store, id, "claude-code");
+    assert!(rig
+        .state
+        .store
+        .mark_app_runner_head_switch_stuck(
+            id,
+            SwitchStopCode::ViewRejected,
+            "view refused",
+            now_ms() as i64,
+        )
+        .unwrap());
+
+    assert_eq!(
+        rig.request(app::START, start_params("claude-code")).await["switchId"],
+        id
+    );
+    rig.done(id).await;
+    assert_eq!(
+        rig.state
+            .store
+            .runner_head_binding(AGENT)
+            .unwrap()
+            .unwrap()
+            .native_session,
+        destination
+    );
+    assert!(!rig.held());
+    assert!(rig.owners.switch_calls().iter().all(|call| !matches!(
+        call.method.as_str(),
+        "move.run" | "session.install_view" | "session.release" | "session.copy"
+    )));
     rig.close().await;
 }
 
 #[tokio::test]
 async fn live_cancel_schedules_cleanup_without_waiting_for_startup_scan() {
-    let mut rig = Rig::new("opencode2", false).await;
+    let mut rig = Rig::new("opencode2").await;
     let id = "pending-cleanup";
     insert_open_switch(&rig.state.store, id);
     assert!(rig.held());
@@ -600,134 +517,6 @@ async fn live_cancel_schedules_cleanup_without_waiting_for_startup_scan() {
         [(THALAMUS, "harness_move.abort")]
     );
     assert!(!rig.held());
-    rig.close().await;
-}
-
-fn awaiting_receipt(store: &AlfonsoCoreStore) -> String {
-    use cortexkit_role_agent_inbox::post::{Attention, Content, Notice};
-    use prefrontal_core_store::inbox::{
-        ActivityObservation, BytesCommit, BytesReply, ClaimReply, ClaimTrigger, InboxClaim,
-        InboxContext, RenderedMember,
-    };
-
-    let target = InboxTarget::Head(AGENT.into());
-    let now = now_ms() as i64;
-    let item = store
-        .inbox_insert(
-            &InboxContext::core("ordinary", Attention::Wake),
-            &target,
-            &Notice::new(
-                "late-landing",
-                Content::text("queued notice"),
-                Attention::Wake,
-            ),
-            &[],
-            now - 60_000,
-        )
-        .unwrap()
-        .unwrap()
-        .item_id
-        .unwrap();
-    let reply = store
-        .inbox_claim(&InboxClaim {
-            target,
-            candidate_ids: vec![item.clone()],
-            trigger: ClaimTrigger::Wake,
-            expected_residence_epoch: 3,
-            observation: ActivityObservation {
-                boot_id: "test".into(),
-                sequence: 1,
-                idle: true,
-                capabilities: json!({}),
-            },
-            ride_only_ids: vec![],
-            now_ms: now,
-        })
-        .unwrap();
-    let ClaimReply::Claimed(claim) = reply else {
-        panic!("expected a runnable delivery, got {reply:?}")
-    };
-    let attempt = claim.attempt.attempt_id;
-    let bytes = store
-        .inbox_commit_bytes(&BytesCommit {
-            attempt_id: attempt.clone(),
-            members: vec![RenderedMember {
-                item_id: item,
-                kept: true,
-                render_failed: false,
-                counted_only: false,
-            }],
-            bytes: b"notice".to_vec(),
-            bytes_hash: "notice-hash".into(),
-            wire_request: json!({}),
-            named_unconfirmed: vec![],
-            ride_only_ids: vec![],
-            now_ms: now,
-        })
-        .unwrap();
-    assert_eq!(bytes, BytesReply::Ready);
-    assert!(store.inbox_mark_sending(&attempt, now).unwrap());
-    store.inbox_mark_send_returned(&attempt, now).unwrap();
-    attempt
-}
-
-#[tokio::test]
-async fn live_try_again_after_source_advanced_and_late_landing_adopts_once() {
-    use prefrontal_core_store::inbox::ReceiptOutcome;
-
-    let mut rig = Rig::new("opencode2", true).await;
-    let attempt = awaiting_receipt(&rig.state.store);
-    let id = rig.drive_legacy_copy("claude-code");
-    rig.wait("Magic Context did not receive move.run", || {
-        rig.owners
-            .switch_calls()
-            .iter()
-            .any(|call| call.method == "move.run")
-    })
-    .await;
-    assert!(rig.row(&id).app.unwrap().point_of_no_return_at_ms.is_some());
-    rig.state
-        .store
-        .inbox_receipt(&attempt, &ReceiptOutcome::Landed, now_ms() as i64 + 1)
-        .unwrap();
-    assert!(rig.row(&id).source_received);
-    rig.owners.settle_move_run.notify_one();
-
-    rig.wait("source_advanced did not stop the switch", || {
-        rig.row(&id).state == SwitchState::Stuck
-    })
-    .await;
-    let status = rig.request(app::STATUS, json!({"agentId":AGENT})).await;
-    assert_eq!(status["switch"]["stopped"]["code"], "source_advanced");
-    assert_eq!(
-        names(&rig.owners.switch_calls()),
-        [FIRST_STEPS, MEMORY].concat()
-    );
-    assert!(rig.held());
-    assert_eq!(rig.start("claude-code").await, id);
-    rig.done(&id).await;
-    assert!(rig.assert_cutover(&id, "claude-code").is_some());
-    assert_eq!(
-        names(&rig.owners.switch_calls()),
-        [
-            FIRST_STEPS,
-            MEMORY,
-            &[
-                (THALAMUS, "harness.host_start"),
-                (THALAMUS, "session.adopt")
-            ],
-            ENTORHINAL_CUTOVER
-        ]
-        .concat()
-    );
-    let status = rig.request(app::STATUS, json!({"agentId":AGENT})).await;
-    let first_view = status["switch"]["steps"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|step| step["name"] == "first_view")
-        .unwrap();
-    assert_eq!(first_view["state"], "failed");
     rig.close().await;
 }
 
@@ -755,7 +544,7 @@ async fn startup_settles_an_aborted_switchs_notice_debt_without_a_stale_notice()
             .unwrap());
         assert_eq!(
             store
-                .start_app_runner_head_switch(
+                .seed_legacy_copy_switch(
                     id,
                     AGENT,
                     None,

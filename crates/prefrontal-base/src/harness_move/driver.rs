@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, future::Future, sync::Mutex, time::Duration};
 
 use prefrontal_core_store::{
-    runner_head::switch_harness::{app::*, HarnessSwitch},
+    runner_head::switch_harness::{app::*, HarnessSwitch, SwitchPhase},
     AlfonsoCoreStore, CoreStoreError,
 };
 use serde::{de::DeserializeOwned, Serialize};
@@ -101,6 +101,35 @@ impl<'a> Driver<'a> {
         let Some(row) = self.row()? else {
             return Ok(Tick::Idle);
         };
+        if row.is_legacy_copy() && row.phase == SwitchPhase::Open && !row.cancelled_by_restore() {
+            let app = progress(&row);
+            if app.point_of_no_return_at_ms.is_some() && !app.legacy_copy_finishing {
+                return Ok(
+                    if self
+                        .store()
+                        .prepare_legacy_copy_finish(self.id, self.now())?
+                    {
+                        Tick::Progress
+                    } else {
+                        Tick::Idle
+                    },
+                );
+            }
+            if app.point_of_no_return_at_ms.is_none()
+                && (app.abort.is_none() || row.state == SwitchState::Stuck)
+            {
+                return Ok(
+                    if self
+                        .store()
+                        .prepare_legacy_copy_abort(self.id, self.now())?
+                    {
+                        Tick::Progress
+                    } else {
+                        Tick::Idle
+                    },
+                );
+            }
+        }
         if row.state != SwitchState::Running {
             return Ok(if notices::next_notice(&row).is_some() {
                 Tick::NoticesPending
@@ -149,10 +178,8 @@ impl<'a> Driver<'a> {
                 SwitchStep::Seal => self.seal(&row).await?,
                 SwitchStep::Hold => self.hold(&row).await?,
                 SwitchStep::WrapUp => self.wrap_up(&row).await?,
-                SwitchStep::Translate => self.translate(&row).await?,
                 SwitchStep::Export => self.export(&row).await?,
-                SwitchStep::Import if is_sealed(&row) => self.import_sealed(&row).await?,
-                SwitchStep::Import => self.import(&row).await?,
+                SwitchStep::Import => self.import_sealed(&row).await?,
                 SwitchStep::Check => self.check(&row).await?,
                 _ => return Err(inconsistent("unentered point of no return")),
             }
@@ -226,9 +253,10 @@ impl<'a> Driver<'a> {
                 if app.abort.is_none() {
                     return Ok(false);
                 }
-                if app
-                    .retry_deadline_ms
-                    .is_some_and(|deadline| deadline <= self.now())
+                if !row.is_legacy_copy()
+                    && app
+                        .retry_deadline_ms
+                        .is_some_and(|deadline| deadline <= self.now())
                 {
                     self.expire_abort()?;
                     return Ok(false);
@@ -305,7 +333,11 @@ impl<'a> Driver<'a> {
     fn abort_deadline(&self) -> Option<Instant> {
         let row = self.row().ok()??;
         let app = progress(&row);
-        if row.state == SwitchState::Running && app.abort.is_some() && !row.cancelled_by_restore() {
+        if row.state == SwitchState::Running
+            && app.abort.is_some()
+            && !row.cancelled_by_restore()
+            && !row.is_legacy_copy()
+        {
             let remaining = app.retry_deadline_ms?.saturating_sub(self.now()).max(0);
             Some(Instant::now() + Duration::from_millis(remaining as u64))
         } else {

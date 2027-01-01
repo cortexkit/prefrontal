@@ -10,7 +10,7 @@ static DENIED: AtomicUsize = AtomicUsize::new(0);
 /// undriven, and the agent's deliveries held, until the next restart.
 #[tokio::test]
 async fn startup_switch_recovery_survives_one_failed_read() {
-    let rig = Rig::new("opencode2", false).await;
+    let rig = Rig::new("opencode2").await;
     let id = "recovery-after-failed-read";
     insert_open_switch(&rig.state.store, id);
     assert!(rig.held(), "the open switch holds the agent's deliveries");

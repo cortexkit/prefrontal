@@ -55,7 +55,7 @@ fn model() -> Value {
 fn start_app(store: &AlfonsoCoreStore, source: &RunnerHeadBinding, harness: &str) {
     assert_eq!(
         store
-            .start_app_runner_head_switch("app", AGENT, Some(source), harness, &model(), 10)
+            .seed_legacy_copy_switch("app", AGENT, Some(source), harness, &model(), 10)
             .unwrap(),
         StartSwitch::Held
     );
@@ -152,7 +152,7 @@ fn same_target_and_model_only_coalesce_for_the_same_origin() {
     seed_operator_switch(&store, "operator", &source, 10, "open", "running");
     let app = |id| {
         store
-            .start_app_runner_head_switch(id, AGENT, Some(&source), "claude-code", &model(), 10)
+            .seed_legacy_copy_switch(id, AGENT, Some(&source), "claude-code", &model(), 10)
             .unwrap()
     };
     let open = store
@@ -371,7 +371,8 @@ fn delivery_veto_is_at_the_point_of_no_return_for_an_app_switch() {
 #[test]
 fn try_again_on_move_failed_keeps_the_hold_and_durably_requires_recheck() {
     let (_dir, store, source) = fixture();
-    start_app(&store, &source, "broca");
+    sealed::start_sealed(&store, &source, "broca");
+    sealed::frozen(&store, 11);
     assert!(store.mark_runner_head_switch_drained("app", 11).unwrap());
     assert_eq!(
         store
@@ -421,7 +422,7 @@ fn try_again_on_move_failed_keeps_the_hold_and_durably_requires_recheck() {
     );
     assert_eq!(
         store
-            .start_app_runner_head_switch("new", AGENT, None, "broca", &model(), 2 * HOUR)
+            .start_sealed_runner_head_switch("new", AGENT, None, "broca", &model(), 2 * HOUR)
             .unwrap(),
         StartSwitch::AlreadyHeld("app".into())
     );
@@ -490,7 +491,7 @@ fn refusal_reason_survives_cancel_and_an_unconfirmed_abort_chain() {
     assert!(!store.abort_runner_head_switch("app", 13 + HOUR).unwrap());
     assert_eq!(
         store
-            .start_app_runner_head_switch("new", AGENT, None, "broca", &model(), 2 * HOUR)
+            .seed_legacy_copy_switch("new", AGENT, None, "broca", &model(), 2 * HOUR)
             .unwrap(),
         StartSwitch::AlreadyHeld("app".into())
     );
@@ -619,15 +620,16 @@ fn only_a_switch_that_this_version_gave_up_owes_a_notice() {
 #[test]
 fn progress_stays_durable_and_a_view_refusal_resumes_at_start() {
     let (_dir, store, source) = fixture();
-    start_app(&store, &source, "claude-code");
+    sealed::start_sealed(&store, &source, "claude-code");
     let initial = app(&store);
     assert_eq!(initial.started_at_ms, 10);
-    assert_eq!(initial.steps.len(), 8);
+    assert_eq!(initial.steps.len(), 11);
     assert!(initial
         .steps
         .values()
         .all(|s| *s == SwitchStepState::Pending));
 
+    sealed::frozen(&store, 11);
     assert!(store.mark_runner_head_switch_drained("app", 11).unwrap());
     assert!(store
         .set_app_runner_head_switch_step(
@@ -664,26 +666,15 @@ fn progress_stays_durable_and_a_view_refusal_resumes_at_start() {
     assert_eq!(waiting.steps[&SwitchStep::Hold], SwitchStepState::Done);
     assert_eq!(waiting.steps[&SwitchStep::WrapUp], SwitchStepState::Waiting);
 
-    assert!(store
-        .set_app_runner_head_switch_step(
-            "app",
-            SwitchStep::WrapUp,
-            SwitchStep::Translate,
-            SwitchStepState::Running,
-            None,
-            15
-        )
-        .unwrap());
-    assert!(store
-        .set_app_runner_head_switch_step(
-            "app",
-            SwitchStep::Translate,
-            SwitchStep::Check,
-            SwitchStepState::Running,
-            None,
-            16
-        )
-        .unwrap());
+    for (from, to, now) in [
+        (SwitchStep::WrapUp, SwitchStep::Export, 15),
+        (SwitchStep::Export, SwitchStep::Import, 16),
+        (SwitchStep::Import, SwitchStep::Check, 17),
+    ] {
+        assert!(store
+            .set_app_runner_head_switch_step("app", from, to, SwitchStepState::Running, None, now)
+            .unwrap());
+    }
     assert_eq!(
         store
             .enter_app_runner_head_switch_postpoint("app", 20)
@@ -705,7 +696,7 @@ fn progress_stays_durable_and_a_view_refusal_resumes_at_start() {
         .unwrap());
     assert_eq!(
         store
-            .start_app_runner_head_switch("new", AGENT, None, "claude-code", &model(), 22)
+            .start_sealed_runner_head_switch("new", AGENT, None, "claude-code", &model(), 22)
             .unwrap(),
         StartSwitch::AlreadyHeld("app".into())
     );
@@ -938,7 +929,8 @@ fn a_stuck_app_switch_notice_resolves_on_resume_and_stays_closed_after_finish() 
         })
         .unwrap();
     let id = "app";
-    start_app(&store, &source, "broca");
+    sealed::start_sealed(&store, &source, "broca");
+    sealed::frozen(&store, 11);
     assert!(store.mark_runner_head_switch_drained(id, 11).unwrap());
     assert!(store
         .pin_app_runner_head_switch_destination_name(id, NEW_SESSION, 12)
@@ -985,7 +977,7 @@ fn a_stuck_app_switch_notice_resolves_on_resume_and_stays_closed_after_finish() 
     // The person tries again and the move finishes.
     assert_eq!(
         store
-            .start_app_runner_head_switch("again", AGENT, None, "broca", &model(), 30)
+            .start_sealed_runner_head_switch("again", AGENT, None, "broca", &model(), 30)
             .unwrap(),
         StartSwitch::AlreadyHeld(id.into())
     );
@@ -1000,6 +992,12 @@ fn a_stuck_app_switch_notice_resolves_on_resume_and_stays_closed_after_finish() 
         })
         .unwrap();
     assert!(store.confirm_runner_head_switch_adopted(id, 31).unwrap());
+    assert!(store
+        .mark_app_runner_head_switch_call_attempted(id, SwitchCall::Leave, 32)
+        .unwrap());
+    assert!(store
+        .record_app_runner_head_switch_call_reply(id, SwitchCall::Leave, &json!(true), 32)
+        .unwrap());
     assert!(store.finish_runner_head_switch(id, 32).unwrap());
     let done = store.app_runner_head_switch(id).unwrap().unwrap();
     assert_eq!(
@@ -1107,7 +1105,7 @@ fn finished_switch_leaves_no_unreferenced_runner_head_content() {
 fn antigravity_passes_every_head_harness_check_and_an_unknown_harness_does_not() {
     let (_dir, store, source) = fixture();
     let unknown = store
-        .start_app_runner_head_switch(
+        .seed_legacy_copy_switch(
             "unknown",
             AGENT,
             Some(&source),

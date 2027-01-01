@@ -3,8 +3,6 @@ use std::time::Duration;
 use prefrontal_base::catalog_follower::contains_management_operation;
 use prefrontal_base::fetch_plan::admission::{describe_advertises_plans, LLM_RUNNER_V1};
 use prefrontal_base::harness_move::start::{open_switch, NewSwitch};
-#[cfg(test)]
-use prefrontal_base::runner_head::OP_HOST_START;
 use prefrontal_base::runner_head::{declares_group, ADOPT_GROUP, OP_SESSION_ADOPT};
 use prefrontal_core_store::runner_head::switch_harness::{
     app::{
@@ -336,14 +334,8 @@ impl AppSwitchOps<'_> {
             {
                 return Err(with_fonso("switch_in_progress"));
             }
-            // Startup will undo an old copy that has not reached cutover.
-            // Don't let a repeated app request drive it forward before recovery.
-            if open.history == SwitchHistory::Copy
-                && open.app.as_ref().is_some_and(|app| {
-                    app.abort.is_none() && app.point_of_no_return_at_ms.is_none()
-                })
-            {
-                return Ok(json!({"switchId": open.id}));
+            if open.is_legacy_copy() {
+                return Ok(self.started(&open.id));
             }
             if open.state != SwitchState::Stuck {
                 return Ok(self.started(&open.id));
@@ -352,7 +344,7 @@ impl AppSwitchOps<'_> {
             // so if the row closed concurrently this cannot insert a new switch.
             match self
                 .store
-                .start_app_runner_head_switch(
+                .start_sealed_runner_head_switch(
                     &open.id,
                     &agent_id,
                     None,
@@ -595,24 +587,6 @@ async fn sealed_checks(
 /// The `harness_move` format this module reads from a runner's `role.describe`.
 const HARNESS_MOVE_FORMAT: &str = "harness-move/v1";
 
-/// Whether Thalamus, from its `role.describe` answer, moves a head from its
-/// own harness `from` to its own harness `to` with `harness_move.translate`.
-/// The answer's `harness_move.within` lists each such pair. A runner that
-/// declares no `harness_move` member, or one in another format, predates the
-/// declaration: it moves between OpenCode 2 and Claude Code only.
-///
-/// The member's `exports` and `imports` lists are for moves by a package, which
-/// only a move with sealed history uses.
-#[cfg(test)]
-fn thalamus_moves_within(describe: &Value, from: &str, to: Harness) -> bool {
-    match harness_move_declaration(describe) {
-        Some(member) => member
-            .get("within")
-            .is_some_and(|pairs| within_matches(pairs, from, to)),
-        None => matches!(to, Harness::Opencode2 | Harness::ClaudeCode),
-    }
-}
-
 fn harness_move_declaration(describe: &Value) -> Option<&Value> {
     describe
         .get("harness_move")
@@ -674,26 +648,6 @@ pub(super) fn can_leave_declared<'a>(
         }
     }
     (!missing).then_some(false)
-}
-
-/// A declared pair includes `harness.host_start` for the chat that the switch
-/// brings, even where a new chat of that harness starts with its first message and
-/// the operation isn't listed. Older Thalamus roles can adopt without declaring
-/// their pairs; those have to list it.
-#[cfg(test)]
-fn thalamus_can_adopt(describe: &Value, from: &str, to: Harness) -> bool {
-    thalamus_adopts(describe)
-        && match harness_move_declaration(describe).and_then(|member| member.get("within")) {
-            Some(pairs) => within_matches(pairs, from, to),
-            None => describe
-                .get("extensions")
-                .and_then(Value::as_array)
-                .is_some_and(|extensions| {
-                    extensions
-                        .iter()
-                        .any(|op| op.as_str() == Some(OP_HOST_START))
-                }),
-        }
 }
 
 /// Whether Thalamus takes over a chat it was given with our plan.
@@ -810,30 +764,6 @@ async fn known<T>(read: impl std::future::Future<Output = Result<T, String>>) ->
         .map_err(|_| Refusal(HISTORY_UNREAD, None))
 }
 
-// Copy admission is disabled; the copy implementation is still present for old rows.
-#[allow(dead_code)]
-fn owners_available(catalog: &CatalogList, target: Harness) -> Vec<MissingOperation> {
-    let mut missing = Vec::new();
-    collect_missing(
-        catalog,
-        &mut missing,
-        THALAMUS,
-        &[
-            "harness_move.freeze",
-            "harness_move.translate",
-            "harness_move.list_page",
-            "harness_move.abort",
-        ],
-    );
-    collect_history_owners(catalog, &mut missing);
-    let (owner, ops): (_, &[_]) = match target {
-        Harness::Broca => (BROCA, &["harness_move.list_page", "session.import"]),
-        _ => (THALAMUS, &["harness_move.install_view"]),
-    };
-    collect_missing(catalog, &mut missing, owner, ops);
-    missing
-}
-
 /// The owners of the chat's summaries and code history, which every kind of
 /// move needs.
 fn collect_history_owners(catalog: &CatalogList, missing: &mut Vec<MissingOperation>) {
@@ -914,7 +844,7 @@ fn record(row: &HarnessSwitch) -> Value {
         .as_ref()
         .expect("only app switches have a wire record");
     let order: Vec<_> = match row.history {
-        SwitchHistory::Copy => app_switch_steps(&row.target_harness).collect(),
+        SwitchHistory::LegacyCopy => app_switch_steps(&row.target_harness).collect(),
         SwitchHistory::Sealed => sealed_switch_steps().collect(),
     };
     let current = served_step(app);

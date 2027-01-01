@@ -132,32 +132,32 @@ fn release_status(rig: &Rig, id: &str) -> Value {
 }
 
 async fn stuck_before_start(rig: &mut Rig, to: &str) -> (String, String) {
-    rig.owners.reject_first_view.store(true, Ordering::SeqCst);
-    let id = rig.drive_legacy_copy(to);
-    rig.wait("first view rejection did not stop the switch", || {
-        rig.row(&id).state == SwitchState::Stuck
-    })
-    .await;
-    let row = rig.row(&id);
-    let destination = row.destination.unwrap().native_session;
-    let app = row.app.unwrap();
-    assert_eq!(app.step, SwitchStep::FirstView);
-    assert_eq!(app.stopped.unwrap().code, SwitchStopCode::ViewRejected);
-    assert!(app.point_of_no_return_at_ms.is_some());
-    (id, destination)
+    let id = "old-stuck-copy";
+    let destination = insert_postpoint_copy(&rig.state.store, id, to);
+    assert!(rig
+        .state
+        .store
+        .mark_app_runner_head_switch_stuck(
+            id,
+            SwitchStopCode::ViewRejected,
+            "view refused",
+            now_ms() as i64,
+        )
+        .unwrap());
+    (id.into(), destination)
 }
 
 #[tokio::test]
 async fn retirement_releases_a_stuck_unstarted_destination_once() {
     for (to, owner) in [(BROCA, BROCA), ("claude-code", THALAMUS)] {
-        let mut rig = Rig::new("opencode2", false).await;
+        let mut rig = Rig::new("opencode2").await;
         let (id, destination) = stuck_before_start(&mut rig, to).await;
         rig.owners.settle_release.notify_one();
         retire(&rig.state.store);
         let row = rig.row(&id);
         rig.state
             .store
-            .start_app_runner_head_switch(
+            .seed_legacy_copy_switch(
                 &id,
                 AGENT,
                 None,
@@ -203,7 +203,7 @@ async fn retirement_releases_a_stuck_unstarted_destination_once() {
 
 #[tokio::test]
 async fn retirement_cleanup_does_not_resend_a_recorded_release_after_restart() {
-    let mut rig = Rig::new("opencode2", false).await;
+    let mut rig = Rig::new("opencode2").await;
     let (id, destination) = stuck_before_start(&mut rig, BROCA).await;
     retire(&rig.state.store);
     let (task, stop) = stoppable_cleanup(&rig);
@@ -301,57 +301,8 @@ async fn retirement_cleanup_does_not_resend_a_recorded_release_after_restart() {
 }
 
 #[tokio::test]
-async fn retirement_ends_a_stuck_switch_without_releasing_its_started_destination() {
-    for reply_held in [false, true] {
-        let rig = Rig::new("opencode2", false).await;
-        rig.owners
-            .hold_first_send
-            .store(reply_held, Ordering::SeqCst);
-        let id = rig.drive_legacy_copy(BROCA);
-        rig.wait("first send did not reach expected milestone", || {
-            if reply_held {
-                rig.owners
-                    .calls()
-                    .iter()
-                    .any(|call| call.method == "session.send")
-            } else {
-                rig.row(&id)
-                    .destination
-                    .is_some_and(|binding| binding.adopted_at_ms.is_some())
-            }
-        })
-        .await;
-        let row = rig.row(&id);
-        let app = row.app.unwrap();
-        assert!(app.attempted_calls.contains(&SwitchCall::FirstSend));
-        assert_eq!(app.first_send_reply.is_none(), reply_held);
-        let destination = row.destination.unwrap().native_session;
-        assert!(rig
-            .state
-            .store
-            .mark_app_runner_head_switch_stuck(
-                &id,
-                SwitchStopCode::TimedOut,
-                "test stopped cutover",
-                now_ms() as i64,
-            )
-            .unwrap());
-        retire(&rig.state.store);
-        let task = cleanup(&rig);
-        rig.wait("retirement did not end the switch", || {
-            rig.row(&id).state == SwitchState::Aborted
-        })
-        .await;
-        assert_eq!(release_status(&rig, &id), "start_attempted");
-        assert!(releases(&rig.owners, &destination).is_empty());
-        stop_cleanup(task).await;
-        rig.close().await;
-    }
-}
-
-#[tokio::test]
 async fn retirement_retries_release_after_a_lost_reply() {
-    let mut rig = Rig::new("opencode2", false).await;
+    let mut rig = Rig::new("opencode2").await;
     let (id, destination) = stuck_before_start(&mut rig, BROCA).await;
     rig.owners
         .drop_next_broca_release_reply
@@ -377,7 +328,7 @@ async fn retirement_records_a_terminal_release_failure() {
         ),
         (Ok(json!({"result":{"state":"unexpected"}})), "unreadable"),
     ] {
-        let mut rig = Rig::new("opencode2", false).await;
+        let mut rig = Rig::new("opencode2").await;
         let (id, destination) = stuck_before_start(&mut rig, BROCA).await;
         rig.owners.reply_to_broca_release(reply);
         retire(&rig.state.store);
@@ -394,92 +345,8 @@ async fn retirement_records_a_terminal_release_failure() {
 }
 
 #[tokio::test]
-async fn retirement_releases_a_running_post_point_switch_source_without_closing_the_switch() {
-    let rig = Rig::new("opencode2", true).await;
-    let id = rig.drive_legacy_copy(BROCA);
-    rig.wait("switch did not reach move.run", || {
-        rig.owners
-            .calls()
-            .iter()
-            .any(|call| call.method == "move.run")
-    })
-    .await;
-    let row = rig.row(&id);
-    assert_eq!(row.state, SwitchState::Running);
-    assert!(row.app.unwrap().point_of_no_return_at_ms.is_some());
-    let destination = row.destination.unwrap().native_session;
-    retire(&rig.state.store);
-    {
-        let wake = Notify::new();
-        let drivers = app::drivers(&rig.state);
-        let mut cleanup =
-            std::pin::pin!(rig.state.manager.run_retired_agent_cleanup(&wake, drivers));
-        assert!(futures_util::poll!(&mut cleanup).is_pending());
-    }
-    let row = rig.row(&id);
-    assert_eq!(row.state, SwitchState::Running);
-    assert!(row.app.unwrap().ended_at_ms.is_none());
-    assert!(rig.held());
-    assert!(releases(&rig.owners, &destination).is_empty());
-    rig.owners.settle_release.notify_one();
-    assert_eq!(
-        rig.state
-            .manager
-            .work
-            .run_runner_session_release_pass()
-            .await
-            .released,
-        1
-    );
-    assert_source_released(&rig);
-    assert_eq!(source_release(&rig).unwrap().reason, "switch_source");
-    rig.owners.settle_move_run.notify_one();
-    rig.close().await;
-}
-
-#[tokio::test]
-async fn a_switch_that_stops_after_the_retirement_cleanup_still_releases_its_destination() {
-    // Magic Context answers move.run late, and with a source that went on meanwhile.
-    let rig = Rig::new("opencode2", true).await;
-    let id = rig.drive_legacy_copy(BROCA);
-    rig.wait("switch did not reach move.run", || {
-        rig.owners
-            .calls()
-            .iter()
-            .any(|call| call.method == "move.run")
-    })
-    .await;
-    let destination = rig.row(&id).destination.unwrap().native_session;
-    retire(&rig.state.store);
-    let task = cleanup(&rig);
-    rig.wait(
-        "the cleanup did not finish beside the running switch",
-        || {
-            rig.state
-                .store
-                .retired_agents_for_cleanup()
-                .unwrap()
-                .is_empty()
-        },
-    )
-    .await;
-    assert_eq!(rig.row(&id).state, SwitchState::Running);
-
-    rig.owners.settle_move_run.notify_one();
-    rig.wait("the stopped switch kept its unused destination", || {
-        release_status(&rig, &id) == "accepted"
-    })
-    .await;
-    assert_eq!(rig.row(&id).state, SwitchState::Aborted);
-    assert!(!rig.held());
-    assert_eq!(releases(&rig.owners, &destination).len(), 1);
-    stop_cleanup(task).await;
-    rig.close().await;
-}
-
-#[tokio::test]
 async fn retirement_thaws_an_untranslated_switch_source_before_releasing_it() {
-    let rig = Rig::new("opencode2", false).await;
+    let rig = Rig::new("opencode2").await;
     let id = "frozen-before-translate";
     insert_open_switch(&rig.state.store, id);
     retire(&rig.state.store);
@@ -534,7 +401,7 @@ fn old_aborted_row(rig: &Rig, id: &str) {
 
 #[tokio::test]
 async fn first_release_pass_backfills_an_already_aborted_post_point_switch() {
-    let mut rig = Rig::new("opencode2", false).await;
+    let mut rig = Rig::new("opencode2").await;
     let (id, _) = stuck_before_start(&mut rig, BROCA).await;
     old_aborted_row(&rig, &id);
     let manager = ManagerRuntime::new_for_tests(
@@ -567,7 +434,7 @@ async fn first_release_pass_backfills_an_already_aborted_post_point_switch() {
 
 #[tokio::test]
 async fn refused_switch_source_release_retries_at_its_durable_backoff() {
-    let mut rig = Rig::new("opencode2", false).await;
+    let mut rig = Rig::new("opencode2").await;
     let (id, _) = stuck_before_start(&mut rig, BROCA).await;
     old_aborted_row(&rig, &id);
     rig.owners.reply_to_source_release(Err(json!({

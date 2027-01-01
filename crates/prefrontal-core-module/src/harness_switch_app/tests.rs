@@ -63,13 +63,11 @@ fn start_shown(harness: &str) -> Value {
 
 pub(crate) fn owner_catalog() -> Value {
     json!({"generation": 1, "modules": [
-        {"module_id": THALAMUS, "roles": [], "control_ops": [
-            "harness_move.freeze", "harness_move.translate", "harness_move.list_page", "harness_move.abort", "harness_move.install_view"
-        ]},
+        {"module_id": THALAMUS, "roles": [], "control_ops": ["harness_move.freeze", "harness_move.abort"]},
         {"module_id": MAGIC_CONTEXT, "roles": [], "control_ops": [
             "wrapup.start", "summarizer.read", "summarizer.watch", "move.check", "move.run"
         ]},
-        {"module_id": BROCA, "roles": [], "control_ops": ["harness_move.list_page", "session.import"]},
+        {"module_id": BROCA, "roles": [], "control_ops": []},
         {"module_id": "aft", "roles": [], "control_ops": ["agent_data.copy_session"],
             "capabilities": {"provides": ["tool-provider/v1"]}}
     ]})
@@ -1205,63 +1203,5 @@ fn pinned_routing_replies_distinguish_models_and_unhosted_harness() {
             request["params"].get("harness").and_then(Value::as_str),
             name
         );
-    }
-}
-
-/// Third-Party Harnesses' own `role.describe` bodies for the card that moves
-/// heads onto Antigravity, recorded from its describe functions
-/// (`test-vectors/thalamus-harness-move-describe-v1`). Every body offers the
-/// four moves it lists in `within` and no other, and still decodes as the
-/// runner contract this module builds against.
-#[test]
-fn thalamus_recorded_describes_offer_exactly_their_within_pairs() {
-    const DESCRIBES: [(&str, &str); 5] = [
-        (
-            "opencode2",
-            include_str!("../../../../test-vectors/thalamus-harness-move-describe-v1/describe-opencode2.json"),
-        ),
-        (
-            "claude-code",
-            include_str!("../../../../test-vectors/thalamus-harness-move-describe-v1/describe-claude-code.json"),
-        ),
-        (
-            "antigravity",
-            include_str!("../../../../test-vectors/thalamus-harness-move-describe-v1/describe-antigravity.json"),
-        ),
-        (
-            "pi",
-            include_str!("../../../../test-vectors/thalamus-harness-move-describe-v1/describe-pi.json"),
-        ),
-        (
-            "fallback",
-            include_str!("../../../../test-vectors/thalamus-harness-move-describe-v1/describe-fallback.json"),
-        ),
-    ];
-    let offered = [
-        ("opencode2", "claude-code"),
-        ("claude-code", "opencode2"),
-        ("opencode2", "antigravity"),
-        ("claude-code", "antigravity"),
-    ];
-    for (name, raw) in DESCRIBES {
-        let describe: Value = serde_json::from_str(raw).unwrap();
-        serde_json::from_value::<cortexkit_role_llm_runner::describe::RoleDescribe>(
-            describe.clone(),
-        )
-        .unwrap_or_else(|error| panic!("{name}: {error}"));
-        for from in ["opencode2", "claude-code", "antigravity", "pi"] {
-            for to in [
-                Harness::Opencode2,
-                Harness::ClaudeCode,
-                Harness::Antigravity,
-            ] {
-                assert_eq!(
-                    thalamus_moves_within(&describe, from, to),
-                    offered.contains(&(from, to.name())),
-                    "{name}: {from} -> {}",
-                    to.name()
-                );
-            }
-        }
     }
 }

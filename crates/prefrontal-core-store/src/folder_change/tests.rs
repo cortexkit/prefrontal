@@ -277,7 +277,7 @@ fn folder_hold_prevents_both_chat_moves() {
     );
     assert_eq!(
         store
-            .start_app_runner_head_switch("switch", "head", None, "broca", &json!({}), 22)
+            .seed_legacy_copy_switch("switch", "head", None, "broca", &json!({}), 22)
             .unwrap_err()
             .refusal(),
         refused
@@ -285,7 +285,7 @@ fn folder_hold_prevents_both_chat_moves() {
     store.release_project_folder(change.id, 23).unwrap();
     assert_eq!(
         store
-            .start_app_runner_head_switch("switch", "head", None, "broca", &json!({}), 24)
+            .seed_legacy_copy_switch("switch", "head", None, "broca", &json!({}), 24)
             .unwrap(),
         crate::runner_head::switch_harness::StartSwitch::NoSource
     );

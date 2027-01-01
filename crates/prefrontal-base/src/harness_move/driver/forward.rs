@@ -4,114 +4,9 @@ use prefrontal_core_store::{
 };
 use serde_json::json;
 
-use super::{super::ports::*, wrap_up::WrapUpEnd, *};
+use super::{super::ports::*, *};
 
 impl Driver<'_> {
-    pub(super) async fn translate(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
-        let answer = match reply(row, SwitchCall::Translate)? {
-            Some(answer) => answer,
-            None => {
-                let request = translate_request(row)?;
-                let mut backoff = Backoff::default();
-                let call = SwitchCall::Translate;
-                loop {
-                    if !self.prepare(Path::Forward, call)? {
-                        return Ok(());
-                    }
-                    let result = self
-                        .await_rpc(
-                            self.shared
-                                .thalamus
-                                .translate(self.id, &row.source, &request),
-                        )
-                        .await
-                        .and_then(|answer| {
-                            translation_matches(row, &answer)
-                                .then_some(answer)
-                                .ok_or(CallFailure::UnreadableReply)
-                        });
-                    match self.owner_answer(Path::Forward, call, result)? {
-                        Owner::Answer(answer) => {
-                            self.save(call, &answer)?;
-                            break answer;
-                        }
-                        Owner::Retry => {
-                            if !self.owner_pause(call, backoff.next()).await? {
-                                return Ok(());
-                            }
-                        }
-                        Owner::Stop => return Ok(()),
-                    }
-                }
-            }
-        };
-        match answer {
-            Answer::Refused(_) => {
-                self.begin_abort(SwitchStep::Translate, SwitchStopCode::TranslateRefused)
-            }
-            Answer::Accepted(Translation::Thalamus { session_id_new, .. }) => {
-                // A Claude destination must be the same name passed to translate.
-                if session_id_new.is_empty()
-                    || progress(row)
-                        .destination_name
-                        .as_ref()
-                        .is_some_and(|name| name != &session_id_new)
-                {
-                    return self
-                        .begin_abort(SwitchStep::Translate, SwitchStopCode::DestinationConflict);
-                }
-                self.store().pin_app_runner_head_switch_destination_name(
-                    self.id,
-                    &session_id_new,
-                    self.now(),
-                )?;
-                self.advance(SwitchStep::Translate, SwitchStep::Check)
-            }
-            Answer::Accepted(Translation::Broca(_)) => {
-                self.advance(SwitchStep::Translate, SwitchStep::Import)
-            }
-        }
-    }
-
-    pub(super) async fn import(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
-        if !row.scope_staged && !self.stage_destination(row, SwitchStep::Import)? {
-            return Ok(());
-        }
-        let answer = if let Some(answer) = reply(row, SwitchCall::Import)? {
-            answer
-        } else {
-            let request = import_request(row)?;
-            let mut backoff = Backoff::default();
-            let call = SwitchCall::Import;
-            loop {
-                if !self.prepare(Path::Forward, call)? {
-                    return Ok(());
-                }
-                let result = self.await_rpc(self.shared.broca.import(&request)).await;
-                match self.owner_answer(Path::Forward, call, result)? {
-                    Owner::Answer(answer) => {
-                        self.save(call, &answer)?;
-                        break answer;
-                    }
-                    Owner::Retry => {
-                        if !self.owner_pause(call, backoff.next()).await? {
-                            return Ok(());
-                        }
-                    }
-                    Owner::Stop => return Ok(()),
-                }
-            }
-        };
-        match answer {
-            Answer::<MoveList, ImportRefusal>::Accepted(_) => {
-                self.advance(SwitchStep::Import, SwitchStep::Check)
-            }
-            Answer::Refused(_) => {
-                self.begin_abort(SwitchStep::Import, SwitchStopCode::ImportRefused)
-            }
-        }
-    }
-
     pub(super) async fn check(&self, row: &HarnessSwitch) -> Result<(), CoreStoreError> {
         if !row.scope_staged && !self.stage_destination(row, SwitchStep::Check)? {
             return Ok(());
@@ -335,55 +230,6 @@ fn first_request_too_large(answer: &MoveCheck) -> bool {
     }
 }
 
-pub(super) fn translate_request(row: &HarnessSwitch) -> Result<TranslateRequest, CoreStoreError> {
-    let through_mid = match reply(row, SwitchCall::SummarizerRead)? {
-        Some(WrapUpEnd::Finished(id)) => id,
-        _ => match reply(row, SwitchCall::WrapUpStart)? {
-            Some(Answer::<WrapUpStart, WrapUpRefusal>::Accepted(WrapUpStart::NothingToDo {
-                through_message_id: Some(through_message_id),
-            })) => through_message_id,
-            _ => return Err(inconsistent("wrap-up anchor")),
-        },
-    };
-    let session_name = if row.target_harness == "claude-code" {
-        Some(destination_name(row)?.to_owned())
-    } else {
-        None
-    };
-    Ok(TranslateRequest {
-        to: row.target_harness.clone(),
-        model: row.target_model.clone(),
-        through_mid,
-        session_name,
-    })
-}
-
-pub(super) fn translation_matches(
-    row: &HarnessSwitch,
-    answer: &Answer<Translation, TranslateRefusal>,
-) -> bool {
-    match answer {
-        Answer::Accepted(Translation::Broca(_)) => row.target_harness == "broca",
-        Answer::Accepted(Translation::Thalamus { .. }) => row.target_harness != "broca",
-        Answer::Refused(_) => true,
-    }
-}
-
-pub(super) fn import_request(row: &HarnessSwitch) -> Result<ImportRequest, CoreStoreError> {
-    let Some(Answer::<Translation, TranslateRefusal>::Accepted(Translation::Broca(file))) =
-        reply(row, SwitchCall::Translate)?
-    else {
-        return Err(inconsistent("Broca export"));
-    };
-    Ok(ImportRequest {
-        import_id: row.id.clone(),
-        destination: destination_chat(row)?,
-        file,
-        model: row.target_model.clone(),
-        reader: "magic-context",
-    })
-}
-
 pub(super) fn destination_name(row: &HarnessSwitch) -> Result<&str, CoreStoreError> {
     progress(row)
         .destination_name
@@ -400,30 +246,5 @@ pub(super) fn destination_chat(row: &HarnessSwitch) -> Result<Chat, CoreStoreErr
 }
 
 pub(super) fn move_request(row: &HarnessSwitch) -> Result<MoveRequest, CoreStoreError> {
-    if is_sealed(row) {
-        return Driver::sealed_move_request(row);
-    }
-    let (served_by, list) = if row.target_harness == "broca" {
-        let Some(Answer::<MoveList, ImportRefusal>::Accepted(list)) =
-            reply(row, SwitchCall::Import)?
-        else {
-            return Err(inconsistent("import list"));
-        };
-        (ListOwner::Destination, list)
-    } else {
-        let Some(Answer::<Translation, TranslateRefusal>::Accepted(Translation::Thalamus {
-            list,
-            ..
-        })) = reply(row, SwitchCall::Translate)?
-        else {
-            return Err(inconsistent("translate list"));
-        };
-        (ListOwner::Source, list)
-    };
-    Ok(MoveRequest {
-        switch_id: row.id.clone(),
-        source: Chat::from(&row.source),
-        destination: destination_chat(row)?,
-        list: MoveListRef { served_by, list },
-    })
+    Driver::sealed_move_request(row)
 }

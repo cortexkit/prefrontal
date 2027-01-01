@@ -78,7 +78,7 @@ fn an_agent_without_its_own_chat_is_refused_at_the_start() {
         let source = rig.store.runner_head_binding(agent).unwrap();
         assert_eq!(
             rig.store
-                .start_app_runner_head_switch(
+                .seed_legacy_copy_switch(
                     "app-switch",
                     agent,
                     source.as_ref(),

@@ -7,39 +7,10 @@ use crate::llm_runner_consumer::refusal_rule;
 
 #[async_trait]
 impl ModelRunner for Clients {
-    async fn import(&self, request: &ImportRequest) -> CallResult<Answer<MoveList, ImportRefusal>> {
-        decode_import(
-            self.call_staged(
-                &request.import_id,
-                &request.destination,
-                "session.import",
-                import_params(request),
-            )
-            .await?,
-        )
-    }
-
     async fn release(&self, _: &str, destination: &Chat) -> CallResult<Answer<Release, Refused>> {
         decode_release(
             self.call(BROCA, identity(destination), "session.release", json!({}))
                 .await?,
-        )
-    }
-
-    async fn install_view(
-        &self,
-        switch_id: &str,
-        destination: &Chat,
-        request: &InstallViewRequest,
-    ) -> CallResult<Answer<(), Refused>> {
-        decode_install_view(
-            self.call_staged(
-                switch_id,
-                destination,
-                "session.install_view",
-                value(request)?,
-            )
-            .await?,
         )
     }
 }
@@ -95,44 +66,6 @@ impl Clients {
 
 fn identity(destination: &Chat) -> BindIdentity {
     BindIdentity::new(&destination.harness, &destination.session)
-}
-
-pub(super) fn import_params(request: &ImportRequest) -> Value {
-    json!({
-        "import_id": request.import_id,
-        "source": request.file.source,
-        // Model Runner requires the import's origin and refuses the request
-        // without it; the old chat is a Thalamus session.
-        "origin": {
-            "kind": "import",
-            "source_ref": format!("thalamus:{}", request.file.source.session),
-        },
-        "tag_floor": request.file.tag_floor,
-        // Without a cursor the reply also includes the entire inline mapping,
-        // which can exceed the frame limit. Magic Context reads the full sealed list.
-        "moves_from": 0,
-        "move_list": {
-            "reader": request.reader,
-            "preset": "head",
-            "model": request.model,
-            "source_map": request.file.source_map,
-        },
-    })
-}
-
-pub(super) fn decode_import(reply: WireReply) -> CallResult<Answer<MoveList, ImportRefusal>> {
-    reply.answer(
-        |mut result| move_list(result["list"].take()),
-        |code| match code {
-            "send_id_reuse" => Some(ImportRefusal::SendIdReuse),
-            "import_source_map_invalid" => Some(ImportRefusal::SourceMapInvalid),
-            _ => None,
-        },
-    )
-}
-
-pub(super) fn decode_install_view(reply: WireReply) -> CallResult<Answer<(), Refused>> {
-    reply.answer_with_refusal(installed_view, |code| code == "tag_checkpoint_mismatch")
 }
 
 pub(super) fn installed_view(result: Value) -> CallResult<()> {

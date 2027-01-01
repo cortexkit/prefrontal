@@ -27,8 +27,8 @@ trait SwitchRunner: Sync {
 }
 
 /// Thalamus's part of the app switch's start, called by its driver once the
-/// switch is past the point of no return. A copy switch finishes here; a sealed
-/// switch's old session is left by the driver before the switch finishes.
+/// switch is past the point of no return. Recovery can finish an old copy here
+/// without deleting the source. A sealed switch closes the source separately.
 async fn commit(
     store: &AlfonsoCoreStore,
     runner: &dyn SwitchRunner,
