@@ -72,3 +72,31 @@ fn the_normal_open_keeps_damage_reported_after_the_schema_probe() {
         "{error}"
     );
 }
+
+#[test]
+fn a_log_without_its_database_is_damage_and_stays() {
+    let scratch = prefrontal_test_support::ScratchDir::new("log-without-database");
+    let store = scratch.path().join("store.db");
+    let log = scratch.path().join("store.db-wal");
+    let writer = Connection::open(&store).unwrap();
+    writer.pragma_update(None, "journal_mode", "WAL").unwrap();
+    writer
+        .execute_batch("CREATE TABLE kept (id INTEGER PRIMARY KEY)")
+        .unwrap();
+    let newest = std::fs::read(&log).unwrap();
+    drop(writer);
+    std::fs::remove_file(&store).unwrap();
+    std::fs::write(&log, &newest).unwrap();
+
+    let error = crate::AlfonsoCoreStore::open_cut_release(&crate::production_descriptor(
+        store.to_string_lossy(),
+    ))
+    .err()
+    .expect("an empty database would hide the lost one");
+    assert_eq!(
+        error.startup_damage().map(|damage| damage.database),
+        Some(Database::Store),
+        "{error}"
+    );
+    assert_eq!(std::fs::read(&log).unwrap(), newest);
+}

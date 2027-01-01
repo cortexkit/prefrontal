@@ -172,7 +172,7 @@ subc-jsonc = "0.1.7"
 # Shared CortexKit storage layer (single-writer lease + namespace-keyed migration
 # runner + sqlite/postgres backends). These releases avoid making Cargo.lock
 # depend on the sibling commons checkout.
-cortexkit-store = "0.5.8"
+cortexkit-store = "0.5.16"
 cortexkit-store-types = "=0.2.4"
 # Canonical project-root query construction shared with the registry.
 cortexkit-paths = "0.1.3"

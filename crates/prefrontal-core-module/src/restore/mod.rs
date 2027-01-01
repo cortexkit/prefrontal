@@ -384,7 +384,17 @@ fn store_here(data: &Path) -> Result<Option<PathBuf>, ()> {
     for leaf in ["store.db-wal", "store.db-shm", "store.db-journal"] {
         files::regular_exists(&data.join(leaf)).map_err(bad)?;
     }
-    Ok(files::regular_exists(&store).map_err(bad)?.then_some(store))
+    if files::regular_exists(&store).map_err(bad)? {
+        return Ok(Some(store));
+    }
+    // A log that still holds data belongs to a database that has gone, for example when the
+    // power failed while the files were being removed. It is not an empty computer.
+    for leaf in ["store.db-wal", "store.db-journal"] {
+        if std::fs::metadata(data.join(leaf)).is_ok_and(|log| log.len() > 0) {
+            return Err(());
+        }
+    }
+    Ok(None)
 }
 
 fn backup_info(path: &Path) -> Result<(BackupCounts, HashSet<String>), Refusal> {

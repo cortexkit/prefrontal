@@ -711,6 +711,23 @@ fn a_transient_sidecar_error_before_the_lease_cannot_hide_local_chats() {
 }
 
 #[test]
+fn a_log_without_its_database_is_unreadable_not_empty() {
+    let rig = Rig::new();
+    fs::remove_file(rig.data.join("store.db")).ok();
+    let log = rig.data.join("store.db-wal");
+    fs::write(&log, b"").unwrap();
+    assert_eq!(here(&rig.data), HereNow::Fonsos(Vec::new()));
+    fs::write(&log, b"newest data").unwrap();
+    assert_eq!(here(&rig.data), HereNow::Unreadable);
+    assert_eq!(
+        check(&rig.handoff, &[rig.filetree()], &rig.data)
+            .unwrap()
+            .here_now,
+        HereNow::Unreadable
+    );
+}
+
+#[test]
 fn unreadable_store_requires_the_unreadable_row_and_is_saved_byte_for_byte() {
     let rig = Rig::new();
     let entries = [rig.filetree()];
