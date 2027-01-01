@@ -259,7 +259,19 @@ fn render_peer_now(peer: &Value) -> Option<String> {
             });
         }
     }
-    if let Some(activity) = field(peer, &["activity"]).filter(|value| value.is_object()) {
+    if let Some(pause) = field(peer, &["turn_paused"]).filter(|value| value.is_object()) {
+        let age = integer_field(pause, &["age_ms"]).unwrap_or_default();
+        let why = match string_field(pause, &["reason"]) {
+            Some("account_limit") => ": its account's quota is used up",
+            Some("spend_limit") => ": at a spending limit",
+            Some("auth_required") => ": its account needs a sign-in",
+            _ => "",
+        };
+        parts.push(format!(
+            "stopped for {}{why}",
+            format_peer_message_age(0, age)
+        ));
+    } else if let Some(activity) = field(peer, &["activity"]).filter(|value| value.is_object()) {
         let age = integer_field(activity, &["ageMs", "age_ms"])
             .map(|age| format_peer_message_age(0, age));
         match (string_field(activity, &["state"]), age) {

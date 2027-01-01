@@ -298,6 +298,14 @@ fn attach_peer_current_state(
             row["status"] = value;
         }
     }
+    // A turn that waits for its account still counts as busy on its runner.
+    if let Ok(Some(pause)) = store.fonso_turn_pause(&agent.agent_id) {
+        row["turn_paused"] = json!({
+            "reason": pause.reason,
+            "since_ms": pause.since_ms,
+            "age_ms": now.saturating_sub(pause.since_ms).max(0),
+        });
+    }
     if let Some((state, at_ms)) = roster.session_activity.get(&session) {
         row["activity"] = json!({
             "state": state,
@@ -4023,6 +4031,35 @@ mod tests {
         // No reading since core started: no activity, never a guessed idle.
         assert!(rows["CEDAR"].get("activity").is_none());
         assert_eq!(rendered(&rows["CEDAR"]).lines().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn peer_list_says_that_a_turn_is_stopped_instead_of_busy() {
+        let fixture = peer_list_fixture("peer-list-paused");
+        let rows = listed_all(&fixture, |roster| {
+            roster.record_session_activity(|session| {
+                (session == "ses_peer").then_some(("busy", now_ms()))
+            });
+        })
+        .await;
+        let mut row = rows["Peer"].clone();
+        assert!(row.get("turn_paused").is_none());
+        let hours = 9 * 60 * 60_000;
+        for (reason, expected) in [
+            (
+                "account_limit",
+                "  stopped for 9h: its account's quota is used up",
+            ),
+            ("spend_limit", "  stopped for 9h: at a spending limit"),
+            (
+                "auth_required",
+                "  stopped for 9h: its account needs a sign-in",
+            ),
+            ("new_word", "  stopped for 9h"),
+        ] {
+            row["turn_paused"] = json!({"reason": reason, "since_ms": 1, "age_ms": hours});
+            assert_eq!(rendered(&row).lines().nth(1), Some(expected));
+        }
     }
 
     #[tokio::test]
