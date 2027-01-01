@@ -1502,7 +1502,14 @@ impl EndedWakeSchedules {
             survivor,
             count,
         } = self;
-        eprintln!("TODO-TEXT(log {count} ended schedules for {agent_id}; identify merge survivor when present: {survivor:?})");
+        match survivor {
+            Some(survivor) => {
+                tracing::info!(%agent_id, %survivor, count, "the timers of this Fonso ended because it was merged into another one")
+            }
+            None => {
+                tracing::info!(%agent_id, count, "the timers of this Fonso ended because it is gone for good")
+            }
+        }
     }
 }
 
