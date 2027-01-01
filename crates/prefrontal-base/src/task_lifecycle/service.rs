@@ -2621,7 +2621,8 @@ impl WorkService {
         }
     }
 
-    /// Acceptance carries the frozen documents regardless of Git integration policy.
+    /// Acceptance carries the frozen documents regardless of Git integration policy. A run
+    /// that ended early froze none: its checkout, reclaimed soon after, has the only copies.
     /// Owner-attested manual completion has no captured delivery to carry.
     /// `live_worktree` and `internal_doc_left_out` apply the settling head's
     /// decisions on top of the capture (see `internal_docs::apply_settle_choices`).
@@ -2650,15 +2651,10 @@ impl WorkService {
             Some(CaptureStatus::Failed { .. }) if explicit_without_capture => {
                 return Ok((None, true));
             }
-            Some(CaptureStatus::Failed { reason }) => {
-                return Err(ManagerOpError {
-                    code: "delivery_capture_failed",
-                    message: format!("This worker's report files couldn't be saved ({reason}), so settling would lose them. Copy what you need from its checkout, which work(action=\"show\") names. Then settle again with merged_ref and notes that say so; the checkout stays."),
-                })
-            }
+            Some(CaptureStatus::Failed { reason }) => return Err(reports_not_saved(&reason)),
             _ => {}
         }
-        let snapshot = self
+        let stored = self
             .ctx
             .store
             .delivery_snapshot_key_for_execution(task_id)
@@ -2667,8 +2663,22 @@ impl WorkService {
             .transpose()
             .map_err(ManagerOpError::store)?
             .flatten();
-        snapshot
-            .map(|snapshot| {
+        let internal_docs_json = match (stored, live_worktree) {
+            (Some(snapshot), _) => Some(snapshot.internal_docs_json),
+            (None, Some(path)) if Path::new(path).is_dir() => {
+                let primary = crate::worktree::primary_checkout(repo_path).ok();
+                let captured = crate::internal_docs::capture(path, primary.as_deref())
+                    .and_then(|docs| serde_json::to_string(&docs).map_err(|e| e.to_string()));
+                match captured {
+                    Ok(docs) => Some(docs),
+                    Err(_) if explicit_without_capture => return Ok((None, true)),
+                    Err(reason) => return Err(reports_not_saved(&reason)),
+                }
+            }
+            _ => None,
+        };
+        internal_docs_json
+            .map(|internal_docs_json| {
                 let primary = crate::worktree::primary_checkout(repo_path)
                     .map_err(ManagerOpError::invalid)?;
                 let task = self
@@ -2684,7 +2694,7 @@ impl WorkService {
                 let launch_hashes = crate::internal_docs::parse_launch_hashes(&task)
                     .map_err(ManagerOpError::store)?;
                 let (captured, changed) = crate::internal_docs::apply_settle_choices(
-                    &snapshot.internal_docs_json,
+                    &internal_docs_json,
                     live_worktree,
                     internal_doc_left_out,
                 );
@@ -2703,7 +2713,7 @@ impl WorkService {
                     .prepare_worktree_fallback(live_worktree, &captured)
                     .and_then(|()| {
                         prepared.rely_on_references(
-                            &snapshot.internal_docs_json,
+                            &internal_docs_json,
                             live_worktree,
                             internal_doc_left_out,
                         )
@@ -4426,4 +4436,11 @@ fn applied_worker_limit(view: &Value) -> Option<u32> {
     view.pointer("/workers/max_running")
         .and_then(Value::as_u64)
         .map(|limit| limit as u32)
+}
+
+fn reports_not_saved(reason: &str) -> ManagerOpError {
+    ManagerOpError {
+        code: "delivery_capture_failed",
+        message: format!("This worker's report files couldn't be saved ({reason}), so settling would lose them. Copy what you need from its checkout, which work(action=\"show\") names. Then settle again with merged_ref and notes that say so; the checkout stays."),
+    }
 }

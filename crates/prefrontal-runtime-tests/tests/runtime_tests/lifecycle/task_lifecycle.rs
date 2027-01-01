@@ -18639,6 +18639,26 @@ async fn unintegrated_settle_internal_docs_copies_frozen_report() {
     );
 }
 
+/// A provider can end a run after the report was written but before it was delivered.
+#[tokio::test]
+async fn settling_a_run_that_never_delivered_keeps_its_report() {
+    let rt = runtime();
+    let (worktree, item) = record_settlement_reclaim_fixture(&rt, "bg_report_without_delivery");
+    let relative = ".cortexkit/internal-docs/audits/r.md";
+    let report = Path::new(&worktree.path).join(relative);
+    std::fs::create_dir_all(report.parent().unwrap()).unwrap();
+    std::fs::write(&report, "the only copy\n").unwrap();
+    let settled = rt
+        .work_settle_op(json!({"id": item, "idempotency_key": "report-without-delivery", "git_effect_policy": "accept_unintegrated", "notes": "the report is complete", "work_quality": 90}))
+        .await
+        .unwrap();
+    assert_eq!(settled["outcome"], "settled");
+    assert_eq!(
+        std::fs::read(Path::new(&worktree.repo_root).join(relative)).unwrap(),
+        b"the only copy\n"
+    );
+}
+
 #[tokio::test]
 async fn every_accepting_settle_mode_copies_internal_docs() {
     use crate::worktree::GitEffectPolicy;
