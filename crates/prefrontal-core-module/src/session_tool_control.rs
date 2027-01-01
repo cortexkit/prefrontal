@@ -1,7 +1,7 @@
 //! Session-bound controls derive their session identity from the route context.
 use super::*;
 use cortexkit_role_tool_provider::scope::ScopeIdentity;
-use prefrontal_core_store::SessionStopTargets;
+use prefrontal_core_store::{runner_head::RunnerHeadSubscriptionBinding, SessionStopTargets};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use subc_protocol::scope::ScopeKind;
@@ -505,6 +505,14 @@ fn storage(error: impl std::fmt::Display) -> subc_protocol::ErrorBody {
     )
 }
 
+/// Whether `hosted` is the chat that a runner's tool route names. Model Runner opens its tool
+/// routes under a harness name of its own, while the binding holds the chat's.
+fn hosts(hosted: &RunnerHeadSubscriptionBinding, key: &SessionKey) -> bool {
+    use prefrontal_core_module::llm_runner_consumer::{tool_route_harness, unwrap_broca_session};
+    (key.harness == hosted.harness || key.harness == tool_route_harness(&hosted.harness))
+        && unwrap_broca_session(&key.session) == unwrap_broca_session(&hosted.native_session)
+}
+
 async fn stop_session(
     state: &Arc<CoreState>,
     route: &RouteContext,
@@ -533,16 +541,15 @@ async fn stop_session(
     let _serial = state.tool_control.stops.lock().await;
     // The current binding proves which runner owns the native session. A scope
     // owner or another runner cannot borrow that authority by naming its pair.
-    match route_runner_head(state, route) {
-        Ok(Some(binding))
-            if binding.native_session == key.session && binding.harness == key.harness => {}
+    let hosted = match route_runner_head(state, route) {
+        Ok(Some(binding)) if hosts(&binding, &key) => binding,
         _ => {
             return error_outcome(
                 "stop_session_not_permitted",
                 "Only the runner hosting this session may stop its work.",
             )
         }
-    }
+    };
     match state.store.tool_stop_session_receipt(
         &key.principal,
         &key.harness,
@@ -554,7 +561,7 @@ async fn stop_session(
         Err(error) => return error_body_outcome(storage(error)),
     }
     let mut waiting = state.tool_control.waiting_calls(&key);
-    let found = match running_work(state, &key, &waiting) {
+    let found = match running_work(state, &key, &hosted, &waiting) {
         Ok(found) => found,
         Err(error) => return error_body_outcome(error),
     };
@@ -592,7 +599,7 @@ async fn stop_session(
     let paused: Vec<_> = stream::iter(targets.workers)
         .map(|worker| {
             let manager = state.manager.clone();
-            let session = key.session.clone();
+            let session = hosted.native_session.clone();
             async move {
                 let mut item = StopItem::new("worker", "Worker", "already_finished")
                     .with_id(&worker);
@@ -636,7 +643,15 @@ async fn stop_session(
         .collect()
         .await;
     items.extend(paused);
-    items.extend(pause_session_consults(state, &key, targets.consults, &found.consults).await);
+    items.extend(
+        pause_session_consults(
+            state,
+            &hosted.native_session,
+            targets.consults,
+            &found.consults,
+        )
+        .await,
+    );
     items.sort_by(|a, b| (&a.kind, &a.id).cmp(&(&b.kind, &b.id)));
     let more = items.len().saturating_sub(stop_session::MAX_ITEMS);
     items.truncate(stop_session::MAX_ITEMS);
@@ -661,39 +676,56 @@ async fn stop_session(
 fn running_work(
     state: &CoreState,
     key: &SessionKey,
+    hosted: &RunnerHeadSubscriptionBinding,
     waiting: &[(u64, Option<String>)],
 ) -> Result<SessionStopTargets, subc_protocol::ErrorBody> {
+    let session = &hosted.native_session;
+    // A record holds the harness of the route it came in on, or that of the chat.
+    let mut harnesses = vec![&key.harness, &hosted.harness];
+    harnesses.dedup();
+    let (mut research, mut consults) = (Vec::new(), Vec::new());
+    for harness in harnesses {
+        research.extend(
+            state
+                .manager
+                .session_research(harness, session)
+                .map_err(storage)?,
+        );
+        consults.extend(
+            state
+                .store
+                .session_consult_stop_items(harness, session)
+                .map_err(storage)?
+                .into_iter()
+                .map(|(id, kind, _)| (id, kind)),
+        );
+    }
+    research.sort();
+    research.dedup();
+    consults.sort();
+    consults.dedup();
     Ok(SessionStopTargets {
         calls: waiting
             .iter()
             .filter_map(|(_, call)| call.clone())
             .collect(),
-        research: state
-            .manager
-            .session_research(&key.harness, &key.session)
-            .map_err(storage)?,
+        research,
         // Only the session's live workers: a long-lived head has thousands of
         // finished ones, and this read uses a reader connection, not the writer.
         workers: state
             .store
-            .list_nonterminal_children(&key.session)
+            .list_nonterminal_children(session)
             .map_err(storage)?
             .into_iter()
             .map(|task| task.background_task_id)
             .collect(),
-        consults: state
-            .store
-            .session_consult_stop_items(&key.harness, &key.session)
-            .map_err(storage)?
-            .into_iter()
-            .map(|(id, kind, _)| (id, kind))
-            .collect(),
+        consults,
     })
 }
 
 async fn pause_session_consults(
     state: &CoreState,
-    key: &SessionKey,
+    session: &str,
     targets: Vec<(String, String)>,
     running: &[(String, String)],
 ) -> Vec<cortexkit_role_tool_provider::stop_session::StopItem> {
@@ -723,7 +755,7 @@ async fn pause_session_consults(
                 return item;
             }
             let result = tokio::time::timeout_at(deadline,state.manager.campaign().pause_consult_op(state.manager.owned_campaign_ports(), json!({
-            "consultId":id,"callerSessionID":key.session,"reason":"Paused by Stop everything"
+            "consultId":id,"callerSessionID":session,"reason":"Paused by Stop everything"
         }))).await;
             match result {
                 Ok(Ok(reply)) if reply["paused"] == true && reply["stopOutcomeUnknown"] != true => {

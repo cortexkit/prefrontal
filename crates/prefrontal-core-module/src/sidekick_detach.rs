@@ -429,6 +429,9 @@ impl ManagerRuntime {
         harness: &str,
         session: &str,
     ) -> Result<Vec<String>, prefrontal_core_store::CoreStoreError> {
+        // A call from Model Runner is recorded without the `alfonso:` that its session id can start
+        // with, while the chat's binding keeps it.
+        let bare = crate::llm_runner_consumer::unwrap_broca_session;
         let mut ids: Vec<_> = self
             .sidekick_inflight
             .entries
@@ -436,7 +439,8 @@ impl ManagerRuntime {
             .unwrap()
             .iter()
             .filter(|(_, entry)| {
-                entry.caller_session == session && entry.caller_harness.as_deref() == Some(harness)
+                bare(&entry.caller_session) == bare(session)
+                    && entry.caller_harness.as_deref() == Some(harness)
             })
             .map(|(id, _)| id.clone())
             .collect();

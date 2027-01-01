@@ -130,12 +130,23 @@ async fn bind_principal(
     id: u16,
     yields: bool,
 ) -> RouteHandle {
+    bind_named(f, module, principal, "opencode", id, yields).await
+}
+
+async fn bind_named(
+    f: &Fixture,
+    module: &mut ModuleHarness,
+    principal: Principal,
+    harness: &str,
+    id: u16,
+    yields: bool,
+) -> RouteHandle {
     let mut request = RouteBindRequest::new(
         RouteHandle::detached(id, 1),
         RouteTarget::ToolProvider {
             module_id: prefrontal_core::MODULE_ID.into(),
         },
-        subc_protocol::BindIdentity::new("opencode", "ses_caller"),
+        subc_protocol::BindIdentity::new(harness, "ses_caller"),
     )
     .with_principal(principal)
     .with_scope(f.head.scope.clone().unwrap());
@@ -783,6 +794,101 @@ async fn stop_session_refuses_every_principal_except_the_binding_runner() {
         .items
         .iter()
         .any(|item| item.outcome == "stopped"));
+    module.shutdown().await;
+}
+
+/// Model Runner opens every tool route as `runner`, while the binding says `broca`. Its stop was
+/// refused for that, so the Fonso stopped and its workers went on.
+#[tokio::test]
+async fn stop_session_from_model_runner_reaches_the_workers_and_research() {
+    use prefrontal_core::manager::{ManagerTaskStore, RecordTaskInput};
+    use prefrontal_core_module::llm_runner_consumer::BROCA_TOOL_ROUTE_HARNESS;
+    let f = Fixture::new(&[]).await;
+    f.state.manager.work.confirm_worker_safe_stop_for_test();
+    f.state
+        .store
+        .with_board_write_for_test(|conn| {
+            conn.execute(
+                "UPDATE runner_head_binding SET runner_module='broca',harness='broca' WHERE agent_id=?1",
+                [&f.agent_id],
+            )
+        })
+        .unwrap();
+    let now = now_ms() as i64;
+    f.state
+        .store
+        .record_task(
+            &RecordTaskInput {
+                background_task_id: "bg_model_runner".into(),
+                parent_session_id: Some("ses_caller".into()),
+                parent_directory: Some(f.head.route_origin_path.to_string_lossy().into_owned()),
+                agent: Some("mason".into()),
+                substrate: Some("broca".into()),
+                owner_provider_id: Some("substrate:broca".into()),
+                task_state: Some("running".into()),
+                status_snapshot: "running".into(),
+                ..Default::default()
+            },
+            now,
+        )
+        .unwrap();
+    f.state
+        .store
+        .set_task_substrate_run_json(
+            "bg_model_runner",
+            Some(r#"{"active_run_id":"run-before-stop","latest_run_id":"run-before-stop"}"#),
+            now,
+        )
+        .unwrap();
+    seed_sidekick_item(&f.state.store, "sk_model_runner", "ses_caller", now);
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let runner = |module_id: &str| Principal::Reserved {
+        module_id: module_id.into(),
+    };
+
+    // The same name from another module proves nothing.
+    let other = bind_named(
+        &f,
+        &mut module,
+        runner(RUNNER),
+        BROCA_TOOL_ROUTE_HARNESS,
+        991,
+        true,
+    );
+    let other = other.await;
+    let request = StopSessionArguments::new("not-the-host").into_request();
+    let (ty, body) = control(&mut module, other, request).await;
+    assert_eq!(ty, FrameType::Error, "{body}");
+    assert_eq!(body["code"], "stop_session_not_permitted");
+
+    let route = bind_named(
+        &f,
+        &mut module,
+        runner("broca"),
+        BROCA_TOOL_ROUTE_HARNESS,
+        992,
+        true,
+    );
+    let route = route.await;
+    let reply = stop(&mut module, route, "stop-model-runner").await;
+    for (id, outcome) in [
+        ("bg_model_runner", "paused"),
+        ("sk_model_runner", "stopped"),
+    ] {
+        assert!(
+            reply
+                .items
+                .iter()
+                .any(|item| item.id.as_deref() == Some(id) && item.outcome == outcome),
+            "{id}: {reply:?}"
+        );
+    }
+    assert!(f
+        .state
+        .store
+        .get_task_pause("bg_model_runner")
+        .unwrap()
+        .is_some());
     module.shutdown().await;
 }
 
