@@ -1284,6 +1284,10 @@ mod campaign_owner_prompt {
         ),
         ("crates/prefrontal-core-store/src/ask.rs::record_campaign_approval", "campaign plan approval, addressed to the user"),
         (
+            "crates/prefrontal-core-store/src/runner_head/follow_newest/choice.rs::ask_follow_newest_choice",
+            "which of a Fonso's two chats goes on after a restore, addressed to the person",
+        ),
+        (
             "crates/prefrontal-core-store/src/work_graph_fixtures.rs::seed_grouped_campaign",
             "a test fixture that seeds a campaign with a round-owned ask; never runs in production",
         ),
