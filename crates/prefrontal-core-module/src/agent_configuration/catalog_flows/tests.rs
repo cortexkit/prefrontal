@@ -16,6 +16,7 @@ use super::*;
 mod ability;
 mod copy_vectors;
 mod follower;
+mod private_persona;
 
 const PACKAGE: &str = "@example/flow-watch";
 

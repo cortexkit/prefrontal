@@ -235,3 +235,43 @@ async fn a_stop_that_automations_could_not_take_yet_is_sent_until_it_is_confirme
     let statuses = runtime.store.catalog_flow_status(&agent).unwrap();
     assert!(statuses.get(PACKAGE).unwrap().error.is_none());
 }
+
+#[tokio::test(start_paused = true)]
+async fn follower_retries_a_warming_ability_ensure_with_backoff() {
+    let _fixture = test_support::use_configuration_fixture(true);
+    let root = ScratchDir::new("ability-flow-ensure-warming");
+    let runtime = open(&root);
+    let agent = seed(&runtime);
+    apply_read(&runtime);
+    let basal = Arc::new(Basal::default());
+    let client = BasalCoreClient::new(Arc::new(Dialer(basal.clone())));
+    give(&runtime, &agent);
+    basal.reply(Reply::Result(json!({"templates": []})));
+    basal.reply(Reply::Error("module_warming"));
+
+    let (_selection, selections) = watch::channel(0);
+    let mut follower = Box::pin(runtime.follow_catalog_flow_changes(selections, &client));
+    assert!(poll!(&mut follower).is_pending());
+    assert_eq!(methods(&basal), ["flow.templates", "flow.instance.ensure"]);
+
+    for (pause, calls, next) in [
+        (RETRY_INITIAL, 2, Reply::Error("module_warming")),
+        (RETRY_INITIAL * 2, 3, ensured(1)),
+    ] {
+        let before = runtime.store.connection_access_call_count();
+        tokio::time::advance(pause - Duration::from_millis(10)).await;
+        assert!(poll!(&mut follower).is_pending());
+        assert_eq!(runtime.store.connection_access_call_count(), before);
+        assert_eq!(methods(&basal).len(), calls);
+
+        basal.reply(next);
+        tokio::time::advance(Duration::from_millis(20)).await;
+        assert!(poll!(&mut follower).is_pending());
+        assert_eq!(methods(&basal).len(), calls + 1);
+    }
+    let statuses = runtime.store.catalog_flow_status(&agent).unwrap();
+    assert_eq!(
+        statuses.get(PACKAGE).unwrap().state.as_deref(),
+        Some("ensured")
+    );
+}

@@ -555,11 +555,13 @@ fn claim_work(
 impl AlfonsoCoreStore {
     pub fn catalog_flow_agents(&self) -> Result<Vec<String>, CoreStoreError> {
         self.with_read(|c| {
+            // A private persona can require a flow even if its only desired row is off.
             let mut stmt = c.prepare_cached(
                 "SELECT DISTINCT e.agent_id FROM entorhinal_residence e
                  JOIN agent a USING(agent_id) WHERE e.status='held_here' AND coalesce(e.moving,0)=0
                  AND a.terminal_reason IS NULL AND (EXISTS(SELECT 1 FROM agent_configuration ac
                   WHERE ac.agent_id=e.agent_id AND ac.autonomy_only=0 AND ac.persona_id LIKE '@%/%')
+                  OR EXISTS(SELECT 1 FROM private_persona_pin p WHERE p.agent_id=e.agent_id)
                  OR EXISTS(SELECT 1 FROM agent_configuration_item i WHERE i.agent_id=e.agent_id
                            AND i.kind='flow' AND i.item_id LIKE '@%/%')
                  OR EXISTS(SELECT 1 FROM agent_ability_flow f WHERE f.agent_id=e.agent_id)

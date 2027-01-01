@@ -293,9 +293,11 @@ impl ManagerRuntime {
             return Ok(false);
         }
         let installed = self.installed_packages();
-        let local = if inputs.local_digest.is_some() && stored.is_none() {
+        let local = if let Some(digest) = inputs.local_digest.as_deref() {
             self.store
                 .agent_local_persona(agent)?
+                // An edit can repoint the pin between the two store reads.
+                .filter(|pin| pin.digest == digest)
                 .and_then(|pin| pin.checked_package())
         } else {
             None
@@ -311,7 +313,11 @@ impl ManagerRuntime {
         )?;
         let listed = if awaiting_rollout {
             None
-        } else if inputs.local_digest.is_some() || mapped_id(persona).is_none() {
+        } else if inputs.local_digest.is_some() {
+            local
+                .as_ref()
+                .and_then(|package| listed_private_flows(package).ok())
+        } else if mapped_id(persona).is_none() {
             Some(Vec::new())
         } else {
             installed
@@ -365,8 +371,10 @@ impl ManagerRuntime {
             }
             let mut answer = Self::send_catalog_flow(basal, &send).await;
             if let Some(Answer::Refused { code, .. }) = &answer {
-                if !send.ensure && says_not_now(code) {
-                    self.store.note_unconfirmed_catalog_flow_stop(&send, code)?;
+                if says_not_now(code) {
+                    if !send.ensure {
+                        self.store.note_unconfirmed_catalog_flow_stop(&send, code)?;
+                    }
                     answer = None;
                 }
             }
