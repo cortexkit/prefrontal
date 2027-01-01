@@ -494,7 +494,8 @@ async fn capture_app_samples() {
     let defaults = fresh_defaults["result"].as_object_mut().unwrap();
     assert_eq!(defaults.remove("supportsAutonomyLevel"), Some(json!(true)));
     assert!(preview["result"].get("supportsAutonomyLevel").is_none());
-    for field in ["revision", "plugins", "pluginsUnavailable"] {
+    assert!(preview["result"].get("alwaysOn").is_none());
+    for field in ["alwaysOn", "revision", "plugins", "pluginsUnavailable"] {
         defaults.remove(field);
     }
     // The preview has the same declarations but no agent-specific copies.

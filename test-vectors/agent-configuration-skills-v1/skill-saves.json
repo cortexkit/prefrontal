@@ -48,6 +48,7 @@
   "inventory_before_saves": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -605,6 +606,7 @@
   "inventory_partial": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -1146,6 +1148,7 @@
   "inventory_pin_limit": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},

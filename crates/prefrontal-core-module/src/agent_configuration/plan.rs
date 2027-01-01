@@ -557,9 +557,14 @@ impl ManagerRuntime {
         // for a plugin skill this comparison knows nothing about.
         let complete = known.is_some_and(|pins| !pins.incomplete);
         if complete || input.guard.signature != *current {
-            self.store
+            let pending = self
+                .store
                 .mark_catalog_plan_pending(agent, &input.guard, &legacy)
                 .map_err(store_refusal)?;
+            if pending {
+                // Otherwise an installed update reaches the Fonso only with its hourly pass.
+                self.request_runner_head_recompose(agent);
+            }
         }
         plugins.map(|_| ())
     }

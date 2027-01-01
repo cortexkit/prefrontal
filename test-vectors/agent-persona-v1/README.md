@@ -22,6 +22,10 @@ fixed value. `SHA256SUMS` pins every JSON capture in this directory.
   `persona`, with `since_ms` if the waiting plan's request time is known.
   `details-persona-applied.json` shows that `persona_pending` goes away when the
   runner applies the chosen persona.
+- `details-pending-base.json` shows a new version of the package that the persona builds
+  on, while the persona's own version stays. `persona_base_pending` has the same form as
+  `persona_pending` and can stand beside it. `agent.set_persona` with the Fonso's present
+  persona and `apply: "now"` takes everything that waits into use.
 - `configuration-persona-in-effect.json` shows `agent.configuration` editing the
   chosen persona, with `persona_in_effect` (`id`, `title`, `version`) identifying
   the differing persona that still runs.

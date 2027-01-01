@@ -1,6 +1,7 @@
 {
   "reply": {
     "result": {
+      "alwaysOn": [],
       "capabilities": [],
       "flows": [],
       "options": [],

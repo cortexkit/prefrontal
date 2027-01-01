@@ -2,6 +2,7 @@
   "after_new_skill": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -493,6 +494,7 @@
   "after_reset": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -984,6 +986,7 @@
   "before_changes": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -1568,6 +1571,7 @@
   "plugin_changed": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -2059,6 +2063,7 @@
   "prompt_applied": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -2891,6 +2896,7 @@
   "source_unavailable": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -3344,6 +3350,7 @@
   "waiting_for_prompt": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -3835,6 +3842,7 @@
   "waiting_for_removal": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},

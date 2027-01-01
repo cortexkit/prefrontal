@@ -35,6 +35,32 @@ fn from_plan(plan: PlanPersona, installed: &InstalledPackages) -> Result<Persona
     })
 }
 
+/// The shared instructions under the persona that wait, if they differ from those in use. The
+/// persona's own version stays the same then, so comparing the choice doesn't show them.
+fn waiting_base(
+    in_effect: &PlanPersona,
+    waiting: &PlanPersona,
+    installed: &InstalledPackages,
+) -> Result<Option<Persona>, ManagerOpError> {
+    #[derive(Deserialize)]
+    struct Payload {
+        catalog_pin: Option<CatalogRevisionPin>,
+    }
+    let chain = |plan: &PlanPersona| {
+        serde_json::from_str::<Payload>(&plan.payload_json)
+            .map(|payload| payload.catalog_pin.map_or_else(Vec::new, |pin| pin.chain))
+            .map_err(|_| read_error())
+    };
+    let used = chain(in_effect)?;
+    Ok(chain(waiting)?
+        .into_iter()
+        .find(|base| {
+            used.iter()
+                .any(|used| used.name == base.name && used.version != base.version)
+        })
+        .map(|base| Persona::catalog_with_installed_title(base.name, base.version, installed)))
+}
+
 impl Persona {
     fn same_choice(&self, other: &Self) -> bool {
         self.id == other.id && self.source == other.source
@@ -61,7 +87,8 @@ fn in_effect(
     }
 }
 
-/// A selection can still wait at the runner after the catalog plan is recorded.
+/// A selection, or a new version of its base, can still wait at the runner after the catalog
+/// plan is recorded.
 pub fn chosen_is_waiting(
     store: &AlfonsoCoreStore,
     agent: &AgentRow,
@@ -70,6 +97,11 @@ pub fn chosen_is_waiting(
     let plans = store
         .runner_head_plan_personas(&agent.agent_id)
         .map_err(|_| read_error())?;
+    if let (Some(used), Some(waiting)) = (&plans.in_effect, &plans.waiting) {
+        if waiting_base(used, waiting, installed)?.is_some() {
+            return Ok(true);
+        }
+    }
     let Some(effective) = in_effect(plans.in_effect, store, agent, installed)? else {
         return Ok(false);
     };
@@ -89,6 +121,14 @@ pub(crate) fn add_details(
     let plans = store
         .runner_head_plan_personas(&agent.agent_id)
         .map_err(|_| read_error())?;
+    if let (Some(used), Some(waiting)) = (&plans.in_effect, &plans.waiting) {
+        if let Some(base) = waiting_base(used, waiting, installed)? {
+            reply["persona_base_pending"] = json!(base);
+            if let Some(since) = waiting.requested_at_ms {
+                reply["persona_base_pending"]["since_ms"] = json!(since);
+            }
+        }
+    }
     let Some(effective) = in_effect(plans.in_effect, store, agent, installed)? else {
         return Ok(());
     };

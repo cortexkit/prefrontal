@@ -68,10 +68,10 @@ impl Persona {
         version: String,
         installed: &InstalledPackages,
     ) -> Self {
-        let material = installed.persona(&package);
+        let title = installed.persona_title(&package).map(str::to_owned);
         let mut persona = Self::catalog(package, Some(version));
-        if let Some(material) = material {
-            persona.title = material.display_title().to_owned();
+        if let Some(title) = title {
+            persona.title = title;
         }
         persona
     }

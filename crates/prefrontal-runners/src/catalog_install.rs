@@ -210,6 +210,14 @@ impl InstalledPackages {
         Some(self.personas.get(self.persona_keys.get(package)?)?.as_ref())
     }
 
+    /// A persona's own title. The shared base is usually installed only as a part of others, so
+    /// it isn't among the personas that can be chosen.
+    pub fn persona_title(&self, package: &str) -> Option<&str> {
+        self.persona(package)
+            .or_else(|| self.composition_parent(package))
+            .map(InstalledPersona::display_title)
+    }
+
     pub(crate) fn composition_parent(&self, package: &str) -> Option<&InstalledPersona> {
         use crate::persona::catalog::loader::{BASE_HEAD_PERSONA, DEFAULT_HEAD_PERSONA};
         match package {

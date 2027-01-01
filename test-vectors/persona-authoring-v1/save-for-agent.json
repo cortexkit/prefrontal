@@ -234,6 +234,7 @@
     "page-after": {
       "reply": {
         "result": {
+          "alwaysOn": [],
           "capabilities": [
             {
               "candidate_tools": {
@@ -429,6 +430,7 @@
     "page-before": {
       "reply": {
         "result": {
+          "alwaysOn": [],
           "capabilities": [
             {
               "candidate_tools": {

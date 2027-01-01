@@ -2,6 +2,7 @@
   "ability_flow": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -349,6 +350,7 @@
   "after_catalog_install": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -702,6 +704,7 @@
   "after_changes": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -1043,6 +1046,7 @@
   "after_option_save": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -1417,6 +1421,7 @@
   "autonomy_0372": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "autonomyLevel": 0.372,
         "capabilities": [
           {
@@ -1759,6 +1764,7 @@
   "autonomy_04": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "autonomyLevel": 0.4,
         "capabilities": [
           {
@@ -2101,6 +2107,7 @@
   "autonomy_09": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "autonomyLevel": 0.9,
         "capabilities": [
           {
@@ -2464,6 +2471,7 @@
   "autonomy_inherited": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -2805,6 +2813,7 @@
   "autonomy_one": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "autonomyLevel": 1.0,
         "capabilities": [
           {
@@ -3303,6 +3312,7 @@
   "autonomy_zero": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "autonomyLevel": 0.0,
         "capabilities": [
           {
@@ -4463,6 +4473,7 @@
   "default_head_configuration": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {
@@ -4852,6 +4863,7 @@
   "direct_head_configuration": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -5291,6 +5303,7 @@
   "direct_head_configuration_with_omissions": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -5694,6 +5707,7 @@
   "existing_alfonso_catalog_unavailable": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {
@@ -6118,6 +6132,7 @@
   "existing_alfonso_catalog_unavailable_after_uncheck": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {
@@ -6778,6 +6793,7 @@
   "fresh": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -7260,6 +7276,7 @@
   "hired_configuration": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -7601,6 +7618,7 @@
   "installed_unlisted_catalog_flow": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -8055,6 +8073,7 @@
   "mandatory_flow_previously_off": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {
@@ -8306,6 +8325,7 @@
   "mandatory_flow_restored": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {
@@ -9043,6 +9063,7 @@
   "plugin_pinned": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -9392,6 +9413,7 @@
   "plugin_searchable": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -9719,6 +9741,7 @@
   "plugins": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -10064,6 +10087,7 @@
   "plugins_unavailable": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -10633,6 +10657,7 @@
   "provider_down": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -11078,6 +11103,7 @@
   "unready_hire_persona": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [],
         "flows": [],
         "options": [],

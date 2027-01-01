@@ -5,6 +5,15 @@ desktop or a paired phone route. Each case lists the method and parameters,
 followed by the wire reply. `watch_hint` records the initial and changed
 StreamData bodies: apps read `agent.configuration` again after a hint.
 
+Sample set v1.15 adds `alwaysOn` to Fonso reads, not to persona previews: the
+tools that the Fonso has without a choice, such as its board. Each row has `tag`,
+`title`, `summary` and `tools`, and takes no part in `agent.configure`. Show them
+without switches. A tool with `in_chat: false` is missing from the plan that the
+chat runs on, so the Fonso can't call it now. `in_chat` is absent before the
+chat has started. A tag never stands both here and under `capabilities`.
+`always-on.json` holds the rows that an app has to tell apart: before the start,
+in the chat, missing in it, and one of two tools missing.
+
 Sample set v1.14 adds the optional member `from_ability` to a catalog flow row.
 It names the ability that brings the automation; if several do, the first by
 name. The row then appears even if the persona doesn't list the package, is

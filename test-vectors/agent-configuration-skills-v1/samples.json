@@ -2,6 +2,7 @@
   "skills": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -457,6 +458,7 @@
   "skills_chosen": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -912,6 +914,7 @@
   "skills_chosen_paired": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -1367,6 +1370,7 @@
   "skills_connections_down": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},
@@ -1778,6 +1782,7 @@
   "skills_plugin_unread": {
     "reply": {
       "result": {
+        "alwaysOn": [],
         "capabilities": [
           {
             "candidate_tools": {},

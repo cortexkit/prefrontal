@@ -14,6 +14,7 @@ use subc_protocol::ErrorBody;
 
 use crate::manager_runtime::ManagerRuntime;
 
+mod always_on;
 mod catalog_flows;
 mod catalog_hire;
 pub use catalog_hire::ReviewedHireConfiguration;
@@ -709,6 +710,7 @@ impl ManagerRuntime {
         {
             reply["persona_in_effect"] = in_effect;
         }
+        reply["alwaysOn"] = always_on::read(lists, &saved_choices, &reply, plan.as_deref())?;
         reply["supportsAutonomyLevel"] = json!(true);
         if let Some(level) = stored.as_ref().and_then(|row| row.autonomy_level) {
             reply["autonomyLevel"] = json!(level);

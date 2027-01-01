@@ -113,6 +113,14 @@ impl Drop for ApplyingCatalogRead<'_> {
     }
 }
 
+fn is_pending(c: &Connection, agent: &str) -> rusqlite::Result<bool> {
+    c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM catalog_plan_pending WHERE agent_id=?1)",
+        [agent],
+        |r| r.get(0),
+    )
+}
+
 impl AlfonsoCoreStore {
     /// Compare one agent's inputs without deserializing its unchanged applied plan.
     pub fn configuration_watch_inputs(
@@ -253,12 +261,13 @@ impl AlfonsoCoreStore {
         self.with_read(|c| Ok(reserved(c, agent, generation)?.and_then(|guard| guard.persona)))
     }
 
+    /// Whether the mark stands now. An install read may have set it already.
     pub fn mark_catalog_plan_pending(
         &self,
         agent: &str,
         guard: &Guard,
         legacy: &Signature,
-    ) -> Result<(), CoreStoreError> {
+    ) -> Result<bool, CoreStoreError> {
         self.with_conn(|c| {
             let projection = self.read_catalog_projection();
             if self.check_catalog_plan(c, agent, guard, *projection)?
@@ -277,7 +286,7 @@ impl AlfonsoCoreStore {
                     params![agent, legacy, expected],
                 )?;
             }
-            Ok(())
+            is_pending(c, agent)
         })
     }
 
@@ -291,13 +300,7 @@ impl AlfonsoCoreStore {
     }
 
     pub fn catalog_plan_is_pending(&self, agent: &str) -> Result<bool, CoreStoreError> {
-        self.with_read(|c| {
-            c.query_row(
-                "SELECT EXISTS(SELECT 1 FROM catalog_plan_pending WHERE agent_id=?1)",
-                [agent],
-                |r| r.get(0),
-            )
-        })
+        self.with_read(|c| is_pending(c, agent))
     }
 
     pub(crate) fn check_catalog_plan(

@@ -14,6 +14,7 @@ use prefrontal_core_store::runner_head_typed::{
 
 const AGENT: &str = "agent_cccccccc";
 const OTHER: &str = "@example/persona-notes";
+const BASE: &str = "@cortexkit/persona-base";
 const LOCAL: &str = "local:persona-local-notes";
 const NOW: i64 = 1_700_000_100_000;
 
@@ -410,14 +411,14 @@ pub(super) async fn record(vectors: &mut BTreeMap<String, Value>) {
         .await;
     let upgraded = catalog.consumer.installed_packages();
     let catalog_v2 = upgraded.persona(OTHER).unwrap().revision();
-    accepted_plan(store, catalog_v2, OTHER, NOW + 50);
+    let upgrade = accepted_plan(store, catalog_v2, OTHER, NOW + 50);
     let pending = capture_persona_op(
         &mut module,
         desktop,
         vectors,
         "details-pending-version.json",
         "agent.details",
-        agent,
+        agent.clone(),
     )
     .await;
     assert_personas(&pending, OTHER, Some((OTHER, Some(NOW + 50))));
@@ -426,6 +427,53 @@ pub(super) async fn record(vectors: &mut BTreeMap<String, Value>) {
         pending["result"]["persona_pending"]["source"]["version"],
         "2.0.0"
     );
+
+    // A new version of the instructions that the persona builds on. The persona stays the same.
+    observe_application(store, upgrade, upgrade);
+    let based = |base_version: &str| {
+        let persona = |name: &str, title: &str, version: &str, packages: Value| {
+            json!({
+                "schema":"ck-package/v1", "name":name, "version":version, "kind":"persona",
+                "title":title, "summary":"Persona fixture.", "license":"MIT",
+                "source":"https://example.test/personas",
+                "requires":{"capabilities":[],"packages":packages},
+                "body":{"prompt":"PROMPT.md","capabilities":[],"flows":[],"skills":[]},
+            })
+        };
+        let head = persona(OTHER, "Notes", "3.0.0", json!({BASE: "^1.0.0"}));
+        let base = persona(BASE, "Fonso base", base_version, json!({}));
+        let prompt = format!("Shared instructions {base_version}.\n");
+        [
+            pin(DEFAULT_HEAD_PERSONA, "SWE head", "1.0.0"),
+            package_pin(&root, head, Some(BASE), "Persona fixture.\n", true),
+            package_pin(&root, base, None, &prompt, false),
+        ]
+    };
+    catalog.publish(3, &based("1.0.0")).await;
+    let installed = catalog.consumer.installed_packages();
+    let used = installed.persona(OTHER).unwrap().revision();
+    let used = accepted_plan(store, used, OTHER, NOW + 60);
+    observe_application(store, used, used);
+    catalog.publish(4, &based("1.1.0")).await;
+    let installed = catalog.consumer.installed_packages();
+    let newer = installed.persona(OTHER).unwrap().revision();
+    accepted_plan(store, newer, OTHER, NOW + 70);
+    let pending = capture_persona_op(
+        &mut module,
+        desktop,
+        vectors,
+        "details-pending-base.json",
+        "agent.details",
+        agent,
+    )
+    .await;
+    assert_personas(&pending, OTHER, None);
+    let base = &pending["result"]["persona_base_pending"];
+    assert_eq!(base["id"], BASE, "{pending}");
+    assert_eq!(base["title"], "Fonso base");
+    assert_eq!(base["source"]["version"], "1.1.0");
+    assert_eq!(base["since_ms"], NOW + 70);
+    expect_now_refresh(&state.manager, true).await;
 
     // The persona is stored before prefrontal checks whether a runner hosts the
     // head. Failing that read gives a refusal that reports the stored persona.
@@ -493,6 +541,7 @@ pub(super) async fn record(vectors: &mut BTreeMap<String, Value>) {
 
     module.shutdown().await;
     for name in [
+        "details-pending-base.json",
         "details-pending-catalog.json",
         "details-pending-private.json",
         "details-pending-version.json",

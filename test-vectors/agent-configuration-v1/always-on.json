@@ -1,0 +1,57 @@
+{
+  "before_the_chat_started": [
+    {
+      "summary": "Keeps a board of open work that the person and other Fonsos can see.",
+      "tag": "prefrontal:board/v1",
+      "title": "Board",
+      "tools": [
+        {
+          "name": "board"
+        }
+      ]
+    }
+  ],
+  "in_the_chat": [
+    {
+      "summary": "Keeps a board of open work that the person and other Fonsos can see.",
+      "tag": "prefrontal:board/v1",
+      "title": "Board",
+      "tools": [
+        {
+          "in_chat": true,
+          "name": "board"
+        }
+      ]
+    }
+  ],
+  "missing_in_the_chat": [
+    {
+      "summary": "Keeps a board of open work that the person and other Fonsos can see.",
+      "tag": "prefrontal:board/v1",
+      "title": "Board",
+      "tools": [
+        {
+          "in_chat": false,
+          "name": "board"
+        }
+      ]
+    }
+  ],
+  "one_of_two_missing": [
+    {
+      "summary": "Talks with other Fonsos and the person in shared rooms and meetings.",
+      "tag": "prefrontal:rooms/v1",
+      "title": "Rooms and meetings",
+      "tools": [
+        {
+          "in_chat": true,
+          "name": "room"
+        },
+        {
+          "in_chat": false,
+          "name": "room_wait"
+        }
+      ]
+    }
+  ]
+}

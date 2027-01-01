@@ -623,10 +623,17 @@ async fn matched_guide_legacy_write_migrates_without_grant_and_revocation_expose
             "{package}"
         );
     }
+    // A change is handed to the Fonso at once, not with its next hourly pass.
+    assert!(runtime
+        .take_runner_head_recompose_requests_for_test()
+        .contains(&agent));
     unread.set(None);
     guides.set(1);
     runtime.mark_changed_catalog_plan(&binding).await.unwrap();
     assert!(!runtime.store.catalog_plan_is_pending(&agent).unwrap());
+    assert!(!runtime
+        .take_runner_head_recompose_requests_for_test()
+        .contains(&agent));
     let read = runtime
         .read_agent_configuration(ReadRequest {
             agent_id: agent.clone(),
