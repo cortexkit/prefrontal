@@ -790,6 +790,53 @@ fn runnerless_broca_head_check_distinguishes_held_absent_and_unknown() {
     assert!(runner_head_result_held(Ok(b"{\"result\":{}}".to_vec()), "broca").is_err());
 }
 
+/// Recorded answers of Model Runner 0.4.309, which says how far a chat is sealed.
+#[cfg(test)]
+#[test]
+fn a_head_that_says_how_far_it_is_sealed_reads_as_before() {
+    for (name, bytes) in [
+        (
+            "ended",
+            &include_bytes!(
+                "../../../test-vectors/broca-head-sealed-v1/ended.session.head.reply.json"
+            )[..],
+        ),
+        (
+            "failed",
+            &include_bytes!(
+                "../../../test-vectors/broca-head-sealed-v1/failed.session.head.reply.json"
+            )[..],
+        ),
+        (
+            "message waiting",
+            &include_bytes!(
+                "../../../test-vectors/broca-head-sealed-v1/message-waiting.session.head.reply.json"
+            )[..],
+        ),
+        (
+            "waiting for the vault",
+            &include_bytes!(
+                "../../../test-vectors/broca-head-sealed-v1/waiting-for-the-vault.session.head.reply.json"
+            )[..],
+        ),
+    ] {
+        let (head, meta) = read_runner_head(bytes).unwrap();
+        assert_eq!(head["sealed_through"], 0, "{name}");
+        let mut before = head;
+        before.as_object_mut().unwrap().remove("sealed_through");
+        let bytes_before = serde_json::to_vec(&json!({"result":before})).unwrap();
+        let (_, old) = read_runner_head(&bytes_before).unwrap();
+        assert_eq!(
+            (meta.head, meta.last_run_state, meta.updated_at),
+            (old.head, old.last_run_state, old.updated_at),
+            "{name}"
+        );
+        for bytes in [bytes, &bytes_before[..]] {
+            assert!(runner_head_reply_held(bytes, false).unwrap(), "{name}");
+        }
+    }
+}
+
 pub fn worker_head_end_state(
     reply: Result<Value, crate::llm_runner_consumer::LlmRunnerConsumerError>,
 ) -> Result<BrocaSessionEndState, ErrorBody> {
