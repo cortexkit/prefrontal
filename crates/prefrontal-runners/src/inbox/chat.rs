@@ -16,6 +16,11 @@ pub const REVOKE_CAPABILITY: &str = "chat-revoke/v1";
 /// `chat.deliver` takes `sender.role` with `sender.ref`, and `quoted`.
 pub const SENDER_ROLE_CAPABILITY: &str = "chat-sender-role/v1";
 
+/// Whether `method` is one of the calls that only Chat Bots may make.
+pub fn is_op(method: &str) -> bool {
+    [OP, REVOKE_OP].contains(&method)
+}
+
 const MAX_TEXT_BYTES: usize = 64 * 1024;
 const MAX_QUOTED: usize = 20;
 
