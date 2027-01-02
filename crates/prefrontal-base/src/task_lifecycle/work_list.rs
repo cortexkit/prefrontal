@@ -1224,8 +1224,8 @@ mod launch_base_tests {
                 spec("wi_large_alone", "w_large", None),
             ],
         );
-        // On a slow computer the list first shows the answer for the checked-out branch, and the
-        // one for the launch branch in a later read.
+        // On a slow computer the list first shows the answer for the checked-out branch, and in a
+        // later read the one for the branch that the worker started from.
         let (entries, body) = read_list_until(&store, &directory, |entries| {
             entries.iter().all(|entry| {
                 let waits_for_launch_branch =
