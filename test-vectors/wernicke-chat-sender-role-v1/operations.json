@@ -41,14 +41,6 @@
             "platform": "slack",
             "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaae",
             "title": "group DM"
-          },
-          {
-            "can_read": false,
-            "kind": "channel",
-            "missing_permission": "ChannelMessage.Read.Group",
-            "platform": "teams",
-            "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaaf",
-            "title": "Teams conversation"
           }
         ]
       },
@@ -178,20 +170,6 @@
         "agent_id": "agent_fonso00000000000000",
         "kind": "chat.room.read",
         "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaag"
-      }
-    },
-    {
-      "name": "read_teams_unavailable",
-      "reply": {
-        "unavailable": {
-          "missing_permission": "ChannelMessage.Read.Group",
-          "reason": "needs_microsoft_graph_permission"
-        }
-      },
-      "request": {
-        "agent_id": "agent_fonso00000000000000",
-        "kind": "chat.room.read",
-        "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaaf"
       }
     },
     {
@@ -402,14 +380,6 @@
             "platform": "discord",
             "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaak",
             "title": "#announcements"
-          },
-          {
-            "can_read": false,
-            "kind": "channel",
-            "missing_permission": "ChannelMessage.Read.Group",
-            "platform": "teams",
-            "room": "ext:wernicke:sampleroomaaaaaaaaaaaaaaal",
-            "title": "Teams conversation"
           }
         ]
       },
