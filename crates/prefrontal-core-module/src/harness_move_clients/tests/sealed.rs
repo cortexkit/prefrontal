@@ -731,6 +731,10 @@ fn the_runners_recorded_answers_say_why_a_chat_cannot_be_sealed() {
         let sealing = decode_chat_sealing(WireReply::Result(head)).unwrap();
         assert_eq!(sealing.blocked.as_deref(), Some(reason));
     }
+    // The runner contract's own example.
+    let sealing = decode_chat_sealing(answer_of("head-seal-blocked.json")).unwrap();
+    assert_eq!(sealing.blocked.as_deref(), Some("unsupported"));
+    assert!(sealing.formats.is_some());
 }
 
 #[test]
