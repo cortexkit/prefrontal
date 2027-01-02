@@ -1,0 +1,84 @@
+{
+  "first_ordinal": 1,
+  "head": {
+    "digest": "aa05d587d065c270",
+    "incarnation": "644abef3639c6943c4c89ee0c17ed217",
+    "sub_index": 0,
+    "wal_seq": 14
+  },
+  "history_version": 1,
+  "incarnation": "644abef3639c6943c4c89ee0c17ed217",
+  "input": {
+    "attachments": "no"
+  },
+  "last_ordinal": 3,
+  "last_run_state": {
+    "reason": "completed",
+    "run_id": "run-sid-OYpqpGuJckh8OCxeBI6dO4",
+    "state": "completed"
+  },
+  "model": {
+    "model": "conformance-plan-cf-wait_for_account_pending_awaits-13",
+    "provider": "anthropic"
+  },
+  "retention_policy": {
+    "archive_after_days": 0,
+    "backup": false,
+    "keep": "forever",
+    "request_dumps": false
+  },
+  "retention_state": {
+    "source": "starter"
+  },
+  "sealed_formats": {
+    "broca": [
+      "record-fields/v15",
+      "record-fields/v17",
+      "record-fields/v18",
+      "record-fields/v25",
+      "record-fields/v7"
+    ]
+  },
+  "sender": {
+    "interrupt": true,
+    "modes": [
+      "tool_result",
+      "turn_system",
+      "steer",
+      "idle_start"
+    ],
+    "owner": true
+  },
+  "updated_at": 1798834440702,
+  "usage": {
+    "by_model": [
+      {
+        "cache_write_tokens": 0,
+        "cached_input_tokens": 0,
+        "input_tokens": 1,
+        "model": "conformance-plan-cf-wait_for_account_pending_awaits-13",
+        "output_tokens": 1,
+        "provider": "anthropic",
+        "steps": 1,
+        "unreported_steps": 0
+      }
+    ],
+    "cache_write_tokens": 0,
+    "cached_input_tokens": 0,
+    "input_tokens": 1,
+    "output_tokens": 1,
+    "since": "run-sid-OYpqpGuJckh8OCxeBI6dO4",
+    "steps": 1,
+    "unreported_steps": 0
+  },
+  "waiting_send": {
+    "awaits": {
+      "next_ms": 1798835039606,
+      "party": "runner",
+      "reason": "account_limit",
+      "since_ms": 1798834440706
+    },
+    "send_id": "cf-wait-send-17",
+    "since_ms": 1798834440706
+  }
+}

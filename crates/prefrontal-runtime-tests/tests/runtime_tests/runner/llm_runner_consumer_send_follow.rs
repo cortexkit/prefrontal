@@ -2138,13 +2138,23 @@ async fn direct_and_queued_admission_waits_resume_the_frozen_worker_prompt() {
     use prefrontal_core::effects::{EffectStatus, EffectStore, RecordIntentInput};
     use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 
-    for (code, queued) in [
-        ("concurrency_full", false),
-        ("concurrency_full", true),
-        ("account_limit_exhausted", true),
-        ("routing_unavailable", false),
-        ("routing_unavailable", true),
+    // An older runner calls a queued send whose start it refused finished with an error, a newer
+    // one not delivered. Both name the run whose error says how long to wait.
+    let finished = |run: &str| json!({"state":"finished","run_id":run,"reason":"error"});
+    let undelivered =
+        |run: &str| json!({"state":"not_delivered","run_id":run,"reason":"start_refused"});
+    let direct = None::<&dyn Fn(&str) -> Value>;
+    for (code, receipt) in [
+        ("concurrency_full", direct),
+        ("concurrency_full", Some(&finished as _)),
+        ("concurrency_full", Some(&undelivered as _)),
+        ("account_limit_exhausted", Some(&finished as _)),
+        ("account_limit_exhausted", Some(&undelivered as _)),
+        ("routing_unavailable", direct),
+        ("routing_unavailable", Some(&finished as _)),
+        ("routing_unavailable", Some(&undelivered as _)),
     ] {
+        let queued = receipt.is_some();
         let now = now_ms();
         let reset = now + 60_000;
         let detail = match code {
@@ -2156,11 +2166,11 @@ async fn direct_and_queued_admission_waits_resume_the_frozen_worker_prompt() {
             }
             _ => json!({"class":"transient"}),
         };
-        let runner = if queued {
+        let runner = if let Some(receipt) = receipt {
             let runner = ScriptedRunner::new(
                 [
                     pending(),
-                    json!({"state":"finished","run_id":"refused-run","reason":"error"}),
+                    receipt("refused-run"),
                     delivered("turn", "run-R"),
                 ],
                 true,
@@ -2253,12 +2263,12 @@ async fn direct_and_queued_admission_waits_resume_the_frozen_worker_prompt() {
         let outage_retries = if code == "routing_unavailable" { 4 } else { 0 };
         for retry in 1..=outage_retries {
             let run = format!("refused-run-{retry}");
-            if queued {
+            if let Some(receipt) = receipt {
                 *runner.run_status_reply.lock().unwrap() = Some(json!({
                     "state":"error", "run_id":run, "error":{"provider_code":code, "class":"transient"},
                 }));
                 let mut replies = runner.replies.lock().unwrap();
-                replies.push_front(json!({"state":"finished","run_id":run,"reason":"error"}));
+                replies.push_front(receipt(&run));
                 replies.push_front(pending());
             } else {
                 runner

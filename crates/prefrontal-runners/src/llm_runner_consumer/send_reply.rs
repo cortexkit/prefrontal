@@ -133,6 +133,17 @@ where
 impl<'de> Deserialize<'de> for LlmRunnerSendReply {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let mut value = Value::deserialize(deserializer)?;
+        // The runner refused the send's own run before its first step. The receipt's reason is
+        // general, and only the run's error says whether and when the same words may be sent
+        // again. Read it as the failed run that it names, which every sender looks up.
+        if value["state"] == "not_delivered"
+            && value["reason"] == cortexkit_role_llm_runner::send::REASON_START_REFUSED
+            && value["delivered"].is_null()
+            && value["run_id"].as_str().is_some_and(|run| !run.is_empty())
+        {
+            value["state"] = "finished".into();
+            value["reason"] = "error".into();
+        }
         let correlation = LlmRunnerSendCorrelation::from_wire(&value);
         if value["delivered"]["as"] == "unknown" {
             return Ok(Self {
@@ -262,6 +273,10 @@ impl LlmRunnerSendCorrelation {
 #[cfg(test)]
 #[path = "broca_send_promote_tests.rs"]
 mod broca_send_promote_tests;
+
+#[cfg(test)]
+#[path = "broca_start_refused_tests.rs"]
+mod broca_start_refused_tests;
 
 #[cfg(test)]
 #[path = "broca_spend_check_tests.rs"]

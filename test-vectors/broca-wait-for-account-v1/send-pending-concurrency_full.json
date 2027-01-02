@@ -1,0 +1,10 @@
+{
+  "send_awaits": {
+    "next_ms": 1798835039606,
+    "party": "runner",
+    "reason": "concurrency_full",
+    "since_ms": 1798834447030
+  },
+  "state": "pending",
+  "submission_id": "sub-run-sid-7ljybUz4Tw30XlR6x7VZE"
+}

@@ -1421,21 +1421,31 @@ async fn a_message_whose_model_cant_be_used_waits_also_when_it_was_refused_in_th
     for (code, (harness, runner), refused, waited, run) in recordings {
         let mut notices = vec![];
         // An older runner calls the queued message finished with an error, a newer one says that
-        // it never ran. The run's error names the cause in both.
-        for in_queue in [None, Some("finished"), Some("not_delivered")] {
+        // it never ran, also as the answer to a repeated send. The run's error names the cause.
+        for in_queue in [
+            None,
+            Some("finished"),
+            Some("not_delivered"),
+            Some("repeated"),
+        ] {
             let (f, sender, clock) = setup_on_runner(harness, runner);
             let item = f.sibling();
             if let Some(state) = in_queue {
                 *sender.reply.lock().unwrap() =
                     Ok(json!({"state":"pending","submission_id":"waiting"}));
                 let mut status = waited.clone();
-                status["state"] = json!(state);
+                let repeated = state == "repeated";
+                status["state"] = json!(if repeated { "not_delivered" } else { state });
                 status["reason"] = json!(if state == "finished" {
                     "error"
                 } else {
                     "start_refused"
                 });
-                *sender.status.lock().unwrap() = Some(status);
+                if repeated {
+                    *sender.reply.lock().unwrap() = Ok(status);
+                } else {
+                    *sender.status.lock().unwrap() = Some(status);
+                }
                 *sender.result.lock().unwrap() = Ok(run.clone());
             } else {
                 *sender.reply.lock().unwrap() = Err(serde_json::from_slice(refused).unwrap());
@@ -1472,6 +1482,7 @@ async fn a_message_whose_model_cant_be_used_waits_also_when_it_was_refused_in_th
         }
         assert_eq!(notices[0], notices[1], "{code}");
         assert_eq!(notices[0], notices[2], "{code}");
+        assert_eq!(notices[0], notices[3], "{code}");
         if code == "provider_not_signed_in" {
             assert_eq!(notices[0].0, "Head needs a sign-in.");
         }

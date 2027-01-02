@@ -3021,6 +3021,19 @@ impl RunnerHeadAdapter {
                 }
                 return;
             }
+            // The run that the runner refused to start names the cause.
+            if let Some(send) = reply.as_ref().ok().filter(|send| {
+                send["state"] == "not_delivered"
+                    && send["reason"] == cortexkit_role_llm_runner::send::REASON_START_REFUSED
+            }) {
+                self.stamp_for_followup(id, now).await;
+                if let Some(refusal) = self.unstarted_run_refusal(&agent_id, send).await {
+                    if let Err(error) = self.record_unstarted_refusal(id, refusal, now) {
+                        tracing::error!(attempt_id = id, %error, "the refusal of a send's start could not be recorded");
+                    }
+                    return;
+                }
+            }
             if matches!(verdict, Verdict::Refused(_))
                 && reply.as_ref().is_ok_and(|reply| {
                     reply["reason"] == cortexkit_role_llm_runner::send::REASON_HOST_REFUSED

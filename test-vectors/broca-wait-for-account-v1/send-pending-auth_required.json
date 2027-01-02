@@ -1,0 +1,12 @@
+{
+  "send_awaits": {
+    "party": "person",
+    "person": {
+      "action": "sign_in"
+    },
+    "reason": "auth_required",
+    "since_ms": 1798834451494
+  },
+  "state": "pending",
+  "submission_id": "sub-run-sid-W8P8fzHQJWKDew4GdkJ5G7"
+}
