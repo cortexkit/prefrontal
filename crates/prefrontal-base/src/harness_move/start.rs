@@ -15,7 +15,7 @@ use serde_json::Value;
 use tokio::sync::OnceCell;
 
 use super::{
-    ports::{CallFailure, CallResult, Formats, SealedStores},
+    ports::{CallFailure, CallResult, ChatSealing, SealedStores},
     sealed::{choose_history, HistoryFacts, HistoryRefusal},
     DriverRegistry,
 };
@@ -74,10 +74,9 @@ pub fn open_switch(
 pub struct SourceDeclarations {
     stores: Option<SealedStores>,
     compaction_provider: bool,
-    /// The record formats the chat needs. They are read when the first harness
-    /// of another module asks for them, and that answer, also a failed one,
-    /// serves every other harness.
-    needed_formats: OnceCell<CallResult<Option<Formats>>>,
+    /// What the chat's runner says about its older messages. It is read for the first
+    /// harness, and that answer, also a failed one, serves every other harness.
+    chat: OnceCell<CallResult<ChatSealing>>,
 }
 
 impl DriverRegistry {
@@ -96,7 +95,7 @@ impl DriverRegistry {
         Ok(SourceDeclarations {
             stores,
             compaction_provider,
-            needed_formats: OnceCell::new(),
+            chat: OnceCell::new(),
         })
     }
 
@@ -114,20 +113,30 @@ impl DriverRegistry {
             .sealed_stores(module, harness)
             .await
             .map_err(StartRefusal::DeclarationUnread)?;
-        // One module is the same program on both sides: it reads what it wrote.
-        let missing = match (&declared.stores, &to) {
-            (Some(_), Some(to)) if source.runner_module != module => {
-                let needed = declared
-                    .needed_formats
+        let chat = if declared.stores.is_some() && to.is_some() {
+            Some(
+                declared
+                    .chat
                     .get_or_init(|| {
                         shared
                             .sealed_runner(&source.runner_module)
-                            .needed_formats(source)
+                            .chat_sealing(source)
                     })
-                    .await
+                    .await,
+            )
+        } else {
+            None
+        };
+        let blocked = chat
+            .and_then(|chat| chat.as_ref().ok())
+            .and_then(|chat| chat.blocked.as_deref());
+        // One module is the same program on both sides: it reads what it wrote.
+        let missing = match (chat, &to) {
+            (Some(chat), Some(to)) if source.runner_module != module => {
+                let needed = chat
                     .as_ref()
                     .map_err(|failure| StartRefusal::DeclarationUnread(failure.clone()))?;
-                missing_format(needed.as_ref(), to.formats.as_ref()).err()
+                missing_format(needed.formats.as_ref(), to.formats.as_ref()).err()
             }
             _ => None,
         };
@@ -145,6 +154,7 @@ impl DriverRegistry {
             source: declared.stores.as_ref(),
             destination: to.as_ref(),
             missing_format: missing.as_ref(),
+            blocked,
             compaction_provider: declared.compaction_provider,
         })
         .map_err(StartRefusal::History)

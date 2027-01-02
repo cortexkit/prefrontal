@@ -163,6 +163,33 @@ async fn harness_switch_targets_real_handler_samples() {
                 ..Sealing::new()
             },
         ),
+        (
+            "targets-sealed-needs-summary",
+            "opencode2",
+            false,
+            Sealing {
+                history: Err(HistoryRefusal::NeedsSummary),
+                ..Sealing::new()
+            },
+        ),
+        (
+            "targets-sealed-damaged",
+            "opencode2",
+            false,
+            Sealing {
+                history: Err(HistoryRefusal::Damaged),
+                ..Sealing::new()
+            },
+        ),
+        (
+            "targets-sealed-blocked",
+            "opencode2",
+            false,
+            Sealing {
+                history: Err(HistoryRefusal::Blocked),
+                ..Sealing::new()
+            },
+        ),
     ] {
         let (handler, _) = initialized_handler_at();
         let store = &handler.state().unwrap().store;

@@ -114,6 +114,9 @@ impl Refusal {
             "sealed_history_destination_unsupported" => "That harness can't take over this Fonso's older messages yet. Pick another one, or update CortexKit on this computer and try again.",
             "sealed_history_parts_unreadable" => "That harness can't open this Fonso's older messages, so they would be missing there. Pick another one.",
             "sealed_history_compaction_unsupported" => "The memory module can't follow this Fonso's older messages to that harness yet. Update CortexKit on this computer and try again.",
+            "sealed_history_needs_summary" => "Part of this Fonso's older messages can't move yet. It works after the chat's history has been summarized the next time.",
+            "sealed_history_damaged" => "Part of this Fonso's older messages is missing or damaged, so this chat can't move to another program. The Fonso goes on working where it is.",
+            "sealed_history_blocked" => "This chat can't move to another program right now.",
             "switch_depends_on_parts" => "This Fonso's older messages would have stayed behind, so the move didn't start. Try again in a moment.",
             _ => "The move to another harness was refused.",
         }
@@ -378,7 +381,10 @@ impl AppSwitchOps<'_> {
                 | "agent_moving"
                 | "agent_archived"
                 | "sealed_history_source_unsupported"
-                | "sealed_history_compaction_unsupported" => with_fonso(refusal.0),
+                | "sealed_history_compaction_unsupported"
+                | "sealed_history_needs_summary"
+                | "sealed_history_damaged"
+                | "sealed_history_blocked" => with_fonso(refusal.0),
                 "sealed_history_destination_unsupported" | "sealed_history_parts_unreadable" => {
                     with_program(with_fonso(refusal.0))
                 }

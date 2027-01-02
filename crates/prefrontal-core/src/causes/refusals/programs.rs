@@ -12,6 +12,27 @@ pub const CHAT_MODULE_UNUSABLE: StaticCauseDefinition = StaticCauseDefinition::n
     "A module that may look into chats can't do its work in this one, so the chat isn't started without it.",
 ).with_values(&[StaticValueSpec::thing("module", "module")]);
 
+pub const OLDER_MESSAGES_CANNOT_MOVE_NOW: StaticCauseDefinition = StaticCauseDefinition::new(
+    "older_messages_cannot_move_now",
+    "other",
+    "The Fonso's chat can't move to another program right now.",
+)
+.with_values(&[StaticValueSpec::thing("fonso", "fonso")]);
+
+pub const OLDER_MESSAGES_DAMAGED: StaticCauseDefinition = StaticCauseDefinition::new(
+    "older_messages_damaged",
+    "other",
+    "Part of the Fonso's older messages is missing or damaged, so its chat can't move to another program. The Fonso goes on working where it is.",
+)
+.with_values(&[StaticValueSpec::thing("fonso", "fonso")]);
+
+pub const OLDER_MESSAGES_NEED_SUMMARY: StaticCauseDefinition = StaticCauseDefinition::new(
+    "older_messages_need_summary",
+    "wait",
+    "Part of the Fonso's older messages can't move before the chat's history has been summarized again.",
+)
+.with_values(&[StaticValueSpec::thing("fonso", "fonso")]);
+
 pub const OLDER_MESSAGES_NEED_UPDATE: StaticCauseDefinition = StaticCauseDefinition::new(
     "older_messages_need_update",
     "update",

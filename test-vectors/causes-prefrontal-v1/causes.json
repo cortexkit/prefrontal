@@ -899,6 +899,42 @@
       "about": "Messages to a Fonso waited too long for a program that runs its chat."
     },
     {
+      "code": "older_messages_cannot_move_now",
+      "group": "other",
+      "about": "The Fonso's chat can't move to another program right now.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
+      "code": "older_messages_damaged",
+      "group": "other",
+      "about": "Part of the Fonso's older messages is missing or damaged, so its chat can't move to another program. The Fonso goes on working where it is.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
+      "code": "older_messages_need_summary",
+      "group": "wait",
+      "about": "Part of the Fonso's older messages can't move before the chat's history has been summarized again.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
       "code": "older_messages_need_update",
       "group": "update",
       "about": "The older messages can't come along with the installed versions.",

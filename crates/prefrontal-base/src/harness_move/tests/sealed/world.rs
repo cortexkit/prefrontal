@@ -124,6 +124,7 @@ pub struct State {
     /// What the old chat's `session.head` says it needs.
     pub needed: CallResult<Option<Formats>>,
     pub head_reads: usize,
+    pub blocked: Option<String>,
     /// What the frozen chat needs.
     pub frozen_formats: Option<Formats>,
     pub compaction: bool,
@@ -372,13 +373,16 @@ impl SealedRunner for World {
         }))
     }
 
-    async fn needed_formats(&self, source: &RunnerHeadBinding) -> CallResult<Option<Formats>> {
+    async fn chat_sealing(&self, source: &RunnerHeadBinding) -> CallResult<ChatSealing> {
         // Other reads may ask while this one is under way.
         tokio::task::yield_now().await;
         let mut state = self.state();
         assert!(state.chats.contains_key(&source.native_session));
         state.head_reads += 1;
-        state.needed.clone()
+        state.needed.clone().map(|formats| ChatSealing {
+            formats,
+            blocked: state.blocked.clone(),
+        })
     }
 
     async fn freeze_sealed(
@@ -1071,6 +1075,7 @@ impl Rig {
                 readable: Ok(Some(formats(&["record/v1", "record/v2"]))),
                 needed: Ok(Some(formats(&["record/v1"]))),
                 head_reads: 0,
+                blocked: None,
                 frozen_formats: Some(formats(&["record/v1"])),
                 compaction: true,
                 size: 100,

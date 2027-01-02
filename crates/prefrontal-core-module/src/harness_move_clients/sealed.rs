@@ -225,8 +225,8 @@ impl SealedRunner for Clients {
         decode_stores(reply)
     }
 
-    async fn needed_formats(&self, source: &RunnerHeadBinding) -> CallResult<Option<Formats>> {
-        decode_needed_formats(self.sealed_call(&source.into(), OP_HEAD, json!({})).await?)
+    async fn chat_sealing(&self, source: &RunnerHeadBinding) -> CallResult<ChatSealing> {
+        decode_chat_sealing(self.sealed_call(&source.into(), OP_HEAD, json!({})).await?)
     }
 
     async fn freeze_sealed(
@@ -355,15 +355,26 @@ pub(super) fn decode_stores(reply: WireReply) -> CallResult<Option<SealedStores>
 
 /// A runner that refuses the read can't tell. The daemon's own refusal says only
 /// that the runner wasn't reached, so it stays an error.
-pub(super) fn decode_needed_formats(reply: WireReply) -> CallResult<Option<Formats>> {
+pub(super) fn decode_chat_sealing(reply: WireReply) -> CallResult<ChatSealing> {
     match reply {
-        WireReply::Result(head) => Ok(parse::<HeadMeta>(head)?.sealed_formats),
+        WireReply::Result(head) => {
+            let blocked = &head["seal_blocked"];
+            let reason = blocked["reason"].as_str().map(str::to_owned);
+            if let Some(reason) = &reason {
+                let message = blocked["message"].as_str();
+                tracing::info!(reason, message, "the chat's older messages can't be sealed");
+            }
+            Ok(ChatSealing {
+                blocked: reason,
+                formats: parse::<HeadMeta>(head)?.sealed_formats,
+            })
+        }
         WireReply::Error(error) => {
             let Refused { code, message } = refusal_body(&error)?;
             if refusal_rule::daemon_route_refusal("", &code) {
                 return Err(CallFailure::route_refused(code, message));
             }
-            Ok(None)
+            Ok(ChatSealing::default())
         }
     }
 }

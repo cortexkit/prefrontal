@@ -80,8 +80,20 @@ async fn harnesses_of_one_module_compare_nothing() {
             state.frozen_formats = None;
         }
         assert_eq!(rig.choice(to).await, Ok(SwitchHistory::Sealed));
-        assert_eq!(rig.world.state().head_reads, 0);
+        assert_eq!(rig.world.state().head_reads, 1);
         assert_eq!(rig.switch(ID, to).await.state, SwitchState::Done);
+    }
+}
+
+/// The older messages are sealed before a change within one module, too.
+#[tokio::test(start_paused = true)]
+async fn a_chat_that_cannot_be_sealed_is_refused_before_anything_is_held() {
+    for to in ["claude-code", "broca"] {
+        let rig = Rig::on("opencode2");
+        rig.world.state().blocked = Some("calls_unanswered".into());
+        assert_eq!(rig.choice(to).await, Err(HistoryRefusal::NeedsSummary));
+        rig.world.state().blocked = None;
+        assert_eq!(rig.choice(to).await, Ok(SwitchHistory::Sealed));
     }
 }
 

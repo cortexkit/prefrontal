@@ -680,23 +680,57 @@ fn a_runner_seals_only_when_it_declares_the_group_correctly() {
 fn a_chats_needed_formats_are_named_unknown_or_unanswered() {
     let mut head = json_of("head-sealed-formats.json");
     assert_eq!(
-        decode_needed_formats(answer_of("head-sealed-formats.json")),
-        Ok(Some(formats_of("head-sealed-formats.json")))
+        decode_chat_sealing(answer_of("head-sealed-formats.json")),
+        Ok(ChatSealing {
+            formats: Some(formats_of("head-sealed-formats.json")),
+            blocked: None,
+        })
     );
     head.as_object_mut().unwrap().remove("sealed_formats");
-    assert_eq!(decode_needed_formats(WireReply::Result(head)), Ok(None));
+    let unknown = Ok(ChatSealing::default());
+    assert_eq!(
+        decode_chat_sealing(WireReply::Result(head.clone())),
+        unknown
+    );
+    head["seal_blocked"] = json!({"reason":"calls_unanswered","message":"message 7"});
+    assert_eq!(
+        decode_chat_sealing(WireReply::Result(head)),
+        Ok(ChatSealing {
+            formats: None,
+            blocked: Some("calls_unanswered".into()),
+        })
+    );
     for code in ["session_not_found", "future_code"] {
         let refusal = refused(&json!({ "code": code }));
-        assert_eq!(decode_needed_formats(refusal), Ok(None), "{code}");
+        assert_eq!(decode_chat_sealing(refusal), unknown, "{code}");
     }
     assert!(matches!(
-        decode_needed_formats(refused(&json!({"code":"module_restarting"}))),
+        decode_chat_sealing(refused(&json!({"code":"module_restarting"}))),
         Err(CallFailure::Transport { .. })
     ));
     assert_eq!(
-        decode_needed_formats(WireReply::Result(json!({}))),
+        decode_chat_sealing(WireReply::Result(json!({}))),
         Err(CallFailure::UnreadableReply)
     );
+}
+
+/// Recorded answers of Third-Party Harnesses for chats that it can't seal.
+#[test]
+fn the_runners_recorded_answers_say_why_a_chat_cannot_be_sealed() {
+    for (head, reason) in [
+        (
+            include_str!("../../../../../test-vectors/thalamus-seal-blocked-v1/head-seal-blocked-damaged.json"),
+            "damaged",
+        ),
+        (
+            include_str!("../../../../../test-vectors/thalamus-seal-blocked-v1/head-seal-blocked-unsupported.json"),
+            "unsupported",
+        ),
+    ] {
+        let head = serde_json::from_str(head).unwrap();
+        let sealing = decode_chat_sealing(WireReply::Result(head)).unwrap();
+        assert_eq!(sealing.blocked.as_deref(), Some(reason));
+    }
 }
 
 #[test]

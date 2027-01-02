@@ -27,6 +27,12 @@ the single reply is the result payload. The entries are those of
   `sealed_history_destination_unsupported`, `sealed_history_parts_unreadable` and
   `sealed_history_compaction_unsupported` (the module that summarizes the chat
   can't follow such a move).
+- From Agent Coordination 0.1.25 on, a chat whose program can't pass on its older
+  messages right now is refused for every other harness with the same reason:
+  `sealed_history_needs_summary` (it works after the chat's history has been
+  summarized the next time), `sealed_history_damaged` (older messages are missing
+  or can't be read) or `sealed_history_blocked` (any other cause). An app that
+  doesn't know a reason shows its general sentence.
 
 The files with the names of the first set hold the same cases, all of them
 copies. The others:
@@ -37,6 +43,9 @@ copies. The others:
   same for a Fonso on Pi and on Model Runner.
 - `targets-sealed-parts-unreadable.json`: no other harness can open the parts
   that hold the older messages.
+- `targets-sealed-needs-summary.json`, `targets-sealed-damaged.json` and
+  `targets-sealed-blocked.json`: the chat itself can't move now, so every other
+  harness names the same reason.
 
 The recorder seeds the Fonso with the store's APIs and fixed test ids. The
 Fonso's location, the module catalog, the runners' `role.describe` answers and

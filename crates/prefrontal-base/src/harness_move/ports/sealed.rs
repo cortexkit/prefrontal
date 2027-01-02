@@ -129,6 +129,16 @@ pub struct SealedMoveCall {
     pub request_key: String,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ChatSealing {
+    /// Every record format that a reader of this chat would need if it moved
+    /// now, by store. `None` when its runner can't tell.
+    pub formats: Option<Formats>,
+    /// The runner's word for why it can't seal the older messages. It is there only for a
+    /// cause that doesn't pass with time alone; `None` promises nothing.
+    pub blocked: Option<String>,
+}
+
 /// One runner module's side of a sealed switch, as source or as destination.
 /// The chat or binding passed in names the module that must serve the call.
 #[async_trait]
@@ -144,9 +154,8 @@ pub trait SealedRunner: Send + Sync {
     /// for each what that one can do.
     async fn sealed_stores(&self, runner: &str, harness: &str) -> CallResult<Option<SealedStores>>;
 
-    /// Every record format that a reader of this chat would need if it moved
-    /// now, by store. `None` when its runner can't tell.
-    async fn needed_formats(&self, source: &RunnerHeadBinding) -> CallResult<Option<Formats>>;
+    /// What this chat's runner says about moving its older messages now.
+    async fn chat_sealing(&self, source: &RunnerHeadBinding) -> CallResult<ChatSealing>;
 
     async fn freeze_sealed(
         &self,

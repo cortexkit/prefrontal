@@ -1,0 +1,39 @@
+{
+  "first_ordinal": 1,
+  "history_version": 1,
+  "incarnation": "inc_030c5a43ad3f46f2a67fd9ce79d1daa7",
+  "input": {
+    "attachments": "unknown"
+  },
+  "last_ordinal": 30,
+  "model": {
+    "model": "claude-opus-5",
+    "provider": "anthropic"
+  },
+  "retention_policy": {
+    "archive_after_days": 0,
+    "backup": true,
+    "keep": "forever",
+    "request_dumps": false
+  },
+  "retention_state": {
+    "source": "runner"
+  },
+  "seal_blocked": {
+    "message": "the chat's sealed messages can't be used; the log of Third-Party Harnesses says why",
+    "reason": "damaged"
+  },
+  "sealed_through": 0,
+  "sender": {
+    "interrupt": true,
+    "modes": [
+      "tool_result",
+      "turn_system_cleared",
+      "steer",
+      "idle_start"
+    ],
+    "owner": true
+  },
+  "service_tier": "standard",
+  "updated_at": 1000000
+}

@@ -24,6 +24,7 @@ fn a_chat_without_sealed_parts_refuses_each_obstacle_by_name() {
         source: Some(&source),
         destination: Some(&destination),
         missing_format: None,
+        blocked: None,
         compaction_provider: true,
     };
     assert_eq!(choose_history(everyone), Ok(SwitchHistory::Sealed));
@@ -80,6 +81,7 @@ fn a_chat_that_depends_on_its_parts_is_sealed_or_refused_by_name_but_never_copie
         source: Some(&source),
         destination: Some(&destination),
         missing_format: None,
+        blocked: None,
         compaction_provider: true,
     };
     assert_eq!(choose_history(everyone), Ok(SwitchHistory::Sealed));
@@ -140,10 +142,40 @@ fn one_unreadable_older_part_refuses_the_switch() {
             source: Some(&source),
             destination: Some(&destination),
             missing_format: None,
+            blocked: None,
             compaction_provider: true,
         }),
         Err(HistoryRefusal::DestinationCannotReadParts)
     );
+}
+
+/// The cause belongs to the chat, so it is named before anything that only one destination
+/// lacks.
+#[test]
+fn a_chat_that_cannot_be_sealed_now_is_refused_by_its_cause() {
+    let source = stores("thalamus-harness", &["thalamus-harness"]);
+    let blind = stores("broca", &["broca"]);
+    for (reason, code) in [
+        ("calls_unanswered", "sealed_history_needs_summary"),
+        ("cut_not_sealed", "sealed_history_needs_summary"),
+        ("enrollment_not_sealed", "sealed_history_needs_summary"),
+        ("no_message_ids", "sealed_history_needs_summary"),
+        ("incomplete", "sealed_history_damaged"),
+        ("damaged", "sealed_history_damaged"),
+        ("unsupported", "sealed_history_source_unsupported"),
+        ("a_later_word", "sealed_history_blocked"),
+    ] {
+        let refusal = choose_history(HistoryFacts {
+            stored_parts: None,
+            source: Some(&source),
+            destination: Some(&blind),
+            missing_format: None,
+            blocked: Some(reason),
+            compaction_provider: true,
+        })
+        .unwrap_err();
+        assert_eq!(refusal.code(), code, "{reason}");
+    }
 }
 
 fn missing_name() -> MissingFormat {
@@ -195,6 +227,7 @@ fn a_missing_format_is_refused_even_without_parts() {
         source: Some(&source),
         destination: Some(&destination),
         missing_format: Some(&missing),
+        blocked: None,
         compaction_provider: true,
     };
     let bound = HistoryFacts {

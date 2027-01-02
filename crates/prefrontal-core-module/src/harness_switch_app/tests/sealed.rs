@@ -471,6 +471,9 @@ async fn sealed_history_obstacles_refuse_the_start_and_target_without_a_hold() {
             HistoryRefusal::CompactionProviderCannotFollow,
             "sealed_history_compaction_unsupported",
         ),
+        (HistoryRefusal::NeedsSummary, "sealed_history_needs_summary"),
+        (HistoryRefusal::Damaged, "sealed_history_damaged"),
+        (HistoryRefusal::Blocked, "sealed_history_blocked"),
     ] {
         let reads = Sealing {
             history: Err(obstacle),

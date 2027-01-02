@@ -18,6 +18,8 @@ pub struct HistoryFacts<'a> {
     /// their stores. `None` when it can, and between harnesses of one module,
     /// where nothing is compared.
     pub missing_format: Option<&'a contract::MissingFormat>,
+    /// The source's own word for why it can't seal this chat now.
+    pub blocked: Option<&'a str>,
     pub compaction_provider: bool,
 }
 
@@ -34,9 +36,27 @@ pub enum HistoryRefusal {
     /// to say which ones it reads.
     DestinationOutdated,
     CompactionProviderCannotFollow,
+    /// The older messages can't be sealed before the chat is summarized again.
+    NeedsSummary,
+    /// The source misses older messages, or can't read them.
+    Damaged,
+    /// The source can't seal this chat, for a cause that this version doesn't know.
+    Blocked,
 }
 
 impl HistoryRefusal {
+    /// `reason` is the word of `seal_blocked` in the runner's `session.head`.
+    fn from_blocked(reason: &str) -> Self {
+        match reason {
+            "calls_unanswered" | "cut_not_sealed" | "enrollment_not_sealed" | "no_message_ids" => {
+                Self::NeedsSummary
+            }
+            "incomplete" | "damaged" => Self::Damaged,
+            "unsupported" => Self::SourceOutdated,
+            _ => Self::Blocked,
+        }
+    }
+
     /// The person reads the sentence that belongs to the code in
     /// `harness_switch_app`.
     pub fn code(self) -> &'static str {
@@ -47,6 +67,9 @@ impl HistoryRefusal {
             }
             Self::DestinationCannotReadParts => "sealed_history_parts_unreadable",
             Self::CompactionProviderCannotFollow => "sealed_history_compaction_unsupported",
+            Self::NeedsSummary => "sealed_history_needs_summary",
+            Self::Damaged => "sealed_history_damaged",
+            Self::Blocked => "sealed_history_blocked",
         }
     }
 }
@@ -75,6 +98,9 @@ fn sealing_obstacle(facts: &HistoryFacts<'_>) -> Option<HistoryRefusal> {
     let Some(destination) = facts.destination else {
         return Some(HistoryRefusal::DestinationCannotSeal);
     };
+    if let Some(reason) = facts.blocked {
+        return Some(HistoryRefusal::from_blocked(reason));
+    }
     let readable = |store: &String| destination.reads.contains(store);
     let parts = facts.stored_parts.unwrap_or_default();
     if !readable(&source.store) || !parts.iter().all(|part| readable(&part.store)) {
