@@ -2236,9 +2236,12 @@ async fn refresh_attempt(
                 .flatten(),
             required,
             newly_required: required.map(|_| newly_required),
-            // The new plan can have lost the provider whose tools changed.
+            // A newly composed plan can have lost the provider whose tools changed.
             refetch: refetch
-                .filter(|refetch| tool_refetch::plan_item(new_plan, refetch.provider()).is_some())
+                .filter(|refetch| {
+                    composition.is_none()
+                        || tool_refetch::plan_item(new_plan, refetch.provider()).is_some()
+                })
                 .map(|refetch| vec![refetch.provider().to_owned()])
                 .or_else(|| changed_definitions.then_some(automatic_refetch)),
             flush: Some(flush),
