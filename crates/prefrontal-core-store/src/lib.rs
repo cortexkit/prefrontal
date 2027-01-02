@@ -117,6 +117,7 @@ pub mod flow_package;
 pub mod flow_scope;
 pub mod flow_templates;
 mod folder_binding;
+pub use folder_binding::last_folder_name;
 pub mod folder_change;
 pub mod fonso_admission;
 #[cfg(test)]

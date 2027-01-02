@@ -766,6 +766,16 @@ impl Follower {
             .finish_remote_head_retirement(head, end, crate::clock::now_ms())
             .map_err(|e| e.to_string())?
         {
+            // The app shows no program for this Fonso from now on, so say why. INFO tracing is
+            // filtered out of prefrontal's log.
+            let why = head.holder_box.as_deref().map_or_else(
+                || "it was archived".to_owned(),
+                |computer| format!("computer {computer} holds it"),
+            );
+            eprintln!(
+                "[prefrontal] INFO: the record of agent {}'s chat on this computer ended: {why}",
+                head.agent_id
+            );
             // Let the liveness writer remove the key in order with its other
             // writes. If a write leaves stale data, it also removes the
             // `_reconciled` marker, which tells Entorhinal the bucket is complete.

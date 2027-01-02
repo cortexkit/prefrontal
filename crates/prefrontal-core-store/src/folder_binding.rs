@@ -1,5 +1,3 @@
-use std::path::Path;
-
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -15,6 +13,13 @@ pub(crate) struct AwaitedFolder {
     pub last_name: Option<String>,
 }
 
+/// The last name in a folder's path, which another computer with another system may have written.
+pub fn last_folder_name(path: &str) -> Option<&str> {
+    let windows = path.starts_with(r"\\") || path.as_bytes().get(1) == Some(&b':');
+    path.rsplit(|c| c == '/' || windows && c == '\\')
+        .find(|name| !name.is_empty())
+}
+
 pub(crate) fn wait_for_head_folder(
     conn: &Connection,
     agent: &str,
@@ -24,9 +29,7 @@ pub(crate) fn wait_for_head_folder(
 ) -> rusqlite::Result<()> {
     let value = serde_json::to_string(&AwaitedFolder {
         project,
-        last_name: path
-            .and_then(|path| Path::new(path).file_name()?.to_str())
-            .map(str::to_owned),
+        last_name: path.and_then(last_folder_name).map(str::to_owned),
     })
     .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
     conn.execute(
@@ -187,5 +190,24 @@ impl AlfonsoCoreStore {
             tx.commit()?;
             Ok(version)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::last_folder_name;
+
+    #[test]
+    fn a_folder_keeps_its_last_name_on_every_system() {
+        for (path, name) in [
+            ("/work/orchardfold", Some("orchardfold")),
+            ("/work/orchardfold/", Some("orchardfold")),
+            (r"C:\work\orchardfold", Some("orchardfold")),
+            (r"\\server\share\orchardfold\", Some("orchardfold")),
+            (r"/work/odd\name", Some(r"odd\name")),
+            ("/", None),
+        ] {
+            assert_eq!(last_folder_name(path), name, "{path}");
+        }
     }
 }

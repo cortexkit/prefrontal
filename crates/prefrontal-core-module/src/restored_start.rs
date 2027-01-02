@@ -236,9 +236,7 @@ async fn refresh(
                 &placements,
                 project,
                 Some(&session.folder),
-                Path::new(&session.folder)
-                    .file_name()
-                    .and_then(|name| name.to_str()),
+                prefrontal_core_store::last_folder_name(&session.folder),
             )
             .await
         } else {
