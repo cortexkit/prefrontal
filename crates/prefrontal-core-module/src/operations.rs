@@ -480,6 +480,7 @@ operations! {
     CommandsDescribe => commands::DESCRIBE,
     CommandsPreview => commands::PREVIEW,
     CommandsRun => commands::RUN,
+    ChatKeptPartDrop => commands::KEPT_PART_DROP,
     SessionDescribe => session::SESSION_DESCRIBE,
     WorkerControl => worker::WORKER_CONTROL,
     WorkerControlState => worker::WORKER_CONTROL_STATE,

@@ -12,6 +12,7 @@ use crate::operations::Op;
 use crate::{error_body_outcome, CoreState, HandlerOutcome, RouteContext, RouteSurface};
 
 mod dnd;
+pub(crate) mod kept_parts;
 mod stop;
 #[cfg(test)]
 mod tests;

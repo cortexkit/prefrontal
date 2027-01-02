@@ -17,3 +17,9 @@ pub(super) static RUN: Row = Row {
     terminal: Terminal::Served,
     ..mutate("commands.run")
 };
+
+pub(super) static KEPT_PART_DROP: Row = Row {
+    through: Through::Nothing,
+    terminal: Terminal::Served,
+    ..mutate("chat.kept_part_drop")
+};

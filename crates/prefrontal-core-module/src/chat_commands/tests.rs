@@ -1,4 +1,8 @@
-use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    path::PathBuf,
+    sync::Arc,
+};
 
 use chrono::{Local, TimeZone, Timelike};
 use prefrontal_core_module::{
@@ -84,9 +88,10 @@ impl Samples {
         assert!(self.0.insert(name, sample).is_none());
     }
 
-    fn verify(self) {
-        let output =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../test-vectors/chat-commands-v1");
+    fn verify(self, set: &str) {
+        let output = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../test-vectors")
+            .join(set);
         let bytes = format!("{}\n", serde_json::to_string_pretty(&self.0).unwrap());
         let sums = format!("{:x}  exchanges.json\n", Sha256::digest(bytes.as_bytes()));
         if std::env::var_os("PREFRONTAL_RECORD_CHAT_COMMANDS").is_some() {
@@ -189,6 +194,7 @@ fn chat_commands_v1_real_handlers_and_recorded_exchanges() {
                     ("commands.describe", "describe"),
                     ("commands.preview", "preview"),
                     ("commands.run", "run"),
+                    (kept_parts::OP, "drop"),
                 ] {
                     let denied = exchange(
                         &mut module,
@@ -258,8 +264,100 @@ fn chat_commands_v1_real_handlers_and_recorded_exchanges() {
 
             scope_owner::clear_current_scope_owner(&owner);
             module.shutdown().await;
-            samples.verify();
+            samples.verify("chat-commands-v1");
+            kept_part_exchanges(&mut module, occ, &label, &daemon)
+                .await
+                .verify("kept-part-drop-v1");
         });
+}
+
+/// Deleting a kept part reaches the runner under the scope of the chat's current session, and
+/// without one for a session that the chat has left. The runner's words go back unchanged.
+async fn kept_part_exchanges(
+    module: &mut ModuleHarness,
+    occ: RouteHandle,
+    label: &Value,
+    daemon: &FakeSubcDaemon,
+) -> Samples {
+    let params = |session: &str| {
+        json!({
+            "session":{"runner":"broca","harness":"broca","session":session},
+            "part":"part-example",
+            "caller":{"app":"alfonso-ios","admission":"paired_device","device":"0123456789abcdef"},
+        })
+    };
+    daemon.state.lock().unwrap().kept_part_replies = VecDeque::from([
+        Some((FrameType::Response, json!({"result":{"dropped":true}}))),
+        Some((FrameType::Response, json!({"result":{"dropped":false}}))),
+        Some((FrameType::Response, json!({"result":{"dropped":true}}))),
+        Some((
+            FrameType::Error,
+            json!({"code":"scope_owner_mismatch","message":"Another program owns this session."}),
+        )),
+        None,
+    ]);
+    let mut samples = Samples::new();
+    for (name, session, expected) in [
+        ("deleted", SESSION, json!({"dropped":true})),
+        ("deleted-before", SESSION, json!({"dropped":false})),
+        (
+            "deleted-in-a-left-session",
+            "ses_left_example",
+            json!({"dropped":true}),
+        ),
+    ] {
+        let reply = exchange(module, occ, label, kept_parts::OP, params(session)).await;
+        assert_eq!(reply["reply"], expected, "{name}");
+        samples.add(name, reply);
+    }
+    for (name, session, code) in [
+        (
+            "refused-by-the-runner",
+            "ses_foreign_example",
+            "scope_owner_mismatch",
+        ),
+        ("refused-no-answer", SESSION, "unavailable"),
+    ] {
+        let reply = exchange(module, occ, label, kept_parts::OP, params(session)).await;
+        assert_eq!(reply["frame"], "error", "{name}");
+        assert_eq!(reply["reply"]["code"], code, "{name}");
+        samples.add(name, reply);
+    }
+    let calls = std::mem::take(&mut daemon.state.lock().unwrap().kept_part_drops);
+    let routes: Vec<_> = calls
+        .iter()
+        .map(|(route, params)| {
+            assert_eq!(params, &json!({"part":"part-example"}));
+            (
+                route["identity"]["session"].as_str().unwrap(),
+                !route["scope"].is_null(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        routes,
+        [
+            (SESSION, true),
+            (SESSION, true),
+            ("ses_left_example", false),
+            ("ses_foreign_example", false),
+            (SESSION, true)
+        ]
+    );
+    let mut without_device = params(SESSION);
+    without_device["caller"]["device"] = json!("not hex");
+    let mut without_part = params(SESSION);
+    without_part["part"] = json!("");
+    for (name, field, params) in [
+        ("refused-empty-part", "part", without_part),
+        ("refused-device", "caller.device", without_device),
+    ] {
+        let reply = exchange(module, occ, label, kept_parts::OP, params).await;
+        assert_eq!(reply["reply"]["code"], "invalid_params", "{reply}");
+        assert_eq!(reply["reply"]["detail"]["field"], field, "{reply}");
+        samples.add(name, reply);
+    }
+    samples
 }
 
 async fn dnd_exchanges(

@@ -334,6 +334,7 @@ pub(crate) async fn serve(
         | CommandsDescribe
         | CommandsPreview
         | CommandsRun
+        | ChatKeptPartDrop
         | SessionDescribe
         | WorkerControl
         | WorkerControlState

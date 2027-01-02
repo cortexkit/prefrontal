@@ -9,6 +9,22 @@ impl ManagerRuntime {
         session: &str,
         params: cortexkit_role_llm_runner::stop_all::StopAllRequest,
     ) -> Result<cortexkit_role_llm_runner::stop_all::StopAllReply, CallError> {
+        let params = serde_json::to_value(params).expect("stop request serializes");
+        self.call_runner_head_session(agent, runner, harness, session, "session.stop_all", params)
+            .await
+    }
+
+    /// Calls the runner of an agent's current chat under the chat's own scope. Refuses when the
+    /// agent's chat is another one by now.
+    pub async fn call_runner_head_session<T: serde::de::DeserializeOwned>(
+        &self,
+        agent: &str,
+        runner: &str,
+        harness: &str,
+        session: &str,
+        method: &str,
+        params: Value,
+    ) -> Result<T, CallError> {
         let binding = self
             .store
             .runner_head_route(agent)
@@ -39,16 +55,12 @@ impl ManagerRuntime {
             timeout: Duration::from_secs(20),
             ..Default::default()
         };
-        let method = "session.stop_all";
         let handle = port
             .open_with_options(method, options.clone())
             .await
             .map_err(not_sent)?;
-        let body = crate::message_marks::wire_body(
-            method,
-            serde_json::to_value(params).expect("stop request serializes"),
-        )
-        .map_err(|error| CallError::NotSent(error.into()))?;
+        let body = crate::message_marks::wire_body(method, params)
+            .map_err(|error| CallError::NotSent(error.into()))?;
         let reply = port
             .consumer
             .request(&handle, body, options)

@@ -43,6 +43,9 @@ pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
         CommandsDescribe | CommandsPreview | CommandsRun => {
             heap_future(|| app_operation::chat_commands::serve(request, op)).await
         }
+        ChatKeptPartDrop => {
+            heap_future(|| app_operation::chat_commands::kept_parts::serve(request)).await
+        }
         WorkerControl | WorkerControlState => {
             heap_future(|| app_operation::worker_control(request)).await
         }

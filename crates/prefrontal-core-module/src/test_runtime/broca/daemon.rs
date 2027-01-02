@@ -1,6 +1,6 @@
 //! A fake daemon on a socket that serves Broca's sessions as a script says.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -53,6 +53,10 @@ pub struct FakeDaemonState {
     pub sends: Vec<Value>,
     pub stop_all_calls: Vec<Value>,
     pub stop_all_replies: VecDeque<Option<(FrameType, Value)>>,
+    /// Each deletion of a kept part, with the `route.open` request of the route it came over.
+    pub kept_part_drops: Vec<(Value, Value)>,
+    pub kept_part_replies: VecDeque<Option<(FrameType, Value)>>,
+    opened_routes: HashMap<u16, Value>,
     pub refreshes: Vec<Value>,
     refetch_fixture: Option<(Value, Value)>,
     /// A module that offers these tools as `tool-provider/v1` in every preset.
@@ -485,6 +489,12 @@ async fn serve_connection(
                 }
                 let channel = next_channel;
                 next_channel += 1;
+                egress
+                    .state
+                    .lock()
+                    .unwrap()
+                    .opened_routes
+                    .insert(channel, body.clone());
                 let reply = serde_json::to_vec(&json!({
                     "op": "route.open",
                     "route_channel": channel,
@@ -612,14 +622,20 @@ async fn serve_connection(
                     });
                     continue;
                 }
-                if body["method"] == "session.stop_all" {
+                if body["method"] == "session.stop_all"
+                    || body["method"] == "session.kept_part_drop"
+                {
                     let reply = {
                         let mut state = egress.state.lock().unwrap();
-                        state.stop_all_calls.push(body["params"].clone());
-                        state
-                            .stop_all_replies
-                            .pop_front()
-                            .expect("script a stop_all answer")
+                        if body["method"] == "session.stop_all" {
+                            state.stop_all_calls.push(body["params"].clone());
+                            state.stop_all_replies.pop_front()
+                        } else {
+                            let route = state.opened_routes[&header.channel].clone();
+                            state.kept_part_drops.push((route, body["params"].clone()));
+                            state.kept_part_replies.pop_front()
+                        }
+                        .expect("script the runner's answer")
                     };
                     if let Some((ty, reply)) = reply {
                         egress.push(

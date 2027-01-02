@@ -461,6 +461,7 @@ pub(crate) fn call(
         | CommandsDescribe
         | CommandsPreview
         | CommandsRun
+        | ChatKeptPartDrop
         | SessionDescribe
         | AgentSwitchHarness
         | AgentSwitchHarnessCancel

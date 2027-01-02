@@ -51,7 +51,9 @@ pub(super) fn serve_own_callers(
     if envelope.method == prefrontal_base::session_description::OP {
         return Some(session_describe::serve(state, route, &envelope.params));
     }
-    if cortexkit_role_user_commands::MODULE_OPS.contains(&envelope.method.as_str()) {
+    if cortexkit_role_user_commands::MODULE_OPS.contains(&envelope.method.as_str())
+        || envelope.method == chat_commands::kept_parts::OP
+    {
         if let Err(error) = chat_commands::admit(route) {
             return Some(error_body_outcome(error));
         }

@@ -492,6 +492,7 @@ fn manifest_omits_project_identity_when_registry_disabled() {
             "voice-call-delivery/v1",
             "chat-sender-role/v1",
             "chat-revoke/v1",
+            "kept-part-drop/v1",
             "tool-views/v1"
         ]
     );
