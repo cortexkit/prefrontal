@@ -12,10 +12,14 @@ pub fn verified_sender(
     mut sender: PlanSender,
     digests: &BTreeMap<String, String>,
 ) -> Option<PlanSender> {
-    if sender.module != module || sender.idle_start {
+    // A provider brings only templates. What a sender may do is decided here, by the plan: one
+    // with `person`, for example, could pass its own words off as the user's.
+    let mut granted = PlanSender::new(module);
+    granted.templates.clone_from(&sender.templates);
+    if sender != granted {
+        sender.templates.clear();
         eprintln!(
-            "[preflight] ignoring reminder sender with unexpected authority: module {:?} (expected {module:?}), idle_start {}",
-            sender.module, sender.idle_start
+            "[preflight] ignoring {module}'s reminder sender, which claims more than templates: {sender:?}"
         );
         return None;
     }

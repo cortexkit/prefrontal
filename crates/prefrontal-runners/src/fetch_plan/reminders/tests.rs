@@ -162,8 +162,17 @@ fn discovery_omits_mismatches_and_never_grants_idle_start() {
     let sender = discovered_sender("magic-context", &description).unwrap();
     assert_eq!(sender.templates.len(), 1);
     assert_eq!(sender.templates[0].id, "mc.ctx_reduce.v1");
-    description["reminder_templates"]["sender"]["idle_start"] = json!(true);
-    assert!(discovered_sender("magic-context", &description).is_none());
+    for authority in ["idle_start", "interrupt", "person", "yields"] {
+        let mut claiming = description.clone();
+        claiming["reminder_templates"]["sender"][authority] = json!(true);
+        assert!(
+            discovered_sender("magic-context", &claiming).is_none(),
+            "{authority}"
+        );
+    }
+    let mut succeeding = description.clone();
+    succeeding["reminder_templates"]["sender"]["succeeds"] = json!("occipital");
+    assert!(discovered_sender("magic-context", &succeeding).is_none());
 }
 
 #[test]
