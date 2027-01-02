@@ -14,7 +14,7 @@ may send this form when Agent Coordination lists `chat-sender-role/v1` in `provi
 
 `text` beside a result is the notice that the Fonso reads. An owner's message is a request, like
 a message in the app, but never an approval, and a Fonso can't cite it as the person's words.
-The generated ids are normalized.
+The generated ids are replaced by fixed made-up ones.
 
 `chat-revoke.json` holds the replies of `chat.revoke {ref}`, which Agent Coordination lists as
 `chat-revoke/v1`. It takes back what this sender wrote and no Fonso has started on. `dropped`

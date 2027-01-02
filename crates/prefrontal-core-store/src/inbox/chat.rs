@@ -151,7 +151,8 @@ impl AlfonsoCoreStore {
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             let mut revocation = Revocation::default();
             for (item_id, state, agent_id, message) in rows {
-                // The Fonso took this one along; what stands here is only its closed copy.
+                // The Fonso moved to another computer and took this message along. This row is kept
+                // for the record only, so changing it would take nothing back.
                 if crate::agent_move::kept_item(&tx, &item_id)? {
                     continue;
                 }
