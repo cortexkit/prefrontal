@@ -594,64 +594,30 @@ async fn stop_session(
             item
         });
     }
-    use futures_util::{stream, StreamExt};
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
-    let paused: Vec<_> = stream::iter(targets.workers)
-        .map(|worker| {
-            let manager = state.manager.clone();
-            let session = hosted.native_session.clone();
-            async move {
-                let mut item = StopItem::new("worker", "Worker", "already_finished")
-                    .with_id(&worker);
-                {
-                    let pause = manager.work.pause_worker_op(manager.work_context(), json!({
-                        "backgroundTaskId": worker,
-                        "callerSessionID":session,
-                        "reason":"The user stopped this agent's work.",
-                        "personStopped":true,
-                    }));
-                    match tokio::time::timeout_at(deadline, pause).await {
-                        Ok(Ok(reply))
-                            if reply["paused"] == true && reply["stopOutcomeUnknown"] != true =>
-                        {
-                            item.outcome = "paused".into()
-                        }
-                        // Listed as live, then finished before the pause reached it.
-                        Ok(Err(error))
-                            if matches!(
-                                error.code,
-                                "pause_task_not_live" | "pause_run_already_finished"
-                            ) => {}
-                        Ok(Err(error)) if error.code == "pause_unsupported_harness" => {
-                            item.outcome = "could_not_stop".into();
-                            item.reason = Some(
-                                "This worker's host can't pause at a safe point, so the worker keeps running.".into(),
-                            );
-                        }
-                        _ => {
-                            item.outcome = "could_not_stop".into();
-                            item.reason = Some(
-                                "The pause couldn't be confirmed, so this worker may still be running.".into(),
-                            );
-                        }
-                    }
-                }
-                item
-            }
-        })
-        .buffer_unordered(16)
-        .collect()
-        .await;
-    items.extend(paused);
-    items.extend(
-        pause_session_consults(
-            state,
-            &hosted.native_session,
-            targets.consults,
-            &found.consults,
-        )
-        .await,
-    );
+    let running: std::collections::BTreeSet<String> =
+        found.consults.iter().map(|(id, _)| id.clone()).collect();
+    let mut asked = Vec::new();
+    // A campaign starts new workers, so it takes its turn before the workers do.
+    for (id, kind) in targets.consults {
+        // Verdict targets are Athena consults; the remaining targets are spec
+        // campaigns, the multi-slice build runs started by `work(spec)`.
+        let (kind, label) = if kind == "verdict" {
+            ("consult", "Athena consult")
+        } else {
+            ("campaign", "Spec campaign")
+        };
+        if !running.contains(&id) {
+            items.push(StopItem::new(kind, label, "already_finished").with_id(&id));
+            continue;
+        }
+        let task = pause_consult(state.clone(), hosted.native_session.clone(), id.clone());
+        asked.push((kind, label, id, tokio::spawn(task)));
+    }
+    for worker in targets.workers {
+        let task = pause_worker(state.clone(), hosted.native_session.clone(), worker.clone());
+        asked.push(("worker", "Worker", worker, tokio::spawn(task)));
+    }
+    items.extend(pause_outcomes(asked).await);
     items.sort_by(|a, b| (&a.kind, &a.id).cmp(&(&b.kind, &b.id)));
     let more = items.len().saturating_sub(stop_session::MAX_ITEMS);
     items.truncate(stop_session::MAX_ITEMS);
@@ -723,54 +689,109 @@ fn running_work(
     })
 }
 
-async fn pause_session_consults(
-    state: &CoreState,
-    session: &str,
-    targets: Vec<(String, String)>,
-    running: &[(String, String)],
+type PauseOutcome = (&'static str, Option<&'static str>);
+
+/// How long the answer waits for the pauses. The runner gives all providers together 15
+/// seconds, and ends the session's own turn in that time, too.
+const PAUSE_ANSWER_MS: u64 = 8_000;
+/// Each pause asks the runner and writes to the store, so a Fonso's many workers take turns.
+static PAUSES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(16);
+
+/// Collect what the pauses came to. A pause that isn't confirmed when the answer has to go
+/// out is named so and goes on: everything that the person wanted to stop is asked to.
+async fn pause_outcomes(
+    asked: Vec<(
+        &'static str,
+        &'static str,
+        String,
+        tokio::task::JoinHandle<PauseOutcome>,
+    )>,
 ) -> Vec<cortexkit_role_tool_provider::stop_session::StopItem> {
     use cortexkit_role_tool_provider::stop_session::StopItem;
-    use futures_util::{stream, StreamExt};
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(8);
-    stream::iter(targets)
-        .map(|(id, kind)| async move {
-            // Verdict targets are Athena consults; the remaining targets are spec
-            // campaigns, the multi-slice build runs started by `work(spec)`.
-            let label = match kind.as_str() {
-                "verdict" => "Athena consult",
-                _ => "Spec campaign",
-            };
-            let mut item = StopItem::new(
-                if kind == "verdict" {
-                    "consult"
-                } else {
-                    "campaign"
-                },
-                label,
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(PAUSE_ANSWER_MS);
+    let mut items = Vec::new();
+    for (kind, label, id, task) in asked {
+        let (outcome, reason) = match tokio::time::timeout_at(deadline, task).await {
+            Ok(Ok(outcome)) => outcome,
+            Ok(Err(error)) => {
+                tracing::error!(%error, kind, %id, "a pause for a stopped session failed");
+                (
+                    "could_not_stop",
+                    Some("The pause couldn't be confirmed, so it may still be running."),
+                )
+            }
+            Err(_) => (
                 "could_not_stop",
+                Some("It is being paused, but hasn't confirmed that yet, so it may still be running."),
+            ),
+        };
+        let item = StopItem::new(kind, label, outcome).with_id(&id);
+        items.push(match reason {
+            Some(reason) => item.with_reason(reason),
+            None => item,
+        });
+    }
+    items
+}
+
+async fn pause_worker(state: Arc<CoreState>, session: String, worker: String) -> PauseOutcome {
+    let _turn = PAUSES.acquire().await;
+    let manager = &state.manager;
+    let pause = manager.work.pause_worker_op(
+        manager.work_context(),
+        json!({
+            "backgroundTaskId": worker,
+            "callerSessionID": session,
+            "reason": "The user stopped this agent's work.",
+            "personStopped": true,
+        }),
+    );
+    match pause.await {
+        Ok(reply) if reply["paused"] == true && reply["stopOutcomeUnknown"] != true => {
+            ("paused", None)
+        }
+        // Listed as live, then finished before the pause reached it.
+        Err(error)
+            if matches!(
+                error.code,
+                "pause_task_not_live" | "pause_run_already_finished"
+            ) =>
+        {
+            ("already_finished", None)
+        }
+        Err(error) if error.code == "pause_unsupported_harness" => (
+            "could_not_stop",
+            Some("This worker's host can't pause at a safe point, so the worker keeps running."),
+        ),
+        other => {
+            let error = other.err().map(|error| error.message);
+            tracing::warn!(%worker, ?error, "a worker of a stopped session has no confirmed pause");
+            (
+                "could_not_stop",
+                Some("The pause couldn't be confirmed, so this worker may still be running."),
             )
-            .with_id(&id);
-            if !running.iter().any(|(live, _)| *live == id) {
-                item.outcome = "already_finished".into();
-                return item;
-            }
-            let result = tokio::time::timeout_at(deadline,state.manager.campaign().pause_consult_op(state.manager.owned_campaign_ports(), json!({
-            "consultId":id,"callerSessionID":session,"reason":"Paused by Stop everything"
-        }))).await;
-            match result {
-                Ok(Ok(reply)) if reply["paused"] == true && reply["stopOutcomeUnknown"] != true => {
-                    item.outcome = "paused".into()
-                }
-                _ => {
-                    item.reason = Some(
-                        "The pause couldn't be confirmed, so part of it may still be running."
-                            .into(),
-                    )
-                }
-            }
-            item
-        })
-        .buffer_unordered(16)
-        .collect()
-        .await
+        }
+    }
+}
+
+async fn pause_consult(state: Arc<CoreState>, session: String, id: String) -> PauseOutcome {
+    let _turn = PAUSES.acquire().await;
+    let manager = &state.manager;
+    let pause = manager.campaign().pause_consult_op(
+        manager.owned_campaign_ports(),
+        json!({"consultId": id, "callerSessionID": session, "reason": "Paused by Stop everything"}),
+    );
+    match pause.await {
+        Ok(reply) if reply["paused"] == true && reply["stopOutcomeUnknown"] != true => {
+            ("paused", None)
+        }
+        other => {
+            let error = other.err().map(|error| error.message);
+            tracing::warn!(%id, ?error, "a review of a stopped session has no confirmed pause");
+            (
+                "could_not_stop",
+                Some("The pause couldn't be confirmed, so part of it may still be running."),
+            )
+        }
+    }
 }

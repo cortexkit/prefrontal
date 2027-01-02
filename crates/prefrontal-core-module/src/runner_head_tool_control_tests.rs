@@ -892,6 +892,68 @@ async fn stop_session_from_model_runner_reaches_the_workers_and_research() {
     module.shutdown().await;
 }
 
+/// More workers than can be paused at once, and a runner that confirms nothing: the answer
+/// still goes out in time, and the workers that hadn't had their turn are paused afterwards.
+#[tokio::test]
+async fn a_stop_reaches_every_worker_also_after_its_answer_has_gone_out() {
+    use prefrontal_core::manager::{ManagerTaskStore, RecordTaskInput};
+    let f = Fixture::new(&[]).await;
+    let stop_probe = Arc::new(prefrontal_base::test_support::worker_pause::SafeStopProbe {
+        person_stopped: Default::default(),
+        entered: Default::default(),
+        release: Default::default(),
+        block: true,
+        unknown: false,
+    });
+    *f.state.manager.work.pause_safe_stop_probe.lock().unwrap() = Some(stop_probe.clone());
+    let workers: Vec<String> = (0..20).map(|n| format!("bg_many_{n:02}")).collect();
+    let now = now_ms() as i64;
+    for id in &workers {
+        let task = RecordTaskInput {
+            background_task_id: id.clone(),
+            parent_session_id: Some("ses_caller".into()),
+            parent_directory: Some(f.head.route_origin_path.to_string_lossy().into_owned()),
+            agent: Some("mason".into()),
+            substrate: Some("broca".into()),
+            owner_provider_id: Some("substrate:broca".into()),
+            task_state: Some("running".into()),
+            status_snapshot: "running".into(),
+            ..Default::default()
+        };
+        f.state.store.record_task(&task, now).unwrap();
+        let run = r#"{"active_run_id":"run-before-stop","latest_run_id":"run-before-stop"}"#;
+        f.state
+            .store
+            .set_task_substrate_run_json(id, Some(run), now)
+            .unwrap();
+    }
+    let paused = || {
+        workers
+            .iter()
+            .filter(|id| f.state.store.get_task_pause(id).unwrap().is_some())
+            .count()
+    };
+    let mut module = ModuleHarness::start(|_| f.handler.clone(), std::iter::empty()).await;
+    let route = bind(&f, &mut module, RUNNER, 993, true).await;
+    let asked = std::time::Instant::now();
+    let reply = stop(&mut module, route, "stop-many").await;
+    assert!(asked.elapsed() < std::time::Duration::from_secs(12));
+    let named = reply.items.iter().filter(|item| item.kind == "worker");
+    assert!(named.clone().all(|item| item.outcome == "could_not_stop"));
+    assert_eq!(named.count(), workers.len());
+    assert!(paused() < workers.len());
+
+    tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        while paused() < workers.len() {
+            stop_probe.release.notify_waiters();
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("every worker is asked to stop");
+    module.shutdown().await;
+}
+
 /// A stop that waited for another one is judged by who hosts the session when
 /// its turn comes, not by who hosted it when it arrived.
 #[tokio::test]
