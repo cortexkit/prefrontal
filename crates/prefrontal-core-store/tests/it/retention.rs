@@ -510,8 +510,7 @@ fn consult_evidence_prune_survives_supersede_chains() {
     // (consult_id, unit_id)). A generic row-chunk pruner's LIMIT could split a supersede
     // pair - deleting the referenced row while its referrer survived - so with
     // foreign_keys=ON the DELETE would fail and abort the WHOLE retention pass every
-    // cadence. The per-consult delete removes whole consults' evidence, matching the
-    // unit of referential integrity.
+    // cadence. The evidence is deleted in an order that never leaves a referrer behind.
     let (dir, store, conn) = fresh();
 
     conn.execute(
@@ -537,9 +536,7 @@ fn consult_evidence_prune_survives_supersede_chains() {
     )
     .unwrap();
 
-    // Terminal long ago, retention 0 days, limit 1: the OLD chunk shape would try to
-    // delete u1 alone and abort on the FK; the per-consult shape deletes both rows of
-    // the consult in one statement.
+    // Terminal long ago, retention 0 days. The limit counts consults, so both rows go.
     let pruned = store
         .prune_consult_evidence(10_000_000_000, 0, 1)
         .expect("per-consult evidence prune must not trip the self-referencing FK");

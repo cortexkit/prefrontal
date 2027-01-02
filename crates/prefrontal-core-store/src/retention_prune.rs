@@ -5,6 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBe
 
 use crate::{consult_usage::summary_valid_tx, AlfonsoCoreStore, CoreStoreError};
 
+mod consult_evidence;
 #[cfg(test)]
 mod consult_evidence_index_tests;
 mod panel_records;
@@ -824,13 +825,9 @@ impl AlfonsoCoreStore {
         // (consult_id, unit_id)), so the generic row-chunk pruner cannot be used: a
         // LIMIT-bounded chunk that splits a supersede pair deletes a referenced row while
         // its referrer survives, the transaction fails on the constraint, and the WHOLE
-        // retention pass aborts on every run. Delete per-CONSULT instead: pick up to `limit` eligible
-        // consult ids, remove every evidence row of those consults in one statement -
-        // supersede chains never span consults, so the unit of deletion matches the unit
-        // of referential integrity.
+        // retention pass aborts on every run. So pick up to `limit` eligible consults, and
+        // delete each one's entries in an order that never leaves a referrer behind.
         let cutoff = terminal_cutoff(now, retention_days);
-        let join = proof_join("consult_id");
-        let eligible = proof_eligibility("consult_id");
         let candidates = self
             .with_read(|conn| {
                 let indexed = consult_evidence_candidates_sql();
@@ -842,21 +839,10 @@ impl AlfonsoCoreStore {
                     .collect::<rusqlite::Result<Vec<_>>>()
             })
             .map_err(|error| ConsultStoreError(error.to_string()))?;
-        let delete = format!(
-            "DELETE FROM consult_evidence WHERE consult_id=?2 AND EXISTS (
-               SELECT 1 FROM (SELECT ?2 AS consult_id) x {join} WHERE {eligible})"
-        );
         let mut deleted = 0;
         for consult_id in candidates {
-            // One consult per commit preserves supersede chains without holding
-            // the writer for every consult in the caller's page.
             deleted += self
-                .with_conn(|conn| {
-                    let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
-                    let count = tx.execute(&delete, params![cutoff, consult_id])?;
-                    tx.commit()?;
-                    Ok(count)
-                })
+                .delete_consult_evidence(&consult_id, cutoff)
                 .map_err(|error| ConsultStoreError(error.to_string()))?;
         }
         Ok(deleted)
