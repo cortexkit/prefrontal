@@ -262,12 +262,12 @@ fn chat_commands_v1_real_handlers_and_recorded_exchanges() {
             )
             .await;
 
+            let kept_parts = kept_part_exchanges(&mut module, occ, &label, &daemon).await;
+
             scope_owner::clear_current_scope_owner(&owner);
             module.shutdown().await;
             samples.verify("chat-commands-v1");
-            kept_part_exchanges(&mut module, occ, &label, &daemon)
-                .await
-                .verify("kept-part-drop-v1");
+            kept_parts.verify("kept-part-drop-v1");
         });
 }
 

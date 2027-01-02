@@ -1003,11 +1003,25 @@ async fn retryable_refusals_stay_fast_except_for_provider_account_hints() {
 #[tokio::test]
 async fn a_send_that_routing_didnt_answer_is_repeated_soon_and_holds_no_account() {
     for reason in ["unreachable", "no_decision_within_budget", "invalid_pick"] {
-        for hint in [None, Some(5.0)] {
+        let recorded = std::fs::read(format!(
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../test-vectors/broca-silent-routing-v1/after/routing_unavailable.{}.json"
+            ),
+            reason
+        ))
+        .unwrap();
+        for recorded in [None, Some(recorded)] {
             let (f, sender, clock) = setup();
-            let mut error = ErrorBody::new("account_selection_refused", "no account was chosen");
-            error.detail =
-                Some(json!({"reason":reason,"class":"transient","retry_after_secs":hint}));
+            let error = recorded.map_or_else(
+                || {
+                    let mut error =
+                        ErrorBody::new("account_selection_refused", "no account was chosen");
+                    error.detail = Some(json!({"reason":reason,"class":"transient"}));
+                    error
+                },
+                |bytes| serde_json::from_slice(&bytes).unwrap(),
+            );
             *sender.reply.lock().unwrap() = Err(error);
             let item = f.sibling();
             send_at(&f, &clock, "head", 10).await.unwrap();

@@ -1,0 +1,194 @@
+{
+  "deleted": {
+    "frame": "response",
+    "reply": {
+      "dropped": true
+    },
+    "request": {
+      "method": "chat.kept_part_drop",
+      "params": {
+        "caller": {
+          "admission": "paired_device",
+          "app": "alfonso-ios",
+          "device": "0123456789abcdef"
+        },
+        "part": "part-example",
+        "session": {
+          "harness": "broca",
+          "runner": "broca",
+          "session": "ses_chat_example"
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "deleted-before": {
+    "frame": "response",
+    "reply": {
+      "dropped": false
+    },
+    "request": {
+      "method": "chat.kept_part_drop",
+      "params": {
+        "caller": {
+          "admission": "paired_device",
+          "app": "alfonso-ios",
+          "device": "0123456789abcdef"
+        },
+        "part": "part-example",
+        "session": {
+          "harness": "broca",
+          "runner": "broca",
+          "session": "ses_chat_example"
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "deleted-in-a-left-session": {
+    "frame": "response",
+    "reply": {
+      "dropped": true
+    },
+    "request": {
+      "method": "chat.kept_part_drop",
+      "params": {
+        "caller": {
+          "admission": "paired_device",
+          "app": "alfonso-ios",
+          "device": "0123456789abcdef"
+        },
+        "part": "part-example",
+        "session": {
+          "harness": "broca",
+          "runner": "broca",
+          "session": "ses_left_example"
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "refused-by-the-runner": {
+    "frame": "error",
+    "reply": {
+      "code": "scope_owner_mismatch",
+      "message": "Another program owns this session."
+    },
+    "request": {
+      "method": "chat.kept_part_drop",
+      "params": {
+        "caller": {
+          "admission": "paired_device",
+          "app": "alfonso-ios",
+          "device": "0123456789abcdef"
+        },
+        "part": "part-example",
+        "session": {
+          "harness": "broca",
+          "runner": "broca",
+          "session": "ses_foreign_example"
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "refused-device": {
+    "frame": "error",
+    "reply": {
+      "code": "invalid_params",
+      "detail": {
+        "field": "caller.device"
+      },
+      "message": "invalid command params"
+    },
+    "request": {
+      "method": "chat.kept_part_drop",
+      "params": {
+        "caller": {
+          "admission": "paired_device",
+          "app": "alfonso-ios",
+          "device": "not hex"
+        },
+        "part": "part-example",
+        "session": {
+          "harness": "broca",
+          "runner": "broca",
+          "session": "ses_chat_example"
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "refused-empty-part": {
+    "frame": "error",
+    "reply": {
+      "code": "invalid_params",
+      "detail": {
+        "field": "part"
+      },
+      "message": "invalid command params"
+    },
+    "request": {
+      "method": "chat.kept_part_drop",
+      "params": {
+        "caller": {
+          "admission": "paired_device",
+          "app": "alfonso-ios",
+          "device": "0123456789abcdef"
+        },
+        "part": "",
+        "session": {
+          "harness": "broca",
+          "runner": "broca",
+          "session": "ses_chat_example"
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  },
+  "refused-no-answer": {
+    "frame": "error",
+    "reply": {
+      "code": "unavailable",
+      "message": "Agent Coordination can't do this right now. Try again in a moment."
+    },
+    "request": {
+      "method": "chat.kept_part_drop",
+      "params": {
+        "caller": {
+          "admission": "paired_device",
+          "app": "alfonso-ios",
+          "device": "0123456789abcdef"
+        },
+        "part": "part-example",
+        "session": {
+          "harness": "broca",
+          "runner": "broca",
+          "session": "ses_chat_example"
+        }
+      }
+    },
+    "route": {
+      "principal": "reserved:occipital",
+      "surface": "management"
+    }
+  }
+}

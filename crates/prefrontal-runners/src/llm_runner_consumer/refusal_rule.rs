@@ -205,12 +205,16 @@ const TRANSITIONAL_RETRYABLE: &[&str] = &[
 /// Whether an account refusal only says that AI Model Routing gave the runner no usable answer.
 /// Model Runner names this condition either [`ROUTING_UNAVAILABLE`] or `account_selection_refused`
 /// with one of these reasons. No account is used up then, and Routing is usually back within
-/// seconds, so neither the long account wait nor its words fit.
+/// seconds, so neither the long account wait nor its words fit. A `routing_code` of Routing's own
+/// means that it did answer; the runner itself puts only `account_selection_unavailable` there.
 pub fn routing_gave_no_answer(code: &str, detail: Option<&Value>) -> bool {
     code == "account_selection_refused"
         && detail.is_some_and(|detail| {
             detail["class"] != "permanent"
-                && detail["routing_code"].is_null()
+                && matches!(
+                    detail["routing_code"].as_str(),
+                    None | Some("account_selection_unavailable")
+                )
                 && matches!(
                     detail["reason"].as_str(),
                     Some("unreachable" | "no_decision_within_budget" | "invalid_pick")
@@ -328,6 +332,36 @@ mod tests {
             );
         }
         assert!(!routing_gave_no_answer("account_selection_refused", None));
+    }
+
+    /// Model Runner's old and new answer to the same condition, and the worker's wait under the
+    /// new one: the named seconds.
+    #[test]
+    fn broca_silent_routing_recordings_are_read_as_a_short_wait() {
+        for (before, after) in [
+            (
+                include_bytes!("../../../../test-vectors/broca-silent-routing-v1/before/routing_unavailable.unreachable.json").as_slice(),
+                include_bytes!("../../../../test-vectors/broca-silent-routing-v1/after/routing_unavailable.unreachable.json").as_slice(),
+            ),
+            (
+                include_bytes!("../../../../test-vectors/broca-silent-routing-v1/before/routing_unavailable.no_decision_within_budget.json"),
+                include_bytes!("../../../../test-vectors/broca-silent-routing-v1/after/routing_unavailable.no_decision_within_budget.json"),
+            ),
+            (
+                include_bytes!("../../../../test-vectors/broca-silent-routing-v1/before/routing_unavailable.invalid_pick.json"),
+                include_bytes!("../../../../test-vectors/broca-silent-routing-v1/after/routing_unavailable.invalid_pick.json"),
+            ),
+        ] {
+            let before: ErrorBody = serde_json::from_slice(before).unwrap();
+            let after: ErrorBody = serde_json::from_slice(after).unwrap();
+            assert_eq!(before.code, ROUTING_UNAVAILABLE);
+            assert!(retryable_refusal_code(&before.code) && retryable_refusal_code(&after.code));
+            assert!(routing_gave_no_answer(&after.code, after.detail.as_ref()));
+            let wait =
+                crate::routing_wait::refusal_account_wait(&after.code, after.detail.as_ref(), 10, 0)
+                    .unwrap();
+            assert_eq!(wait.retry_at, 5_010, "{}", after.message);
+        }
     }
 
     #[test]

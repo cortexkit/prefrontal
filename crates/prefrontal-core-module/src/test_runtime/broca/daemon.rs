@@ -56,7 +56,6 @@ pub struct FakeDaemonState {
     /// Each deletion of a kept part, with the `route.open` request of the route it came over.
     pub kept_part_drops: Vec<(Value, Value)>,
     pub kept_part_replies: VecDeque<Option<(FrameType, Value)>>,
-    opened_routes: HashMap<u16, Value>,
     pub refreshes: Vec<Value>,
     refetch_fixture: Option<(Value, Value)>,
     /// A module that offers these tools as `tool-provider/v1` in every preset.
@@ -383,6 +382,7 @@ async fn serve_connection(
         // Dropping the write half here sends FIN: the client reads end of stream.
     });
     let mut next_channel: u16 = 1;
+    let mut opened_routes = HashMap::<u16, Value>::new();
     loop {
         let frame = tokio::select! {
             frame = read_frame(&mut reader) => match frame {
@@ -489,12 +489,7 @@ async fn serve_connection(
                 }
                 let channel = next_channel;
                 next_channel += 1;
-                egress
-                    .state
-                    .lock()
-                    .unwrap()
-                    .opened_routes
-                    .insert(channel, body.clone());
+                opened_routes.insert(channel, body.clone());
                 let reply = serde_json::to_vec(&json!({
                     "op": "route.open",
                     "route_channel": channel,
@@ -631,7 +626,7 @@ async fn serve_connection(
                             state.stop_all_calls.push(body["params"].clone());
                             state.stop_all_replies.pop_front()
                         } else {
-                            let route = state.opened_routes[&header.channel].clone();
+                            let route = opened_routes[&header.channel].clone();
                             state.kept_part_drops.push((route, body["params"].clone()));
                             state.kept_part_replies.pop_front()
                         }
