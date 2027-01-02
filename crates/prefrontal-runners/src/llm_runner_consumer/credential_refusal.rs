@@ -34,6 +34,9 @@ use serde_json::Value;
 /// The provider code of a permanent refusal of the account's entitlement.
 pub const ENTITLEMENT_ERROR: &str = "ENTITLEMENT_ERROR";
 
+/// The provider code of an organization whose policy forbids the account's kind of sign-in.
+pub const OAUTH_NOT_ALLOWED: &str = "oauth_not_allowed_for_organization";
+
 /// Set once an entitlement refusal arrived naming no credential, so that is logged once.
 static MISSING_AUTH_SELECTION_LOGGED: AtomicBool = AtomicBool::new(false);
 
@@ -63,7 +66,11 @@ pub fn credential_refusal_kind(error: &Value) -> Option<CredentialRefusalKind> {
         // client_attestation_denied: the credential can't serve this runner at
         // all. Classed as an entitlement refusal, it is reported to routing,
         // which then stops choosing that credential.
-        ENTITLEMENT_ERROR | "client_attestation_denied" => Some(CredentialRefusalKind::Entitlement),
+        // Anthropic refuses a subscription's sign-in with OAUTH_NOT_ALLOWED when the
+        // organization's policy forbids it; no new token changes that.
+        ENTITLEMENT_ERROR | "client_attestation_denied" | OAUTH_NOT_ALLOWED => {
+            Some(CredentialRefusalKind::Entitlement)
+        }
         CREDIT_INSUFFICIENT => Some(CredentialRefusalKind::CreditInsufficient),
         code if super::is_billing_wall_code(code) => Some(CredentialRefusalKind::BillingExhausted),
         _ => None,
@@ -404,6 +411,16 @@ mod tests {
                 code: CREDIT_INSUFFICIENT.into(),
             })
         );
+    }
+
+    #[test]
+    fn an_organization_that_forbids_the_sign_in_refuses_the_credential() {
+        let error = serde_json::json!({"class":"permanent", "provider_code":OAUTH_NOT_ALLOWED});
+        let refusal = credential_refusal_outcome(&error, Some("oauth:anthropic:one"), "anthropic")
+            .and_then(|outcome| outcome.credential_refusal)
+            .unwrap();
+        assert_eq!(refusal.credential_id, "oauth:anthropic:one");
+        assert_eq!(refusal.code, OAUTH_NOT_ALLOWED);
     }
 
     /// Broca's re-pinned Anthropic API-key golden carries `auth_selection`, which

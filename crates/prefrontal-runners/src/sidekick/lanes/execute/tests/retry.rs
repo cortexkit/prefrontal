@@ -1166,6 +1166,29 @@ async fn thalamus_chatgpt_usage_limit_reroutes_without_excluding_the_provider() 
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_forbidden_sign_in_excludes_the_provider_and_is_told_in_words() {
+    let forbidden = StageError {
+        detail: None,
+        code: "oauth_not_allowed_for_organization".into(),
+        message: r#"provider anthropic: 403: {"type":"error","error":{"type":"permission_error","message":"OAuth authentication is currently not allowed for this organization."},"request_id":"req_sample"}"#.into(),
+        transient: None,
+    };
+    let scripts = RouteScripts::new(vec![
+        ("a", vec![Err(forbidden)]),
+        ("b", vec![submitted("another model of the refused account")]),
+    ]);
+    let result = explore(&Handle(scripts.clone())).await;
+    assert!(!result.answered);
+    assert!(
+        result.text.contains("Last model failure: oauth_not_allowed_for_organization: provider anthropic: 403: OAuth authentication is currently not allowed for this organization. The provider doesn't let this account run models this way. The person can sign the account out in Alfonso, or allow it again at the provider."),
+        "{}",
+        result.text
+    );
+    assert!(!result.text.contains('{'), "{}", result.text);
+    assert_eq!(scripts.opened(), ["a"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn billing_exhausted_reroutes_once_without_waiting_or_reusing_the_provider() {
     let mut scripts = RouteScripts::new(vec![
         (

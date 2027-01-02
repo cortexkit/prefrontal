@@ -201,6 +201,8 @@ fn account_failure(code: &str, detail: Option<&Value>, now_ms: i64) -> Option<Ac
         | "credit_insufficient"
         | "ENTITLEMENT_ERROR"
         | "account_not_authorized"
+        | "client_attestation_denied"
+        | crate::llm_runner_consumer::credential_refusal::OAUTH_NOT_ALLOWED
         | "auth_required" => Some(AccountFailure::Reroute),
         "account_pool_exhausted" => {
             let reset = detail.and_then(|detail| {
@@ -1117,11 +1119,26 @@ impl RoutePlan {
             self.incomplete_reply = Some(error.clone());
         }
         self.note_retry_hint(error);
-        self.last_attempt_failure = Some(format!(
+        let mut failure = format!(
             "{}: {}",
             short_line(&error.code, 80),
-            short_line(&error.message, 350),
-        ));
+            short_line(&said(&error.message), 350),
+        );
+        // These accounts stay refused until the person changes something. An empty balance or
+        // a used-up pool isn't among them: it may fill up again without the person.
+        if matches!(
+            error.code.as_str(),
+            "ENTITLEMENT_ERROR"
+                | "account_not_authorized"
+                | "client_attestation_denied"
+                | crate::llm_runner_consumer::credential_refusal::OAUTH_NOT_ALLOWED
+        ) {
+            if !failure.ends_with(['.', '!']) {
+                failure.push('.');
+            }
+            failure.push_str(" The provider doesn't let this account run models this way. The person can sign the account out in Alfonso, or allow it again at the provider.");
+        }
+        self.last_attempt_failure = Some(failure);
     }
 
     pub(super) fn incomplete_reply(&self) -> Option<&StageError> {
@@ -1186,8 +1203,24 @@ fn describe(route: &RouteChoice, error: &StageError) -> String {
         "{} failed with a {class} error ({}): {}",
         route.model.route_key(),
         short_line(&error.code, 80),
-        short_line(&error.message, 350),
+        short_line(&said(&error.message), 350),
     )
+}
+
+/// A provider's error message with the sentence from its JSON body in place of the body.
+fn said(message: &str) -> std::borrow::Cow<'_, str> {
+    let sentence = message.find('{').and_then(|at| {
+        let body = serde_json::Deserializer::from_str(&message[at..])
+            .into_iter::<Value>()
+            .next()?
+            .ok()?;
+        let sentence = [&body["error"]["message"], &body["message"]]
+            .into_iter()
+            .find_map(Value::as_str)
+            .filter(|sentence| !sentence.trim().is_empty())?;
+        Some(format!("{}{sentence}", &message[..at]))
+    });
+    sentence.map_or(message.into(), Into::into)
 }
 
 fn short_line(text: &str, max_bytes: usize) -> String {
