@@ -225,10 +225,11 @@ const LIVE_RUNNER_HEAD_BINDING_SQL: &str = concat!(
 /// The stored observation of a head whose binding still matches the caller's
 /// (`record_runner_head_observation`, on every save a streaming head makes).
 /// `?1`..`?7` are the binding's agent, runner module, harness, native session,
-/// adoption time, project root and plan identity.
+/// adoption time, project root and plan identity. A binding in a restored store can have no
+/// observation yet, which gives an empty text; a binding that doesn't match gives no row.
 pub(crate) const RUNNER_HEAD_OBSERVATION_CURRENT_SQL: &str = "
-    SELECT observation_json FROM runner_head_observation WHERE agent_id=?1
-      AND EXISTS (SELECT 1 FROM runner_head_binding b INDEXED BY runner_head_binding_narrow
+    SELECT COALESCE((SELECT observation_json FROM runner_head_observation WHERE agent_id=?1),'')
+      WHERE EXISTS (SELECT 1 FROM runner_head_binding b INDEXED BY runner_head_binding_narrow
         JOIN agent a ON a.agent_id=b.agent_id
         WHERE b.agent_id=?1 AND b.runner_module=?2 AND b.harness=?3
           AND b.native_session=?4 AND b.adopted_at_ms=?5 AND b.project_root=?6 AND b.plan_identity=?7
@@ -1034,6 +1035,9 @@ impl AlfonsoCoreStore {
                     return Ok(Some((false, false)));
                 }
                 let stored_json = stored;
+                if stored_json.is_empty() {
+                    ensure_observation_row(&tx, &binding.agent_id)?;
+                }
                 let stored = serde_json::from_str::<RunnerHeadObservation>(&stored_json).ok();
                 let mut kept = stored
                     .as_ref()
@@ -3677,6 +3681,34 @@ mod tests {
         assert_eq!(
             store.runner_head_observation(&binding.agent_id).unwrap(),
             RunnerHeadObservation::default()
+        );
+
+        // A restore leaves the binding without a row, and the runner's stream goes on.
+        store
+            .mark_runner_head_adopted(&binding.agent_id, &binding.plan_identity, 2)
+            .unwrap();
+        let binding = store
+            .runner_head_binding(&binding.agent_id)
+            .unwrap()
+            .unwrap();
+        store
+            .with_conn(|c| c.execute("DELETE FROM runner_head_observation", []))
+            .unwrap();
+        let busy = RunnerHeadObservation {
+            busy: Some(true),
+            ..Default::default()
+        };
+        let mut replaced = binding.clone();
+        replaced.native_session = "ses_other".into();
+        assert!(!store
+            .record_runner_head_observation(&replaced, &busy)
+            .unwrap());
+        assert!(store
+            .record_runner_head_observation(&binding, &busy)
+            .unwrap());
+        assert_eq!(
+            store.runner_head_observation(&binding.agent_id).unwrap(),
+            busy
         );
     }
 
