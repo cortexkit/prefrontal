@@ -496,6 +496,17 @@ impl WorkService {
         if self.worker_is_paused(&task.background_task_id) {
             return true;
         }
+        // The worker already answers this reminder, so its report stays unknown until that run
+        // ends. Holding a delivered prompt as unknown would report a delivery backlog meanwhile.
+        if crate::llm_runner_consumer::settle_paused_prompt_from_run_record(
+            &self.ctx.store,
+            intent,
+            now_ms(),
+        )
+        .unwrap_or(false)
+        {
+            return true;
+        }
         match self
             .refresh_mason_nudge_contract(ports, &task, session_id)
             .await

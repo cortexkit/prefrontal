@@ -116,6 +116,25 @@ async fn paused_prompt_whose_run_started_then_errored_settles_delivered() {
     );
 }
 
+/// The reply to a finish reminder can be lost while the run it started goes on. That run shows
+/// that the worker got it, so the next pass settles it instead of waiting until the run ends.
+#[tokio::test]
+async fn a_finish_reminder_whose_run_is_under_way_settles_delivered() {
+    let rt = runtime();
+    let (task, session) = ("bg_reminder_running", "ses_reminder_running");
+    let effect = format!("committed-idle-finalize-{task}");
+    seed_running_broca_task(&rt, task, session);
+    record_unknown_prompt(&rt, task, session, &effect, now_ms());
+    record_send_started_run(&rt, task, &effect, "run-of-the-reminder");
+    assert!(in_backlog(&rt, &effect));
+
+    rt.run_reconcile_tick().await;
+
+    let settled = rt.store.get_intent(&effect).unwrap().unwrap();
+    assert_eq!(settled.status, EffectStatus::Completed);
+    assert!(!in_backlog(&rt, &effect));
+}
+
 /// Broca first answered `unknown_send` for the prompt, so it stayed unknown and was
 /// never sent again. The worker's run then became readable and named the send as the
 /// start of its run, and the worker was paused. The next pass settles the prompt from
