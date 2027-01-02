@@ -1224,11 +1224,17 @@ mod launch_base_tests {
                 spec("wi_large_alone", "w_large", None),
             ],
         );
+        // On a slow computer the list first shows the answer for the checked-out branch, and the
+        // one for the launch branch in a later read.
         let (entries, body) = read_list_until(&store, &directory, |entries| {
             entries.iter().all(|entry| {
-                !entry["deliveryDetail"]
-                    .to_string()
-                    .contains("in the background")
+                let waits_for_launch_branch =
+                    matches!(entry["id"].as_str(), Some("wi_small" | "wi_large"))
+                        && entry["delivery"] != "merged";
+                !waits_for_launch_branch
+                    && !entry["deliveryDetail"]
+                        .to_string()
+                        .contains("in the background")
             })
         });
         let delivery = |id| {
