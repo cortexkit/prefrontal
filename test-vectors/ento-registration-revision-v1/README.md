@@ -1,7 +1,7 @@
 # Entorhinal session registration revisions
 
-These are served request and reply recordings from the Entorhinal 0.1.190
-pre-tag build, for `agent-session-registration-revision/v1`.
+These are served request and reply recordings from Entorhinal 0.1.190
+(`agent-sessions-v1.24`), for `agent-session-registration-revision/v1`.
 
 `registration-revision.json` records delegated registration, listing with
 revisions, and refusals with and without a current row.
