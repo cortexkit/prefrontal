@@ -868,5 +868,95 @@
     "category": "execution-id",
     "sha256": "292bd5d91a2a477098e3b8e64a9e36020114734cbb5eb7d0b679eed2629feb2f",
     "reason": "The agent's id is made up (agent_1123…) in Entorhinal's recorded Mail samples, which this test replays."
+  },
+  {
+    "path": "test-vectors/broca-wait-for-account-v1/head-after-wait.json",
+    "category": "execution-id",
+    "sha256": "acded3063802d8b53d3ed276a2ef3560f1c2584efa13d1831a319f64f191e5bd",
+    "reason": "Model Runner's recorded answers from its own test fixture: the run ids are from invented chats, and no provider was asked."
+  },
+  {
+    "path": "test-vectors/broca-wait-for-account-v1/head-waiting.json",
+    "category": "execution-id",
+    "sha256": "af5ae888b6b4ae8244c656035e06d60e1cb19c0f398cd106433b78feffe6fcec",
+    "reason": "Model Runner's recorded answers from its own test fixture: the run ids are from invented chats, and no provider was asked."
+  },
+  {
+    "path": "test-vectors/broca-wait-for-account-v1/ordinary-permanent-run-result.json",
+    "category": "execution-id",
+    "sha256": "afd87de4d2e5a93d1e62be3f7010b49b3f1efacfd4c5815ee1e801bb300e3c94",
+    "reason": "Model Runner's recorded answers from its own test fixture: the run ids are from invented chats, and no provider was asked."
+  },
+  {
+    "path": "test-vectors/broca-wait-for-account-v1/ordinary-permanent-send-repeat.json",
+    "category": "execution-id",
+    "sha256": "acaacc7c14fe4e52cfa8d664f6c5e84c487a26589d04ebd77a4f58ce76a561a1",
+    "reason": "Model Runner's recorded answers from its own test fixture: the run ids are from invented chats, and no provider was asked."
+  },
+  {
+    "path": "test-vectors/broca-wait-for-account-v1/ordinary-permanent-send-status.json",
+    "category": "execution-id",
+    "sha256": "acaacc7c14fe4e52cfa8d664f6c5e84c487a26589d04ebd77a4f58ce76a561a1",
+    "reason": "Model Runner's recorded answers from its own test fixture: the run ids are from invented chats, and no provider was asked."
+  },
+  {
+    "path": "test-vectors/broca-wait-for-account-v1/ordinary-transient-run-result.json",
+    "category": "execution-id",
+    "sha256": "f3b3370c124b76f01d9e775d37a86b669eae8ec1020d0ac43a0ff149fd0f1775",
+    "reason": "Model Runner's recorded answers from its own test fixture: the run ids are from invented chats, and no provider was asked."
+  },
+  {
+    "path": "test-vectors/broca-wait-for-account-v1/ordinary-transient-send-repeat.json",
+    "category": "execution-id",
+    "sha256": "b3eff0dbc5369443dc010487ee323ac43f9ae8e7c697bd1194bddb75cde85649",
+    "reason": "Model Runner's recorded answers from its own test fixture: the run ids are from invented chats, and no provider was asked."
+  },
+  {
+    "path": "test-vectors/broca-wait-for-account-v1/ordinary-transient-send-status.json",
+    "category": "execution-id",
+    "sha256": "b3eff0dbc5369443dc010487ee323ac43f9ae8e7c697bd1194bddb75cde85649",
+    "reason": "Model Runner's recorded answers from its own test fixture: the run ids are from invented chats, and no provider was asked."
+  },
+  {
+    "path": "test-vectors/broca-wait-for-account-v1/send-pending-account_free.json",
+    "category": "execution-id",
+    "sha256": "dcc3094392c5daa1994d157d124f5ae8e2cc81fad8867295afe7dd3911073375",
+    "reason": "Model Runner's recorded answers from its own test fixture: the run ids are from invented chats, and no provider was asked."
+  },
+  {
+    "path": "test-vectors/broca-wait-for-account-v1/send-pending-account_limit.json",
+    "category": "execution-id",
+    "sha256": "7755e1b2050f34dbc9376e562a2811ff3ee94c3585be793b5bf0e51a9f348d3e",
+    "reason": "Model Runner's recorded answers from its own test fixture: the run ids are from invented chats, and no provider was asked."
+  },
+  {
+    "path": "test-vectors/broca-wait-for-account-v1/send-pending-auth_required.json",
+    "category": "execution-id",
+    "sha256": "c876d91aa19a4e2a80162f5d88564e93685b308740646500ca64f922d421496a",
+    "reason": "Model Runner's recorded answers from its own test fixture: the run ids are from invented chats, and no provider was asked."
+  },
+  {
+    "path": "test-vectors/broca-wait-for-account-v1/send-pending-concurrency_full.json",
+    "category": "execution-id",
+    "sha256": "a63e822d2e7ed5bd50db9343197e0f5c18dbc7ff6fdf62af161c54e45bda444d",
+    "reason": "Model Runner's recorded answers from its own test fixture: the run ids are from invented chats, and no provider was asked."
+  },
+  {
+    "path": "test-vectors/broca-wait-for-account-v1/send-pending-routing_hold.json",
+    "category": "execution-id",
+    "sha256": "f4e72249780afb58e3996b6fcbb2a1c2252635e788a1707cb26f6070e3a944d2",
+    "reason": "Model Runner's recorded answers from its own test fixture: the run ids are from invented chats, and no provider was asked."
+  },
+  {
+    "path": "test-vectors/broca-wait-for-account-v1/send-status-not-delivered.json",
+    "category": "execution-id",
+    "sha256": "b2b04f54fc982a6b484f4e63f676aa3183c9b42c25fdd3c7c640e791bbfe412b",
+    "reason": "Model Runner's recorded answers from its own test fixture: the run ids are from invented chats, and no provider was asked."
+  },
+  {
+    "path": "test-vectors/broca-wait-for-account-v1/send-status-pending.json",
+    "category": "execution-id",
+    "sha256": "7755e1b2050f34dbc9376e562a2811ff3ee94c3585be793b5bf0e51a9f348d3e",
+    "reason": "Model Runner's recorded answers from its own test fixture: the run ids are from invented chats, and no provider was asked."
   }
 ]
