@@ -30,8 +30,8 @@ use super::scheduler::InboxAdapter;
 use crate::llm_runner_consumer::catalog_policy::CatalogPolicy;
 use crate::llm_runner_consumer::refusal_rule::{
     account_wait_code, admission_run_refusal, daemon_route_refusal, prewrite_refusal,
-    prewrite_run_refusal, retryable_refusal_code, send_id_spent, send_retracted,
-    unusable_model_code, wait_refusal_code,
+    prewrite_run_refusal, retryable_refusal_code, routing_gave_no_answer, send_id_spent,
+    send_retracted, unusable_model_code, wait_refusal_code,
 };
 use crate::llm_runner_consumer::refusal_rule::{
     spending_placement_run_error, spending_placement_send_refusal,
@@ -2092,6 +2092,7 @@ impl RunnerHeadAdapter {
             .as_ref()
             .err()
             .filter(|body| account_wait_code(&body.code))
+            .filter(|body| !routing_gave_no_answer(&body.code, body.detail.as_ref()))
         {
             let ReturnCause::RetryAt { retry_at_ms } = refusal_error_return_cause(body, now) else {
                 unreachable!("an account refusal is retryable")

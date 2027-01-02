@@ -998,6 +998,37 @@ async fn retryable_refusals_stay_fast_except_for_provider_account_hints() {
     }
 }
 
+/// Routing is usually back within seconds, so a message that it left without an account goes out
+/// again soon, and no one is told that the accounts are used up.
+#[tokio::test]
+async fn a_send_that_routing_didnt_answer_is_repeated_soon_and_holds_no_account() {
+    for reason in ["unreachable", "no_decision_within_budget", "invalid_pick"] {
+        for hint in [None, Some(5.0)] {
+            let (f, sender, clock) = setup();
+            let mut error = ErrorBody::new("account_selection_refused", "no account was chosen");
+            error.detail =
+                Some(json!({"reason":reason,"class":"transient","retry_after_secs":hint}));
+            *sender.reply.lock().unwrap() = Err(error);
+            let item = f.sibling();
+            send_at(&f, &clock, "head", 10).await.unwrap();
+            assert_eq!(f.item(&item).state, ItemState::Pending, "{reason}");
+            assert_eq!(retry_at(&f, &item), 5_010, "{reason}");
+            let holds: i64 = f
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM runner_head_delivery_refusals WHERE account_epoch IS NOT NULL",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(holds, 0, "{reason}");
+            *sender.reply.lock().unwrap() = Ok(json!({"state":"active"}));
+            send_at(&f, &clock, "head", 5_010).await.unwrap();
+            assert_eq!(f.item(&item).state, ItemState::Landed, "{reason}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn spend_declined_head_holds_unread_notices_until_reset_or_new_run() {
     let sample: Value = serde_json::from_str(

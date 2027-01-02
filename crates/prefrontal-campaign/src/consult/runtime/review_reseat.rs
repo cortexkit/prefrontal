@@ -76,6 +76,7 @@ pub(super) fn send_refusal(error: &LlmRunnerConsumerError) -> Option<PreStartSea
         return None;
     };
     if runner::refusal_rule::daemon_route_refusal(method, code)
+        || runner::refusal_rule::routing_gave_no_answer(code, detail.as_ref())
         || matches!(
             code.as_str(),
             "host_refused"

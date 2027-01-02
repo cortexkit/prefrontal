@@ -194,10 +194,29 @@ pub(crate) fn usage_has_run_steps(usage: Option<&Value>) -> bool {
         .is_some_and(|steps| steps > 0)
 }
 
+/// What Model Runner calls a send for which AI Model Routing gave no usable answer.
+pub const ROUTING_UNAVAILABLE: &str = "routing_unavailable";
+
 const TRANSITIONAL_RETRYABLE: &[&str] = &[
     // Account routing gave Broca no decision in time, so nothing was written.
-    "routing_unavailable",
+    ROUTING_UNAVAILABLE,
 ];
+
+/// Whether an account refusal only says that AI Model Routing gave the runner no usable answer.
+/// Model Runner names this condition either [`ROUTING_UNAVAILABLE`] or `account_selection_refused`
+/// with one of these reasons. No account is used up then, and Routing is usually back within
+/// seconds, so neither the long account wait nor its words fit.
+pub fn routing_gave_no_answer(code: &str, detail: Option<&Value>) -> bool {
+    code == "account_selection_refused"
+        && detail.is_some_and(|detail| {
+            detail["class"] != "permanent"
+                && detail["routing_code"].is_null()
+                && matches!(
+                    detail["reason"].as_str(),
+                    Some("unreachable" | "no_decision_within_budget" | "invalid_pick")
+                )
+        })
+}
 
 /// Whether the runner's refusal `code` means waiting for a provider account: the same send
 /// is kept and made again once an account may be free, never failed. Keyed on the outer
@@ -283,6 +302,32 @@ mod tests {
             "failed",
             Some(&json!({"message_written":true}))
         ));
+    }
+
+    #[test]
+    fn only_a_silent_routing_makes_an_account_refusal_a_short_wait() {
+        use serde_json::json;
+        let silent = |code: &str, detail: Value| routing_gave_no_answer(code, Some(&detail));
+        for reason in ["unreachable", "no_decision_within_budget", "invalid_pick"] {
+            let detail = json!({"reason": reason, "class": "transient", "retry_after_secs": 5});
+            assert!(
+                silent("account_selection_refused", detail.clone()),
+                "{reason}"
+            );
+            assert!(!silent("account_limit_exhausted", detail), "{reason}");
+        }
+        for detail in [
+            json!({"reason": "accounts_blocked", "class": "transient"}),
+            json!({"reason": "unreachable", "class": "permanent"}),
+            json!({"reason": "unreachable", "routing_code": "no_route", "class": "transient"}),
+            json!({"class": "transient"}),
+        ] {
+            assert!(
+                !silent("account_selection_refused", detail.clone()),
+                "{detail}"
+            );
+        }
+        assert!(!routing_gave_no_answer("account_selection_refused", None));
     }
 
     #[test]

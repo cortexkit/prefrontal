@@ -1,5 +1,6 @@
 use super::{provider_outage, RunnerHeadSubscription};
 use crate::inbox::runner_head::{routing_model_pair, send_model, wire_sends_no_model};
+use crate::llm_runner_consumer::refusal_rule::{routing_gave_no_answer, ROUTING_UNAVAILABLE};
 use cortexkit_role_agent_inbox::post::{Attention, Content, Notice};
 use prefrontal_core_store::{
     inbox::{
@@ -13,7 +14,9 @@ use serde_json::{json, Value};
 /// The message that continues a head turn that an account wait or an outage cut short. The head
 /// reads it as its next turn, so it says what stopped and what to do, not the account's identity.
 fn continuation_text(provider_code: &str, outage: bool) -> String {
-    let why = if outage {
+    let why = if provider_code == ROUTING_UNAVAILABLE {
+        "AI Model Routing, which picks the model account, did not answer"
+    } else if outage {
         "the provider of the model it ran on was overloaded or could not be reached"
     } else if provider_code == "account_selection_refused" {
         "no model account was free to run it"
@@ -100,8 +103,16 @@ impl RunnerHeadSubscription {
             return Ok(());
         }
         let code = error.and_then(|error| error["provider_code"].as_str());
+        let silent = error
+            .zip(code)
+            .is_some_and(|(error, code)| routing_gave_no_answer(code, error.get("detail")));
+        let code = if silent {
+            Some(ROUTING_UNAVAILABLE)
+        } else {
+            code
+        };
         let account_wait = code.is_some_and(cortexkit_role_llm_runner::errors::is_account_wait);
-        let outage = provider_outage::ended_turn(error);
+        let outage = silent || provider_outage::ended_turn(error);
         if state != "error" || !(account_wait || outage) {
             // Pauses are owned by the runner; only terminal ends reset the streak.
             if cortexkit_role_llm_runner::run::RunState::parse(state).is_terminal()
@@ -261,12 +272,14 @@ pub(super) mod tests {
         assert!(limit.contains("reached its usage limit"), "{limit}");
         let refused = super::continuation_text("account_selection_refused", false);
         assert!(refused.contains("no model account was free"), "{refused}");
+        let silent = super::continuation_text(ROUTING_UNAVAILABLE, true);
+        assert!(silent.contains("did not answer"), "{silent}");
         let outage = super::continuation_text("provider_error", true);
         assert!(
             outage.contains("overloaded or could not be reached"),
             "{outage}"
         );
-        for text in [limit, refused, outage] {
+        for text in [limit, refused, silent, outage] {
             assert!(text.contains("pick up the work that turn was doing"));
             assert!(!text.contains("account_"), "{text}");
         }

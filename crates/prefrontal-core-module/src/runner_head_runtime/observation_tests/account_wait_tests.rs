@@ -476,6 +476,31 @@ async fn thalamus_account_wait_backoff_caps_and_normal_end_resets_it() {
 }
 
 #[tokio::test]
+async fn a_turn_that_ended_without_routings_answer_goes_on_and_blames_no_account() {
+    let (scratch, store, binding) = fixture();
+    let rt = runtime(store.clone(), scratch.path());
+    let (port, _) = port();
+    result(&port, "silent", "account_selection_refused", Some(5.0));
+    {
+        let mut response = port.result_response.lock().unwrap();
+        let error = &mut response.as_mut().unwrap()["error"];
+        error["class"] = json!("transient");
+        error["detail"] = json!({"reason":"unreachable","class":"transient"});
+    }
+    let subscription = chat_subscription(&rt, &binding, &port);
+    boundary(&subscription, "run_started", "silent", 1).await;
+    boundary(&subscription, "run_finished", "silent", 2).await;
+    let items = pending(&store, &binding);
+    assert_eq!(items.len(), 1);
+    let text = format!("{:?}", items[0].notice.content);
+    assert!(text.contains("AI Model Routing"), "{text}");
+    assert!(!text.contains("no model account was free"), "{text}");
+    let reading = store.runner_head_observation(&binding.agent_id).unwrap();
+    assert!(reading.account_wait_continuation.unwrap().outage);
+    assert_eq!(reading.account_wait_ends, 0);
+}
+
+#[tokio::test]
 async fn thalamus_account_wait_final_or_self_managed_pause_queues_nothing() {
     let (scratch, store, binding) = fixture();
     let rt = runtime(store.clone(), scratch.path());
