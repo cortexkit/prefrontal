@@ -3725,6 +3725,61 @@ async fn tools_missing_in_the_chat_are_asked_for_again_once_their_provider_answe
     assert_eq!(pass(true, 4 + 60 * 60 * 1000).await.len(), asked.len() + 1);
 }
 
+/// A Fonso can have an ability that it reaches through programs only. Its tools have no item in
+/// the plan, so a change of their definitions is nothing that the runner could fetch again.
+#[tokio::test]
+async fn changed_tools_without_a_plan_item_are_never_named_to_the_runner() {
+    let (store, _) = setup();
+    let mut plan = plan("old", &["a"]);
+    plan["composition"]["step_transform_items"] = json!([]);
+    plan["composition"]["providers"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"provider":"notes","tools":[{"name":"read_notes"}]}));
+    let runner = runner(vec![
+        accepted(1, Policy::OnPrefixRebuild),
+        baseline_reply(1, 1, None),
+        baseline_reply(1, 1, None),
+        accepted(2, Policy::OnPrefixRebuild),
+    ]);
+    *runner.capabilities.lock().unwrap() = Some(vec![
+        "session_change".into(),
+        "live_events".into(),
+        "tool_versions".into(),
+    ]);
+    let pass = async |a: &str, notes: &str, now: i64| {
+        let mut composed = composed_with_catalog(&plan, "catalog");
+        for (module, name, description) in [("provider", "a", a), ("notes", "read_notes", notes)] {
+            crate::fetch_plan::tool_definitions::add(
+                &mut composed.tool_definitions,
+                module,
+                &[json!({"name":name,"description":description,"input_schema":{"type":"object"}})],
+            );
+        }
+        let binding = store.runner_head_binding("head").unwrap().unwrap();
+        refresh_composed(&store, &binding, &runner, &composed, None, false, now)
+            .await
+            .unwrap();
+        runner
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(method, _)| method == "session.refresh")
+            .map(|(_, params)| params["refetch"].clone())
+            .collect::<Vec<_>>()
+    };
+    let first = pass("one", "one", 1).await;
+    assert_eq!(
+        pass("one", "two", 2).await,
+        first,
+        "the runner has nothing to fetch"
+    );
+    let both = pass("two", "three", 3).await;
+    assert_eq!(both.len(), first.len() + 1);
+    assert_eq!(both.last(), Some(&json!(["provider"])));
+}
+
 /// The runner applied plan Y, composed from catalog A. Core composes Z and then
 /// Y again. When that Y comes from catalog A too, nothing is pending. When it
 /// comes from catalog B, the runner would freeze a different tool text, so the

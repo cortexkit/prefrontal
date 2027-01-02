@@ -1974,6 +1974,10 @@ async fn refresh_attempt(
         && declares_tool_versions(port)
     {
         let mut providers = changed_accepted_providers(&pass, composed_tools.as_ref())?;
+        // The definitions cover every tool that the chat can reach, also those that programs
+        // call through core. Only a provider with a tool item of its own sends its definitions
+        // to the runner, which refuses a refresh as a whole when it names another one.
+        providers.retain(|provider| tool_refetch::plan_item(new_plan, provider).is_some());
         if let Some(composition) = composition {
             for provider in absent_tools::answering_again(&pass, composition, new_plan, now) {
                 if !providers.contains(&provider) {
@@ -2232,7 +2236,9 @@ async fn refresh_attempt(
                 .flatten(),
             required,
             newly_required: required.map(|_| newly_required),
+            // The new plan can have lost the provider whose tools changed.
             refetch: refetch
+                .filter(|refetch| tool_refetch::plan_item(new_plan, refetch.provider()).is_some())
                 .map(|refetch| vec![refetch.provider().to_owned()])
                 .or_else(|| changed_definitions.then_some(automatic_refetch)),
             flush: Some(flush),
