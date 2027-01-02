@@ -453,6 +453,41 @@ async fn unknown_send_repeats_same_id_once_and_late_original_settles_without_tru
     assert_eq!(trust.reads.load(Ordering::Relaxed), 0);
 }
 
+/// A computer that stands still for a minute loses the message and its repeat as well.
+#[tokio::test]
+async fn a_lost_repeat_is_repeated_under_the_same_id_after_a_minute() {
+    let f = Fixture::new(true);
+    let runner = Arc::new(Runner::default());
+    let (adapter, _, _, clock) = compose(&f, runner.clone());
+    let item = f.notice("lost-twice");
+    let attempt = f.freeze_unreturned(&[item.clone()]);
+    let adapter = adapter.with_recovered_sends(f.open_sends());
+    let pass = async |now: i64| {
+        clock.store(now, Ordering::Relaxed);
+        runner.statuses.lock().unwrap().push_back(no_record());
+        adapter.reconcile_queued(now).await.unwrap();
+        runner.sends.lock().unwrap().len()
+    };
+    let lost = ErrorBody::new("runner_head_outcome_unknown", "connection lost");
+    runner.sends_answer.lock().unwrap().extend([
+        Err(lost),
+        Ok(json!({"state":"active", "run_id":"run-1",
+            "delivered":{"as":"turn", "ref":"run-1"}})),
+    ]);
+    runner.statuses.lock().unwrap().push_back(no_record());
+    adapter.recover_unreturned(START).await.unwrap();
+    assert_eq!(runner.sends.lock().unwrap().len(), 1);
+    assert_eq!(pass(START + 30_000).await, 1, "too soon after the lost one");
+    assert_eq!(pass(START + 62_000).await, 2);
+    assert!(runner
+        .sends
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|request| request["send_id"] == attempt.send_id));
+    assert_eq!(f.item(&item).state, ItemState::Landed);
+}
+
 #[tokio::test]
 async fn queued_admission_is_durable_and_an_older_answer_never_settles_it() {
     let f = Fixture::new(true);

@@ -578,7 +578,7 @@ async fn worker_catalog_answer_about_the_older_send_leaves_the_newer_one_alone()
 }
 
 #[tokio::test]
-async fn worker_catalog_no_record_repeats_the_same_request_once() {
+async fn worker_catalog_no_record_repeats_the_same_request() {
     // The late original may land before the repeat or after it.
     for repeat_lands in [false, true] {
         for restart in [false, true] {
@@ -598,9 +598,6 @@ async fn worker_catalog_no_record_repeats_the_same_request_once() {
             rig.pass_at(START + FOLLOW_AFTER_SILENCE_MS).await;
             if !repeat_lands {
                 assert_eq!(rig.state(&item), ItemState::InFlight);
-                rig.runner.status(no_record());
-                rig.pass_at(rig.now() + FOLLOW_AFTER_SILENCE_MS).await;
-                assert_eq!(rig.runner.sent().len(), 2, "one repeat per process");
                 rig.runner.status(status(turn("run-1")));
                 rig.pass_at(rig.now() + FOLLOW_AFTER_SILENCE_MS).await;
             }
@@ -1075,6 +1072,38 @@ async fn worker_catalog_returns_a_message_the_runner_refused_and_has_no_record_o
         } else {
             assert_eq!((rig.state(&item), sends), (ItemState::InFlight, 2));
         }
+    }
+}
+
+/// A computer that stands still for a minute loses the message and its repeat as well.
+#[tokio::test]
+async fn worker_catalog_repeats_until_the_runner_has_the_message() {
+    for arrives in [true, false] {
+        let rig = Rig::running();
+        let item = rig.post("message");
+        rig.runner.answer(lost());
+        rig.pass().await;
+        rig.runner.forgets.store(true, Ordering::Relaxed);
+        for _ in 0..3 {
+            rig.runner.answer(lost());
+            rig.pass_at(rig.now() + FOLLOW_AFTER_SILENCE_MS).await;
+            assert_eq!(rig.state(&item), ItemState::InFlight);
+        }
+        assert_eq!(rig.runner.sent().len(), 4);
+        if arrives {
+            rig.runner.answer(Ok(turn("run-1")));
+            rig.pass_at(rig.now() + FOLLOW_AFTER_SILENCE_MS).await;
+            assert_eq!(rig.state(&item), ItemState::Landed);
+        } else {
+            let first_repeat = START + FOLLOW_AFTER_SILENCE_MS;
+            while rig.now() < first_repeat + UNCONFIRMED_AFTER_SILENCE_MS {
+                rig.runner.answer(lost());
+                rig.pass_at(rig.now() + FOLLOW_AFTER_SILENCE_MS).await;
+            }
+            assert_eq!(rig.state(&item), ItemState::Unconfirmed);
+        }
+        let ids = rig.runner.send_ids();
+        assert!(ids.iter().all(|id| *id == ids[0]), "one send ID: {ids:?}");
     }
 }
 

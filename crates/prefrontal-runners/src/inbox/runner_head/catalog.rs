@@ -13,12 +13,14 @@ use prefrontal_core_store::inbox::{AttemptPhase, UNCONFIRMED_BOUND_MS};
 use prefrontal_core_store::CoreStoreError;
 
 const CODE: &str = "catalog_withdrawn";
+/// How long a repeat that got no answer waits for the next one.
+const LOST_REPEAT_RETRY_MS: i64 = 60_000;
 
 enum RepeatTurn {
     Go,
-    /// The runner refused the last repeat for now, and it isn't time yet.
+    /// The last repeat was lost or refused for now, and it isn't time yet.
     Wait,
-    /// The runner took the last repeat, or never answered it.
+    /// The runner took the last repeat or refused it for good.
     Spent,
 }
 
@@ -659,8 +661,8 @@ impl RunnerHeadAdapter {
     }
 
     /// The runner has no record of this send. Repeat it once under the same send
-    /// ID while that is safe, and again when the runner refuses the repeat only
-    /// for now. After an hour without a record, not counting holds, give it up.
+    /// ID while that is safe, and again when the repeat was lost as well or the
+    /// runner refuses it only for now. After an hour without a record, not counting holds, give it up.
     pub(super) async fn catalog_no_record(
         &self,
         attempt: &InboxAttempt,
@@ -780,6 +782,8 @@ impl RunnerHeadAdapter {
                         now
                     };
                     self.retry_catalog_repeat(id, retry_at);
+                } else if matches!(verdict(&Err(error)), Verdict::Unknown(_)) {
+                    self.retry_catalog_repeat(id, now.saturating_add(LOST_REPEAT_RETRY_MS));
                 }
             }
             Ok(value) => {

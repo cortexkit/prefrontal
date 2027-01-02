@@ -46,9 +46,12 @@ pub fn worker_catalog_send(
 #[derive(Default)]
 pub(super) struct CatalogState {
     /// Attempts this process already sent or repeated, with the revision of
-    /// their hold at that repeat. Each gets one repeat per process, and one
-    /// more after each release of its hold.
+    /// their hold at that repeat. Each gets one repeat per process that the
+    /// runner answers, and one more after each release of its hold.
     repeats: HashMap<String, Option<i64>>,
+    /// Attempts whose repeat got no answer. They are repeated at every check
+    /// until the silence limit, which counts from their first repeat.
+    lost: std::collections::HashSet<String>,
     /// Attempts this process called the runner for. A local failure after the
     /// call must read the send's status, not send again.
     called: std::collections::HashSet<String>,
@@ -88,6 +91,7 @@ impl BrocaWorkerAdapter {
         };
         let mut state = self.catalog_state();
         state.repeats.retain(|id, _| live.contains(id));
+        state.lost.retain(|id| live.contains(id));
         state.called.retain(|id| live.contains(id));
         state.refused.retain(|id| live.contains(id));
     }
@@ -486,7 +490,15 @@ impl BrocaWorkerAdapter {
                 None => state.repeats.remove(id),
             };
         };
-        self.store.inbox_report_progress(id, now_ms)?;
+        if !self.catalog_state().lost.contains(id) {
+            self.store.inbox_report_progress(id, now_ms)?;
+        }
+        // The runner had no record of the message, and it takes one send ID only
+        // once. So repeating again after a lost call can't deliver it twice.
+        let repeat_lost_call = || {
+            keep_repeat();
+            self.catalog_state().lost.insert(id.to_owned());
+        };
         let reply =
             tokio::time::timeout(SESSION_SEND_TIMEOUT, self.wire.repeat(task_id, request)).await;
         let reply = match reply {
@@ -497,11 +509,17 @@ impl BrocaWorkerAdapter {
             }
             Ok(Ok(Some(reply))) => Ok(reply),
             Ok(Err(error)) => Err(error),
-            Err(_) => return Ok(()),
+            Err(_) => {
+                repeat_lost_call();
+                return Ok(());
+            }
         };
         match reply {
             Err(error) if error.is_final_send_unknown() => {
                 self.apply(attempt, send_error_verdict(&error), now_ms)?;
+            }
+            Err(LlmRunnerConsumerError::Message(_) | LlmRunnerConsumerError::Unavailable(_)) => {
+                repeat_lost_call();
             }
             Err(error) => {
                 // Any other refusal is about the repeat, not the first call. The
