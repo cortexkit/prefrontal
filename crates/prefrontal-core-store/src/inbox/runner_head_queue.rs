@@ -203,6 +203,7 @@ fn revocable(c: &Connection, item: &InboxItem) -> rusqlite::Result<bool> {
         | crate::sidekick_progress::SPEND_PAUSE_INBOX_FAMILY
         | crate::unshipped_work_notices::INBOX_FAMILY => Ok(true),
         "worker_notice" => Ok(item.source["task_id"].is_string()),
+        super::chat::FAMILY => Ok(super::chat::is_revoked(item)),
         "ask_wake" if item.source["permission_unanswerable"] != true => {
             c.query_row(
                 "SELECT EXISTS(SELECT 1 FROM ask_requests WHERE request_id=?1

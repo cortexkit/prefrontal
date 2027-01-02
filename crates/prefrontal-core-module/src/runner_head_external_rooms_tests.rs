@@ -613,6 +613,7 @@ fn deliver_direct(f: &Fixture, room: &str, message: &str, text: &str, turn: &str
         },
         thread_id: None,
         sender: Sender {
+            role: None,
             account_id: "01KYACCOUNTALICE0000000000".into(),
             name: Some("Alice".into()),
             handle: None,

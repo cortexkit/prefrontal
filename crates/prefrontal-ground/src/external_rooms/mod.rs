@@ -253,6 +253,38 @@ mod reply_tests {
         assert_eq!((posts, refusals), (4, 2));
     }
 
+    /// Chat Bots without accounts names every author and member, and nothing else about them.
+    #[test]
+    fn replies_without_accounts_name_their_people() {
+        let recorded: Value = serde_json::from_slice(include_bytes!(
+            "../../../../test-vectors/wernicke-chat-sender-role-v1/operations.json"
+        ))
+        .unwrap();
+        let mut authors = 0;
+        for sample in recorded["samples"].as_array().unwrap() {
+            let response = &sample["reply"];
+            let decoded = decode_reply(&sample["request"], &serde_json::to_vec(response).unwrap());
+            if response.get("error").is_some() {
+                assert!(matches!(decoded, Err(CallFailure::Refused { .. })));
+                continue;
+            }
+            assert_eq!(decoded.as_ref(), Ok(response), "{}", sample["name"]);
+            let Some(messages) = response["messages"].as_array() else {
+                continue;
+            };
+            let shown = render::room_read("ext:wernicke:one", &decoded);
+            for message in messages {
+                let author = &message["author"];
+                assert!(author.get("account").is_none() && author.get("ref").is_none());
+                if let Some(name) = author["name"].as_str() {
+                    assert!(shown.contains(name), "{shown}");
+                    authors += 1;
+                }
+            }
+        }
+        assert!(authors > 0);
+    }
+
     #[test]
     fn a_post_that_must_wait_says_when_and_that_nothing_went_out() {
         let request = post_request("agent", "ext:wernicke:one", "test", None, "call-1");

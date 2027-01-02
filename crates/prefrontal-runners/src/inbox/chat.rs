@@ -1,15 +1,23 @@
 pub use crate::catalog_follower::chat_gateway::catalog_admits;
 use prefrontal_core::wakes::render::sanitize_wake_value;
 use prefrontal_core_store::{
-    inbox::chat::{Delivery, Place, Sender, Source},
+    inbox::chat::{Delivery, Place, Sender, SenderRole, Source},
     AlfonsoCoreStore,
 };
 use serde_json::{json, Map, Value};
 use subc_protocol::ErrorBody;
 
+use super::chat_room::{Body, Quoted};
+
 pub const OP: &str = "chat.deliver";
+/// Takes back what a sender wrote before the person took their role away.
+pub const REVOKE_OP: &str = "chat.revoke";
+pub const REVOKE_CAPABILITY: &str = "chat-revoke/v1";
+/// `chat.deliver` takes `sender.role` with `sender.ref`, and `quoted`.
+pub const SENDER_ROLE_CAPABILITY: &str = "chat-sender-role/v1";
 
 const MAX_TEXT_BYTES: usize = 64 * 1024;
+const MAX_QUOTED: usize = 20;
 
 pub fn not_permitted() -> ErrorBody {
     ErrorBody::new(
@@ -49,6 +57,7 @@ pub(super) fn display_source(source: &Value) -> Option<Value> {
     if let Some(name) = label(&source["place"]["name"]) {
         place["name"] = json!(name);
     }
+    // The wake contract knows no role here and refuses the whole record with one.
     let mut sender = json!({"account_id":opaque(&source["sender"]["account_id"])?});
     for field in ["name", "handle"] {
         if let Some(text) = label(&source["sender"][field]) {
@@ -119,7 +128,60 @@ fn optional(value: Option<&Value>, field: &str) -> Result<Option<String>, ErrorB
     }
 }
 
-fn request(params: &Value) -> Result<(&str, Source, &str), ErrorBody> {
+fn reference(id: &str, path: &str) -> Result<(), ErrorBody> {
+    let valid = id.len() <= 256 && id.bytes().all(|byte| (0x21..=0x7e).contains(&byte));
+    valid.then_some(()).ok_or_else(|| invalid(path))
+}
+
+/// Chat Bots names a sender by a role and an opaque id from its own list. Older versions name
+/// the linked account instead, which never says that the sender is the person themselves.
+fn sender(params: &Value) -> Result<Sender, ErrorBody> {
+    let with_role = params["sender"].get("role").is_some() || params["sender"].get("ref").is_some();
+    let (identity, allowed): (_, &[&str]) = if with_role {
+        ("ref", &["role", "ref", "name", "handle"])
+    } else {
+        ("account_id", &["account_id", "name", "handle"])
+    };
+    let sender = fields(&params["sender"], "sender", allowed)?;
+    let path = format!("sender.{identity}");
+    let id = required(&params["sender"][identity], &path)?;
+    let role = if with_role {
+        reference(id, &path)?;
+        Some(
+            serde_json::from_value::<SenderRole>(params["sender"]["role"].clone())
+                .map_err(|_| invalid("sender.role"))?,
+        )
+    } else {
+        None
+    };
+    Ok(Sender {
+        account_id: id.into(),
+        role,
+        name: optional(sender.get("name"), "sender.name")?,
+        handle: optional(sender.get("handle"), "sender.handle")?,
+    })
+}
+
+fn quoted(value: Option<&Value>) -> Result<Vec<Quoted>, ErrorBody> {
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(Vec::new());
+    };
+    value
+        .as_array()
+        .filter(|rows| rows.len() <= MAX_QUOTED)
+        .ok_or_else(|| invalid("quoted"))?
+        .iter()
+        .map(|row| {
+            let row = fields(row, "quoted", &["text", "from"])?;
+            Ok(Quoted {
+                text: required(row.get("text").unwrap_or(&Value::Null), "quoted.text")?.to_owned(),
+                from: optional(row.get("from"), "quoted.from")?,
+            })
+        })
+        .collect()
+}
+
+fn request(params: &Value) -> Result<(&str, Source, Body<'_>), ErrorBody> {
     let root = fields(
         params,
         "params",
@@ -131,6 +193,7 @@ fn request(params: &Value) -> Result<(&str, Source, &str), ErrorBody> {
             "thread_id",
             "sender",
             "text",
+            "quoted",
             "sent_at_ms",
             "room",
             "message",
@@ -159,15 +222,22 @@ fn request(params: &Value) -> Result<(&str, Source, &str), ErrorBody> {
     } else {
         Some(required(&params["place"]["id"], "place.id")?.to_owned())
     };
-    let sender = fields(
-        &params["sender"],
-        "sender",
-        &["account_id", "name", "handle"],
-    )?;
-    let account_id = required(&params["sender"]["account_id"], "sender.account_id")?;
+    let sender = sender(params)?;
+    // A role is only for messages with an external room's refs: the older wake has no words for
+    // it, nor for quoted text.
+    if sender.role.is_some() && room.is_none() {
+        return Err(invalid("room"));
+    }
+    if sender.role.is_none() && root.contains_key("quoted") {
+        return Err(invalid("quoted"));
+    }
+    let quoted = quoted(root.get("quoted"))?;
     let text = params["text"]
         .as_str()
-        .filter(|text| text.len() <= MAX_TEXT_BYTES)
+        .filter(|text| {
+            let all = quoted.iter().map(|row| row.text.len()).sum::<usize>() + text.len();
+            all <= MAX_TEXT_BYTES && (sender.role.is_none() || all > 0)
+        })
         .ok_or_else(|| invalid("text"))?;
     let sent_at_ms = params["sent_at_ms"]
         .as_u64()
@@ -182,17 +252,13 @@ fn request(params: &Value) -> Result<(&str, Source, &str), ErrorBody> {
                 name: optional(place.get("name"), "place.name")?,
             },
             thread_id: optional(root.get("thread_id"), "thread_id")?,
-            sender: Sender {
-                account_id: account_id.into(),
-                name: optional(sender.get("name"), "sender.name")?,
-                handle: optional(sender.get("handle"), "sender.handle")?,
-            },
+            sender,
             turn_id: turn_id.into(),
             sent_at_ms,
             room,
             message,
         },
-        text,
+        Body { text, quoted },
     ))
 }
 
@@ -226,6 +292,27 @@ fn render(source: &Source, text: &str) -> String {
     ))
 }
 
+/// Drop every message of one sender that no Fonso has started on. Like `deliver`, it answers
+/// only for the gateway's own senders, and repeating it is harmless.
+pub fn revoke(
+    store: &AlfonsoCoreStore,
+    gateway: &str,
+    params: &Value,
+    now: i64,
+) -> Result<Value, ErrorBody> {
+    fields(params, "params", &["ref"])?;
+    let sender = required(&params["ref"], "ref")?;
+    reference(sender, "ref")?;
+    let revocation = store
+        .revoke_chat_sender(gateway, sender, now)
+        .map_err(|error| {
+            tracing::warn!(%error, "taking a chat sender's messages back failed");
+            unavailable()
+        })?
+        .ok_or_else(unavailable)?;
+    Ok(json!(revocation))
+}
+
 /// The gateway is the module id from a route that already passed admission.
 pub fn deliver(
     store: &AlfonsoCoreStore,
@@ -234,15 +321,15 @@ pub fn deliver(
     request_hash: &[u8; 32],
     now: i64,
 ) -> Result<Value, ErrorBody> {
-    let (agent_id, source, text) = request(params)?;
+    let (agent_id, source, body) = request(params)?;
     let outcome = match source.room.as_ref().map(|room| room.kind.as_str()) {
         Some("direct") => store.deliver_chat_direct(
             gateway,
             agent_id,
             &source,
             request_hash,
-            &super::chat_room::direct_message(&source, text),
-            |pmid| super::chat_room::render_direct(&source, text, pmid),
+            &super::chat_room::direct_message(&source, &body),
+            |pmid| super::chat_room::render_direct(&source, &body, pmid),
             now,
         ),
         Some(_) => store.deliver_chat_message(
@@ -250,8 +337,8 @@ pub fn deliver(
             agent_id,
             &source,
             request_hash,
-            &super::chat_room::render_channel(&source, text),
-            text,
+            &super::chat_room::render_channel(&source, &body),
+            body.text,
             now,
         ),
         None => store.deliver_chat_message(
@@ -259,8 +346,8 @@ pub fn deliver(
             agent_id,
             &source,
             request_hash,
-            &render(&source, text),
-            text,
+            &render(&source, body.text),
+            body.text,
             now,
         ),
     };
@@ -284,6 +371,14 @@ pub fn deliver(
         Delivery::AgentGone => Err(ErrorBody::new(
             "agent_gone",
             "This agent was retired or archived.",
+        )),
+        Delivery::AgentElsewhere {
+            computer,
+            agent_name,
+        } => Err(detail(
+            "agent_elsewhere",
+            "This Fonso lives on another computer now, and can't answer this bot from there.",
+            json!({"computer":computer,"agent_name":agent_name}),
         )),
         Delivery::AgentMerged { into } => Err(detail(
             "agent_merged",

@@ -40,7 +40,9 @@ pub(super) async fn try_chat(request: &Request<'_>, delivery: bool) -> Option<Ha
     if !admitted {
         return Some(error_body_outcome(chat::not_permitted()));
     }
-    let result = if delivery {
+    let result = if delivery && envelope.method == chat::REVOKE_OP {
+        chat::revoke(&state.store, module_id, &envelope.params, now_ms() as i64)
+    } else if delivery {
         let hash = chat_request_hash.expect("chat.deliver params were hashed at the wire boundary");
         state
             .manager

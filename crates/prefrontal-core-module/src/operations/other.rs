@@ -378,6 +378,13 @@ pub(super) static CHAT_DELIVER: Row = Row {
     ..mutate(prefrontal_base::inbox::chat::OP)
 };
 
+pub(super) static CHAT_REVOKE: Row = Row {
+    // Module delivery checks the sender rather than the project’s settings.
+    through: Through::Breaker,
+    terminal: Terminal::Served,
+    ..mutate(prefrontal_base::inbox::chat::REVOKE_OP)
+};
+
 pub(super) static VOICE_CALL_DELIVER: Row = Row {
     // Module delivery checks the sender rather than the project’s settings.
     through: Through::Breaker,

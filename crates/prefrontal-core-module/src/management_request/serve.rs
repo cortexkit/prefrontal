@@ -112,7 +112,7 @@ pub(super) async fn serve(op: Op, request: Request<'_>) -> HandlerOutcome {
         | SinkWaitResolve | BoardRead | BoardWaitsOnMe | BoardReportsCheckIn | WorkUnsettled => {
             heap_future(|| module_services::flow_sink(request)).await
         }
-        ChatDeliver => heap_future(|| module_services::chat(request)).await,
+        ChatDeliver | ChatRevoke => heap_future(|| module_services::chat(request)).await,
         VoiceCallDeliver => heap_future(|| module_services::voice_call(request)).await,
 
         // Runner head control and delegated readers.

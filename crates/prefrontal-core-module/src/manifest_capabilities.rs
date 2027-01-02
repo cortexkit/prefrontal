@@ -109,6 +109,8 @@ pub(crate) fn capability_declarations(projects_registry_enabled: bool) -> Capabi
             // The inbox takes over the words of a finished voice call, so the module
             // that led the call no longer sends them itself.
             prefrontal_core_module::inbox::voice_call::CAPABILITY.to_string(),
+            prefrontal_core_module::inbox::chat::SENDER_ROLE_CAPABILITY.to_string(),
+            prefrontal_core_module::inbox::chat::REVOKE_CAPABILITY.to_string(),
         ])
         .chain(
             prefrontal_core_module::forwarding_provider::tool_display::SERVE_TOOL_VIEWS

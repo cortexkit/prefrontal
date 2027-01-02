@@ -2662,7 +2662,10 @@ impl CoreHandler {
         }
         let method_for_gate = request.method();
         if matches!(request, DecodedRequest::Tool(_))
-            && method_for_gate == Some(prefrontal_core_module::inbox::chat::OP)
+            && method_for_gate.is_some_and(|method| {
+                use prefrontal_core_module::inbox::chat;
+                [chat::OP, chat::REVOKE_OP].contains(&method)
+            })
         {
             let refusal = prefrontal_core_module::inbox::chat::not_permitted();
             return tool_error_json(

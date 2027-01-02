@@ -239,6 +239,8 @@ pub fn passes_dnd(hold: super::DndHold, family: &str, source: &Value, dnd_exempt
     match hold {
         DndHold::None => true,
         DndHold::Move => false,
+        // The person's own words reach the Fonso, wherever they write them.
+        _ if super::chat::is_from_owner(family, source) => true,
         DndHold::AgentSelf => dnd_exempt || passes_self_hold(family, source),
         DndHold::Person { .. } => {
             dnd_exempt

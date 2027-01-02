@@ -493,3 +493,5 @@ fn chat_deliver_is_advertised_as_a_module_mutation_not_an_app_operation() {
 
 #[path = "chat_deliver_external_tests.rs"]
 mod external;
+#[path = "chat_deliver_sender_role_tests.rs"]
+mod sender_role;

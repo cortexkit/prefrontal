@@ -1,0 +1,124 @@
+{
+  "samples": [
+    {
+      "name": "owner",
+      "request": {
+        "method": "chat.deliver",
+        "params": {
+          "agent_id": "agent_testowner0000000000",
+          "turn_id": "turn_example",
+          "platform": "telegram",
+          "place": {
+            "kind": "direct"
+          },
+          "sent_at_ms": 1798000000000,
+          "room": {
+            "ref": "ext:wernicke:abcdefghijklmnopqrstuvwxyz",
+            "kind": "direct"
+          },
+          "message": "ext:wernicke:abcdefghijklmnopqrstuvwxyz.42",
+          "sender": {
+            "role": "owner",
+            "ref": "person-fixture",
+            "name": "Alice",
+            "handle": "alice"
+          },
+          "text": "Help",
+          "quoted": []
+        }
+      }
+    },
+    {
+      "name": "allowed",
+      "request": {
+        "method": "chat.deliver",
+        "params": {
+          "agent_id": "agent_testowner0000000000",
+          "turn_id": "turn_example",
+          "platform": "telegram",
+          "place": {
+            "kind": "direct"
+          },
+          "sent_at_ms": 1798000000000,
+          "room": {
+            "ref": "ext:wernicke:abcdefghijklmnopqrstuvwxyz",
+            "kind": "direct"
+          },
+          "message": "ext:wernicke:abcdefghijklmnopqrstuvwxyz.42",
+          "sender": {
+            "role": "allowed",
+            "ref": "person-fixture",
+            "name": "Alice",
+            "handle": "alice"
+          },
+          "text": "Help",
+          "quoted": []
+        }
+      }
+    },
+    {
+      "name": "with_quotes",
+      "request": {
+        "method": "chat.deliver",
+        "params": {
+          "agent_id": "agent_testowner0000000000",
+          "turn_id": "turn_example",
+          "platform": "telegram",
+          "place": {
+            "kind": "direct"
+          },
+          "sent_at_ms": 1798000000000,
+          "room": {
+            "ref": "ext:wernicke:abcdefghijklmnopqrstuvwxyz",
+            "kind": "direct"
+          },
+          "message": "ext:wernicke:abcdefghijklmnopqrstuvwxyz.42",
+          "sender": {
+            "role": "allowed",
+            "ref": "person-fixture",
+            "name": "Alice",
+            "handle": "alice"
+          },
+          "text": "Help\n",
+          "quoted": [
+            {
+              "text": "A quote"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "only_a_quote",
+      "request": {
+        "method": "chat.deliver",
+        "params": {
+          "agent_id": "agent_testowner0000000000",
+          "turn_id": "turn_example",
+          "platform": "telegram",
+          "place": {
+            "kind": "direct"
+          },
+          "sent_at_ms": 1798000000000,
+          "room": {
+            "ref": "ext:wernicke:abcdefghijklmnopqrstuvwxyz",
+            "kind": "direct"
+          },
+          "message": "ext:wernicke:abcdefghijklmnopqrstuvwxyz.42",
+          "sender": {
+            "role": "allowed",
+            "ref": "person-fixture",
+            "name": "Alice",
+            "handle": "alice"
+          },
+          "text": "",
+          "quoted": [
+            {
+              "text": "A quote"
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

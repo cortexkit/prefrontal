@@ -1,0 +1,25 @@
+{
+  "method": "chat.revoke",
+  "samples": [
+    {
+      "name": "first",
+      "params": {
+        "ref": "person_owner"
+      },
+      "result": {
+        "dropped": 2,
+        "recalling": 1
+      }
+    },
+    {
+      "name": "again",
+      "params": {
+        "ref": "person_owner"
+      },
+      "result": {
+        "dropped": 0,
+        "recalling": 1
+      }
+    }
+  ]
+}

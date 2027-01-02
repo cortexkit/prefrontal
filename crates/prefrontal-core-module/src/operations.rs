@@ -431,6 +431,7 @@ operations! {
     InboxPost => other::INBOX_POST,
     InboxWithdraw => other::INBOX_WITHDRAW,
     ChatDeliver => other::CHAT_DELIVER,
+    ChatRevoke => other::CHAT_REVOKE,
     VoiceCallDeliver => other::VOICE_CALL_DELIVER,
     RoleDescribe => other::ROLE_DESCRIBE,
     AwaitedWorkOpen => awaited_work::AWAITED_WORK_OPEN,

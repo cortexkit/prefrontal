@@ -3070,6 +3070,51 @@ async fn answered_reminder_retracts_pending_runner_send() {
 }
 
 #[tokio::test]
+async fn a_revoked_senders_message_leaves_the_runner_queue_unless_it_started() {
+    for started in [false, true] {
+        let f = Fixture::new(true);
+        let source = serde_json::from_value(json!({
+            "platform":"slack", "place":{"kind":"channel"}, "turn_id":"turn", "sent_at_ms":1,
+            "sender":{"account_id":"person", "role":"owner"},
+            "room":{"ref":"ext:room", "kind":"channel"}, "message":"ext:room.1",
+        }))
+        .unwrap();
+        let delivery = f
+            .store
+            .deliver_chat_message("gateway", "head", &source, b"hash", "Sample text", "", 1)
+            .unwrap();
+        let prefrontal_core_store::inbox::chat::Delivery::Accepted { item_id: chat, .. } = delivery
+        else {
+            panic!("{delivery:?}");
+        };
+        let sibling = f.sibling();
+        let attempt = f.freeze(&[chat.clone(), sibling.clone()]);
+        f.adapter.deliver(attempt.clone()).await;
+        assert_eq!(f.item(&chat).state, ItemState::InFlight);
+        f.adapter.reconcile_queued(7).await.unwrap();
+        assert!(f.sender.retracted.lock().unwrap().is_empty());
+
+        let revoked = f.store.revoke_chat_sender("gateway", "person", 8).unwrap();
+        assert_eq!(revoked.unwrap().recalling, 1);
+        if started {
+            *f.sender.status.lock().unwrap() = json!({"state":"active", "run_id":"head-run",
+                "delivered":{"as":"turn", "ref":"head-run"}});
+        }
+        f.adapter.reconcile_queued(30_008).await.unwrap();
+        let (states, retracted) = if started {
+            ([ItemState::Landed, ItemState::Landed], vec![])
+        } else {
+            (
+                [ItemState::Retired, ItemState::Pending],
+                vec![attempt.send_id],
+            )
+        };
+        assert_eq!([f.item(&chat).state, f.item(&sibling).state], states);
+        assert_eq!(*f.sender.retracted.lock().unwrap(), retracted);
+    }
+}
+
+#[tokio::test]
 async fn closed_permission_ask_retracts_pending_runner_wake() {
     for purpose in ["withdrawn", "settled"] {
         let f = Fixture::new(true);

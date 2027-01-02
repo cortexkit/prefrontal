@@ -418,6 +418,7 @@ pub(crate) fn call(
         | MailNoticeClose
         | InboxWithdraw
         | ChatDeliver
+        | ChatRevoke
         | VoiceCallDeliver
         | RoleDescribe
         | AwaitedWorkOpen

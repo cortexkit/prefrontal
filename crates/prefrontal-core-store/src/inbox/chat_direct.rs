@@ -70,6 +70,35 @@ const CONVERSATION_PAGE_SQL: &str =
      FROM peer_messages WHERE sender_agent_id=+?2 AND recipient_agent_id=+?1 AND ?1<>?2
      ORDER BY created_at DESC, id DESC LIMIT ?3 OFFSET ?4";
 
+/// Remove a direct message that the Fonso has neither read in its message list nor answered.
+pub(super) fn forget_unread(
+    tx: &Transaction<'_>,
+    gateway: &str,
+    agent_id: &str,
+    message_ref: Option<&str>,
+) -> rusqlite::Result<()> {
+    let pmids = tx
+        .prepare_cached(
+            "SELECT e.entry_id FROM external_chat_message e JOIN peer_messages p ON p.id=e.entry_id
+             WHERE e.agent_id=?1 AND e.gateway=?2 AND e.message_ref=?3 AND e.direction='in'
+               AND p.read_at IS NULL
+               AND NOT EXISTS (SELECT 1 FROM external_chat_message r
+                   WHERE r.agent_id=?1 AND r.room_ref=e.room_ref AND r.reply_to_pmid=e.entry_id)",
+        )?
+        .query_map(params![agent_id, gateway, message_ref], |row| {
+            row.get::<_, String>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for pmid in pmids {
+        tx.execute(
+            "DELETE FROM external_chat_message WHERE entry_id=?1",
+            [&pmid],
+        )?;
+        tx.execute("DELETE FROM peer_messages WHERE id=?1", [&pmid])?;
+    }
+    Ok(())
+}
+
 fn entry(row: &Row<'_>) -> rusqlite::Result<ExternalChatEntry> {
     Ok(ExternalChatEntry {
         entry_id: row.get(0)?,

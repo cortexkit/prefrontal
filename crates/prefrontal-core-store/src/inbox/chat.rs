@@ -30,9 +30,23 @@ pub struct RoomRef {
     pub kind: String,
 }
 
+/// Who a sender is to this computer, as Chat Bots knows it from its own list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SenderRole {
+    /// The person this computer belongs to. They proved it with a code from Alfonso.
+    Owner,
+    /// Somebody whom that person lets ask.
+    Allowed,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Sender {
+    /// The linked account, or with a role the sender's opaque id in Chat Bots' list. It keeps
+    /// one name for both, because apps and older versions on other computers read it.
     pub account_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<SenderRole>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -57,14 +71,115 @@ pub struct Source {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Delivery {
-    Accepted { item_id: String, duplicate: bool },
-    Conflict { item_id: String },
+    Accepted {
+        item_id: String,
+        duplicate: bool,
+    },
+    Conflict {
+        item_id: String,
+    },
     AgentUnknown,
     AgentGone,
-    AgentMerged { into: String },
+    AgentMerged {
+        into: String,
+    },
+    /// The Fonso lives on another computer, where this computer's bot can't be answered from.
+    AgentElsewhere {
+        computer: Option<String>,
+        agent_name: Option<String>,
+    },
 }
 
+impl Source {
+    pub fn from_owner(&self) -> bool {
+        self.sender.role == Some(SenderRole::Owner)
+    }
+}
+
+/// Whether a stored item is a message that the person wrote in an outside chat.
+pub(super) fn is_from_owner(family: &str, source: &serde_json::Value) -> bool {
+    family == FAMILY && source["sender"]["role"] == "owner"
+}
+
+/// Whether Chat Bots took this message back after it was accepted. A notice that waits in the
+/// Fonso's chat program is then retracted by the ordinary check for outdated notices.
+pub(super) fn is_revoked(item: &super::InboxItem) -> bool {
+    item.family == FAMILY && item.source["revoked"] == true
+}
+
+/// What [`AlfonsoCoreStore::revoke_chat_sender`] did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Revocation {
+    /// Messages that no Fonso will get.
+    pub dropped: usize,
+    /// Messages that a Fonso's chat program already has. They are taken back from it, unless
+    /// the Fonso started on them first.
+    pub recalling: usize,
+}
+
+const REVOCABLE_SQL: &str =
+    "SELECT item_id, state, target_id, json_extract(source_json,'$.message')
+     FROM inbox_item
+     WHERE state IN ('pending','in_flight','unconfirmed') AND target_kind='head'
+       AND principal=?1 AND family=?2
+       AND json_extract(source_json,'$.sender.account_id')=?3
+       AND json_extract(source_json,'$.sender.role') IS NOT NULL
+     ORDER BY insert_seq";
+
 impl AlfonsoCoreStore {
+    /// Take back every message of one sender that its Fonso hasn't started on. `None` when a
+    /// Fonso with such a message is moving to another computer: nothing changed then, and the
+    /// caller asks again.
+    pub fn revoke_chat_sender(
+        &self,
+        gateway: &str,
+        reference: &str,
+        now: i64,
+    ) -> Result<Option<Revocation>, CoreStoreError> {
+        self.with_conn(|conn| {
+            let tx = Transaction::new_unchecked(conn, TransactionBehavior::Immediate)?;
+            let rows = tx
+                .prepare_cached(REVOCABLE_SQL)?
+                .query_map(params![principal(gateway), FAMILY, reference], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            let mut revocation = Revocation::default();
+            for (item_id, state, agent_id, message) in rows {
+                // The Fonso took this one along; what stands here is only its closed copy.
+                if crate::agent_move::kept_item(&tx, &item_id)? {
+                    continue;
+                }
+                if crate::agent_move::protected_item(&tx, &item_id)? {
+                    return Ok(None);
+                }
+                if state == "pending" {
+                    tx.execute(
+                        "UPDATE inbox_item SET state='retired', retired_reason='withdrawn', terminal_at_ms=?2
+                         WHERE item_id=?1",
+                        params![item_id, now],
+                    )?;
+                    revocation.dropped += 1;
+                } else {
+                    tx.execute(
+                        "UPDATE inbox_item SET source_json=json_set(source_json,'$.revoked',json('true'))
+                         WHERE item_id=?1",
+                        [&item_id],
+                    )?;
+                    revocation.recalling += 1;
+                }
+                super::chat_direct::forget_unread(&tx, gateway, &agent_id, message.as_deref())?;
+            }
+            tx.commit()?;
+            Ok(Some(revocation))
+        })
+    }
+
     pub fn deliver_chat_message(
         &self,
         gateway: &str,
@@ -125,6 +240,19 @@ impl AlfonsoCoreStore {
             Ok(recipient) => recipient,
             Err(refusal) => return Ok(Err(refusal)),
         };
+        // A sender without a role comes from a Chat Bots that doesn't know this refusal.
+        if held_elsewhere && source.sender.role.is_some() {
+            let computer = tx.query_row(
+                "SELECT holder_name FROM entorhinal_residence WHERE agent_id=?1",
+                [agent_id],
+                |row| row.get(0),
+            )?;
+            let agent_name = agent.map(|row| row.name);
+            return Ok(Err(Delivery::AgentElsewhere {
+                computer,
+                agent_name,
+            }));
+        }
         if agent
             .as_ref()
             .is_some_and(|row| row.role == AgentRole::Hiree)
@@ -173,6 +301,10 @@ impl AlfonsoCoreStore {
     }
 }
 
+fn principal(gateway: &str) -> String {
+    format!("reserved:{gateway}")
+}
+
 pub(crate) fn insert(
     conn: &Connection,
     gateway: &str,
@@ -182,18 +314,13 @@ pub(crate) fn insert(
     rendered: &str,
     now: i64,
 ) -> rusqlite::Result<String> {
-    let context = InboxContext::namespaced(
-        &format!("reserved:{gateway}"),
-        FAMILY,
-        gateway,
-        Attention::Wake,
-        true,
-    )
-    .with_source(
-        serde_json::to_value(source)
-            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?,
-        false,
-    );
+    let context =
+        InboxContext::namespaced(&principal(gateway), FAMILY, gateway, Attention::Wake, true)
+            .with_source(
+                serde_json::to_value(source)
+                    .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?,
+                false,
+            );
     let notice = Notice::new(key, Content::text(rendered), Attention::Wake);
     let reply = insert_tx(
         conn,

@@ -192,6 +192,9 @@ pub(crate) fn move_as_text(c: &Connection, item: &InboxItem) -> rusqlite::Result
 
 pub(super) fn current(c: &Connection, item: &InboxItem) -> rusqlite::Result<bool> {
     use crate::awaited_work::delivery;
+    if super::chat::is_revoked(item) {
+        return Ok(false);
+    }
     if item.family == delivery::AWAITED_WORK_RESULT {
         return delivery::current(c, item);
     }

@@ -283,6 +283,7 @@ pub(crate) async fn serve(
         | MailNoticeClose
         | InboxWithdraw
         | ChatDeliver
+        | ChatRevoke
         | VoiceCallDeliver
         | RoleDescribe
         | AwaitedWorkOpen
