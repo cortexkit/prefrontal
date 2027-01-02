@@ -5,7 +5,7 @@ desktop or a paired phone route. Each case lists the method and parameters,
 followed by the wire reply. `watch_hint` records the initial and changed
 StreamData bodies: apps read `agent.configuration` again after a hint.
 
-Sample set v1.15 adds `alwaysOn` to Fonso reads, not to persona previews: the
+Sample set v1.16 adds `alwaysOn` to Fonso reads, not to persona previews: the
 tools that the Fonso has without a choice, such as its board. Each row has `tag`,
 `title`, `summary` and `tools`, and takes no part in `agent.configure`. Show them
 without switches. A tool with `in_chat: false` is missing from the plan that the
